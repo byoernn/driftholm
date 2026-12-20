@@ -23,10 +23,10 @@ const run = (combat: CombatSim, seconds: number, each?: () => void) => {
 };
 
 describe('M3 Geometrie und Schadensregeln', () => {
-  it('Bombenschaden C12: 40 bis 1,5 m, 12 bei 4,0 m, 0 bei 4,2 m', () => {
-    expect(bombDamage(0)).toBe(40);
-    expect(bombDamage(1.5)).toBe(40);
-    expect(bombDamage(4.0)).toBeCloseTo(12, 6);
+  it('Bombenschaden C12: 50 bis 1,5 m, 15 bei 4,0 m, 0 bei 4,2 m', () => {
+    expect(bombDamage(0)).toBe(50);
+    expect(bombDamage(1.5)).toBe(50);
+    expect(bombDamage(4.0)).toBeCloseTo(15, 6);
     expect(bombDamage(4.2)).toBe(0);
   });
   it('Abstand zum Zylinder, Segment-Treffer', () => {
@@ -149,7 +149,7 @@ describe('M3 Gegner', () => {
     expect(TUNING.heart.hp - sim.heartHp).toBeGreaterThan(0);
     expect((TUNING.heart.hp - sim.heartHp) % 6).toBeCloseTo(0, 6);
   });
-  it('C11: Bomber ohne Abwehr – 1. Überflug −110 ± 15, gesamt −220 ± 30, dann Abflug und entkommen', () => {
+  it('C11: Bomber ohne Abwehr – 1. Überflug −146 ± 15, gesamt −292 ± 30, dann Abflug und entkommen', () => {
     const { sim, combat } = setup();
     const id = combat.spawn('bomber', 0, 30, 220);
     let firstPass = -1, escaped = false;
@@ -159,11 +159,11 @@ describe('M3 Gegner', () => {
       for (const ev of combat.events) if (ev.kind === 'escaped') escaped = true;
       combat.events = [];
     });
-    expect(firstPass).toBeGreaterThanOrEqual(95);
-    expect(firstPass).toBeLessThanOrEqual(125);
+    expect(firstPass).toBeGreaterThanOrEqual(131);
+    expect(firstPass).toBeLessThanOrEqual(161);
     const total = TUNING.heart.hp - sim.heartHp;
-    expect(total).toBeGreaterThanOrEqual(190);
-    expect(total).toBeLessThanOrEqual(250);
+    expect(total).toBeGreaterThanOrEqual(262);
+    expect(total).toBeLessThanOrEqual(322);
     expect(escaped).toBe(true);
     expect(combat.get(id)).toBeNull();
   });
@@ -190,7 +190,7 @@ describe('M3 Gegner', () => {
     const id = combat.spawn('bomber', 0, 20, -60);
     combat.fireShot(0, 20, 0, 0, 0, -1, { source: 'auto', gravity: 0 });
     run(combat, 1);
-    expect(combat.get(id)!.hp).toBe(290);
+    expect(combat.get(id)!.hp).toBe(TUNING.enemies.bomber.hp - 10);
     combat.killAll();
     const b = combat.bombs[0];
     Object.assign(b, { alive: true, x: 0, y: 30, z: -30, vx: 0, vy: 0, vz: 0, damage: 40 });

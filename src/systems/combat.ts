@@ -217,6 +217,8 @@ export class CombatSim {
     e.orbitUp = this.rng.range(S.circleUpMin, S.circleUpMax);
     e.orbitDir = this.rng.sign();
     e.jinkTimer = this.rng.range(0, S.jinkInterval);
+    e.weavePhase = this.rng.range(0, Math.PI * 2);
+    e.weaveRate = (Math.PI * 2) / this.rng.range(S.weavePeriodMin, S.weavePeriodMax);
     e.aggroTimer = this.rng.range(0, S.gliderAggroCheck);
     e.groundTimer = this.rng.range(0, 1 / T.groundProbeHz);
     e.groundMin = -Infinity;
@@ -496,7 +498,7 @@ export class CombatSim {
   }
 
   private stepShots(h: number) {
-    const B = TUNING.enemies.bomb;
+    const B = TUNING.enemies.bomb, S = TUNING.enemies.swarmer;
     for (const s of this.shots) {
       if (!s.alive) continue;
       s.px = s.x; s.py = s.y; s.pz = s.z;
@@ -509,6 +511,8 @@ export class CombatSim {
         if (!e.alive) continue;
         const t = segmentSphere(s.px, s.py, s.pz, s.x, s.y, s.z, e.x, e.y, e.z, TUNING.enemies[e.type].hitRadius);
         if (t >= 0 && t < bestT) { bestT = t; bestE = e; }
+        // Schwärmer bemerken Geschosse in der Nähe (Ausweichschwenk, M3 3.2)
+        if (e.type === 'swarmer' && segmentSphere(s.px, s.py, s.pz, s.x, s.y, s.z, e.x, e.y, e.z, S.threatRadius) >= 0) e.threat = S.threatMemory;
       }
       // Bomben: nur bemannte Türme und Gleiter (Automaten zielen nie auf Bomben, M3 3.2)
       if (s.source !== 'auto') {
