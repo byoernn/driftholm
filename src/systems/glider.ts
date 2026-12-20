@@ -211,6 +211,9 @@ export class GliderSim implements GliderTarget {
     this.hitCooldown = 0;
     this.inBounds = true;
     this.launchT = 0;
+    // Autopilot-Phase zurück (QA F1: sonst übernimmt bail() die alte Wende-Phase und dockt sofort in der Luft an)
+    this.phase = 'approach';
+    this.apT = 0; this.apS0 = 0;
   }
 
   /** Besteigen am Steg; true = Startlauf beginnt. */

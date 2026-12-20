@@ -515,8 +515,7 @@ test.describe('QA M3 – Gleiter unter Zeitfaktoren', () => {
     });
   }
 
-  test('QA-9 (F1) Abspringen nach einer früheren Landung: leerer Gleiter muss heimfliegen – bleibt aber in der Luft „docked“ hängen', async ({ page }) => {
-    test.fail(true, 'F1: GliderSim.phase wird beim Besteigen nicht zurückgesetzt (bail() übernimmt „turn“ aus der letzten Landung)');
+  test('QA-9 (F1, behoben) Abspringen nach einer früheren Landung: leerer Gleiter fliegt heim und dockt am Liegeplatz an', async ({ page }) => {
     test.setTimeout(120_000);
     const errors = await boot(page);
     const H0 = (await st(page)).heart.y;
@@ -537,10 +536,13 @@ test.describe('QA M3 – Gleiter unter Zeitfaktoren', () => {
     const s = await st(page);
     const dPad = Math.hypot(s.glider.x - L.dock.x, s.glider.z - L.dock.z);
     log('QA-9 Gleiter 2 Frames nach dem 2. Abspringen', { state: s.glider.state, x: s.glider.x.toFixed(1), y: (s.glider.y - H0).toFixed(1), z: s.glider.z.toFixed(1), abstandLiegeplatz: dPad.toFixed(1) });
-    await page.screenshot({ path: `${SHOTS}/qa-m3-f1-gleiter-haengt.png` });
+    expect(s.glider.state).toBe('returning');
+    // landet wirklich am Liegeplatz (nicht in der Luft angedockt)
+    expect(await advUntil(page, "s.glider.state === 'docked'", 60 * 60, 5)).toBeGreaterThan(0);
+    const d = await st(page);
+    expect(Math.hypot(d.glider.x - L.dock.x, d.glider.z - L.dock.z)).toBeLessThan(0.5);
+    expect(Math.abs(d.glider.y - (L.deckY + 0.7))).toBeLessThan(0.1);
     expect(errors).toEqual([]);
-    // erwartet: returning (fliegt heim); tatsächlich: sofort docked, mitten über der Insel in der Luft
-    expect(s.glider.state === 'returning' || dPad < 1).toBe(true);
   });
 
   test('QA-8 Gleiter im Kampf: Vorwarnung während Flug in 3× → Normal, 3× im Flug gesperrt, Bolzen treffen den Gleiter, Zerstörung über dem Abgrund → Figur fällt, Respawn', async ({ page }) => {

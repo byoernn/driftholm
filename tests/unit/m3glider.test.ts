@@ -278,6 +278,23 @@ describe('GliderSim: Autopilot, Abspringen, Zerstörung, Nachbau (6.4)', () => {
     expect(g.state).toBe('docked');
   });
 
+  it('F1: nach einer früheren Landung abspringen → leerer Gleiter fliegt heim (nicht in der Luft „docked“)', () => {
+    const { g } = glider();
+    for (let round = 0; round < 2; round++) {
+      fly(g, { x: 0, y: 12, z: 0 });
+      expect(g.phase).toBe('approach');
+      expect(g.bail()).toBe(true);
+      let docked = false;
+      for (let i = 0; i < 3; i++) { g.step(H); docked ||= g.events.some((e) => e.kind === 'docked'); g.events.length = 0; }
+      expect(docked, `Runde ${round + 1}`).toBe(false);
+      expect(g.state).toBe('returning');
+      for (let i = 0; i < steps(40) && !docked; i++) { g.step(H); docked = g.events.some((e) => e.kind === 'docked'); g.events.length = 0; }
+      expect(docked).toBe(true);
+      expect(g.f.x).toBeCloseTo(PAD.fx + G.dockOffset, 3);
+      expect(g.f.y).toBeCloseTo(PAD.deckY + G.rideHeight, 3);
+    }
+  });
+
   it('C44: HP 0 → zerstört (Ereignis mit Pilot), Nachbau 20 s und −30 E, danach docked mit vollen HP', () => {
     const { g, sim } = glider();
     fly(g, { x: 0, y: 40, z: 0 });
