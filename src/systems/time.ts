@@ -2,7 +2,7 @@ import { TUNING } from '../config/tuning';
 
 /**
  * Zeitsteuerung (Spezifikation 6): Stufen Zeitlupe / Normal / Schnell, exponentielle Rampe in Echtzeit,
- * Simulationszeit = Echtzeit × Faktor, Begrenzung der Physikschritte pro Bild. Rein logisch.
+ * Simulationszeit = Echtzeit × Faktor, Begrenzung der Physikschritte pro Bild, Zeitreserve für die Zeitlupe (6.6). Rein logisch.
  */
 export type TimeStep = 'slow' | 'normal' | 'fast';
 
@@ -21,6 +21,16 @@ export class TimeControl {
   limited = false;
   /** Echtzeit seit dem letzten Wechsel (für Anzeige/Hinweis) */
   sinceChange = 0;
+  /** Zeitreserve (s Echtzeit Zeitlupe), Kapazität und Aufladerate (Laufzeitwerte, Fortschritt) */
+  reserve: number = TUNING.time.reserve.max;
+  reserveMax: number = TUNING.time.reserve.max;
+  regenPerSec: number = TUNING.time.reserve.regenPerSec;
+  /** Echtzeit seit Ende der Zeitlupe (Aufladeverzögerung) */
+  sinceSlow: number = Infinity;
+  /** Reserve lief in diesem update() leer → automatisch Normal (Aufrufer spielt Klang, setzt zurück) */
+  emptied = false;
+  /** letzter Wechsel wurde verweigert (zu wenig Reserve / Schnell im Kampf) */
+  denied = false;
 
   get target(): number { return stepFactor(this.step); }
 
@@ -28,7 +38,10 @@ export class TimeControl {
    * Stufe setzen. `enemiesActive` (ab M3): Schnell ist dann gesperrt (fastOnlyWithoutEnemies) → false.
    */
   set(step: TimeStep, opts: { instant?: boolean; enemiesActive?: boolean } = {}): boolean {
-    if (step === 'fast' && opts.enemiesActive && TUNING.time.fastOnlyWithoutEnemies) return false;
+    this.denied = false;
+    if (step === 'fast' && opts.enemiesActive && TUNING.time.fastOnlyWithoutEnemies) { this.denied = true; return false; }
+    // Zeitlupe nur mit Mindestreserve (6.6)
+    if (step === 'slow' && this.step !== 'slow' && this.reserve < TUNING.time.reserve.minToActivate - 1e-9) { this.denied = true; return false; }
     if (step !== this.step) this.sinceChange = 0;
     this.step = step;
     if (opts.instant) { this.current = this.target; this.actual = this.current; }
@@ -49,6 +62,38 @@ export class TimeControl {
   enemiesStarted(): boolean {
     if (this.step === 'fast' && TUNING.time.fastOnlyWithoutEnemies) { this.set('normal'); return true; }
     return false;
+  }
+
+  /** Kapazität/Aufladerate setzen (Fortschritt, Laden); Reserve wird auf die Kapazität begrenzt. */
+  configureReserve(max: number, regenPerSec: number, fill = false) {
+    this.reserveMax = max;
+    this.regenPerSec = regenPerSec;
+    this.reserve = fill ? max : Math.min(this.reserve, max);
+  }
+
+  /**
+   * Zeitreserve fortschreiben (Echtzeit). drain = false: Verbrauch ruht (Gebäudemenü). Pause: nicht aufrufen.
+   * Zeitlupe verbraucht 1 s/s, auch während der Rampe; Aufladen nur außerhalb der Zeitlupe nach regenDelay, nicht bei Schnell.
+   * Leer → automatisch Normal, `emptied` = true.
+   */
+  updateReserve(realDt: number, drain = true) {
+    const R = TUNING.time.reserve;
+    if (this.step === 'slow') {
+      this.sinceSlow = 0;
+      if (!drain) return;
+      this.reserve -= realDt;
+      if (this.reserve <= 1e-9) {
+        this.reserve = 0;
+        this.set('normal');
+        this.emptied = true;
+      }
+      return;
+    }
+    this.sinceSlow += realDt;
+    if (this.step === 'fast') return;
+    // nur der Teil des Bilds nach Ablauf der Verzögerung lädt
+    const t = Math.min(realDt, this.sinceSlow - R.regenDelay);
+    if (t > 0) this.reserve = Math.min(this.reserveMax, this.reserve + this.regenPerSec * t);
   }
 
   /** Rampe in Echtzeit fortschreiben; gibt den Faktor für dieses Bild zurück. */

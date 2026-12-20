@@ -5,7 +5,7 @@ import { Belt } from '../../src/systems/belt';
 import { applySave, loadFrom, migrateV1, saveTo, serialize, type KeyValueStore } from '../../src/systems/save';
 import { canPickup, edgeGap, neighborPlacement, onHomeIsland, pushOut, socketBlocked, socketReach } from '../../src/systems/geometry';
 import { InteractHold, interactKind, usesHold } from '../../src/systems/interact';
-import { BuildViewState, clockwiseOrder, cursorPick, fitViewHeight, initialSelection, projectView, socketMarks, stepSelection, stickPick, viewCameraPosition } from '../../src/systems/buildView';
+import { BuildViewState, clockwiseOrder, cursorPick, fitView, fitViewHeight, initialSelection, projectView, socketMarks, stepSelection, stickPick, viewCameraPosition } from '../../src/systems/buildView';
 import { BuildingMenuState, menuHeader, menuRows } from '../../src/systems/buildingMenu';
 import { factorLabel, fixedSteps, TimeControl } from '../../src/systems/time';
 
@@ -20,13 +20,35 @@ class MemStore implements KeyValueStore {
 }
 
 describe('Gürtel (B7–B9)', () => {
-  it('B7: gleiche Art stapelt bis 9, die 10. schlägt fehl', () => {
+  it('B7: gleiche Art stapelt bis zum Stapellimit (Start 3), danach „Stapel voll“', () => {
     const b = new Belt();
-    expect(b.add('windmill:crystal', 8)).toBe(8);
-    expect(b.count('windmill:crystal')).toBe(9);
+    expect(b.stackLimit).toBe(TUNING.belt.stackStart);
+    expect(b.slotCount).toBe(TUNING.belt.slotsStart);
+    expect(b.add('windmill:crystal', 8)).toBe(2);
+    expect(b.count('windmill:crystal')).toBe(3);
     expect(b.add('windmill:crystal', 1)).toBe(0);
     expect(b.canAdd('windmill:crystal')).toBe(false);
+    expect(b.fullReason('windmill:crystal')).toBe('stack');
+    expect(b.fullReason('turret:crystal')).toBeNull();
     expect(b.slots.filter(Boolean)).toHaveLength(1);
+  });
+  it('Gürtel-Fortschritt: Stapelstufen und Platzzahl als Laufzeitzustand, Überzähliges wird zurückgegeben', () => {
+    const b = new Belt();
+    b.add('windmill:crystal', 3);
+    expect(b.setCapacity(TUNING.belt.slotsMax, TUNING.belt.stackSteps[2])).toEqual([]);
+    expect(b.slotCount).toBe(8);
+    expect(b.add('windmill:crystal', 10)).toBe(6);
+    for (const k of ['generator:crystal', 'turret:crystal', 'pylon:crystal', 'windmill:glut', 'turret:glut', 'generator:glut', 'pylon:glut'] as const) expect(b.add(k)).toBe(1);
+    expect(b.fullReason('windmill:crystal')).toBe('stack');
+    // zurück auf 5 Plätze / Limit 3: 6 Windräder + 3 Arten aus Platz 6–8 fallen heraus
+    const spill = b.setCapacity(5, 3);
+    expect(spill.filter((k) => k === 'windmill:crystal')).toHaveLength(6);
+    expect(spill).toHaveLength(9);
+    expect(b.count('windmill:crystal')).toBe(3);
+    const sim = new BaseSim();
+    sim.belt.add('windmill:crystal', 2);
+    expect(sim.setBelt(5, 1)).toBe(2);
+    expect(sim.dropped.every((d) => sim.droppedPickable(d))).toBe(true);
   });
   it('B8: 5 Arten → 6. Art passt nicht', () => {
     const b = new Belt();
@@ -168,9 +190,10 @@ describe('Spielstand v2 (B54, B55)', () => {
     const sim = new BaseSim();
     expect(loadFrom(store, sim)).toBe('migrated');
     expect(sim.belt.slots.map((s) => s && [s.key, s.n])).toEqual([
-      ['windmill:crystal', 2], ['generator:crystal', 1], ['turret:crystal', 9], ['pylon:crystal', 1], ['windmill:glut', 1],
+      ['windmill:crystal', 2], ['generator:crystal', 1], ['turret:crystal', 3], ['pylon:crystal', 1], ['windmill:glut', 1],
     ]);
-    expect(sim.dropped.map((d) => d.key).sort()).toEqual(['turret:crystal', 'turret:crystal', 'turret:crystal', 'turret:glut'].sort());
+    // Stapel über dem Start-Limit 3 (9 Türme) und die 6. Art liegen abgelegt nahe dem Spawn
+    expect(sim.dropped.map((d) => d.key).sort()).toEqual([...new Array(9).fill('turret:crystal'), 'turret:glut'].sort());
     for (const d of sim.dropped) expect(Math.hypot(d.x - TUNING.player.spawnX, d.z - TUNING.player.spawnZ)).toBeCloseTo(TUNING.save.migrateDropRadius, 6);
     saveTo(store, sim, 2);
     expect(JSON.parse(store.getItem(TUNING.save.key)!).version).toBe(2);
@@ -296,6 +319,22 @@ describe('Bauansicht (B15–B19)', () => {
     expect(c36.y - focus.y).toBe(36);
     expect(Math.atan2(36, Math.hypot(c36.x - focus.x, c36.z - focus.z)) * 180 / Math.PI).toBeCloseTo(68, 6);
   });
+  it('fitView: alle Sockel im freien Bereich (Infofeld/Gürtel frei), Höhe ≥ 36, Neigung bleibt', () => {
+    const V = TUNING.build.view;
+    const pts = TUNING.build.sockets.map((s) => ({ x: s.x, y: 0.5, z: s.z }));
+    for (const yaw of [0, 0.7, 2, 4]) for (const [aspect, safe] of [[16 / 9, V.safeDesktop], [4 / 3, V.safeDesktop], [16 / 9, V.safeTouch], [9 / 16, V.safeDesktop]] as const) {
+      const f = fitView({ x: 3, y: 0.5, z: -2 }, yaw, aspect, pts, safe);
+      expect(f.height).toBeGreaterThanOrEqual(V.height);
+      expect(f.focus.y).toBe(0.5);
+      const cam = viewCameraPosition(f.focus, yaw, f.height);
+      for (const p of pts) {
+        const q = projectView(p, cam, yaw, V.pitchDeg, V.fov, aspect)!;
+        expect(q.y).toBeLessThanOrEqual(safe.top);
+        expect(q.y).toBeGreaterThanOrEqual(safe.bottom);
+        expect(Math.abs(q.x)).toBeLessThanOrEqual(safe.side);
+      }
+    }
+  });
   it('Cursor bleibt im Bild', () => {
     const v = new BuildViewState();
     v.openWith(0, 2, { x: 10, y: 10 });
@@ -412,6 +451,62 @@ describe('Zeitsteuerung (B43–B45, B51)', () => {
     expect(factorLabel(0.3)).toBe('0,3×');
     expect(factorLabel(2.4)).toBe('2,4×');
     expect(fixedSteps(H, H).steps).toBe(1);
+  });
+});
+
+describe('Zeitreserve (6.6)', () => {
+  const R = TUNING.time.reserve;
+  it('6 s Zeitlupe → automatisch Normal (± 1 Frame)', () => {
+    const t = new TimeControl();
+    expect(t.reserve).toBe(R.max);
+    expect(t.set('slow')).toBe(true);
+    let frames = 0;
+    while (t.step === 'slow' && frames < 1000) { t.updateReserve(H); frames++; }
+    expect(Math.abs(frames - Math.round(R.max / H))).toBeLessThanOrEqual(1);
+    expect(t.emptied).toBe(true);
+    expect(t.step).toBe('normal');
+    expect(t.reserve).toBe(0);
+  });
+  it('Aktivieren mit 0,5 s Reserve verweigert, ab 1 s erlaubt', () => {
+    const t = new TimeControl();
+    t.reserve = 0.5;
+    expect(t.set('slow')).toBe(false);
+    expect(t.toggleSlow()).toBe(false);
+    expect(t.denied).toBe(true);
+    expect(t.step).toBe('normal');
+    t.reserve = R.minToActivate;
+    expect(t.toggleSlow()).toBe(true);
+    expect(t.step).toBe('slow');
+  });
+  it('nach 1,5 s Verzögerung lädt 0,2 s/s; Gebäudemenü (drain = false) verbraucht nichts', () => {
+    const t = new TimeControl();
+    t.set('slow');
+    for (let i = 0; i < 120; i++) t.updateReserve(H);
+    expect(t.reserve).toBeCloseTo(R.max - 2, 6);
+    for (let i = 0; i < 60; i++) t.updateReserve(H, false);
+    expect(t.reserve).toBeCloseTo(R.max - 2, 6);
+    t.set('normal');
+    for (let i = 0; i < Math.round(R.regenDelay / H); i++) t.updateReserve(H);
+    expect(t.reserve).toBeCloseTo(R.max - 2, 6);
+    for (let i = 0; i < 300; i++) t.updateReserve(H);
+    expect(t.reserve).toBeCloseTo(R.max - 2 + R.regenPerSec * 5, 4);
+    for (let i = 0; i < 60 * 60; i++) t.updateReserve(H);
+    expect(t.reserve).toBe(R.max);
+  });
+  it('bei 3× kein Aufladen; Kapazität/Aufladerate als Laufzeitwerte, im Speicherstand', () => {
+    const t = new TimeControl();
+    t.reserve = 2;
+    t.set('fast');
+    for (let i = 0; i < 600; i++) t.updateReserve(H);
+    expect(t.reserve).toBe(2);
+    t.configureReserve(10, 0.5, true);
+    expect(t.reserve).toBe(10);
+    const sim = new BaseSim();
+    sim.reserveMax = 10; sim.reserveRegen = 0.5;
+    sim.belt.setCapacity(7, 5);
+    const sim2 = new BaseSim();
+    expect(applySave(sim2, JSON.parse(JSON.stringify(serialize(sim, 1))))).toBe(true);
+    expect([sim2.reserveMax, sim2.reserveRegen, sim2.belt.slotCount, sim2.belt.stackLimit]).toEqual([10, 0.5, 7, 5]);
   });
 });
 

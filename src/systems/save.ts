@@ -16,6 +16,11 @@ export interface SaveData {
   energy: number;
   belt: ({ key: string; n: number } | null)[];
   beltSelected: number;
+  /** Fortschritt: Platzzahl und Stapellimit des Gürtels */
+  beltSlots?: number;
+  beltStack?: number;
+  /** Fortschritt: Zeitreserve-Kapazität (s) und Aufladerate (s/s) */
+  timeReserve?: { max: number; regenPerSec: number };
   dropped: { key: string; x: number; y: number; z: number }[];
   collected: string[];
   crystalReturns: CrystalReturn[];
@@ -30,6 +35,9 @@ export function serialize(sim: BaseSim, savedAt: number): SaveData {
     energy: sim.stored,
     belt: sim.belt.slots.map((s) => (s ? { key: s.key, n: s.n } : null)),
     beltSelected: sim.belt.selected,
+    beltSlots: sim.belt.slotCount,
+    beltStack: sim.belt.stackLimit,
+    timeReserve: { max: sim.reserveMax, regenPerSec: sim.reserveRegen },
     dropped: sim.dropped.map((d) => ({ key: d.key, x: d.x, y: d.y, z: d.z })),
     collected: [...sim.collected],
     crystalReturns: sim.crystalReturns.map((r) => ({ ...r })),
@@ -51,21 +59,21 @@ const num = (v: unknown): v is number => typeof v === 'number' && Number.isFinit
 
 /**
  * Migration Version 1 → 2 (Spezifikation 9): `inventory` in Schlüsselreihenfolge in die Gürtelplätze,
- * Stapel > stackMax und überzählige Arten als abgelegte Relikte im Kreis um den Spawnpunkt.
+ * Stapel über dem Start-Stapellimit und überzählige Arten als abgelegte Relikte im Kreis um den Spawnpunkt.
  */
 export function migrateV1(raw: Record<string, unknown>, groundAt: (x: number, z: number) => number): Record<string, unknown> | null {
   const inv = raw.inventory;
   if (!inv || typeof inv !== 'object') return null;
   const B = TUNING.belt;
-  const belt: ({ key: string; n: number } | null)[] = new Array(B.slots).fill(null);
+  const belt: ({ key: string; n: number } | null)[] = new Array(B.slotsStart).fill(null);
   const extra: string[] = [];
   let slot = 0;
   for (const [k, v] of Object.entries(inv as Record<string, unknown>)) {
     if (!parseRelicKey(k) || !num(v)) return null;
     let n = Math.floor(v);
     if (n <= 0) continue;
-    if (slot < B.slots) {
-      const take = Math.min(n, B.stackMax);
+    if (slot < B.slotsStart) {
+      const take = Math.min(n, B.stackStart);
       belt[slot++] = { key: k, n: take };
       n -= take;
     }
@@ -83,7 +91,7 @@ export function migrateV1(raw: Record<string, unknown>, groundAt: (x: number, z:
     const { next: _next, ...rest } = s as SaveSocket & { next?: unknown };
     return rest;
   }) : raw.sockets;
-  return { ...raw, version: 2, belt, beltSelected: 0, dropped, sockets, inventory: undefined };
+  return { ...raw, version: 2, belt, beltSelected: 0, beltSlots: B.slotsStart, beltStack: B.stackStart, dropped, sockets, inventory: undefined };
 }
 
 /**
@@ -114,10 +122,14 @@ export function applySave(sim: BaseSim, raw: unknown): boolean {
     s.powered = s.on;
     s.waiting = false;
   }
-  fresh.belt.load(d.belt, d.beltSelected);
+  const spill = fresh.belt.load(d.belt, d.beltSelected, d.beltSlots, d.beltStack);
   fresh.dropped = (Array.isArray(d.dropped) ? d.dropped : [])
     .filter((r) => r && parseRelicKey(r.key) && num(r.x) && num(r.y) && num(r.z))
     .map((r) => ({ key: r.key as RelicKey, x: r.x, y: r.y, z: r.z, age: TUNING.belt.dropPickupDelay, left: true }));
+  // Was nicht mehr in den Gürtel passt, liegt nahe dem Spawn (nie verloren)
+  fresh.dropAround(spill, TUNING.player.spawnX, TUNING.player.spawnZ, TUNING.save.migrateDropRadius);
+  const tr = d.timeReserve;
+  if (tr && num(tr.max) && tr.max > 0 && num(tr.regenPerSec) && tr.regenPerSec >= 0) { fresh.reserveMax = tr.max; fresh.reserveRegen = tr.regenPerSec; }
   const ids = new Set<string>(TUNING.relics.spawns.map((r) => r.id));
   fresh.collected = new Set(d.collected.filter((c): c is string => typeof c === 'string' && ids.has(c)));
   fresh.crystalReturns = (Array.isArray(d.crystalReturns) ? d.crystalReturns : [])
@@ -132,6 +144,9 @@ export function applySave(sim: BaseSim, raw: unknown): boolean {
   sim.sockets = fresh.sockets;
   sim.belt.slots = fresh.belt.slots;
   sim.belt.selected = fresh.belt.selected;
+  sim.belt.stackLimit = fresh.belt.stackLimit;
+  sim.reserveMax = fresh.reserveMax;
+  sim.reserveRegen = fresh.reserveRegen;
   sim.dropped = fresh.dropped;
   sim.collected = fresh.collected;
   sim.crystalReturns = fresh.crystalReturns;

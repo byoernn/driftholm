@@ -279,6 +279,15 @@ export const TUNING = {
       fitMargin: 0.9,
       fitStep: 1,
       fitMaxHeight: 140,
+      /**
+       * Freier Bildbereich (NDC, y nach oben) für die Sockel – oben Energieleiste, unten Infofeld und Gürtel (Desktop),
+       * oben Gürtel, unten Infofeld/Knöpfe (Touch). Das Kamera-Ziel wird dafür entlang der Blickrichtung verschoben
+       * (Schritt/Grenze in m); erst wenn das nicht reicht, steigt die Kamera.
+       */
+      safeDesktop: { top: 0.84, bottom: -0.38, side: 0.92 },
+      safeTouch: { top: 0.28, bottom: -0.6, side: 0.62 },
+      fitShiftStep: 0.5,
+      fitMaxShift: 24,
       /** Sockel-Radius (m), der beim Einpassen ins Bild zusätzlich berücksichtigt wird */
       fitSocketPad: 1.8,
       /** Abdunklung von Wasser/Himmel am Bildrand in der Bauansicht (0..1) */
@@ -373,10 +382,14 @@ export const TUNING = {
   },
   /** Relikt-Gürtel (Spezifikation 5.2) – ersetzt das unbegrenzte Inventar */
   belt: {
-    /** Plätze; jeder Platz hält genau eine Relikt-Art ("<typ>:<variante>"), gestapelt */
-    slots: 5,
-    /** höchste Stapelgröße je Platz; volle Stapel nehmen nichts mehr auf */
-    stackMax: 9,
+    /**
+     * Plätze und Stapellimit sind Fortschritt (Laufzeitzustand, im Speicherstand): Start 5 Plätze, Stapellimit 3.
+     * Gürtelerweiterungen (ab M4) erhöhen bis slotsMax bzw. über die Stufen stackSteps. Jeder Platz hält eine Relikt-Art.
+     */
+    slotsStart: 5,
+    stackStart: 3,
+    slotsMax: 8,
+    stackSteps: [3, 5, 9] as readonly number[],
     /** Kantenlänge eines Platzes in der Leiste (px) */
     slotPx: 60,
     slotPxTouch: 48,
@@ -442,6 +455,19 @@ export const TUNING = {
     slowDesaturate: 0.2,
     /** M3: Schnell nur ohne aktive Gegner; beginnt eine Welle, fällt Schnell auf Normal zurück */
     fastOnlyWithoutEnemies: true,
+    /**
+     * Zeitreserve (Spezifikation 6.6): Zeitlupe verbraucht 1 s Reserve je Sekunde Echtzeit. Kapazität max (s), Start voll;
+     * Aufladen nur außerhalb der Zeitlupe (nicht bei Schnell) nach regenDelay mit regenPerSec; Aktivieren ab minToActivate.
+     * Kapazität und Aufladerate sind Fortschritt (Laufzeitwerte im Speicherstand).
+     */
+    reserve: {
+      max: 6,
+      regenDelay: 1.5,
+      regenPerSec: 0.2,
+      minToActivate: 1,
+      /** Anzeige blinkt unter diesem Wert (s) */
+      lowWarn: 1,
+    },
   },
   relics: {
     /** Aufsammeln: horizontal bzw. vertikal zur Spielermitte */
@@ -454,6 +480,8 @@ export const TUNING = {
     spinDegPerSec: 40,
     /** Lichtsäule über nicht gefundenen Relikten sichtbar bis */
     beamRange: 60,
+    /** … und erst ab dieser Kameraentfernung (aus der Nähe überstrahlt sie das Bild) */
+    beamMinRange: 9,
     beamHeight: 14,
     /** Aufsammeln: Relikt fliegt so lange zur Figur; Gürtel voll: Relikt federt so lange weg */
     pickupFlyTime: 0.3,

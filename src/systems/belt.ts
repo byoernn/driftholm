@@ -2,8 +2,8 @@ import { TUNING } from '../config/tuning';
 import { parseRelicKey, type RelicKey } from './types';
 
 /**
- * Relikt-Gürtel (Spezifikation 5.2): 5 ortsfeste Plätze, je Platz eine Relikt-Art, gestapelt bis stackMax.
- * Ist das einzige Inventar. Rein logisch.
+ * Relikt-Gürtel (Spezifikation 5.2): ortsfeste Plätze, je Platz eine Relikt-Art, gestapelt bis zum Stapellimit.
+ * Platzzahl und Stapellimit sind Laufzeitzustand (Fortschritt, im Speicherstand). Ist das einzige Inventar. Rein logisch.
  */
 export interface BeltSlot { key: RelicKey; n: number }
 
@@ -11,11 +11,17 @@ export class Belt {
   slots: (BeltSlot | null)[] = [];
   /** gewählter Platz (zuletzt benutzt), 0-basiert */
   selected = 0;
+  /** Stapellimit je Platz (Laufzeitzustand) */
+  stackLimit: number = TUNING.belt.stackStart;
 
   constructor() { this.reset(); }
 
+  /** Anzahl Plätze (Laufzeitzustand) */
+  get slotCount(): number { return this.slots.length; }
+
   reset() {
-    this.slots = new Array(TUNING.belt.slots).fill(null);
+    this.stackLimit = TUNING.belt.stackStart;
+    this.slots = new Array(TUNING.belt.slotsStart).fill(null);
     this.selected = 0;
     for (const [k, n] of Object.entries(TUNING.relics.startInventory)) this.add(k as RelicKey, n as number);
   }
@@ -33,8 +39,35 @@ export class Belt {
   /** Passt ein Relikt dieser Art noch hinein? */
   canAdd(key: RelicKey): boolean {
     const i = this.slotOf(key);
-    if (i >= 0) return this.slots[i]!.n < TUNING.belt.stackMax;
+    if (i >= 0) return this.slots[i]!.n < this.stackLimit;
     return this.slots.indexOf(null) >= 0;
+  }
+
+  /** Warum passt ein Relikt nicht? 'stack' = eigener Stapel voll, 'slots' = kein freier Platz, null = passt. */
+  fullReason(key: RelicKey): 'stack' | 'slots' | null {
+    if (this.canAdd(key)) return null;
+    return this.slotOf(key) >= 0 ? 'stack' : 'slots';
+  }
+
+  /**
+   * Platzzahl/Stapellimit ändern (Fortschritt, Debug setBelt). Was nicht mehr passt (Plätze hinter der neuen Zahl,
+   * Stapel über dem Limit), wird als Liste von Relikt-Schlüsseln zurückgegeben (Aufrufer legt sie ab).
+   */
+  setCapacity(slots: number, stackLimit: number): RelicKey[] {
+    const n = Math.max(1, Math.min(TUNING.belt.slotsMax, Math.floor(slots)));
+    this.stackLimit = Math.max(1, Math.floor(stackLimit));
+    const spill: RelicKey[] = [];
+    const old = this.slots;
+    this.slots = new Array(n).fill(null);
+    old.forEach((s, i) => {
+      if (!s) return;
+      if (i >= n) { for (let k = 0; k < s.n; k++) spill.push(s.key); return; }
+      const keep = Math.min(s.n, this.stackLimit);
+      this.slots[i] = { key: s.key, n: keep };
+      for (let k = keep; k < s.n; k++) spill.push(s.key);
+    });
+    if (this.selected >= n) this.selected = 0;
+    return spill;
   }
 
   /** Nimmt bis zu n Relikte auf; gibt die Anzahl zurück, die Platz fand. Neue Art → erster freier Platz (links zuerst). */
@@ -48,7 +81,7 @@ export class Belt {
         this.slots[i] = { key, n: 0 };
       }
       const s = this.slots[i]!;
-      if (s.n >= TUNING.belt.stackMax) break;
+      if (s.n >= this.stackLimit) break;
       s.n++;
       added++;
     }
@@ -93,19 +126,32 @@ export class Belt {
     return o;
   }
 
-  /** Übernimmt einen gespeicherten Gürtel; ungültige Einträge werden zu leeren Plätzen. */
-  load(slots: unknown[], selected: unknown) {
-    this.slots = new Array(TUNING.belt.slots).fill(null);
-    for (let i = 0; i < this.slots.length && i < slots.length; i++) {
+  /**
+   * Übernimmt einen gespeicherten Gürtel (Platzzahl/Stapellimit optional, sonst Startwerte); ungültige Einträge werden
+   * zu leeren Plätzen. Gibt Relikte zurück, die nicht mehr passen (Stapel über dem Limit, doppelte Arten) – Aufrufer legt sie ab.
+   */
+  load(slots: unknown[], selected: unknown, slotCount?: unknown, stackLimit?: unknown): RelicKey[] {
+    const B = TUNING.belt;
+    const okInt = (v: unknown, lo: number, hi: number) => typeof v === 'number' && Number.isFinite(v) && v >= lo && v <= hi;
+    const count = okInt(slotCount, 1, B.slotsMax) ? Math.floor(slotCount as number) : B.slotsStart;
+    this.stackLimit = okInt(stackLimit, 1, 99) ? Math.floor(stackLimit as number) : B.stackStart;
+    this.slots = new Array(count).fill(null);
+    const spill: RelicKey[] = [];
+    for (let i = 0; i < slots.length; i++) {
       const s = slots[i] as { key?: unknown; n?: unknown } | null;
       if (!s || typeof s.key !== 'string' || !parseRelicKey(s.key) || typeof s.n !== 'number' || !(s.n >= 1)) continue;
-      if (this.slotOf(s.key as RelicKey) >= 0) continue;
-      this.slots[i] = { key: s.key as RelicKey, n: Math.min(TUNING.belt.stackMax, Math.floor(s.n)) };
+      const key = s.key as RelicKey;
+      const n = Math.floor(s.n);
+      if (i >= count || this.slotOf(key) >= 0) { for (let k = 0; k < n; k++) spill.push(key); continue; }
+      const keep = Math.min(this.stackLimit, n);
+      this.slots[i] = { key, n: keep };
+      for (let k = keep; k < n; k++) spill.push(key);
     }
     this.selected = typeof selected === 'number' && selected >= 0 && selected < this.slots.length ? Math.floor(selected) : 0;
+    return spill;
   }
 
   snapshot() {
-    return { slots: this.slots.map((s) => (s ? { key: s.key, n: s.n } : null)), selected: this.selected };
+    return { slots: this.slots.map((s) => (s ? { key: s.key, n: s.n } : null)), selected: this.selected, slotCount: this.slots.length, stackLimit: this.stackLimit };
   }
 }

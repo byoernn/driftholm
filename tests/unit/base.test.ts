@@ -24,7 +24,7 @@ describe('BaseSim – Startzustand (B1, B3)', () => {
     const sim = new BaseSim();
     expect(sim.stored).toBe(60);
     expect(sim.capacity).toBe(100);
-    expect(sim.belt.snapshot()).toEqual({ slots: [{ key: 'windmill:crystal', n: 1 }, null, null, null, null], selected: 0 });
+    expect(sim.belt.snapshot()).toEqual({ slots: [{ key: 'windmill:crystal', n: 1 }, null, null, null, null], selected: 0, slotCount: 5, stackLimit: 3 });
     expect(sim.collected.size).toBe(0);
   });
   it('Sockelmitten paarweise ≥ 8 m (B2)', () => {

@@ -137,20 +137,52 @@ export function projectView(pt: V3, cam: V3, yaw: number, pitchDeg: number, vfov
   return { x: (vx * rx + vz * rz) / (z * t * aspect), y: (vx * ux + vy * uy + vz * uz) / (z * t) };
 }
 
+/** Freier Bildbereich (NDC, y nach oben) für die Sockel: oben/unten liegen HUD-Elemente (Infofeld, Gürtel). */
+export interface ViewSafe { top: number; bottom: number; side: number }
+
 /**
- * Höhe der Bauansicht, bei der alle Punkte (Sockel inkl. Rand) im Bild liegen: Grundhöhe, bei Bedarf angehoben
- * (Hochformat, Figur weit vom Zentrum). Spezifikation 5.3.
+ * Einpassen der Bauansicht (Spezifikation 5.3): Grundhöhe, Kamera-Ziel horizontal entlang der Blickrichtung
+ * verschoben (`shift` m zur Kamera hin = Insel rückt im Bild nach oben), bis alle Punkte (Sockel inkl. Rand) im
+ * freien Bereich liegen; reicht das nicht, wird die Höhe angehoben (Hochformat, Figur weit vom Zentrum).
  */
-export function fitViewHeight(focus: V3, yaw: number, aspect: number, points: readonly V3[]): number {
+export function fitView(focus: V3, yaw: number, aspect: number, points: readonly V3[], safe: ViewSafe): { height: number; shift: number; focus: V3 } {
   const V = TUNING.build.view;
   const pad = V.fitSocketPad;
+  const sx = Math.sin(yaw), sz = Math.cos(yaw);
+  const f = { x: 0, y: focus.y, z: 0 };
+  const ok = (height: number, shift: number) => {
+    f.x = focus.x + sx * shift; f.z = focus.z + sz * shift;
+    const cam = viewCameraPosition(f, yaw, height);
+    for (const pt of points) {
+      for (const [dx, dz] of [[pad, 0], [-pad, 0], [0, pad], [0, -pad]]) {
+        const q = projectView({ x: pt.x + dx, y: pt.y, z: pt.z + dz }, cam, yaw, V.pitchDeg, V.fov, aspect);
+        if (!q || Math.abs(q.x) > safe.side || q.y > safe.top || q.y < safe.bottom) return false;
+      }
+    }
+    return true;
+  };
+  for (let h: number = V.height; h <= V.fitMaxHeight; h += V.fitStep) {
+    for (let k = 0; k <= 2 * V.fitMaxShift / V.fitShiftStep; k++) {
+      // 0, +d, −d, +2d, …
+      const shift = (k % 2 === 1 ? 1 : -1) * Math.ceil(k / 2) * V.fitShiftStep;
+      if (ok(h, shift)) return { height: h, shift, focus: { x: f.x, y: f.y, z: f.z } };
+    }
+  }
+  return { height: V.fitMaxHeight, shift: 0, focus: { ...focus } };
+}
+
+/** Höhe bei symmetrischem Rand (fitMargin) ohne Verschiebung – Grundfall von fitView. */
+export function fitViewHeight(focus: V3, yaw: number, aspect: number, points: readonly V3[]): number {
+  const V = TUNING.build.view;
   let h: number = V.height;
+  const m = V.fitMargin;
+  const pad = V.fitSocketPad;
   const ok = (height: number) => {
     const cam = viewCameraPosition(focus, yaw, height);
     for (const pt of points) {
       for (const [dx, dz] of [[pad, 0], [-pad, 0], [0, pad], [0, -pad]]) {
         const q = projectView({ x: pt.x + dx, y: pt.y, z: pt.z + dz }, cam, yaw, V.pitchDeg, V.fov, aspect);
-        if (!q || Math.abs(q.x) > V.fitMargin || Math.abs(q.y) > V.fitMargin) return false;
+        if (!q || Math.abs(q.x) > m || Math.abs(q.y) > m) return false;
       }
     }
     return true;

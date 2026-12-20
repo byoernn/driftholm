@@ -47,7 +47,7 @@ export type SimEvent =
   | { kind: 'relicOverflow'; key: RelicKey; socket: number }
   | { kind: 'collected'; id: string; key: RelicKey }
   | { kind: 'pickedUp'; key: RelicKey }
-  | { kind: 'beltFull'; key: RelicKey; spawn: string | null }
+  | { kind: 'beltFull'; key: RelicKey; spawn: string | null; reason: 'stack' | 'slots' }
   | { kind: 'dropped'; key: RelicKey };
 
 export interface CrystalReturn { key: RelicKey; remaining: number; socket: number }
@@ -93,6 +93,9 @@ export class BaseSim {
   /** Spielzeit der Simulation (s) – Grundlage für wind(t) */
   time = 0;
   windOverride: number | null = null;
+  /** Zeitreserve-Fortschritt (Spezifikation 6.6): Kapazität (s) und Aufladerate (s/s) – Laufzeitwerte im Speicherstand */
+  reserveMax: number = TUNING.time.reserve.max;
+  reserveRegen: number = TUNING.time.reserve.regenPerSec;
   /** momentane Raten des letzten Schritts (E/s) */
   income = 0;
   drain = 0;
@@ -125,6 +128,8 @@ export class BaseSim {
     this.stored = TUNING.energy.startStored;
     this.time = 0;
     this.windOverride = null;
+    this.reserveMax = TUNING.time.reserve.max;
+    this.reserveRegen = TUNING.time.reserve.regenPerSec;
     this.income = this.drain = this.net = this.netSmoothed = 0;
     this.starved = false;
     this.turretStarved = false;
@@ -162,6 +167,22 @@ export class BaseSim {
     // Abgelegte Relikte vom Sockel sind sofort wieder aufsammelbar, sobald man herangeht
     this.dropped.push({ key, x, y: this.groundAt(x, z) + TUNING.relics.floatHeight, z, age: TUNING.belt.dropPickupDelay, left: true });
     this.events.push({ kind: 'relicOverflow', key, socket });
+  }
+
+  /** Relikte im Kreis (Radius r) um (cx, cz) ablegen – sofort wieder aufsammelbar (Gürtel verkleinert, Laden). */
+  dropAround(keys: readonly RelicKey[], cx: number, cz: number, r: number) {
+    keys.forEach((key, i) => {
+      const a = (i / Math.max(1, keys.length)) * Math.PI * 2;
+      const x = cx + Math.cos(a) * r, z = cz + Math.sin(a) * r;
+      this.dropped.push({ key, x, y: this.groundAt(x, z) + TUNING.relics.floatHeight, z, age: TUNING.belt.dropPickupDelay, left: true });
+    });
+  }
+
+  /** Gürtel-Fortschritt setzen (Debug setBelt; ab M4 Erweiterungen). Überzähliges wird bei (cx, cz) abgelegt. */
+  setBelt(slots: number, stackLimit: number, cx: number = TUNING.player.spawnX, cz: number = TUNING.player.spawnZ): number {
+    const spill = this.belt.setCapacity(slots, stackLimit);
+    this.dropAround(spill, cx, cz, TUNING.save.migrateDropRadius);
+    return spill.length;
   }
 
   /** Momentane Erzeugung in E/s (ohne Kappung). */
@@ -399,7 +420,7 @@ export class BaseSim {
   collect(id: string, type: BuildingType, variant: Variant): 'ok' | 'full' | 'already' {
     if (this.collected.has(id)) return 'already';
     const key = relicKey(type, variant);
-    if (!this.belt.canAdd(key)) { this.events.push({ kind: 'beltFull', key, spawn: id }); return 'full'; }
+    if (!this.belt.canAdd(key)) { this.events.push({ kind: 'beltFull', key, spawn: id, reason: this.belt.fullReason(key) ?? 'slots' }); return 'full'; }
     this.collected.add(id);
     this.belt.add(key, 1);
     this.events.push({ kind: 'collected', id, key });
@@ -420,7 +441,7 @@ export class BaseSim {
       const inside = near(d.x, d.y, d.z);
       if (!inside) { d.left = true; continue; }
       if (!this.droppedPickable(d)) continue;
-      if (!this.belt.canAdd(d.key)) { this.events.push({ kind: 'beltFull', key: d.key, spawn: null }); continue; }
+      if (!this.belt.canAdd(d.key)) { this.events.push({ kind: 'beltFull', key: d.key, spawn: null, reason: this.belt.fullReason(d.key) ?? 'slots' }); continue; }
       this.belt.add(d.key, 1);
       this.dropped.splice(i, 1);
       this.events.push({ kind: 'pickedUp', key: d.key });
