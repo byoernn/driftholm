@@ -172,6 +172,8 @@ export const TUNING = {
     aimSensitivity: 0.0034,
     /** Anteil der Bildschirmbreite links, der den Stick startet */
     stickZone: 0.45,
+    /** M3: Stick im Gleiter – Auslenkung × Faktor (ganz ausgelenkt = volle Rate) */
+    gliderSensitivity: 1,
   },
   /**
    * M2 – Aufbau (docs/specs/M2-aufbau.md). Nur Daten; Logik liegt in den Systemen.
@@ -485,6 +487,11 @@ export const TUNING = {
     bomberRange: 150,
     boltRange: 60,
     explosionRange: 220,
+    /** Gleiter: Propeller-Grundton bei 0 bzw. Boost-Geschwindigkeit (Hz), Lautstärke; Fahrtwind-Zuschlag zum Wind-Ambiente */
+    propHzMin: 55,
+    propHzMax: 150,
+    propGain: 0.07,
+    gliderWindGain: 0.22,
   },
   /** Zeitsteuerung (Spezifikation 6) */
   time: {
@@ -767,10 +774,7 @@ export const TUNING = {
     /** Lichtstreifen am Horizont in der Vorwarnung: Entfernung (m) */
     warnStreakDistance: 260,
   },
-  /**
-   * Gleiter (Spezifikation 6) – wird von einem eigenen Arbeitspaket gebaut. Hier nur, was Kampf/Schnittstellen schon brauchen:
-   * Startsteg-Lage (Platzhalter-Geometrie), Trefferkugel für Feindbolzen, HP.
-   */
+  /** Gleiter (Spezifikation 6). Winkel in Grad, Zeiten in s (Simulationszeit, Kamera in Echtzeit). */
   glider: {
     hp: 120,
     /** Trefferkugel gegen Feindbolzen (m) */
@@ -781,6 +785,135 @@ export const TUNING = {
     padLength: 6,
     padWidth: 1.2,
     padClearRadius: 5,
+    /** Liegeplatz: Gleitermitte so weit vom Fußpunkt entlang des Stegs (m), Höhe der Gleitermitte über den Planken (m) */
+    dockOffset: 1.8,
+    rideHeight: 0.7,
+    /** Besteigen: Abstand Figur ↔ Gleiter (m, horizontal) und Höhenunterschied */
+    boardRange: 3.0,
+    boardMaxHeight: 2.0,
+    /** Startlauf: wartet den Kamerawechsel ab (s), dauert launchTime s, hebt mit launchPitchDeg ab (Steigrate des Nickens °/s) */
+    boardCamTime: 0.35,
+    launchTime: 1.5,
+    launchPitchDeg: 10,
+    launchPitchRateDeg: 40,
+    /** Geschwindigkeiten (m/s) */
+    speedMin: 14,
+    speedCruise: 24,
+    speedMax: 34,
+    speedBoost: 46,
+    /** Zielgeschwindigkeit ändert sich mit throttle × throttleAccel (m/s²); v folgt mit speedFollow (m/s²), im Boost mit boostFollow */
+    throttleAccel: 10,
+    speedFollow: 8,
+    /** Ergänzung: Übergeschwindigkeit (nach Boost, Sturzflug über dem Ziel) baut sich nur mit speedDrag ab – sonst hebt
+     *  speedFollow den Schwerkraft-Tausch fast auf und der Sturzflug beschleunigt kaum (m/s²) */
+    speedDrag: 3,
+    /** Ergänzung: Boost zieht schneller an, damit er sich wie ein Schub anfühlt (Spezifikation nennt nur 8 m/s² allgemein) */
+    boostFollow: 16,
+    /** Schwerkraft-Tausch v += −gravityExchange · sin(pitch) · h */
+    gravityExchange: 9,
+    /** Nickrate bei voller Auslenkung, Nickgrenze; Kurvenlage-Ziel, Gierrate bei voller Lage; Zeitkonstante der Kurvenlage */
+    pitchRateDeg: 75,
+    pitchMaxDeg: 70,
+    bankMaxDeg: 50,
+    yawRateDeg: 70,
+    bankTau: 0.15,
+    /** Auto-Level ohne Eingabe: 'normal' | 'strong' | 'off'; Zeitkonstanten (s); bei 'off' geht nur die Lage mit offBankTau zurück */
+    autoLevel: 'normal' as AutoLevel,
+    autoLevelTau: { normal: 0.6, strong: 0.25 },
+    autoLevelOffBankTau: 2,
+    /** Eingaben darunter gelten als „keine Eingabe“ (Auto-Level greift) */
+    steerDeadzone: 0.05,
+    /** Nicken umkehren (Flugsimulator-Gewohnheit); im Pausemenü umschaltbar */
+    invertPitch: false,
+    /** Boost: Vorrat (s), Aufladen (s je s) nach rechargeDelay s ohne Boost */
+    boostTime: 3,
+    boostRegen: 1 / 3,
+    boostRegenDelay: 1,
+    /** unter diesem HP-Anteil raucht der Gleiter; Rauch-Takt (s) */
+    smokeBelow: 0.3,
+    smokeInterval: 0.12,
+    /** Kollision: Kugel r, Schaden, Nase hoch, Steuerung gedämpft (s, Faktor), Mindestabstand zweier Aufprall-Schäden (s) */
+    collisionRadius: 1.2,
+    collisionDamage: 15,
+    collisionNoseUpDeg: 15,
+    collisionDampTime: 0.4,
+    collisionDampFactor: 0.25,
+    collisionCooldown: 0.4,
+    /** Flugraum um die Heimatinsel: Radius (m), Höhe relativ zum Herzstein-Fuß; Warnwind dreht mit boundsTurnDeg °/s zurück */
+    boundsRadius: 320,
+    boundsMinY: -60,
+    boundsMaxY: 140,
+    boundsTurnDeg: 60,
+    /** Nickwinkel, auf den der Warnwind an Ober-/Untergrenze drückt (Grad); harte Grenze so weit außerhalb (m) */
+    boundsPitchDeg: 15,
+    boundsHardMargin: 4,
+    /** Verfolgerkamera: hinter/über dem Gleiter, Blickpunkt voraus (m), Federschärfe (Echtzeit), FOV, Boost-FOV, Nachziehen je m/s (s) */
+    camBack: 9,
+    camUp: 2.6,
+    camLookAhead: 20,
+    camSharpness: 6,
+    camSpeedLag: 0.05,
+    /** Kamera rollt so stark mit der Kurvenlage mit (Anteil) */
+    camRoll: 0.25,
+    fov: 68,
+    boostFovDeg: 8,
+    /** Windlinien ab dieser Geschwindigkeit (m/s), Anzahl */
+    windLinesFrom: 30,
+    windLines: 36,
+    shakePerHit: 0.15,
+    /** Bord-MG (Spezifikation 6.3) */
+    gun: {
+      interval: 0.09,
+      damage: 6,
+      speed: 180,
+      life: 1.6,
+      /** Läufe treffen sich so weit voraus (m) */
+      convergence: 60,
+      heatPerShot: 0.025,
+      coolDelay: 0.3,
+      coolPerSec: 0.8,
+      overheatRecover: 0.35,
+      /** Zielhilfe-Kegel (Grad): Gamepad/Touch, Maus */
+      aimAssistDeg: 4,
+      aimAssistDegMouse: 1.5,
+      /** Lage der Läufe relativ zur Gleitermitte (m): seitlich, voraus, unten */
+      barrelSide: 0.55,
+      barrelForward: 1.3,
+      barrelDown: 0.25,
+    },
+    /** Autopilot (Spezifikation 6.4): Tor vor dem Steg (Abstand vom Stegende, Höhe über den Planken), Torradius, Vorausschau, Lenkverstärkung */
+    autopilot: {
+      cancelInput: 0.5,
+      gateDistance: 45,
+      gateHeight: 6,
+      gateRadius: 18,
+      lookahead: 14,
+      steerGain: 2.5,
+      /** Abbremsen im Endanflug (m/s²); Ausrollen auf der Schiene (s); Wendung am Liegeplatz (s) */
+      finalDecel: 8,
+      rolloutTime: 2,
+      turnTime: 1,
+      /** Aufsetzen nur bei so kleiner Abweichung von der Stegachse (m), sonst Durchstarten */
+      snapLateral: 3,
+      snapVertical: 3,
+      /** Kollisionen sind im Endanflug ab so nah am Stegende aus (m) */
+      noCollideNear: 10,
+      /** Aussteigen: Figur so weit seitlich der Stegachse, so weit vom Fußpunkt nach außen (m) */
+      exitSide: 1.8,
+      exitAlong: 0.5,
+    },
+    /** Abspringen: höchstens so hoch über Grund (m); Figur erscheint so weit unter dem Gleiter mit diesem Anteil seiner Geschwindigkeit */
+    bailMaxHeight: 20,
+    bailDrop: 1.5,
+    bailSpeedFactor: 0.5,
+    /** Zerstörung: Figur wird mit dieser Aufwärtsgeschwindigkeit ausgeworfen (m/s) */
+    ejectUpSpeed: 6,
+    /** Nachbau am Steg: Energie und Dauer bei vollem Speicher (wie Bau, M2 3.3 Schritt 4) */
+    rebuildCost: 30,
+    rebuildTime: 20,
+    /** Maus als virtueller Stick: so viele px = volle Auslenkung, Zentrieren mit Zeitkonstante (s) */
+    mouseStickPx: 160,
+    mouseStickTau: 0.35,
   },
   render: {
     maxPixelRatio: 2,
@@ -796,6 +929,9 @@ export const TUNING = {
 } as const;
 
 export type Tuning = typeof TUNING;
+
+/** Auto-Level des Gleiters (Spezifikation M3 6.2) */
+export type AutoLevel = 'normal' | 'strong' | 'off';
 
 /** Welle der Mission (Spezifikation M3 4.2): Gruppen mit Zeitversatz (s nach Angriffsbeginn), Richtung (Grad) und Inhalt. */
 export interface WaveGroupDef { t: number; dir: number; swarmers: number; bombers: number }

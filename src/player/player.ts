@@ -1,3 +1,4 @@
+import { FOOT_QUERY_GROUPS } from '../core/physicsGroups';
 import * as THREE from 'three/webgpu';
 import type RAPIER_T from '@dimforge/rapier3d-compat';
 import { TUNING } from '../config/tuning';
@@ -114,7 +115,7 @@ export class Player {
     inp.dirZ = rz * move.x + fz * move.y;
     inp.sprint = sprint; inp.jumpPressed = jumpPressed; inp.jumpHeld = jumpHeld;
     const res = stepMovement(this.state, inp, dt, this.controller.computedGrounded());
-    this.controller.computeColliderMovement(this.collider, { x: res.dx, y: res.dy, z: res.dz });
+    this.controller.computeColliderMovement(this.collider, { x: res.dx, y: res.dy, z: res.dz }, undefined, FOOT_QUERY_GROUPS);
     const m = this.controller.computedMovement();
     // Decke getroffen -> vertikale Geschwindigkeit kappen
     if (res.dy > 0 && m.y < res.dy * TUNING.player.controller.ceilingHitRatio) this.state.vy = Math.min(this.state.vy, 0);

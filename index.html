@@ -36,6 +36,16 @@
   <div id="toast"></div>
   <div id="hold-ring"></div>
   <div id="crosshair"></div>
+  <div id="glider-reticle"></div>
+  <div id="glider-steer"></div>
+  <div id="glider-hud">
+    <svg id="gh-speed" viewBox="0 0 80 48"><path class="gh-arc-bg" d="M8 44 A32 32 0 0 1 72 44"/><path class="gh-arc" d="M8 44 A32 32 0 0 1 72 44" pathLength="100"/><text x="40" y="38" class="gh-v">24</text><text x="40" y="46" class="gh-u">m/s</text></svg>
+    <div class="gh-bars">
+      <div class="gh-bar" id="gh-boost"><i></i><span>Boost</span></div>
+      <div class="gh-bar" id="gh-heat"><i></i><span>MG</span></div>
+      <div class="gh-bar" id="gh-hp"><i></i><span>Gleiter</span></div>
+    </div>
+  </div>
   <div id="barrel-mark"></div>
   <div id="hitmark">✕</div>
   <div id="fuel"><div id="fuel-fill"></div></div>
@@ -50,6 +60,7 @@
   <button><span class="desk">Klicken zum Spielen</span><span class="mob">Tippen zum Spielen</span></button>
   <p class="small desk">1–5 / B Bauen · E Benutzen (halten: Gebäude) · T Zeitlupe · G Schnell<br>Gamepad: Start oder A · Esc gibt die Maus frei · P / Start pausiert</p>
   <p class="small mob">Links: Stick zum Laufen (ganz raus = Sprint) · Rechts: wischen zum Umschauen<br>Sprung halten = Jetpack</p>
+  <button id="opt-invert" type="button">Gleiter: Nicken umkehren – aus</button>
   <p class="rotate mob">↻ Für das beste Erlebnis das Handy quer halten</p>
 </div>
 <div id="error"></div>

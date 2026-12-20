@@ -68,7 +68,7 @@ function bombGeo() {
 }
 
 interface Particle { life: number; max: number; x: number; y: number; z: number; vx: number; vy: number; vz: number; size: number; g: number; r: number; gr: number; b: number; spin: number }
-export type BurstKind = 'fire' | 'cold' | 'wood' | 'spark' | 'warm';
+export type BurstKind = 'fire' | 'cold' | 'wood' | 'spark' | 'warm' | 'smoke';
 
 export class CombatView {
   readonly group = new THREE.Group();
@@ -175,6 +175,7 @@ export class CombatView {
         case 'wood': p.r = 0.48; p.gr = 0.33; p.b = 0.2; p.size = 0.7; p.g = 14; break;
         case 'spark': p.r = 1; p.gr = 0.95; p.b = 0.75; p.size = 0.3; p.max = p.life = 0.25 + Math.random() * 0.2; break;
         case 'warm': p.r = 1; p.gr = 0.86; p.b = 0.55; p.size = 0.35; p.g = 0; p.max = p.life = 0.3; break;
+        case 'smoke': p.r = 0.3; p.gr = 0.28; p.b = 0.27; p.size = 0.8 + Math.random() * 0.5; p.g = -1.5; p.max = p.life = 0.8 + Math.random() * 0.4; break;
       }
     }
   }

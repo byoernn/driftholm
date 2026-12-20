@@ -39,6 +39,16 @@ export class Sfx {
   private swarmPan: StereoPannerNode | null = null;
   private bomberGain: GainNode | null = null;
   private bomberPan: StereoPannerNode | null = null;
+  // ---- M3: Gleiter ----
+  private propOsc: OscillatorNode | null = null;
+  private propOsc2: OscillatorNode | null = null;
+  private propGain: GainNode | null = null;
+  private propFilter: BiquadFilterNode | null = null;
+  /** Fahrtwind-Anteil 0..1 (lauter Wind mit Gleiter-Tempo) */
+  private flightWind = 0;
+  private gunVariant = 0;
+  /** Gleiter-Propeller hörbar (Tests) */
+  propeller = false;
 
   /** Muss nach einer Nutzerinteraktion aufgerufen werden. */
   start() {
@@ -111,6 +121,19 @@ export class Sfx {
     this.swarmGain = sw.g; this.swarmPan = sw.pan;
     const bo = mkLoop([48, 96.5], 'triangle', { hz: 1.5, depth: 0.4, target: 'amp' }, 400);
     this.bomberGain = bo.g; this.bomberPan = bo.pan;
+
+    // M3: Gleiter-Propeller – zwei leicht verstimmte Sägezähne durch Tiefpass, Tonhöhe ∝ Geschwindigkeit
+    this.propOsc = ctx.createOscillator(); this.propOsc.type = 'sawtooth'; this.propOsc.frequency.value = 70;
+    this.propOsc2 = ctx.createOscillator(); this.propOsc2.type = 'triangle'; this.propOsc2.frequency.value = 141;
+    this.propFilter = ctx.createBiquadFilter(); this.propFilter.type = 'lowpass'; this.propFilter.frequency.value = 500; this.propFilter.Q.value = 2;
+    const pam = ctx.createGain(); pam.gain.value = 0.7;
+    const plfo = ctx.createOscillator(); plfo.frequency.value = 14;
+    const plg = ctx.createGain(); plg.gain.value = 0.3;
+    plfo.connect(plg).connect(pam.gain); plfo.start();
+    this.propGain = ctx.createGain(); this.propGain.gain.value = 0;
+    this.propOsc.connect(pam); this.propOsc2.connect(pam);
+    pam.connect(this.propFilter).connect(this.propGain).connect(this.fx);
+    this.propOsc.start(); this.propOsc2.start();
     this.applyTime(0);
   }
 
@@ -160,9 +183,11 @@ export class Sfx {
     const A = TUNING.audio, W = TUNING.wind;
     const k = Math.max(0, Math.min(1, (wind - W.min) / (W.max - W.min)));
     let g = A.windGainMin + (A.windGainMax - A.windGainMin) * k;
+    // Gleiter: Fahrtwind wird mit dem Tempo lauter und heller
+    g += this.flightWind * A.gliderWindGain;
     if (this.slow) g *= Math.pow(10, A.slowWindDb / 20);
     this.windGain.gain.setTargetAtTime(g, this.ctx.currentTime, 0.5);
-    this.windFilter?.frequency.setTargetAtTime(360 + 200 * k, this.ctx.currentTime, 0.8);
+    this.windFilter?.frequency.setTargetAtTime(360 + 200 * k + 700 * this.flightWind, this.ctx.currentTime, 0.8);
   }
 
   /** Generator-Summen 0..1 (Nähe). */
@@ -538,6 +563,52 @@ export class Sfx {
       const t = this.ctx!.currentTime, p = this.pitch;
       this.tone(bus, t, 'sine', 300 * p, 140 * p, 0.14, 0.2);
       this.noiseBurst(bus, t, 0.08, 'lowpass', 1200 * p, 400, 0.7, 0.12);
+    });
+  }
+
+  // ---------- M3: Gleiter (Spezifikation 8.2) ----------
+
+  /** Propeller-Surren (Tonhöhe ∝ Geschwindigkeit) und Fahrtwind; on = false blendet aus. speed01 = v / Boost-Geschwindigkeit. */
+  setGlider(on: boolean, speed01: number) {
+    this.propeller = on;
+    const fw = on ? Math.max(0, Math.min(1, speed01)) : 0;
+    if (Math.abs(fw - this.flightWind) > 0.02 || (!on && this.flightWind > 0)) { this.flightWind = fw; this.setWind(this.windLevel); }
+    const ctx = this.ctx; if (!ctx || !this.propOsc || !this.propGain) return;
+    const t = ctx.currentTime, A = TUNING.audio;
+    const f = (A.propHzMin + (A.propHzMax - A.propHzMin) * fw) * this.pitch;
+    this.propOsc.frequency.setTargetAtTime(f, t, 0.12);
+    this.propOsc2!.frequency.setTargetAtTime(f * 2.02, t, 0.12);
+    this.propFilter!.frequency.setTargetAtTime(400 + 900 * fw, t, 0.2);
+    this.propGain.gain.setTargetAtTime(on ? A.propGain * (0.6 + 0.4 * fw) : 0, t, 0.15);
+  }
+
+  /** Bord-MG: hölzernes Rattern, 4 Varianten (Tonhöhe/Filter). */
+  gliderGun() {
+    if (!this.ctx || !this.gate('gmg')) return;
+    const v = this.gunVariant = (this.gunVariant + 1) % 4;
+    this.voice(0.12, () => {
+      const t = this.ctx!.currentTime, p = this.pitch * (0.9 + v * 0.07);
+      this.noiseBurst(this.fx, t, 0.07, 'bandpass', (1100 + v * 160) * p, 500 * p, 2.5, 0.32);
+      this.tone(this.fx, t, 'square', (180 + v * 14) * p, 90 * p, 0.05, 0.08);
+    });
+  }
+
+  /** Aufprall des Gleiters: dumpfes Holz-Krachen. */
+  gliderBump() {
+    if (!this.ctx) return;
+    this.voice(0.5, () => {
+      const t = this.ctx!.currentTime, p = this.pitch;
+      this.noiseBurst(this.fx, t, 0.35, 'lowpass', 900 * p, 150, 0.9, 0.8);
+      this.tone(this.fx, t, 'triangle', 110 * p, 55 * p, 0.3, 0.5);
+    });
+  }
+
+  /** Boost-Zünden: kurzes Fauchen. */
+  gliderBoost() {
+    if (!this.ctx || !this.gate('gboost')) return;
+    this.voice(0.6, () => {
+      const t = this.ctx!.currentTime, p = this.pitch;
+      this.noiseBurst(this.fx, t, 0.55, 'bandpass', 500 * p, 1800 * p, 1.2, 0.35);
     });
   }
 }

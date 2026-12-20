@@ -6,7 +6,8 @@ export type Action =
   | 'jump' | 'sprint' | 'fire' | 'aim' | 'interact' | 'nextTurret' | 'pause'
   | 'beltSlot1' | 'beltSlot2' | 'beltSlot3' | 'beltSlot4' | 'beltSlot5' | 'beltSlot6' | 'beltSlot7' | 'beltSlot8' | 'beltPrev' | 'beltNext' | 'buildView'
   | 'viewPrev' | 'viewNext' | 'viewRelicNext' | 'viewRelicPrev' | 'confirm' | 'cancel' | 'drop'
-  | 'menuUp' | 'menuDown' | 'timeSlow' | 'timeFast' | 'timeSetSlow' | 'timeSetNormal' | 'timeSetFast' | 'buildingMenu';
+  | 'menuUp' | 'menuDown' | 'timeSlow' | 'timeFast' | 'timeSetSlow' | 'timeSetNormal' | 'timeSetFast' | 'buildingMenu'
+  | 'glideBoost' | 'glideBrake' | 'glideHome';
 
 /** Gürtelplätze 1–8 (Start 5 Plätze; 6–8 erst mit Gürtelerweiterungen ab M4) */
 export const BELT_ACTIONS = ['beltSlot1', 'beltSlot2', 'beltSlot3', 'beltSlot4', 'beltSlot5', 'beltSlot6', 'beltSlot7', 'beltSlot8'] as const;
@@ -51,7 +52,14 @@ export const DEFAULT_KEYS: Record<Action, string[]> = {
   timeSetNormal: [T.timeNormal],
   timeSetFast: [T.timeFast],
   buildingMenu: [T.buildingMenu],
+  // M3 Gleiter (Kontext 'glider' schließt Fuß-, Turm- und Bau-Aktionen aus)
+  glideBoost: ['ShiftLeft', 'Pad10', T.boost],
+  glideBrake: [T.brake],
+  glideHome: ['KeyR', 'Pad1', T.home],
 };
+
+/** Gleiter-Achsen (Spezifikation M3 6.5): Kurve/Nicken −1..1 (oben = Nase hoch), Schub −1..1. */
+export interface GlideAxes { steerX: number; steerY: number; throttle: number }
 
 /**
  * Fordert Pointer-Lock an und meldet das Ergebnis. Behandelt alte (void) und neue (Promise) API
@@ -102,6 +110,10 @@ export class Input {
 
   /** Bewegungsachsen (-1..1): x = rechts, y = vorwärts */
   move = { x: 0, y: 0 };
+  /** M3: Gleiter-Achsen (Maus-Stick, linker Stick, Touch-Stick; W/S bzw. rechter Stick y; A/D bzw. LB/RB auf steerX) */
+  glide: GlideAxes = { steerX: 0, steerY: 0, throttle: 0 };
+  /** virtueller Maus-Stick des Gleiters (−1..1, zentriert sich selbst); y oben = +1 */
+  mouseStick = { x: 0, y: 0 };
   /** Blick-Delta dieses Frames in Radiant (bereits mit Empfindlichkeit) */
   look = { x: 0, y: 0 };
   private mouseDX = 0;
@@ -196,6 +208,22 @@ export class Input {
     const len = Math.hypot(x, y);
     if (len > 1) { x /= len; y /= len; }
     this.move.x = x; this.move.y = y;
+
+    // Gleiter: Maus als virtueller Stick (mouseStickPx = volle Auslenkung, zentriert mit mouseStickTau)
+    const G = TUNING.glider;
+    const ms = this.mouseStick;
+    ms.x += this.mouseDX / G.mouseStickPx; ms.y -= this.mouseDY / G.mouseStickPx;
+    const ml = Math.hypot(ms.x, ms.y);
+    if (ml > 1) { ms.x /= ml; ms.y /= ml; }
+    const decay = Math.exp(-dt / G.mouseStickTau);
+    ms.x *= decay; ms.y *= decay;
+    const ts = TUNING.touch.gliderSensitivity;
+    const roll = kx + k('Pad5') - k('Pad4');
+    const gx = ms.x + mx + t.move.x * ts + roll;
+    const gy = ms.y + my + t.move.y * ts;
+    this.glide.steerX = Math.max(-1, Math.min(1, gx));
+    this.glide.steerY = Math.max(-1, Math.min(1, gy));
+    this.glide.throttle = Math.max(-1, Math.min(1, ky - ly));
 
     const inv = TUNING.camera.invertY ? -1 : 1;
     const ps = TUNING.camera.gamepadSensitivity * dt;

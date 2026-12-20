@@ -17,8 +17,17 @@ const FIGURE = '<svg viewBox="0 0 24 24"><circle cx="12" cy="5.5" r="3.2" fill="
 const HOURGLASS = '<svg viewBox="0 0 16 22"><path d="M2 1h12M2 21h12M3 1c0 6 5 7 5 10S3 15 3 21M13 1c0 6-5 7-5 10s5 4 5 10" fill="none" stroke="currentColor" stroke-width="2"/></svg>';
 const NO_POWER = '<svg viewBox="0 0 24 24"><path d="M13 2L5 13h6l-2 9 8-11h-6z" fill="currentColor"/><path d="M3 3l18 18" stroke="#c8452f" stroke-width="2.6"/></svg>';
 
+/** Gleiter-HUD (M3 8.1): Geschwindigkeit, Boost, MG-Hitze, HP; Fadenkreuz in Konvergenzentfernung, Lenkpunkt der Maus. */
+export interface GliderHud {
+  speed: number; speedMax: number; boosting: boolean; boost: number; heat: number; overheated: boolean; hp: number;
+  /** Fadenkreuz (px) oder null; warm = Gegner im Zielhilfe-Kegel */
+  reticle: { x: number; y: number } | null; warm: boolean;
+  /** Lenkpunkt (px vom Bildmittelpunkt) oder null */
+  steer: { x: number; y: number } | null;
+}
+
 export interface HudState {
-  mode: 'foot' | 'turret';
+  mode: 'foot' | 'turret' | 'glider';
   fuel: number; heat: number; overheated: boolean; turretStarved: boolean;
   score: number; barrel?: { x: number; y: number } | null; gamepad: boolean; touch: boolean;
   energy: { stored: number; capacity: number; netSmoothed: number; starved: boolean; wind: number };
@@ -116,6 +125,18 @@ export class Hud {
   private waveSig = '';
   private panelSig = '';
   private killMark = false;
+  private ghSpeed = $('gh-speed');
+  private ghArc = this.ghSpeed.querySelector('.gh-arc') as SVGPathElement;
+  private ghV = this.ghSpeed.querySelector('.gh-v') as SVGTextElement;
+  private ghBoost = $('gh-boost');
+  private ghHeat = $('gh-heat');
+  private ghHp = $('gh-hp');
+  private ghBoostFill = this.ghBoost.querySelector('i') as HTMLElement;
+  private ghHeatFill = this.ghHeat.querySelector('i') as HTMLElement;
+  private ghHpFill = this.ghHp.querySelector('i') as HTMLElement;
+  private reticle = $('glider-reticle');
+  private steerDot = $('glider-steer');
+  private ghSig = '';
   /** Touch/Maus wählt einen Knopf der Sieg-/Niederlage-Tafel */
   onPanelButton: ((index: number) => void) | null = null;
   /** Touch/Maus tippt auf eine Menüzeile */
@@ -421,6 +442,37 @@ export class Hud {
       if (l.progress >= 0) { const v = Math.round(l.progress * 1000); if (v !== el.lprog) { el.lprog = v; el.ring.style.strokeDasharray = `${(v / 10).toFixed(1)} 100`; } }
       if (l.hp >= 0) { const v = Math.round(l.hp * 1000); if (v !== el.lhp) { el.lhp = v; el.hpFill.style.transform = `scaleX(${(v / 1000).toFixed(3)})`; } }
     });
+  }
+
+  /** Gleiter-HUD; null = ausblenden (Fadenkreuz/Lenkpunkt). Schreibt nur bei Änderung. */
+  setGlider(g: GliderHud | null) {
+    if (!g) {
+      if (this.ghSig !== '') { this.ghSig = ''; this.reticle.style.opacity = '0'; this.steerDot.style.opacity = '0'; }
+      return;
+    }
+    const v = Math.round(g.speed);
+    const sig = `${v}|${g.boosting}|${Math.round(g.boost * 100)}|${Math.round(g.heat * 100)}|${g.overheated}|${Math.round(g.hp * 100)}|${Math.round(g.speed / g.speedMax * 100)}`;
+    if (sig !== this.ghSig) {
+      this.ghSig = sig;
+      this.ghV.textContent = String(v);
+      this.ghArc.style.strokeDasharray = `${Math.min(100, Math.max(0, g.speed / g.speedMax * 100)).toFixed(1)} 100`;
+      this.ghSpeed.classList.toggle('boost', g.boosting);
+      this.ghBoostFill.style.transform = `scaleX(${g.boost.toFixed(3)})`;
+      this.ghBoost.classList.toggle('on', g.boosting);
+      this.ghHeatFill.style.transform = `scaleX(${g.heat.toFixed(3)})`;
+      this.ghHeat.classList.toggle('over', g.overheated);
+      this.ghHpFill.style.transform = `scaleX(${Math.max(0, g.hp).toFixed(3)})`;
+      this.ghHp.classList.toggle('low', g.hp < TUNING.glider.smokeBelow);
+    }
+    if (g.reticle) {
+      this.reticle.style.opacity = '1';
+      this.reticle.style.transform = `translate(${g.reticle.x.toFixed(1)}px, ${g.reticle.y.toFixed(1)}px)`;
+      this.reticle.classList.toggle('warm', g.warm);
+    } else this.reticle.style.opacity = '0';
+    if (g.steer) {
+      this.steerDot.style.opacity = '0.9';
+      this.steerDot.style.transform = `translate(${g.steer.x.toFixed(1)}px, ${g.steer.y.toFixed(1)}px)`;
+    } else this.steerDot.style.opacity = '0';
   }
 
   showHit(kill = false) {

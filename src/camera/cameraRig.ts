@@ -98,6 +98,35 @@ export class CameraRig {
     return this.pose;
   }
 
+  private gOffset = new THREE.Vector3();
+  private hasGOffset = false;
+  private gLook = new THREE.Vector3();
+  private gMat = new THREE.Matrix4();
+  private gUp = new THREE.Vector3(0, 1, 0);
+  private gRoll = new THREE.Quaternion();
+  private gAxis = new THREE.Vector3(0, 0, 1);
+
+  /**
+   * Gleiter-Verfolgerkamera (M3 6.2) an einer Feder: Versatz hinter/über dem Gleiter folgt mit camSharpness (Echtzeit),
+   * leichtes Nachziehen mit der Geschwindigkeit, Blick camLookAhead m voraus, rollt etwas mit der Kurvenlage. FOV +boostFovDeg im Boost.
+   */
+  gliderPose(pos: { x: number; y: number; z: number }, fwd: { x: number; y: number; z: number }, bank: number, vel: { x: number; y: number; z: number }, boost01: number, dt: number): CamPose {
+    const G = TUNING.glider;
+    const want = this.want.set(-fwd.x * G.camBack - vel.x * G.camSpeedLag, -fwd.y * G.camBack + G.camUp - vel.y * G.camSpeedLag, -fwd.z * G.camBack - vel.z * G.camSpeedLag);
+    if (!this.hasGOffset) { this.gOffset.copy(want); this.hasGOffset = true; }
+    else this.gOffset.lerp(want, damp(G.camSharpness, dt));
+    this.pose.pos.set(pos.x, pos.y, pos.z).add(this.gOffset);
+    this.gLook.set(pos.x + fwd.x * G.camLookAhead, pos.y + fwd.y * G.camLookAhead, pos.z + fwd.z * G.camLookAhead);
+    this.gMat.lookAt(this.pose.pos, this.gLook, this.gUp);
+    this.pose.quat.setFromRotationMatrix(this.gMat);
+    this.pose.quat.multiply(this.gRoll.setFromAxisAngle(this.gAxis, -bank * G.camRoll));
+    this.pose.fov = G.fov + G.boostFovDeg * clamp(boost01, 0, 1);
+    this.hasSmooth = false;
+    return this.pose;
+  }
+  /** Feder des Gleiters neu ansetzen (Besteigen). */
+  resetGlider() { this.hasGOffset = false; }
+
   /** Übergangsfortschritt 0..1. */
   get progress() { return this.t; }
 

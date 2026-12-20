@@ -79,7 +79,9 @@ export type SimEvent =
   /** M3: Baustelle durch Treffer zerstört (Relikt zurück wie Bauabbruch, Energie verloren) */
   | { kind: 'siteDestroyed'; socket: number; type: BuildingType; variant: Variant }
   | { kind: 'heartRepairStart' }
-  | { kind: 'heartRepairDone' };
+  | { kind: 'heartRepairDone' }
+  /** M3: Gleiter am Steg nachgebaut */
+  | { kind: 'gliderRebuilt' };
 
 export interface CrystalReturn { key: RelicKey; remaining: number; socket: number }
 
@@ -143,7 +145,7 @@ export class BaseSim {
   heartWaiting = false;
   /** M3: Missionsstand (Logik in mission.ts) */
   mission: MissionData = freshMission();
-  /** M3: Gleiter-Zustand (Platzhalter für das Gleiter-Arbeitspaket) */
+  /** M3: Gleiter-Zustand (gespeichert; Flug läuft in systems/glider.ts) */
   glider: GliderData = { state: 'docked', hp: TUNING.glider.hp, rebuildLeft: 0 };
   /** M3: Wellen-Checkpoint (vollständiger v3-Stand ohne eigenen Checkpoint) oder null */
   checkpoint: Record<string, unknown> | null = null;
@@ -323,6 +325,10 @@ export class BaseSim {
     const H = TUNING.heart;
     const heartWant = this.heartRepairing ? Math.min(H.repairHpPerSec * h, H.hp - this.heartHp) * H.repairCostPerHp : 0;
     want += heartWant;
+    // Gleiter-Nachbau am Steg gleichrangig (M3 6.4): rebuildCost über rebuildTime
+    const GL = TUNING.glider, gRate = GL.rebuildCost / GL.rebuildTime;
+    const gliderWant = this.glider.state === 'rebuilding' ? Math.min(gRate * h, this.glider.rebuildLeft * gRate) : 0;
+    want += gliderWant;
     const ratio = want > 0 ? Math.min(1, this.stored / want) : 0;
     if (this.heartRepairing) {
       const got = heartWant * ratio;
@@ -333,6 +339,16 @@ export class BaseSim {
       if (H.hp - this.heartHp <= 1e-7) {
         this.heartHp = H.hp; this.heartRepairing = false; this.heartWaiting = false;
         this.events.push({ kind: 'heartRepairDone' });
+      }
+    }
+    if (this.glider.state === 'rebuilding') {
+      const got = gliderWant * ratio;
+      this.stored -= got;
+      this.stepConsumed += got;
+      this.glider.rebuildLeft = Math.max(0, this.glider.rebuildLeft - got / gRate);
+      if (this.glider.rebuildLeft <= 1e-7) {
+        this.glider = { state: 'docked', hp: GL.hp, rebuildLeft: 0 };
+        this.events.push({ kind: 'gliderRebuilt' });
       }
     }
     for (const s of this.sockets) {

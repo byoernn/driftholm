@@ -3,6 +3,7 @@ import RAPIER from '@dimforge/rapier3d-compat';
 import { TUNING } from './config/tuning';
 import { isTouchDevice, TOUCH_CODES, type TouchContext } from './input/touch';
 import { BELT_ACTIONS, Input, requestPointerLockSafe, type Action } from './input/input';
+import { FOOT_QUERY_GROUPS, ROCK_GROUPS } from './core/physicsGroups';
 import { createIsland, decorateIsland, type IslandData } from './world/island';
 import { createSky } from './world/sky';
 import { Player } from './player/player';
@@ -14,6 +15,8 @@ import { Targets } from './world/targets';
 import { HeartView } from './world/heartView';
 import { CombatView, type BurstKind } from './world/combatView';
 import { createLaunchPad } from './world/launchPad';
+import { GliderView } from './world/gliderView';
+import { GliderSim, forwardOf, type CastHit, type GliderInput } from './systems/glider';
 import { CombatSim, leadPoint, type CombatEvent } from './systems/combat';
 import { Mission, type MissionEvent } from './systems/mission';
 import { crackStage, heartPercent, mss } from './systems/heart';
@@ -37,7 +40,7 @@ import {
   VARIANT_NAMES, type BuildingType, type Variant,
 } from './systems/types';
 
-type Mode = 'foot' | 'turret';
+type Mode = 'foot' | 'turret' | 'glider';
 const ZERO = { x: 0, y: 0 };
 /** Menü-Kennung des Herzsteins (kein Sockel) */
 const HEART_MENU = -1;
@@ -72,6 +75,8 @@ async function boot() {
   const island = createIsland(3, 30, { plateau: 1.6, depth: 34 });
   scene.add(island.group);
   const islandCollider = world.createCollider(RAPIER.ColliderDesc.trimesh(island.colliderVertices, island.colliderIndices));
+  // Felskegel: nur für den Gleiter fest (M3 6.4)
+  world.createCollider(RAPIER.ColliderDesc.trimesh(island.rockVertices, island.rockIndices).setCollisionGroups(ROCK_GROUPS));
   // Herzstein (M3 2): Zylinder-Collider in der Inselmitte
   const HT = TUNING.heart;
   const heartBase = island.heightAt(0, 0);
@@ -89,6 +94,7 @@ async function boot() {
   nb.group.position.copy(nbPos);
   scene.add(nb.group);
   world.createCollider(RAPIER.ColliderDesc.trimesh(nb.colliderVertices, nb.colliderIndices).setTranslation(nbPos.x, nbPos.y, nbPos.z));
+  world.createCollider(RAPIER.ColliderDesc.trimesh(nb.rockVertices, nb.rockIndices).setTranslation(nbPos.x, nbPos.y, nbPos.z).setCollisionGroups(ROCK_GROUPS));
   const nbHeightAt = (x: number, z: number) => nb.heightAt(x - nbPos.x, z - nbPos.z) + nbPos.y;
 
   // Fundorte (Polar relativ zur jeweiligen Inselmitte, y = Boden + floatHeight)
@@ -143,12 +149,40 @@ async function boot() {
     socketBase: (id) => baseView.sockets[id].bottom.y,
   });
   const mission = new Mission(sim, combat);
+
+  // ---------- Gleiter (M3 6) ----------
+  const padU = { x: Math.cos(launchPad.angle), z: Math.sin(launchPad.angle) };
+  const castBall = new RAPIER.Ball(GL.collisionRadius);
+  const castPos = { x: 0, y: 0, z: 0 }, castVel = { x: 0, y: 0, z: 0 }, castRot = { x: 0, y: 0, z: 0, w: 1 };
+  /** Spielfigur-Collider, sobald erzeugt (aus dem Shape-Cast ausgenommen) */
+  let castExclude: RAPIER.Collider | undefined;
+  const glider = new GliderSim(() => sim.glider, {
+    fx: launchPad.foot.x, fz: launchPad.foot.z, deckY: launchPad.deckY, ux: padU.x, uz: padU.z, length: GL.padLength,
+  }, {
+    cast: (x, y, z, dx, dy, dz, _r, out: CastHit) => {
+      castPos.x = x; castPos.y = y; castPos.z = z;
+      castVel.x = dx; castVel.y = dy; castVel.z = dz;
+      const hit = world.castShape(castPos, castRot, castVel, castBall, 0, 1, true, undefined, undefined, castExclude);
+      if (!hit) return false;
+      out.toi = hit.time_of_impact; out.nx = hit.normal1.x; out.ny = hit.normal1.y; out.nz = hit.normal1.z;
+      return true;
+    },
+    groundAt: (x, z) => insideEdge(x, z, island.edge) ? island.heightAt(x, z) : insideEdge(x - nbPos.x, z - nbPos.z, nb.edge) ? nbHeightAt(x, z) : null,
+    onHome: (x, z) => onHomeIsland(x, z, island.edge),
+    heartBase,
+  });
+  combat.glider = glider;
+  const gliderView = new GliderView(scene);
+  /** Debug: Gleiter-Eingabe überschreiben (gliderInput) */
+  let gliderOverride: GliderInput | null = null;
+  try { glider.invertPitch = localStorage.getItem('driftholm.opt.invertPitch') === '1'; } catch { /* egal */ }
   // ?test: Mission angehalten, damit M1/M2-Tests unverändert laufen (M3 14)
   mission.paused = testMode;
   const combatView = new CombatView(scene, touchDevice);
 
   const player = new Player(RAPIER, world, spawn);
   scene.add(player.mesh);
+  castExclude = player.collider;
 
   const input = new Input(renderer.domElement);
   const rig = new CameraRig(camera);
@@ -178,6 +212,7 @@ async function boot() {
   };
   if (saveEnabled && !params.has('fresh')) doLoad();
   else if (saveEnabled) doSave();
+  glider.sync();
   timeCtl.configureReserve(sim.reserveMax, sim.reserveRegen, true);
   /** Frischer Missionsbeginn: Hinweis beim ersten Spielstart (M3 4.3) */
   const START_TOAST = `Räuber sind unterwegs – erste Welle in ${mss(TUNING.waves.calmFirst * TUNING.mission.difficulty.calmMul)}. Bau deine Verteidigung!`;
@@ -220,6 +255,7 @@ async function boot() {
     input.lockOnClick = false;
     overlay.classList.remove('hidden');
     sfx.setJetpack(false);
+    sfx.setGlider(false, 0);
     // Pause schließt Bauansicht und Gebäudemenü wie Abbrechen
     closeOverlays();
   };
@@ -231,6 +267,17 @@ async function boot() {
     sfx.start();
     if (pendingToast) { hud.toast(pendingToast); pendingToast = ''; }
   };
+  // Pausemenü: Schalter „Gleiter: Nicken umkehren“ (M3 6.5), eigener Speicherschlüssel
+  const invertBtn = document.getElementById('opt-invert');
+  const invertLabel = () => { if (invertBtn) invertBtn.textContent = `Gleiter: Nicken umkehren – ${glider.invertPitch ? 'an' : 'aus'}`; };
+  invertLabel();
+  invertBtn?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    glider.invertPitch = !glider.invertPitch;
+    try { localStorage.setItem('driftholm.opt.invertPitch', glider.invertPitch ? '1' : '0'); } catch { /* egal */ }
+    invertLabel();
+  });
+  invertBtn?.addEventListener('pointerdown', (e) => e.stopPropagation());
   overlay.addEventListener('click', () => {
     if (!paused || mouseStartPending) return;
     sfx.start();
@@ -259,7 +306,8 @@ async function boot() {
   const castDistance = (o: THREE.Vector3, d: THREE.Vector3, max: number) => {
     ray.origin = { x: o.x, y: o.y, z: o.z };
     ray.dir = { x: d.x, y: d.y, z: d.z };
-    const hit = world.castRay(ray, max, true, undefined, undefined, player.collider);
+    // zu Fuß ohne Felskegel (Verhalten wie M1/M2), im Gleiter mit
+    const hit = world.castRay(ray, max, true, undefined, mode === 'glider' ? undefined : FOOT_QUERY_GROUPS, player.collider);
     return hit ? hit.timeOfImpact : max;
   };
 
@@ -315,6 +363,109 @@ async function boot() {
     rig.pitch = TUNING.camera.exitPitch;
     player.mesh.visible = true;
     sfx.click();
+  };
+
+  // ---------- Gleiter ----------
+  /** Figur nah genug am Gleiter am Steg (M3 6.1: ≤ boardRange horizontal, ≤ boardMaxHeight Höhenunterschied) */
+  const nearGlider = (): boolean => {
+    if (player.dead || mode !== 'foot' || glider.state !== 'docked') return false;
+    updateFeet();
+    const f = glider.f;
+    return Math.hypot(feet.x - f.x, feet.z - f.z) <= GL.boardRange + 1e-6 && Math.abs(feet.y - (f.y - GL.rideHeight)) <= GL.boardMaxHeight;
+  };
+  /** Steg-Bereich (Hinweis beim Nachbau) */
+  const nearPad = (): boolean => {
+    if (player.dead || mode !== 'foot') return false;
+    const p = player.position;
+    return Math.hypot(p.x - glider.f.x, p.z - glider.f.z) <= GL.boardRange + 2;
+  };
+  let nearGliderNow = false;
+  const enterGlider = (): boolean => {
+    if (!glider.board()) return false;
+    closeOverlays();
+    rig.startTransition(GL.boardCamTime);
+    rig.resetGlider();
+    mode = 'glider';
+    player.mesh.visible = false;
+    input.mouseStick.x = input.mouseStick.y = 0;
+    sfx.click();
+    return true;
+  };
+  /** Figur verlässt den Gleiter: an einer Stelle (Abspringen/Auswurf) oder neben dem Steg (Landung, Niederlage). */
+  const leaveGlider = (at: { x: number; y: number; z: number } | null, vel: { x: number; y: number; z: number } | null) => {
+    glider.dismount();
+    mode = 'foot';
+    rig.startTransition();
+    player.mesh.visible = true;
+    const A = GL.autopilot;
+    let x: number, y: number, z: number;
+    if (at) { x = at.x; y = at.y; z = at.z; }
+    else {
+      const side = { x: -padU.z, z: padU.x };
+      x = launchPad.foot.x + padU.x * A.exitAlong + side.x * A.exitSide;
+      z = launchPad.foot.z + padU.z * A.exitAlong + side.z * A.exitSide;
+      y = island.heightAt(x, z) + footOffset + 0.05;
+    }
+    const g = glider.world.groundAt(x, z);
+    if (g !== null) y = Math.max(y, g + footOffset + 0.1);
+    player.setPosition({ x, y, z });
+    if (vel) { player.state.vx = vel.x; player.state.vy = vel.y; player.state.vz = vel.z; }
+    player.state.fuel = TUNING.jetpack.fuelMax;
+    rig.yaw = at ? glider.f.yaw : glider.yawIn;
+    rig.pitch = TUNING.camera.exitPitch;
+    sfx.setGlider(false, 0);
+  };
+  /** Sofort aussteigen und Gleiter an den Steg (Niederlage, Neustart, Laden, Debug). */
+  const forceDockGlider = () => {
+    if (mode === 'glider') leaveGlider(null, null);
+    glider.sync();
+  };
+  const gliderBail = () => {
+    if (!glider.canBail()) { hint('Zum Abspringen tief über die Insel fliegen'); sfx.deny(); return false; }
+    const f = glider.f;
+    const at = { x: f.x, y: f.y - GL.bailDrop, z: f.z };
+    const k = GL.bailSpeedFactor;
+    const vel = { x: glider.vx * k, y: glider.vy * k, z: glider.vz * k };
+    glider.bail();
+    leaveGlider(at, vel);
+    hint('Gleiter fliegt allein zum Steg');
+    return true;
+  };
+  let smokeTimer = 0;
+  const gliderFwd = { x: 0, y: 0, z: 0 };
+  const gliderVel = { x: 0, y: 0, z: 0 };
+  const handleGliderEvents = () => {
+    if (!glider.events.length) return;
+    const evs = glider.events;
+    glider.events = [];
+    for (const e of evs) {
+      switch (e.kind) {
+        case 'collision':
+          if (mode === 'glider') { sfx.gliderBump(); rig.addShake(GL.shakePerHit * 2); }
+          burstAt('wood', e.x, e.y, e.z, 8, 6);
+          break;
+        case 'landed':
+          if (e.pilot && mode === 'glider') { leaveGlider(null, null); sfx.thunk(); }
+          saveDirty = true;
+          break;
+        case 'docked': saveDirty = true; break;
+        case 'autopilotCancelled': hint('Autopilot aus'); break;
+        case 'destroyed': {
+          const sp = spatial(e.x, e.y, e.z);
+          sfx.explosion(Math.min(sp.dist, 10), sp.pan, true);
+          burstAt('fire', e.x, e.y, e.z, C.burstBomber, 12);
+          burstAt('wood', e.x, e.y, e.z, 14, 9);
+          if (e.pilot && mode === 'glider') {
+            leaveGlider({ x: e.x, y: e.y, z: e.z }, { x: e.vx * GL.bailSpeedFactor, y: GL.ejectUpSpeed, z: e.vz * GL.bailSpeedFactor });
+            rig.addShake(0.6);
+          }
+          hud.toast(`Gleiter zerstört – Nachbau am Steg (${GL.rebuildCost} E)`);
+          saveDirty = true;
+          break;
+        }
+        default: break;
+      }
+    }
   };
 
   // ---------- Bauansicht ----------
@@ -516,6 +667,21 @@ async function boot() {
     return false;
   };
 
+  // Gleiter: Treffer (Bolzen, Bomben) und Bord-MG über die Kampf-Simulation (M3 6.3)
+  combat.onGliderHit = (amount) => {
+    glider.damage(amount);
+    if (mode === 'glider') { rig.addShake(GL.shakePerHit); sfx.hit(); }
+  };
+  const gunDir = { x: 0, y: 0, z: 0 };
+  glider.onShot = (ox, oy, oz, dx, dy, dz) => {
+    const W = GL.gun;
+    gunDir.x = dx; gunDir.y = dy; gunDir.z = dz;
+    combat.aimAssist(ox, oy, oz, gunDir, input.usingGamepad || input.usingTouch ? W.aimAssistDeg : W.aimAssistDegMouse, W.speed);
+    combat.fireShot(ox, oy, oz, gunDir.x, gunDir.y, gunDir.z, { source: 'glider', damage: W.damage, speed: W.speed, life: W.life, gravity: 0 });
+    shotsFired++;
+    sfx.gliderGun();
+  };
+
   // Touch: Gürtelplätze antippen
   for (let i = 0; i < TUNING.belt.slotsMax; i++) {
     const el = hud.slotElement(i);
@@ -625,6 +791,7 @@ async function boot() {
         break;
       case 'dropped': sfx.plop(); saveDirty = true; break;
       case 'pylonAutoOff': sfx.deny(); hint('Schild abgeschaltet – keine Energie', 0); saveDirty = true; break;
+      case 'gliderRebuilt': sfx.bell(); hud.toast('Gleiter nachgebaut – bereit am Steg'); saveDirty = true; break;
       default: saveDirty = true;
     }
   };
@@ -812,6 +979,7 @@ async function boot() {
     defeatTimer = 0;
     closeOverlays();
     if (mode === 'turret') exitTurret();
+    forceDockGlider();
     timeCtl.set('normal', { instant: true });
     sfx.setTimeStep('normal');
     sfx.stopDrums();
@@ -840,6 +1008,7 @@ async function boot() {
       sim.heartRepairing = false;
     }
     if (sim.heartHp <= 0) sim.heartHp = TUNING.heart.hp;
+    forceDockGlider();
     timeCtl.configureReserve(sim.reserveMax, sim.reserveRegen, true);
     mission.startWarning(ok ? sim.mission.wavesDone + 1 : wave);
     if (menu.open) closeMenu();
@@ -858,6 +1027,7 @@ async function boot() {
     timeCtl.set('normal', { instant: true });
     timeCtl.configureReserve(sim.reserveMax, sim.reserveRegen, true);
     if (mode === 'turret') exitTurret();
+    forceDockGlider();
     player.setPosition(spawn);
     rig.yaw = 0;
     for (let i = 0; i < hpShow.length; i++) hpShow[i] = 0;
@@ -1102,6 +1272,7 @@ async function boot() {
       if (live) handleTime();
       nearSocketNow = live ? nearestSocket() : -1;
       nearHeartNow = live && nearSocketNow < 0 && nearHeart();
+      nearGliderNow = live && nearSocketNow < 0 && !nearHeartNow && nearGlider();
       if (live) {
 
       if (mode === 'turret') {
@@ -1118,6 +1289,15 @@ async function boot() {
             sfx.click();
           }
         }
+      } else if (mode === 'glider') {
+        // ----- Gleiter (M3 6.5): Kontext schließt Fuß-, Turm- und Bau-Aktionen aus -----
+        if (glider.piloted && glider.state !== 'launching') {
+          if (input.pressed('interact')) { if (gliderBail()) contextChanged = true; }
+          else if (input.pressed('glideHome')) {
+            if (glider.home()) { hint('Autopilot: zurück zum Steg'); sfx.click(); }
+          }
+        }
+        if (!glider.inBounds && glider.piloted) hint('Zu weit draußen');
       } else if (viewWasOpen) {
         // ----- Bauansicht -----
         BELT_ACTIONS.forEach((a, i) => { if (i < sim.belt.slotCount && input.pressed(a)) setViewRelic(i); });
@@ -1184,6 +1364,8 @@ async function boot() {
           openMenu(near, false); contextChanged = menu.open;
         } else if ((input.pressed('interact') || input.pressed('buildingMenu')) && nearHeartNow) {
           openHeartMenu(); contextChanged = true;
+        } else if (input.pressed('interact') && nearGliderNow) {
+          contextChanged = enterGlider();
         } else {
           let opened = false;
           BELT_ACTIONS.forEach((a, i) => {
@@ -1223,6 +1405,14 @@ async function boot() {
 
       // ----- Simulation (Zeitfaktor) -----
       const footControl = live && mode === 'foot' && !view.open && !menu.open && !contextChanged;
+      // Gleiter-Eingabe (Aktionen bzw. Debug-Überschreibung); im Startlauf wirkungslos (glider.ts)
+      const gi = glider.input;
+      if (gliderOverride) Object.assign(gi, gliderOverride);
+      else if (live && mode === 'glider' && !contextChanged) {
+        gi.steerX = input.glide.steerX; gi.steerY = input.glide.steerY; gi.throttle = input.glide.throttle;
+        gi.boost = input.held('glideBoost'); gi.brake = input.held('glideBrake'); gi.fire = input.held('fire');
+      } else { gi.steerX = gi.steerY = gi.throttle = 0; gi.boost = gi.brake = gi.fire = false; }
+      const wasBoosting = glider.f.boosting;
       if (footControl) { if (input.pressed('jump')) jumpEdge = true; } else jumpEdge = false;
       // Tod: Zeit springt auf Normal (Respawn-Warten soll keine Reserve fressen)
       if (player.dead && timeCtl.step === 'slow') {
@@ -1254,7 +1444,7 @@ async function boot() {
       timeCtl.report(dt, simDt, fs.discarded > 0);
       gameTime += simDt;
       for (let i = 0; i < fs.steps; i++) {
-        if (mode !== 'turret') {
+        if (mode === 'foot') {
           if (footControl) player.fixedStep(h, input.move, rig.yaw, input.held('sprint'), jumpEdge, input.held('jump'));
           else player.fixedStep(h, ZERO, rig.yaw, false, false, false);
           jumpEdge = false;
@@ -1262,6 +1452,7 @@ async function boot() {
         // M3: Erzeugung/Pylone → Türme → Kampf → Mission → Bau/Reparatur (Herzstein gleichrangig)
         sim.beginStep(h);
         stepTurrets(h);
+        glider.step(h);
         combat.step(h);
         mission.step(h);
         sim.endStep(h);
@@ -1278,8 +1469,16 @@ async function boot() {
         t.sync();
       }
 
+      // Gleiter: Figur reist (unsichtbar) mit, damit Hörposition und Abstände stimmen
+      if (mode === 'glider') player.setPosition(glider.f);
+      if (mode === 'glider' && glider.f.boosting && !wasBoosting) sfx.gliderBoost();
+      handleGliderEvents();
+      if (glider.present && sim.glider.hp < GL.hp * GL.smokeBelow && glider.state !== 'docked') {
+        smokeTimer -= simDt;
+        if (smokeTimer <= 0) { smokeTimer = GL.smokeInterval; burstAt('smoke', glider.f.x, glider.f.y + 0.2, glider.f.z, 1, 1.5); }
+      }
       player.update(simDt, acc / h);
-      if (!player.dead && mode !== 'turret') sim.pickupAt(player.position.x, player.position.y, player.position.z);
+      if (!player.dead && mode === 'foot') sim.pickupAt(player.position.x, player.position.y, player.position.z);
       targets.update(simDt, gameTime);
 
       // Ereignisse der Simulation
@@ -1316,6 +1515,10 @@ async function boot() {
     heartFlash = Math.max(0, heartFlash - dt);
     heartView.update(hr, crackStage(hr), simDt, paused ? 0 : dt, defeatTimer >= 0 ? Math.min(1, defeatTimer / TUNING.mission.defeatTime) : 0);
     combatView.sync(combat, simDt, paused ? 0 : dt);
+    gliderView.sync(glider, paused ? 0 : dt, simDt, sim.glider.state === 'rebuilding' ? 1 - sim.glider.rebuildLeft / GL.rebuildTime : -1, camera);
+    launchPad.lamp.visible = glider.state !== 'launching' || Math.floor(realClock * 6) % 2 === 0;
+    launchPad.sock.rotation.y = launchPad.angle - (TUNING.wind.fromDeg + 180) * DEG + Math.sin(realClock * 2.3) * 0.12 * sim.wind;
+    if (!paused) sfx.setGlider(mode === 'glider' && glider.state !== 'docked', glider.f.speed / GL.speedBoost);
     if (!paused) { sfx.update(dt); enemyAudio(); }
     for (let i = 0; i < hpShow.length; i++) hpShow[i] = Math.max(0, hpShow[i] - dt);
     sfx.setJetpack(!paused && mode === 'foot' && !player.dead && player.state.jetpackActive);
@@ -1345,6 +1548,12 @@ async function boot() {
       rig.apply(rig.viewPose(defeatCam, cyaw, pitch, TUNING.camera.fovFoot), dt);
     } else if (view.open) {
       rig.apply(rig.viewPose(viewCam, viewYaw, V.pitchDeg, V.fov), dt);
+    } else if (mode === 'glider') {
+      const f = glider.f;
+      forwardOf(f.yaw, f.pitch, gliderFwd);
+      gliderVel.x = glider.vx; gliderVel.y = glider.vy; gliderVel.z = glider.vz;
+      const boost01 = (f.speed - GL.speedMax) / (GL.speedBoost - GL.speedMax);
+      rig.apply(rig.gliderPose(f, gliderFwd, f.bank, gliderVel, boost01, dt), dt);
     } else if (mode === 'foot') {
       rig.apply(rig.footPose(player.renderPosition, castDistance, dt), dt);
     } else if (activeTurretObj) {
@@ -1359,7 +1568,7 @@ async function boot() {
     // Baumkronen vor der Fußkamera ausblenden (statt die Kamera zu verkürzen)
     crownFade.update(camera.position, player.renderPosition, dt, mode === 'foot' && !view.open);
 
-    const focus = view.open ? tmpV.set(viewFocus.x, viewFocus.y, viewFocus.z) : mode === 'foot' || !activeTurretObj ? player.renderPosition : activeTurretObj.group.position;
+    const focus = view.open ? tmpV.set(viewFocus.x, viewFocus.y, viewFocus.z) : mode === 'glider' ? tmpV.set(glider.f.x, glider.f.y, glider.f.z) : mode === 'foot' || !activeTurretObj ? player.renderPosition : activeTurretObj.group.position;
     sky.sun.target.position.copy(focus);
     sky.sun.position.copy(focus).add(sunDir);
 
@@ -1416,6 +1625,29 @@ async function boot() {
     belt: { slots: [], selected: 0, stackLimit: 0 },
     viewOpen: false, menuOpen: false,
   };
+  /** Gleiter-HUD: Werte, Fadenkreuz in Konvergenzentfernung (warm über Gegnern im Zielhilfe-Kegel), Lenkpunkt der Maus */
+  const ghState = { speed: 0, speedMax: GL.speedBoost, boosting: false, boost: 1, heat: 0, overheated: false, hp: 1, reticle: null as { x: number; y: number } | null, warm: false, steer: null as { x: number; y: number } | null };
+  const ghReticle = { x: 0, y: 0 }, ghSteer = { x: 0, y: 0 };
+  const gliderHud = () => {
+    const f = glider.f, g = ghState;
+    g.speed = f.speed; g.boosting = f.boosting; g.boost = f.boost / GL.boostTime;
+    g.heat = glider.gun.heat; g.overheated = glider.gun.overheated; g.hp = sim.glider.hp / GL.hp;
+    forwardOf(f.yaw, f.pitch, gliderFwd);
+    const W = GL.gun;
+    tmpV.set(f.x + gliderFwd.x * W.convergence, f.y + gliderFwd.y * W.convergence, f.z + gliderFwd.z * W.convergence).project(camera);
+    if (tmpV.z < 1 && glider.state !== 'launching') { ghReticle.x = (tmpV.x + 1) / 2 * innerWidth; ghReticle.y = (1 - tmpV.y) / 2 * innerHeight; g.reticle = ghReticle; }
+    else g.reticle = null;
+    const cosMax = Math.cos((input.usingGamepad || input.usingTouch ? W.aimAssistDeg : W.aimAssistDegMouse) * DEG);
+    g.warm = false;
+    for (const e of combat.enemies) {
+      if (!e.alive) continue;
+      const dx = e.x - f.x, dy = e.y - f.y, dz = e.z - f.z, d = Math.hypot(dx, dy, dz);
+      if (d > 1e-3 && d < W.speed * W.life && (dx * gliderFwd.x + dy * gliderFwd.y + dz * gliderFwd.z) / d >= cosMax) { g.warm = true; break; }
+    }
+    if (!input.usingTouch && !input.usingGamepad && glider.state === 'flying') { ghSteer.x = input.mouseStick.x * 60; ghSteer.y = -input.mouseStick.y * 60; g.steer = ghSteer; }
+    else g.steer = null;
+    return g;
+  };
   const keyHint = (k: string, p: string) => `<kbd>${input.usingGamepad ? p : k}</kbd>`;
   const viewInfoHtml = (): { html: string; amber: boolean } => {
     const slot = sim.belt.slots[view.relicSlot];
@@ -1457,6 +1689,8 @@ async function boot() {
     // Kontextknopf (Touch) und Hinweise
     let touchLabel = '';
     if (mode === 'turret') touchLabel = 'Aussteigen';
+    else if (mode === 'glider') touchLabel = glider.piloted && glider.state !== 'launching' ? 'Abspringen' : '';
+    else if (nearGliderNow && !view.open && !menu.open) touchLabel = 'Gleiter fliegen';
     else if (ns && !player.dead && !view.open && !menu.open) {
       if (ns.state === 'empty') touchLabel = 'Bauen';
       else if (ns.state === 'building') touchLabel = '⚙ Baustelle';
@@ -1484,8 +1718,15 @@ async function boot() {
       else if (ns && ns.type === 'pylon') h = `${E} Schild an/aus · <span class="holdkey">${E}<i></i></span> halten: Gebäude`;
       else if (ns) h = `${E} Gebäude`;
       else if (nearHeartNow) h = `${E} Herzstein`;
+      else if (nearGliderNow) h = `${E} Gleiter fliegen`;
+      else if (sim.glider.state === 'rebuilding' && nearPad()) h = `Gleiter wird nachgebaut · ${Math.ceil(sim.glider.rebuildLeft)} s`;
       else h = `${keyHint('WASD', 'L')} Laufen · ${keyHint('Leertaste', 'A')} Springen (halten: Jetpack) · ${keyHint('Shift', 'L3')} Sprinten · ${keyHint('1–5', 'X')} Bauen`;
       hud.setHint(lockHint + h);
+    } else if (mode === 'glider') {
+      const R = keyHint('R', 'B');
+      hud.setHint(glider.state === 'launching' ? '' : glider.state === 'autopilot'
+        ? `Autopilot · ${keyHint('Maus', 'L')} Lenken bricht ab · ${E} Abspringen`
+        : lockHint + `${keyHint('Maus', 'L')} Lenken · ${keyHint('A/D', 'LB/RB')} Kurve · ${keyHint('W/S', 'R↕')} Schub · ${keyHint('Shift', 'L3')} Boost · ${keyHint('LMB', 'RT')} MG<br>${R} heim · ${E} abspringen`);
     } else {
       hud.setHint(lockHint + `${keyHint('Maus', 'R')} Zielen · ${keyHint('LMB', 'RT')} Feuer · ${keyHint('RMB', 'LT')} Zoom · ${keyHint('Q', 'LB/RB')} Nächster Turm · ${E} Aussteigen`);
     }
@@ -1503,6 +1744,7 @@ async function boot() {
     hs.belt.slots = sim.belt.slots; hs.belt.selected = view.open ? view.relicSlot : sim.belt.selected; hs.belt.stackLimit = sim.belt.stackLimit;
     hs.viewOpen = view.open; hs.menuOpen = menu.open;
     hud.update(dt, hs);
+    hud.setGlider(mode === 'glider' ? gliderHud() : null);
     if (view.open) {
       const info = viewInfoHtml();
       hud.setViewInfo(info.html, view.denyTimer > 0, info.amber);
@@ -1552,7 +1794,7 @@ async function boot() {
       const vis = l.mark !== null || l.progress >= 0 || l.hp >= 0 || l.noPower || l.autoOff;
       if (view.open) anchor.set(socketTops[s.id].x, socketTops[s.id].y + 0.2, socketTops[s.id].z);
       tmpV.copy(anchor).project(camera);
-      l.visible = vis && tmpV.z < 1 && mode !== 'turret';
+      l.visible = vis && tmpV.z < 1 && mode === 'foot';
       l.x = (tmpV.x + 1) / 2 * innerWidth;
       l.y = (1 - tmpV.y) / 2 * innerHeight;
     }
@@ -1642,8 +1884,27 @@ async function boot() {
             pivot: tt ? { x: tt.getPivot(pivotTmp).x, y: pivotTmp.y, z: pivotTmp.z } : null,
           };
         }),
-        glider: { state: sim.glider.state, hp: sim.glider.hp, rebuildLeft: sim.glider.rebuildLeft, placeholder: true },
-        launchPad: { foot: { x: launchPad.foot.x, y: launchPad.foot.y, z: launchPad.foot.z }, tip: { x: launchPad.tip.x, y: launchPad.tip.y, z: launchPad.tip.z }, angle: launchPad.angle, deckY: launchPad.deckY },
+        glider: (() => {
+          const f = glider.f, D = 1 / DEG;
+          const ground = glider.world.groundAt(f.x, f.z);
+          return {
+            state: glider.state, x: f.x, y: f.y, z: f.z, vx: glider.vx, vy: glider.vy, vz: glider.vz,
+            speed: f.speed, targetSpeed: f.targetSpeed, yaw: f.yaw, pitch: f.pitch, bank: f.bank,
+            yawDeg: f.yaw * D, pitchDeg: f.pitch * D, bankDeg: f.bank * D,
+            hp: sim.glider.hp, maxHp: GL.hp, boost: f.boost, boosting: f.boosting, heat: glider.gun.heat, overheated: glider.gun.overheated,
+            shots: glider.gun.shots, rebuildLeft: sim.glider.rebuildLeft, saved: sim.glider.state, inBounds: glider.inBounds,
+            pilot: glider.pilot, autopilotPhase: glider.state === 'autopilot' || glider.state === 'returning' ? glider.phase : null,
+            launchT: glider.launchT, autoLevel: glider.autoLevel, invertPitch: glider.invertPitch, damp: f.damp,
+            near: nearGliderNow, canBail: glider.canBail(), heightAboveGround: ground === null ? null : f.y - ground,
+            distHome: Math.hypot(f.x, f.z), distPad: Math.hypot(f.x - launchPad.tip.x, f.z - launchPad.tip.z),
+            input: { ...glider.input }, override: !!gliderOverride,
+          };
+        })(),
+        launchPad: {
+          foot: { x: launchPad.foot.x, y: launchPad.foot.y, z: launchPad.foot.z }, tip: { x: launchPad.tip.x, y: launchPad.tip.y, z: launchPad.tip.z },
+          angle: launchPad.angle, angleDeg: (((launchPad.angle / DEG) % 360) + 360) % 360, deckY: launchPad.deckY, length: GL.padLength, width: GL.padWidth,
+          edge: island.edge(launchPad.angle), dock: { x: launchPad.foot.x + padU.x * GL.dockOffset, z: launchPad.foot.z + padU.z * GL.dockOffset },
+        },
         reserve: { value: timeCtl.reserve, max: timeCtl.reserveMax, regenPerSec: timeCtl.regenPerSec, sinceSlow: timeCtl.sinceSlow },
         audio: { lowpass: sfx.fxLowpass, drums: sfx.drums, horn: sfx.horn, voices: sfx.voiceCount },
         hud: {
@@ -1659,6 +1920,8 @@ async function boot() {
     look: (dx: number, dy: number) => input.simulateLook(dx, dy),
     /** Simuliert n Frames mit festem Echtzeit-dt; rendert nur den letzten. */
     advance: (frames: number, dt = 1 / 60) => { for (let i = 0; i < frames; i++) tick(dt, i === frames - 1); },
+    /** wie advance, aber ohne Zeichnen (schnelle Mess-Schleifen in Tests) */
+    advanceQuiet: (frames: number, dt = 1 / 60) => { for (let i = 0; i < frames; i++) tick(dt, false); },
     stopLoop: () => renderer.setAnimationLoop(null),
     startLoop: () => { last = performance.now(); renderer.setAnimationLoop(frame); },
     teleport: (x: number, y: number, z: number) => player.setPosition(new THREE.Vector3(x, y, z)),
@@ -1713,7 +1976,7 @@ async function boot() {
     setStick: (x: number, y: number) => { input.stickOverride = { x, y }; },
     clearStick: () => { input.stickOverride = null; },
     save: () => doSave(true),
-    load: () => { const r = doLoad(); timeCtl.configureReserve(sim.reserveMax, sim.reserveRegen, true); return r; },
+    load: () => { const r = doLoad(); timeCtl.configureReserve(sim.reserveMax, sim.reserveRegen, true); forceDockGlider(); return r; },
     clearSave: () => { try { store?.removeItem(TUNING.save.key); } catch { /* egal */ } },
     hudRects: () => {
       const r = (sel: string) => { const el = document.querySelector(sel) as HTMLElement | null; if (!el) return null; const b = el.getBoundingClientRect(); return { x: b.x, y: b.y, w: b.width, h: b.height, visible: getComputedStyle(el).display !== 'none' && b.width > 0 }; };
@@ -1721,6 +1984,7 @@ async function boot() {
         belt: r('#belt'), energy: r('#energy'), confirm: r('.tbtn-confirm'), cancel: r('.tbtn-cancel'), drop: r('.tbtn-drop'),
         gear: r('.tbtn-gear'), interact: r('.tbtn-interact'), jump: r('.tbtn-jump'), pause: r('.tbtn-pause'), timeSwitch: r('.time-switch'),
         menu: r('#bmenu'), viewInfo: r('#view-info'), time: r('#time-display'),
+        fire: r('.tbtn-fire'), boost: r('.tbtn-boost'), brake: r('.tbtn-brake'), home: r('.tbtn-home'), gliderHud: r('#glider-hud'), heartMedal: r('#heart-medal'),
       };
     },
     // ----- M3 -----
@@ -1751,6 +2015,42 @@ async function boot() {
       autoRuns.forEach((r, i) => { r.target = -1; r.timer = (i / autoRuns.length) * C.autoTurret.retarget; });
     },
     setTurretAuto: (socket: number, on: boolean) => sim.setTurretAuto(socket, on),
+    // ----- M3 Gleiter -----
+    /** Gleiter besteigen ohne Abstandsprüfung (Startlauf beginnt); false, wenn nicht am Steg bereit */
+    gliderBoard: () => (mode === 'foot' ? enterGlider() : false),
+    enterGlider: () => (mode === 'foot' ? enterGlider() : false),
+    /** sofort aussteigen (neben dem Steg), Gleiter zurück an den Steg */
+    gliderExit: () => { forceDockGlider(); return true; },
+    gliderPose: (o: { x?: number; y?: number; z?: number; yaw?: number; pitch?: number; bank?: number; speed?: number; targetSpeed?: number }) => {
+      const f = glider.f;
+      if (glider.state === 'launching') { glider.state = 'flying'; f.targetSpeed = GL.speedCruise; }
+      if (o.x !== undefined) f.x = o.x;
+      if (o.y !== undefined) f.y = o.y;
+      if (o.z !== undefined) f.z = o.z;
+      if (o.yaw !== undefined) f.yaw = o.yaw;
+      if (o.pitch !== undefined) f.pitch = o.pitch;
+      if (o.bank !== undefined) f.bank = o.bank;
+      if (o.speed !== undefined) f.speed = o.speed;
+      if (o.targetSpeed !== undefined) f.targetSpeed = o.targetSpeed;
+      rig.resetGlider();
+      return true;
+    },
+    gliderInput: (o: Partial<GliderInput> | null) => {
+      gliderOverride = o ? { steerX: 0, steerY: 0, throttle: 0, boost: false, brake: false, fire: false, ...o } : null;
+    },
+    gliderHome: () => glider.home(),
+    gliderBail: () => (mode === 'glider' ? gliderBail() : false),
+    gliderDamage: (n: number) => { const r = combat.applyDamage({ kind: 'glider' }, n); return r.applied; },
+    gliderAutoLevel: (m: 'normal' | 'strong' | 'off') => { glider.autoLevel = m; },
+    gliderInvertPitch: (on: boolean) => { glider.invertPitch = on; invertLabel(); },
+    /** Abstand der Gleitermitte zur nächsten Collider-Oberfläche (m; Figur ausgenommen) – Kollisionstests C40 */
+    gliderClearance: () => {
+      const f = glider.f;
+      const pr = world.projectPoint({ x: f.x, y: f.y, z: f.z }, true, undefined, undefined, player.collider);
+      if (!pr) return Infinity;
+      return pr.isInside ? 0 : Math.hypot(pr.point.x - f.x, pr.point.y - f.y, pr.point.z - f.z);
+    },
+    gliderSetBoost: (n: number) => { glider.f.boost = Math.max(0, Math.min(GL.boostTime, n)); },
     checkpointSave: () => { sim.checkpoint = snapshot(sim, Date.now()) as unknown as Record<string, unknown>; return true; },
     checkpointLoad: () => loadCheckpoint(),
     defeatChoice: (c: 'retry' | 'restart') => {
