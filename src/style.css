@@ -6,9 +6,9 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: #8fc2e8; fon
 #hitmark { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); font-size: 30px; color: #ffe08a; text-shadow: 0 0 6px #c33; opacity: 0; }
 #fuel { position: absolute; left: calc(50% + 70px); top: calc(50% - 30px); width: 8px; height: 60px; border-radius: 4px; background: #0004; overflow: hidden; transition: opacity .3s; opacity: 0; }
 #fuel-fill { position: absolute; inset: 0; background: linear-gradient(#ffd27a, #ff8a3c); transform-origin: bottom; }
-#heat { position: absolute; left: 50%; bottom: 90px; width: 220px; height: 10px; margin-left: -110px; border-radius: 5px; background: #0005; overflow: hidden; opacity: 0; transition: opacity .3s; }
+#heat { position: absolute; left: 50%; top: calc(50% + 56px); width: 200px; height: 14px; margin-left: -100px; border-radius: 7px; background: #120c08d9; border: 1px solid #fff4d699; box-shadow: 0 1px 6px #000a; overflow: hidden; opacity: 0; transition: opacity .3s; }
 #heat-fill { position: absolute; inset: 0; background: linear-gradient(90deg, #ffd27a, #ff5a2c); transform-origin: left; }
-#heat span { position: absolute; width: 100%; text-align: center; top: -1px; font-size: 9px; letter-spacing: 2px; text-transform: uppercase; }
+#heat span { position: absolute; width: 100%; text-align: center; top: 0; line-height: 14px; font-size: 9px; font-weight: bold; letter-spacing: 2px; text-transform: uppercase; color: #fff8ec; text-shadow: 0 0 3px #000, 0 1px 2px #000; }
 #heat.over #heat-fill { background: #d23; animation: blink .25s infinite alternate; }
 @keyframes blink { to { opacity: .4 } }
 #score-box { position: absolute; right: 24px; top: 20px; font-size: 18px; text-shadow: 0 1px 3px #0008; }
