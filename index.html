@@ -12,7 +12,24 @@
 </head>
 <body>
 <div id="app"></div>
+<div id="plan"></div>
+<div id="vignette"></div>
 <div id="hud">
+  <div id="labels"></div>
+  <div id="energy">
+    <div id="wind-pennant" title="Wind"><svg viewBox="0 0 40 24" width="40" height="24"><line x1="3" y1="2" x2="3" y2="23" stroke="#5a3a24" stroke-width="2.4" stroke-linecap="round"/><path class="flag" d="M4 3 Q16 1 22 6 Q30 9 38 7 L33 11 L38 15 Q28 15 22 13 Q14 10 4 13 Z" fill="#efe4cc" stroke="#8a4a32" stroke-width="1"/><path class="flag" d="M4 3 Q10 2 12 4 L12 12 Q8 11 4 13 Z" fill="#c8452f" opacity=".85"/></svg></div>
+    <div id="energy-bar"><div id="energy-fill"></div><span id="energy-text">60 / 100</span></div>
+    <span id="energy-net">+0,5/s</span>
+    <div id="time-display"><svg viewBox="0 0 16 22" width="14" height="20"><path d="M2 1h12M2 21h12M3 1c0 6 5 7 5 10S3 15 3 21M13 1c0 6-5 7-5 10s5 4 5 10" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><path class="sand" d="M5 18h6l-3-4z" fill="currentColor"/></svg><span id="time-label">1×</span><span id="time-reserve" title="Zeitreserve"><i></i></span></div>
+  </div>
+  <div id="time-hint"></div>
+  <div id="belt"></div>
+  <div id="belt-hint"></div>
+  <div id="view-info"></div>
+  <div id="view-cursor"></div>
+  <div id="bmenu"><div class="bm-head"></div><div class="bm-rows"></div></div>
+  <div id="toast"></div>
+  <div id="hold-ring"></div>
   <div id="crosshair"></div>
   <div id="barrel-mark"></div>
   <div id="hitmark">✕</div>
@@ -24,9 +41,9 @@
 </div>
 <div id="start">
   <h1>Driftholm</h1>
-  <p>Prototyp M1 – Laufen, Jetpack, Geschützturm</p>
+  <p>Prototyp M2 – Aufbau: Relikte finden, Sockel bebauen, Energie</p>
   <button><span class="desk">Klicken zum Spielen</span><span class="mob">Tippen zum Spielen</span></button>
-  <p class="small desk">Gamepad: Start oder A · Esc gibt die Maus frei · P / Start pausiert</p>
+  <p class="small desk">1–5 / B Bauen · E Benutzen (halten: Gebäude) · T Zeitlupe · G Schnell<br>Gamepad: Start oder A · Esc gibt die Maus frei · P / Start pausiert</p>
   <p class="small mob">Links: Stick zum Laufen (ganz raus = Sprint) · Rechts: wischen zum Umschauen<br>Sprung halten = Jetpack</p>
   <p class="rotate mob">↻ Für das beste Erlebnis das Handy quer halten</p>
 </div>

@@ -1,18 +1,133 @@
-/** Minimales DOM-HUD: Fadenkreuz, Kontext-Tasten, Treibstoff, Hitze, Punkte. */
+import { TUNING } from '../config/tuning';
+import type { BeltSlot } from '../systems/belt';
+import type { Mark } from '../systems/buildView';
+import type { MenuHeader, MenuRow } from '../systems/buildingMenu';
+import { factorLabel } from '../systems/time';
+import { BUILDING_NAMES, fmt, parseRelicKey, VARIANT_NAMES, type BuildingType } from '../systems/types';
+
+/** Eigene, schlichte Prägesymbole der Gebäudetypen (Gürtel, Markierungen). */
+export const ICONS: Record<BuildingType, string> = {
+  windmill: '<svg viewBox="0 0 24 24"><g stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 12V3M12 12l8.6-2.8M12 12l5.3 7.3M12 12l-5.3 7.3M12 12L3.4 9.2"/></g><circle cx="12" cy="12" r="2.4" fill="currentColor"/></svg>',
+  generator: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8" fill="none" stroke="currentColor" stroke-width="2.2"/><g stroke="currentColor" stroke-width="1.8"><path d="M12 4v16M5 8l14 8M5 16l14-8"/></g><circle cx="12" cy="12" r="2.2" fill="currentColor"/></svg>',
+  turret: '<svg viewBox="0 0 24 24"><rect x="5" y="13" width="14" height="7" rx="2" fill="currentColor"/><rect x="8.5" y="3" width="2.6" height="11" rx="1" fill="currentColor"/><rect x="12.9" y="3" width="2.6" height="11" rx="1" fill="currentColor"/></svg>',
+  pylon: '<svg viewBox="0 0 24 24"><path d="M3 20a9 9 0 0 1 18 0" fill="none" stroke="currentColor" stroke-width="2.2"/><path d="M12 5l3 5-3 5-3-5z" fill="currentColor"/></svg>',
+};
+const LOCK = '<svg viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="10" rx="2" fill="currentColor"/><path d="M8 11V8a4 4 0 0 1 8 0v3" fill="none" stroke="currentColor" stroke-width="2.4"/></svg>';
+const FIGURE = '<svg viewBox="0 0 24 24"><circle cx="12" cy="5.5" r="3.2" fill="currentColor"/><path d="M7 22l1.5-9h7L17 22zM6 13h12" stroke="currentColor" stroke-width="2.4" fill="currentColor"/></svg>';
+const HOURGLASS = '<svg viewBox="0 0 16 22"><path d="M2 1h12M2 21h12M3 1c0 6 5 7 5 10S3 15 3 21M13 1c0 6-5 7-5 10s5 4 5 10" fill="none" stroke="currentColor" stroke-width="2"/></svg>';
+const NO_POWER = '<svg viewBox="0 0 24 24"><path d="M13 2L5 13h6l-2 9 8-11h-6z" fill="currentColor"/><path d="M3 3l18 18" stroke="#c8452f" stroke-width="2.6"/></svg>';
+
+export interface HudState {
+  mode: 'foot' | 'turret';
+  fuel: number; heat: number; overheated: boolean; turretStarved: boolean;
+  score: number; barrel?: { x: number; y: number } | null; gamepad: boolean; touch: boolean;
+  energy: { stored: number; capacity: number; netSmoothed: number; starved: boolean; wind: number };
+  time: { step: 'slow' | 'normal' | 'fast'; display: number; sinceChange: number; reserve: number; reserveMax: number; denied: boolean };
+  belt: { slots: readonly (BeltSlot | null)[]; selected: number; stackLimit: number };
+  viewOpen: boolean; menuOpen: boolean;
+}
+
+/** Eintrag über einem Sockel/Gebäude in Bildschirmkoordinaten (vom Spiel projiziert). */
+export interface WorldLabel {
+  visible: boolean; x: number; y: number;
+  /** Bauansicht: Nummer + Zustandssymbol */
+  mark: Mark | null; selected: boolean; touched: boolean; occupiedType: BuildingType | null;
+  /** Baufortschritt 0..1 (Ring) oder −1; pausiert */
+  progress: number; paused: boolean;
+  /** HP-Leiste (−1 = aus), Reparatur läuft */
+  hp: number; repairing: boolean;
+  /** Pylon ohne Strom */
+  noPower: boolean;
+}
+
+export function newWorldLabel(): WorldLabel {
+  return { visible: false, x: 0, y: 0, mark: null, selected: false, touched: false, occupiedType: null, progress: -1, paused: false, hp: -1, repairing: false, noPower: false };
+}
+
+const $ = (id: string) => document.getElementById(id)!;
+
+/** DOM-HUD: Fadenkreuz, Kontext-Tasten, Treibstoff, Hitze, Punkte (M1) + Energie, Wind, Zeit, Gürtel, Bauansicht, Gebäudemenü (M2). */
 export class Hud {
-  private root = document.getElementById('hud')!;
-  private hint = document.getElementById('hint')!;
-  private fuel = document.getElementById('fuel')!;
-  private fuelFill = document.getElementById('fuel-fill')!;
-  private heat = document.getElementById('heat')!;
-  private heatFill = document.getElementById('heat-fill')!;
-  private crosshair = document.getElementById('crosshair')!;
-  private barrelMark = document.getElementById('barrel-mark')!;
-  private score = document.getElementById('score')!;
-  private hitmark = document.getElementById('hitmark')!;
-  private backend = document.getElementById('backend')!;
+  private root = $('hud');
+  private hint = $('hint');
+  private fuel = $('fuel');
+  private fuelFill = $('fuel-fill');
+  private heat = $('heat');
+  private heatFill = $('heat-fill');
+  private heatText = this.heat.querySelector('span')!;
+  private crosshair = $('crosshair');
+  private barrelMark = $('barrel-mark');
+  private score = $('score');
+  private hitmark = $('hitmark');
+  private backend = $('backend');
+  private energyFill = $('energy-fill');
+  private energyText = $('energy-text');
+  private energyNet = $('energy-net');
+  private energyBox = $('energy');
+  private pennant = $('wind-pennant');
+  private timeBox = $('time-display');
+  private timeLabel = $('time-label');
+  private timeReserve = $('time-reserve');
+  private denyTimer = 0;
+  private timeHint = $('time-hint');
+  private beltEl = $('belt');
+  private beltHint = $('belt-hint');
+  private viewInfo = $('view-info');
+  private viewCursor = $('view-cursor');
+  private menu = $('bmenu');
+  private menuHead = this.menu.querySelector('.bm-head') as HTMLElement;
+  private menuRowsEl = this.menu.querySelector('.bm-rows') as HTMLElement;
+  private toastEl = $('toast');
+  private holdRing = $('hold-ring');
+  private labelsEl = $('labels');
+  private slotEls: HTMLElement[] = [];
+  private labelEls: { root: HTMLElement; mark: HTMLElement; ring: SVGCircleElement; ringBox: HTMLElement; hp: HTMLElement; hpFill: HTMLElement; icon: HTMLElement; last: string }[] = [];
   private lastHint = '';
   private hitTimer = 0;
+  private toastTimer = 0;
+  private beltSig = '';
+  private beltIdle = 0;
+  private pulseSlot = -1;
+  private pulseTimer = 0;
+  private menuSig = '';
+  private infoSig = '';
+  private lastTimeStep = '';
+  private timeHintTimer: number = TUNING.ui.timeHintTime;
+  /** Touch/Maus tippt auf eine Menüzeile */
+  onMenuRow: ((index: number) => void) | null = null;
+
+  constructor() {
+    for (let i = 0; i < TUNING.belt.slotsMax; i++) {
+      const el = document.createElement('div');
+      el.className = 'slot empty';
+      el.dataset.slot = String(i);
+      el.innerHTML = `<span class="key">${i + 1}</span><span class="icon"></span><span class="n"></span>`;
+      this.beltEl.appendChild(el);
+      this.slotEls.push(el);
+    }
+    for (let i = 0; i < TUNING.build.sockets.length; i++) {
+      const root = document.createElement('div');
+      root.className = 'wlabel';
+      root.innerHTML = `<div class="mark"><b>${i + 1}</b><i></i></div>
+        <div class="ring"><svg viewBox="0 0 36 36"><circle cx="18" cy="18" r="15" class="bg"/><circle cx="18" cy="18" r="15" class="fg" pathLength="100"/></svg><span class="glass">${HOURGLASS}</span></div>
+        <div class="hp"><div></div></div><div class="nopower">${NO_POWER}</div>`;
+      this.labelsEl.appendChild(root);
+      this.labelEls.push({
+        root, mark: root.querySelector('.mark')!, icon: root.querySelector('.mark i')!,
+        ringBox: root.querySelector('.ring')!, ring: root.querySelector('.fg')!,
+        hp: root.querySelector('.hp')!, hpFill: root.querySelector('.hp div')!, last: '',
+      });
+    }
+    this.menuRowsEl.addEventListener('pointerdown', (e) => {
+      const row = (e.target as HTMLElement).closest('.bm-row') as HTMLElement | null;
+      if (!row) return;
+      e.preventDefault(); e.stopPropagation();
+      this.onMenuRow?.(Number(row.dataset.i));
+    });
+  }
+
+  /** Gürtelplatz-Element (Touch-Tippen wird vom Spiel verdrahtet). */
+  slotElement(i: number) { return this.slotEls[i]; }
 
   setBackend(name: string) { this.backend.textContent = name; }
 
@@ -20,13 +135,34 @@ export class Hud {
     if (html !== this.lastHint) { this.hint.innerHTML = html; this.lastHint = html; }
   }
 
-  update(dt: number, s: { mode: 'foot' | 'turret'; fuel: number; heat: number; overheated: boolean; score: number; barrel?: { x: number; y: number } | null; gamepad: boolean }) {
+  /** Halte-Ring (0..1) am Kontext-Hinweis; < 0 = aus. */
+  setHold(t: number) {
+    this.holdRing.style.opacity = t >= 0 ? '1' : '0';
+    if (t >= 0) this.holdRing.style.setProperty('--hold', String(Math.min(1, t)));
+  }
+
+  toast(text: string) {
+    this.toastEl.textContent = text;
+    this.toastEl.classList.add('show');
+    this.toastTimer = TUNING.ui.toastTime;
+  }
+  get toastVisible() { return this.toastTimer > 0; }
+  get toastText() { return this.toastTimer > 0 ? this.toastEl.textContent ?? '' : ''; }
+
+  pulseBeltSlot(i: number) { this.pulseSlot = i; this.pulseTimer = 0.6; }
+
+  update(dt: number, s: HudState) {
     this.root.dataset.mode = s.mode;
+    this.root.classList.toggle('view', s.viewOpen);
+    document.body.classList.toggle('build-view', s.viewOpen);
     this.fuel.style.opacity = s.mode === 'foot' && s.fuel < 0.999 ? '1' : '0';
     this.fuelFill.style.transform = `scaleY(${s.fuel})`;
     this.heat.style.opacity = s.mode === 'turret' ? '1' : '0';
     this.heatFill.style.transform = `scaleX(${s.heat})`;
     this.heat.classList.toggle('over', s.overheated);
+    this.heat.classList.toggle('starved', s.turretStarved);
+    const ht = s.turretStarved ? 'Notbetrieb' : 'Hitze';
+    if (this.heatText.textContent !== ht) this.heatText.textContent = ht;
     this.crosshair.style.opacity = s.mode === 'turret' ? '1' : '0';
     if (s.barrel && s.mode === 'turret') {
       this.barrelMark.style.opacity = '1';
@@ -35,6 +171,133 @@ export class Hud {
     this.score.textContent = String(s.score);
     this.hitTimer = Math.max(0, this.hitTimer - dt);
     this.hitmark.style.opacity = this.hitTimer > 0 ? String(this.hitTimer / 0.25) : '0';
+
+    // Energie
+    const e = s.energy;
+    this.energyFill.style.transform = `scaleX(${e.capacity > 0 ? e.stored / e.capacity : 0})`;
+    const et = `${Math.round(e.stored)} / ${Math.round(e.capacity)}`;
+    if (this.energyText.textContent !== et) this.energyText.textContent = et;
+    const net = Math.abs(e.netSmoothed) < 0.05 ? 0 : e.netSmoothed;
+    const nt = `${net >= 0 ? '+' : '−'}${fmt(Math.abs(net))}/s`;
+    if (this.energyNet.textContent !== nt) this.energyNet.textContent = nt;
+    this.energyNet.classList.toggle('neg', net < 0);
+    this.energyBox.classList.toggle('starved', e.starved);
+    // Wimpel: flattert schneller und steht steiler bei mehr Wind
+    this.pennant.style.setProperty('--flutter', `${(0.9 / (0.4 + e.wind)).toFixed(2)}s`);
+    this.pennant.style.setProperty('--droop', `${Math.round((1 - e.wind) * 55)}deg`);
+
+    // Zeit
+    const t = s.time;
+    if (t.step !== this.lastTimeStep) {
+      if (this.lastTimeStep !== '') this.timeHintTimer = TUNING.ui.timeHintTime;
+      this.lastTimeStep = t.step;
+    }
+    const tl = factorLabel(t.display);
+    if (this.timeLabel.textContent !== tl) this.timeLabel.textContent = tl;
+    this.timeBox.classList.toggle('slow', t.step === 'slow');
+    this.timeBox.classList.toggle('fast', t.step === 'fast');
+    this.timeBox.style.opacity = t.step === 'normal' && t.sinceChange > TUNING.ui.timeDimAfter ? String(TUNING.ui.timeDimOpacity) : '1';
+    // Zeitreserve (6.6)
+    const res = t.reserveMax > 0 ? t.reserve / t.reserveMax : 0;
+    this.timeReserve.style.setProperty('--res', res.toFixed(3));
+    this.timeBox.classList.toggle('low', t.reserve < TUNING.time.reserve.lowWarn);
+    if (t.denied) this.denyTimer = 0.25;
+    this.denyTimer = Math.max(0, this.denyTimer - dt);
+    this.timeBox.classList.toggle('deny', this.denyTimer > 0);
+    if (t.step === 'slow' || t.reserve < t.reserveMax - 1e-3 || this.denyTimer > 0) this.timeBox.style.opacity = '1';
+    this.timeHintTimer = Math.max(0, this.timeHintTimer - dt);
+    const th = s.touch ? '' : s.gamepad ? '<kbd>↑</kbd> Zeitlupe · <kbd>↓</kbd> Schnell' : '<kbd>T</kbd> Zeitlupe · <kbd>G</kbd> Schnell';
+    if (this.timeHint.innerHTML !== th) this.timeHint.innerHTML = th;
+    this.timeHint.style.opacity = this.timeHintTimer > 0 ? '1' : '0';
+    document.body.classList.toggle('slowmo', t.step === 'slow');
+
+    // Gürtel
+    const sig = s.belt.slots.map((x) => (x ? `${x.key}:${x.n}` : '-')).join('|') + '#' + s.belt.selected + '/' + s.belt.stackLimit;
+    if (sig !== this.beltSig) {
+      this.beltSig = sig;
+      this.beltIdle = 0;
+      s.belt.slots.forEach((slot, i) => {
+        const el = this.slotEls[i];
+        const k = slot ? parseRelicKey(slot.key) : null;
+        el.className = 'slot' + (k ? ' ' + k.variant : ' empty') + (i === s.belt.selected ? ' sel' : '');
+        (el.querySelector('.icon') as HTMLElement).innerHTML = k ? ICONS[k.type] : '';
+        const nEl = el.querySelector('.n') as HTMLElement;
+        nEl.innerHTML = slot ? `${slot.n}<small>/${s.belt.stackLimit}</small>` : '';
+        nEl.classList.toggle('full', !!slot && slot.n >= s.belt.stackLimit);
+        el.title = k ? `${VARIANT_NAMES[k.variant]}-Relikt: ${BUILDING_NAMES[k.type]}` : 'leer';
+      });
+      this.slotEls.forEach((el, i) => el.classList.toggle('hidden-slot', i >= s.belt.slots.length));
+    } else this.beltIdle += dt;
+    this.pulseTimer = Math.max(0, this.pulseTimer - dt);
+    this.slotEls.forEach((el, i) => el.classList.toggle('pulse', this.pulseTimer > 0 && i === this.pulseSlot));
+    const beltVisible = s.mode === 'foot' || s.viewOpen;
+    this.beltEl.style.opacity = !beltVisible ? '0' : s.viewOpen || s.touch || this.beltIdle < TUNING.belt.dimAfter ? '1' : String(TUNING.belt.dimOpacity);
+    this.beltEl.classList.toggle('hidden', !beltVisible);
+    const bh = s.gamepad && beltVisible && !s.viewOpen ? '<kbd>←</kbd><kbd>→</kbd> · <kbd>X</kbd> Bauen' : '';
+    if (this.beltHint.innerHTML !== bh) this.beltHint.innerHTML = bh;
+
+    if (this.toastTimer > 0) { this.toastTimer -= dt; if (this.toastTimer <= 0) this.toastEl.classList.remove('show'); }
+    this.menu.classList.toggle('open', s.menuOpen);
+    if (!s.viewOpen) { this.viewInfo.classList.remove('open'); this.viewCursor.style.opacity = '0'; }
+  }
+
+  /** Infofeld der Bauansicht (HTML wird nur bei Änderung gesetzt). */
+  setViewInfo(html: string, shake: boolean, amber: boolean) {
+    this.viewInfo.classList.add('open');
+    if (html !== this.infoSig) { this.viewInfo.innerHTML = html; this.infoSig = html; }
+    this.viewInfo.classList.toggle('shake', shake);
+    this.viewInfo.classList.toggle('amber', amber);
+  }
+
+  setViewCursor(x: number, y: number, visible: boolean) {
+    this.viewCursor.style.opacity = visible ? '1' : '0';
+    if (visible) this.viewCursor.style.transform = `translate(${x}px, ${y}px)`;
+  }
+
+  /** Gebäudemenü rendern (nur bei Änderung). */
+  setMenu(head: MenuHeader, rows: readonly MenuRow[], hovered: number, glutArmed: boolean, shakeRow: string | null, anim: number, touch: boolean) {
+    const hp = head.progress === null ? `<div class="bm-hp"><div style="transform:scaleX(${head.maxHp ? head.hp / head.maxHp : 0})"></div><span>HP ${head.hp} / ${head.maxHp}</span></div>` : '';
+    const prog = head.progress !== null ? `<div class="bm-line">Bau ${Math.round(head.progress * 100)} %${head.paused ? ' · <em>pausiert</em>' : ''}</div>` : '';
+    const html = `<div class="bm-title">${head.title} <small>${head.variant} · Sockel ${head.socket + 1}</small></div>${hp}${prog}<div class="bm-line">${head.rate}</div>${head.pylon ? `<div class="bm-line">Schild ${head.pylon}</div>` : ''}`;
+    const rowsHtml = rows.map((r, i) => {
+      const armed = glutArmed && r.glutLoss && i === hovered;
+      const cls = ['bm-row', i === hovered ? 'hov' : '', r.enabled ? '' : 'off', armed ? 'armed' : '', shakeRow === r.id ? 'shake' : ''].join(' ');
+      const sub = armed ? 'Glut geht verloren – nochmal bestätigen' : r.enabled ? r.sub : r.reason;
+      return `<div class="${cls}" data-i="${i}" data-id="${r.id}"><span>${r.label}</span><small>${sub}</small></div>`;
+    }).join('');
+    const sig = html + rowsHtml + touch;
+    if (sig !== this.menuSig) {
+      this.menuSig = sig;
+      this.menuHead.innerHTML = html;
+      this.menuRowsEl.innerHTML = rowsHtml;
+      this.menu.classList.toggle('touch', touch);
+    }
+    this.menu.style.setProperty('--anim', anim.toFixed(3));
+  }
+
+  /** Beschriftungen über Sockeln/Gebäuden. */
+  setWorldLabels(labels: readonly WorldLabel[]) {
+    labels.forEach((l, i) => {
+      const el = this.labelEls[i];
+      if (!el) return;
+      el.root.style.display = l.visible ? '' : 'none';
+      if (!l.visible) return;
+      el.root.style.transform = `translate(${l.x.toFixed(1)}px, ${l.y.toFixed(1)}px)`;
+      const sig = `${l.mark}|${l.selected}|${l.touched}|${l.occupiedType}|${l.progress >= 0}|${l.paused}|${l.hp >= 0}|${l.repairing}|${l.noPower}`;
+      if (sig !== el.last) {
+        el.last = sig;
+        el.mark.style.display = l.mark ? '' : 'none';
+        el.mark.className = 'mark ' + (l.mark ?? '') + (l.selected ? ' sel' : '') + (l.touched ? ' touched' : '');
+        el.icon.innerHTML = l.mark === 'occupied' && l.occupiedType ? ICONS[l.occupiedType] : l.mark === 'unsuitable' ? LOCK : l.mark === 'blocked' ? FIGURE : '';
+        el.ringBox.style.display = l.progress >= 0 ? '' : 'none';
+        el.ringBox.classList.toggle('paused', l.paused);
+        el.hp.style.display = l.hp >= 0 ? '' : 'none';
+        el.hp.classList.toggle('repairing', l.repairing);
+        (el.root.querySelector('.nopower') as HTMLElement).style.display = l.noPower ? '' : 'none';
+      }
+      if (l.progress >= 0) el.ring.style.strokeDasharray = `${(l.progress * 100).toFixed(1)} 100`;
+      if (l.hp >= 0) el.hpFill.style.transform = `scaleX(${l.hp.toFixed(3)})`;
+    });
   }
 
   showHit() { this.hitTimer = 0.25; }

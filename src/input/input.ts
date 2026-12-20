@@ -1,24 +1,56 @@
 import { TUNING } from '../config/tuning';
 import { TOUCH_CODES, TouchControls, isTouchDevice } from './touch';
 
-/** Aktionen statt Tasten: Maus/Tastatur und Gamepad werden gleichwertig abgebildet. */
+/** Aktionen statt Tasten: Maus/Tastatur, Gamepad (Codes „PadN“, Standard-Mapping) und Touch gleichwertig. */
 export type Action =
-  | 'jump' | 'sprint' | 'fire' | 'aim' | 'interact' | 'nextTurret' | 'pause';
+  | 'jump' | 'sprint' | 'fire' | 'aim' | 'interact' | 'nextTurret' | 'pause'
+  | 'beltSlot1' | 'beltSlot2' | 'beltSlot3' | 'beltSlot4' | 'beltSlot5' | 'beltSlot6' | 'beltSlot7' | 'beltSlot8' | 'beltPrev' | 'beltNext' | 'buildView'
+  | 'viewPrev' | 'viewNext' | 'viewRelicNext' | 'viewRelicPrev' | 'confirm' | 'cancel' | 'drop'
+  | 'menuUp' | 'menuDown' | 'timeSlow' | 'timeFast' | 'timeSetSlow' | 'timeSetNormal' | 'timeSetFast' | 'buildingMenu';
 
+/** Gürtelplätze 1–8 (Start 5 Plätze; 6–8 erst mit Gürtelerweiterungen ab M4) */
+export const BELT_ACTIONS = ['beltSlot1', 'beltSlot2', 'beltSlot3', 'beltSlot4', 'beltSlot5', 'beltSlot6', 'beltSlot7', 'beltSlot8'] as const;
+
+/** Mausrad: eine Raste = ein „gedrückter“ Code in diesem Frame. */
+export const WHEEL_UP = 'WheelUp';
+export const WHEEL_DOWN = 'WheelDown';
+
+const T = TOUCH_CODES;
 export const DEFAULT_KEYS: Record<Action, string[]> = {
-  jump: ['Space', TOUCH_CODES.jump],
-  sprint: ['ShiftLeft', 'ShiftRight', TOUCH_CODES.sprint],
-  fire: ['Mouse0', TOUCH_CODES.fire],
-  aim: ['Mouse2', TOUCH_CODES.aim],
-  interact: ['KeyE', TOUCH_CODES.interact],
-  nextTurret: ['KeyQ', 'Tab', TOUCH_CODES.nextTurret],
+  jump: ['Space', T.jump, 'Pad0'],
+  sprint: ['ShiftLeft', 'ShiftRight', T.sprint, 'Pad10'],
+  fire: ['Mouse0', T.fire, 'Pad7'],
+  aim: ['Mouse2', T.aim, 'Pad6'],
+  interact: ['KeyE', T.interact, 'Pad3'],
+  nextTurret: ['KeyQ', 'Tab', T.nextTurret, 'Pad4', 'Pad5'],
   // Esc gibt im Browser den Pointer-Lock frei (→ Pause über pointerlockchange); P pausiert/setzt fort
-  pause: ['KeyP', TOUCH_CODES.pause],
-};
-
-// Standard-Gamepad-Mapping (W3C)
-const PAD: Record<Action, number[]> = {
-  jump: [0], sprint: [10], fire: [7], aim: [6], interact: [3], nextTurret: [4, 5], pause: [9],
+  pause: ['KeyP', T.pause, 'Pad9'],
+  beltSlot1: ['Digit1', 'Numpad1', T.belt + '1'],
+  beltSlot2: ['Digit2', 'Numpad2', T.belt + '2'],
+  beltSlot3: ['Digit3', 'Numpad3', T.belt + '3'],
+  beltSlot4: ['Digit4', 'Numpad4', T.belt + '4'],
+  beltSlot5: ['Digit5', 'Numpad5', T.belt + '5'],
+  beltSlot6: ['Digit6', 'Numpad6', T.belt + '6'],
+  beltSlot7: ['Digit7', 'Numpad7', T.belt + '7'],
+  beltSlot8: ['Digit8', 'Numpad8', T.belt + '8'],
+  beltPrev: ['Pad14'],
+  beltNext: ['Pad15'],
+  buildView: ['KeyB', 'Pad2'],
+  viewPrev: ['KeyA', 'ArrowLeft', WHEEL_UP, 'Pad14'],
+  viewNext: ['KeyD', 'ArrowRight', WHEEL_DOWN, 'Pad15'],
+  viewRelicNext: ['KeyR', 'Pad5'],
+  viewRelicPrev: ['Pad4'],
+  confirm: ['Mouse0', 'KeyE', 'Enter', 'NumpadEnter', 'Space', 'Pad0', T.confirm],
+  cancel: ['Mouse2', 'Backspace', 'Escape', 'Pad1', T.cancel],
+  drop: ['KeyX', 'Pad3', T.drop],
+  menuUp: ['KeyW', 'ArrowUp', WHEEL_UP, 'Pad12'],
+  menuDown: ['KeyS', 'ArrowDown', WHEEL_DOWN, 'Pad13'],
+  timeSlow: ['KeyT', 'Pad12'],
+  timeFast: ['KeyG', 'Pad13'],
+  timeSetSlow: [T.timeSlow],
+  timeSetNormal: [T.timeNormal],
+  timeSetFast: [T.timeFast],
+  buildingMenu: [T.buildingMenu],
 };
 
 /**
@@ -60,6 +92,13 @@ export class Input {
   private padPrev = new Set<number>();
   private padNow = new Set<number>();
   keys: Record<Action, string[]> = structuredClone(DEFAULT_KEYS);
+  /** Rohe Maus-Deltas dieses Frames in px (auch ohne Pointer-Lock; Bauansicht-Cursor) */
+  mouseRaw = { x: 0, y: 0 };
+  private rawDX = 0;
+  private rawDY = 0;
+  /** Linker Stick roh (x rechts, y unten), für Bauansicht/Gebäudemenü; Debug kann überschreiben */
+  stick = { x: 0, y: 0 };
+  stickOverride: { x: number; y: number } | null = null;
 
   /** Bewegungsachsen (-1..1): x = rechts, y = vorwärts */
   move = { x: 0, y: 0 };
@@ -106,10 +145,16 @@ export class Input {
     });
     window.addEventListener('mousemove', (e) => {
       if (e.movementX || e.movementY) this.usingGamepad = false;
+      this.rawDX += e.movementX;
+      this.rawDY += e.movementY;
       if (!this.pointerLocked) return;
       this.mouseDX += e.movementX;
       this.mouseDY += e.movementY;
     });
+    canvas.addEventListener('wheel', (e) => {
+      e.preventDefault();
+      if (e.deltaY) this.pressedThisFrame.add(e.deltaY < 0 ? WHEEL_UP : WHEEL_DOWN);
+    }, { passive: false });
   }
 
   private setTouch(on: boolean) {
@@ -120,18 +165,28 @@ export class Input {
 
   /** Einmal pro gerendertem Frame aufrufen, bevor die Spiellogik liest. */
   poll(dt: number, mouseSens: number, touchSens: number = TUNING.touch.lookSensitivity) {
+    const prev = this.padPrev;
     this.padPrev = this.padNow;
-    this.padNow = new Set();
-    let mx = 0, my = 0, lx = 0, ly = 0;
+    this.padNow = prev;
+    this.padNow.clear();
+    let mx = 0, my = 0, lx = 0, ly = 0, rsx = 0, rsy = 0;
     const pads = navigator.getGamepads ? navigator.getGamepads() : [];
     for (const p of pads) {
       if (!p) continue;
       p.buttons.forEach((b, i) => { if (b.pressed) this.padNow.add(i); });
-      mx = dz(p.axes[0] ?? 0); my = -dz(p.axes[1] ?? 0);
+      rsx = p.axes[0] ?? 0; rsy = p.axes[1] ?? 0;
+      mx = dz(rsx); my = -dz(rsy);
       lx = dz(p.axes[2] ?? 0); ly = dz(p.axes[3] ?? 0);
       if (mx || my || lx || ly || this.padNow.size) this.usingGamepad = true;
       break;
     }
+    // Gamepad-Tasten als Codes „PadN“ in dieselben Mengen wie Tastatur/Touch
+    for (const i of this.padNow) if (!this.padPrev.has(i)) { this.pressedThisFrame.add('Pad' + i); this.down.add('Pad' + i); }
+    for (const i of this.padPrev) if (!this.padNow.has(i)) this.down.delete('Pad' + i);
+    this.stick.x = this.stickOverride ? this.stickOverride.x : rsx;
+    this.stick.y = this.stickOverride ? this.stickOverride.y : rsy;
+    this.mouseRaw.x = this.rawDX; this.mouseRaw.y = this.rawDY;
+    this.rawDX = 0; this.rawDY = 0;
     const k = (c: string) => (this.down.has(c) ? 1 : 0);
     const kx = k('KeyD') + k('ArrowRight') - k('KeyA') - k('ArrowLeft');
     const ky = k('KeyW') + k('ArrowUp') - k('KeyS') - k('ArrowDown');
@@ -152,17 +207,22 @@ export class Input {
 
   /** Gamepad-Taste einer Aktion in diesem Frame neu gedrückt (z. B. Start/A auf dem Startbildschirm). */
   padPressed(a: Action): boolean {
-    return PAD[a].some((b) => this.padNow.has(b) && !this.padPrev.has(b));
+    return this.keys[a].some((c) => c.startsWith('Pad') && this.pressedThisFrame.has(c));
   }
 
   held(a: Action): boolean {
-    return this.keys[a].some((c) => this.down.has(c)) || PAD[a].some((b) => this.padNow.has(b));
+    return this.keys[a].some((c) => this.down.has(c));
   }
 
   pressed(a: Action): boolean {
-    return this.keys[a].some((c) => this.pressedThisFrame.has(c)) ||
-      PAD[a].some((b) => this.padNow.has(b) && !this.padPrev.has(b));
+    return this.keys[a].some((c) => this.pressedThisFrame.has(c));
   }
+
+  /** Bestimmter Code in diesem Frame gedrückt (z. B. nur Tastatur T, nicht Steuerkreuz). */
+  pressedCode(code: string): boolean { return this.pressedThisFrame.has(code); }
+
+  /** Kam die Aktion in diesem Frame von einer Gamepad-Taste? */
+  pressedByPad(a: Action): boolean { return this.padPressed(a); }
 
   /** Am Ende des Frames aufrufen. */
   endFrame() { this.pressedThisFrame.clear(); }
@@ -172,5 +232,5 @@ export class Input {
     if (isDown) { if (!this.down.has(code)) this.pressedThisFrame.add(code); this.down.add(code); }
     else this.down.delete(code);
   }
-  simulateLook(dx: number, dy: number) { this.mouseDX += dx; this.mouseDY += dy; }
+  simulateLook(dx: number, dy: number) { this.mouseDX += dx; this.mouseDY += dy; this.rawDX += dx; this.rawDY += dy; }
 }

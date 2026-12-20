@@ -8,6 +8,8 @@ export interface IslandData {
   colliderIndices: Uint32Array;
   /** Höhe der Oberfläche an (x,z), für Platzierung von Objekten */
   heightAt: (x: number, z: number) => number;
+  /** Randradius der Oberseite in Richtung a (atan2(z, x), lokal) */
+  edge: (a: number) => number;
   radius: number;
 }
 
@@ -112,22 +114,37 @@ export function createIsland(seed: number, radius: number, opts: { plateau?: num
   const colliderVertices = new Float32Array(pos.slice(0, topVertexCount * 3));
   const colliderIndices = new Uint32Array(idx.slice(0, topIndexCount));
 
-  return { group, colliderVertices, colliderIndices, heightAt, radius };
+  return { group, colliderVertices, colliderIndices, heightAt, edge, radius };
 }
 
 /** Deko: Bäume, Felsen, hängende Wurzeln, Wasserfall. */
-export function decorateIsland(data: IslandData, seed: number, avoid: { x: number; z: number; r: number }[]) {
+let decoShared: ReturnType<typeof makeDecoShared> | null = null;
+function makeDecoShared() {
+  return {
+    trunkMat: new THREE.MeshStandardMaterial({ color: '#6b4a30', flatShading: true, roughness: 1 }),
+    leafMats: ['#5f9a3e', '#7bb04a', '#4e8a44', '#c49a3c'].map((c) => new THREE.MeshStandardMaterial({ color: c, flatShading: true, roughness: 0.9 })),
+    rockMat: new THREE.MeshStandardMaterial({ color: '#9a8574', flatShading: true, roughness: 1 }),
+    rootMat: new THREE.MeshStandardMaterial({ color: '#5a4030', flatShading: true }),
+    trunkGeo: new THREE.CylinderGeometry(0.12, 0.2, 1.6, 6),
+    leafGeo: new THREE.IcosahedronGeometry(1, 0),
+    rockGeo: new THREE.DodecahedronGeometry(0.6, 0),
+  };
+}
+
+/**
+ * Deko: Bäume, Felsen, hängende Wurzeln. Materialien/Geometrien werden zwischen Inseln geteilt.
+ * Gibt die Positionen (lokal) der platzierten Bäume/Felsen zurück.
+ */
+export function decorateIsland(data: IslandData, seed: number, avoid: { x: number; z: number; r: number }[], opts: { count?: number; roots?: number } = {}): { x: number; z: number }[] {
   const r = rng(seed);
-  const trunkMat = new THREE.MeshStandardMaterial({ color: '#6b4a30', flatShading: true, roughness: 1 });
-  const leafMats = ['#5f9a3e', '#7bb04a', '#4e8a44', '#c49a3c'].map((c) => new THREE.MeshStandardMaterial({ color: c, flatShading: true, roughness: 0.9 }));
-  const rockMat = new THREE.MeshStandardMaterial({ color: '#9a8574', flatShading: true, roughness: 1 });
-  const trunkGeo = new THREE.CylinderGeometry(0.12, 0.2, 1.6, 6);
-  const leafGeo = new THREE.IcosahedronGeometry(1, 0);
-  const rockGeo = new THREE.DodecahedronGeometry(0.6, 0);
+  const D = (decoShared ??= makeDecoShared());
+  const { trunkMat, leafMats, rockMat, trunkGeo, leafGeo, rockGeo } = D;
   const free = (x: number, z: number) => avoid.every((a) => Math.hypot(x - a.x, z - a.z) > a.r);
+  const placedAt: { x: number; z: number }[] = [];
 
   let placed = 0, tries = 0;
-  while (placed < 22 && tries++ < 400) {
+  const count = opts.count ?? 22;
+  while (placed < count && tries++ < 400) {
     const a = r() * Math.PI * 2, d = Math.sqrt(r()) * data.radius * 0.72;
     const x = Math.cos(a) * d, z = Math.sin(a) * d;
     if (!free(x, z)) continue;
@@ -150,11 +167,12 @@ export function decorateIsland(data: IslandData, seed: number, avoid: { x: numbe
       data.group.add(rock);
     }
     placed++;
+    placedAt.push({ x, z });
   }
 
   // hängende Wurzeln an der Unterseite
-  const rootMat = new THREE.MeshStandardMaterial({ color: '#5a4030', flatShading: true });
-  for (let i = 0; i < 26; i++) {
+  const rootMat = D.rootMat;
+  for (let i = 0; i < (opts.roots ?? 26); i++) {
     const a = r() * Math.PI * 2, d = data.radius * (0.35 + r() * 0.45);
     const len = 2 + r() * 5;
     const root = new THREE.Mesh(new THREE.ConeGeometry(0.12 + r() * 0.1, len, 4), rootMat);
@@ -162,4 +180,5 @@ export function decorateIsland(data: IslandData, seed: number, avoid: { x: numbe
     root.rotation.set(Math.PI + (r() - 0.5) * 0.3, 0, (r() - 0.5) * 0.3);
     data.group.add(root);
   }
+  return placedAt;
 }
