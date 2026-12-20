@@ -206,11 +206,17 @@ Kontexte: **Fuß** (zu Fuß, kein Menü), **Bauansicht**, **Gebäudemenü**, **T
 
 ### 5.2 Relikt-Gürtel (`TUNING.belt`)
 
-**Entscheidung:** Der Gürtel **ist** das Inventar: **5 Plätze**, jeder Platz hält **eine Relikt-Art**, **gestapelt bis 9**. Kein Lager auf der Insel.
-**Begründung:** Im Original war der Gürtel die einzige Ablage und seine Begrenzung erzeugte Entscheidungen (verbauen oder liegen lassen). Ohne Stapeln wären 5 Plätze bei 7 Relikten + 2 Abriss-Relikten ständig voll – das wäre Verwaltung statt Entscheidung. Mit Stapeln je Art bleibt der Engpass bei den **Arten** (6 für 5 Plätze), also bei der Frage „Glut oder Kristall, Turm oder Pylon?“. Ein Lager-Gebäude würde einen Sockel kosten und das Tragen bedeutungslos machen; als späteres Ziel denkbar (offene Frage 14).
+**Entscheidung (Product Owner, ersetzt v2):** Der Gürtel ist das Inventar. **Stapeln bis zu einem Limit**, und **Platzzahl wie Stapellimit sind Fortschritt**, den man sich später verdient:
+- **Start:** 5 Plätze, Stapellimit **3** je Platz (`belt.slotsStart`, `belt.stackStart`).
+- **Gürtelerweiterungen** (ab M4, nicht in M2): erhöhen Platzzahl (bis `belt.slotsMax` = 8) bzw. Stapellimit (Stufen `belt.stackSteps` = [3, 5, 9]).
+- **Lager-Gebäude** (ab M4, nicht in M2): belegt einen Sockel und nimmt Relikte auf, die nicht in den Gürtel passen.
+- **Für M2 heißt das:** Platzzahl und Stapellimit sind **Laufzeitzustand** (im Speicherstand gespeichert), nicht feste Konstanten, damit spätere Erweiterungen ohne Umbau möglich sind. Die HUD-Anzeige zeigt das Limit (z. B. „2/3“). Volle Stapel nehmen nichts mehr auf → Hinweis „Stapel voll“ bzw. „Gürtel voll“; das Relikt bleibt liegen.
+- Debug-API: `setBelt(slots, stackLimit)` für Tests.
+
+**Begründung:** Das Limit erzeugt Entscheidungen (verbauen, liegen lassen, tragen), und Erweiterungen geben dem Erkunden ein Ziel. Im Original wuchs der Gürtel laut Quellen offenbar im Spielverlauf (3–6 Plätze genannt, siehe 11).
 
 - **Plätze sind ortsfest:** Neue Art belegt den ersten freien Platz (links zuerst); wird ein Stapel 0, wird der Platz frei, die anderen rutschen **nicht** nach (Muskelgedächtnis 1–5).
-- **Aufnehmen:** gleiche Art vorhanden und Stapel < 9 → +1; sonst freier Platz → neue Art; sonst „Gürtel voll“ (4.3).
+- **Aufnehmen:** gleiche Art vorhanden und Stapel < Stapellimit → +1; sonst freier Platz → neue Art; sonst „Gürtel voll“ (4.3).
 - **Ablegen** (nur in der Bauansicht, `drop`): ein Relikt des gewählten Platzes erscheint 1,2 m vor der Figur auf Brusthöhe und schwebt dort (gleiches Wippen/Drehen wie Fundort-Relikte, ohne Lichtsäule). Nur möglich, wenn die Figur auf der Heimatinsel **steht** (`grounded`) – kein Ablegen im Flug oder über dem Abgrund. Wieder aufsammelbar, sobald die Figur den Aufsammelradius verlassen hat **und** ≥ 1,5 s vergangen sind (verhindert sofortiges Wiederaufnehmen). Abgelegte Relikte werden gespeichert.
 - **Auswahl:** Es gibt immer einen *gewählten* Platz (zuletzt benutzt; beim Start Platz 1). Leere Plätze sind wählbar, öffnen aber keine Bauansicht (Hinweis „Platz leer“).
 - **Anzeige** (7): Leiste mit 5 Feldern; je Feld Prägesymbol des Gebäudes, Rahmen in Variantenfarbe, Stapelzahl unten rechts (ab 2), Tastenziffer oben links (nur Maus/Tastatur).
@@ -315,7 +321,19 @@ Das Menü schließt automatisch, wenn die Figur > Reichweite + 1,0 m vom Sockel 
 ### 6.2 Standardverhalten in Menüs
 - **Bauansicht:** `autoSlow: 'combat'` – automatisch Zeitlupe **nur, wenn Gegner aktiv sind** (ab M3; in M2 also nie). Beim Schließen wird eine **automatisch** gesetzte Zeitlupe zurückgenommen; hat der Spieler in der Bauansicht selbst umgeschaltet, bleibt seine Wahl. Begründung: Wer in Ruhe baut, will eher vorspulen als warten (PO-Wunsch); im Kampf ist die Draufsicht ein Moment der Übersicht und soll nicht zur Falle werden. Option `'always'`/`'never'` für Playtests.
 - **Gebäudemenü:** kein automatischer Wechsel.
-- **M3-Grenze (vorgemerkt):** Schnell nur, wenn keine Gegner aktiv (`fastOnlyWithoutEnemies`). Startet eine Welle bei Schnell → automatisch Normal + Toast „Angriff! Zeit normal“. Schnell-Taste während des Kampfs: verweigert (Doppelklopfen, Zeit-Anzeige wackelt). Zeitlupe bleibt im Kampf erlaubt (ggf. später begrenzt, offene Frage 11).
+- **M3-Grenze (vorgemerkt):** Schnell nur, wenn keine Gegner aktiv (`fastOnlyWithoutEnemies`). Startet eine Welle bei Schnell → automatisch Normal + Toast „Angriff! Zeit normal“. Schnell-Taste während des Kampfs: verweigert (Doppelklopfen, Zeit-Anzeige wackelt). Zeitlupe ist **begrenzt** (6.6).
+
+### 6.6 Zeitreserve – Zeitlupe ist begrenzt (Entscheidung Product Owner)
+Zeitlupe ist ein **strategisches Mittel für Echtzeitkämpfe**, kein Dauerzustand. Sie verbraucht eine **Zeitreserve** (`TUNING.time.reserve`):
+- **Kapazität** 6 s Echtzeit Zeitlupe (`reserve.max`), Start voll.
+- **Verbrauch** 1 s pro Sekunde Echtzeit, solange Zeitlupe aktiv ist (auch während des Übergangs).
+- **Aufladen** nur außerhalb der Zeitlupe, nach `reserve.regenDelay` = 1,5 s, mit `reserve.regenPerSec` = 0,2 s/s (leer → voll in 30 s). Bei Schnell **kein** Aufladen (sonst lädt man per Vorspulen auf).
+- **Aktivieren** nur mit mindestens `reserve.minToActivate` = 1 s; sonst Doppelklopfen + Anzeige wackelt.
+- **Leer** → automatisch zurück auf Normal, kurzer Klang („Uhr läuft ab“).
+- **Pause** und Gebäudemenü verbrauchen nichts. Automatische Zeitlupe (M3, `autoSlow: 'combat'`) verbraucht ebenfalls Reserve.
+- **Anzeige:** Ring/Leiste an der Zeit-Anzeige; blinkt unter 1 s. Touch: Füllstand im Zeitlupe-Feld des Drei-Feld-Schalters.
+- **Später (M4+):** Kapazität und Aufladung als Fortschritt (Relikte/Gebäude) – im Speicherstand bereits als Laufzeitwerte führen.
+- **Abnahme:** 6 s Zeitlupe → automatisch Normal (± 1 Frame); Aktivieren mit 0,5 s Reserve verweigert; nach 1,5 s Verzögerung lädt 0,2 s/s; bei 3× kein Aufladen.
 
 ### 6.3 Anzeige
 - **Maus/Tastatur & Gamepad:** rechts neben der Energieleiste ein kleines Zeit-Symbol (stilisierte Sanduhr aus Messing) mit Text „0,3×“ / „1×“ / „3×“. Bei 1× nach 2 s auf 40 % Deckkraft gedimmt; bei Zeitlupe/Schnell voll sichtbar mit Farbton (Zeitlupe kühles Blau, Schnell Bernstein). Darunter für 2 s der Tastenhinweis „[T] Zeitlupe · [G] Schnell“ (Gamepad „[↑] / [↓]“) nach jedem Wechsel und beim ersten Spielstart.
@@ -481,6 +499,11 @@ Für Touch-Tests: `press('TouchBuildingMenu')`/`release(...)`, `press('TouchTime
 **Lohnt sich nachzulesen**, sobald `archive.org`/`oldgamesdownload.com` erreichbar sind: Handbuch und Referenzkarte zu Pause/Tempo beim Platzieren, Gürtel-Stapelung, Verlust roter Artefakte beim Zerlegen.
 
 ---
+
+### 11.x Nachtrag Product Owner
+- **Gürtel:** Original-Gürtel wuchs vermutlich im Spielverlauf → bei uns Stapellimit + Platzzahl als verdienbarer Fortschritt (Erweiterungen, Lager-Gebäude ab M4).
+- **Zeitsteuerung:** Im Original nicht belegt (eigene Ergänzung). Zeitlupe als begrenzte Ressource für Echtzeitkämpfe; Schnellvorlauf für Wartezeiten.
+- **Quelle der Wahl:** Original-Handbuch (archive.org, im Netzwerk derzeit gesperrt) und vom Product Owner gelieferte Screenshots aus Gameplay-Videos.
 
 ## 12. Auswirkung auf bestehenden Code (`src/systems/`)
 
