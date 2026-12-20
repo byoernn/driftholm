@@ -11,13 +11,44 @@ export const DEFAULT_KEYS: Record<Action, string[]> = {
   aim: ['Mouse2'],
   interact: ['KeyE'],
   nextTurret: ['KeyQ', 'Tab'],
-  pause: ['Escape', 'KeyP'],
+  // Esc gibt im Browser den Pointer-Lock frei (→ Pause über pointerlockchange); P pausiert/setzt fort
+  pause: ['KeyP'],
 };
 
 // Standard-Gamepad-Mapping (W3C)
 const PAD: Record<Action, number[]> = {
   jump: [0], sprint: [10], fire: [7], aim: [6], interact: [3], nextTurret: [4, 5], pause: [9],
 };
+
+/**
+ * Fordert Pointer-Lock an und meldet das Ergebnis. Behandelt alte (void) und neue (Promise) API
+ * sowie pointerlockerror. Löst nie eine unbehandelte Rejection aus.
+ */
+export function requestPointerLockSafe(el: HTMLElement): Promise<boolean> {
+  return new Promise((resolve) => {
+    if (!el.requestPointerLock) { resolve(false); return; }
+    let done = false;
+    const finish = (ok: boolean) => {
+      if (done) return;
+      done = true;
+      document.removeEventListener('pointerlockchange', onChange);
+      document.removeEventListener('pointerlockerror', onError);
+      resolve(ok);
+    };
+    const onChange = () => finish(document.pointerLockElement === el);
+    const onError = () => finish(false);
+    document.addEventListener('pointerlockchange', onChange);
+    document.addEventListener('pointerlockerror', onError);
+    try {
+      const r = el.requestPointerLock() as unknown;
+      if (r && typeof (r as Promise<void>).then === 'function') {
+        (r as Promise<void>).then(() => finish(document.pointerLockElement === el), () => finish(false));
+      }
+    } catch {
+      finish(false);
+    }
+  });
+}
 
 const DEADZONE = 0.18;
 const dz = (v: number) => (Math.abs(v) < DEADZONE ? 0 : (v - Math.sign(v) * DEADZONE) / (1 - DEADZONE));
@@ -37,6 +68,8 @@ export class Input {
   private mouseDY = 0;
   usingGamepad = false;
   pointerLocked = false;
+  /** Klick ins Spielfeld fordert Pointer-Lock an (aus, solange pausiert) */
+  lockOnClick = true;
 
   constructor(private canvas: HTMLElement) {
     window.addEventListener('keydown', (e) => {
@@ -51,7 +84,7 @@ export class Input {
       const c = 'Mouse' + e.button;
       if (!this.down.has(c)) this.pressedThisFrame.add(c);
       this.down.add(c);
-      if (!this.pointerLocked) canvas.requestPointerLock?.();
+      if (!this.pointerLocked && this.lockOnClick) void requestPointerLockSafe(canvas);
       this.usingGamepad = false;
     });
     window.addEventListener('mouseup', (e) => this.down.delete('Mouse' + e.button));
@@ -60,6 +93,7 @@ export class Input {
       this.pointerLocked = document.pointerLockElement === canvas;
     });
     window.addEventListener('mousemove', (e) => {
+      if (e.movementX || e.movementY) this.usingGamepad = false;
       if (!this.pointerLocked) return;
       this.mouseDX += e.movementX;
       this.mouseDY += e.movementY;
@@ -93,6 +127,11 @@ export class Input {
     this.look.x = this.mouseDX * mouseSens + lx * ps;
     this.look.y = (this.mouseDY * mouseSens + ly * ps) * inv;
     this.mouseDX = 0; this.mouseDY = 0;
+  }
+
+  /** Gamepad-Taste einer Aktion in diesem Frame neu gedrückt (z. B. Start/A auf dem Startbildschirm). */
+  padPressed(a: Action): boolean {
+    return PAD[a].some((b) => this.padNow.has(b) && !this.padPrev.has(b));
   }
 
   held(a: Action): boolean {

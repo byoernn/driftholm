@@ -13,6 +13,10 @@ export class Targets {
   private partGeo = new THREE.TetrahedronGeometry(0.35, 0);
   private partMat = new THREE.MeshStandardMaterial({ color: '#ffcf70', emissive: '#ff8a3c', emissiveIntensity: 1.2, flatShading: true });
   score = 0;
+  private ab = new THREE.Vector3();
+  private ac = new THREE.Vector3();
+  private closest = new THREE.Vector3();
+  private hitPos = new THREE.Vector3();
 
   constructor(scene: THREE.Scene) {
     const flat = (c: string, e = 0) => new THREE.MeshStandardMaterial({ color: c, flatShading: true, roughness: 0.7, emissive: c, emissiveIntensity: e });
@@ -66,19 +70,20 @@ export class Targets {
     }
   }
 
-  /** Prüft Segment a->b gegen alle Ziele. Gibt Trefferposition zurück. */
+  /** Prüft Segment a->b gegen alle Ziele. Gibt die Trefferposition zurück (wiederverwendeter Vektor – sofort kopieren). */
   hitTest(a: THREE.Vector3, b: THREE.Vector3): THREE.Vector3 | null {
-    const ab = b.clone().sub(a), len2 = ab.lengthSq();
+    const ab = this.ab.copy(b).sub(a), len2 = ab.lengthSq();
+    const hitR = TUNING.targets.radius * TUNING.targets.hitRadiusFactor;
     for (const t of this.list) {
       if (!t.alive) continue;
       const c = t.mesh.position;
-      const tt = len2 > 0 ? Math.max(0, Math.min(1, c.clone().sub(a).dot(ab) / len2)) : 0;
-      const closest = a.clone().addScaledVector(ab, tt);
-      if (closest.distanceTo(c) < TUNING.targets.radius * 1.25) {
+      const tt = len2 > 0 ? Math.max(0, Math.min(1, this.ac.copy(c).sub(a).dot(ab) / len2)) : 0;
+      const closest = this.closest.copy(a).addScaledVector(ab, tt);
+      if (closest.distanceTo(c) < hitR) {
         t.alive = false; t.mesh.visible = false; t.respawn = TUNING.targets.respawnTime;
         this.score++;
         this.burst(c);
-        return c.clone();
+        return this.hitPos.copy(c);
       }
     }
     return null;
@@ -92,6 +97,11 @@ export class Targets {
       this.group.add(m);
       this.particles.push({ m, v, life: 0.9 + this.r() * 0.5 });
     }
+  }
+
+  /** Für Debug/QA: Positionen und Zustand aller Ziele. */
+  snapshot() {
+    return this.list.map((t) => ({ x: t.mesh.position.x, y: t.mesh.position.y, z: t.mesh.position.z, alive: t.alive }));
   }
 
   get aliveCount() { return this.list.filter((t) => t.alive).length; }
