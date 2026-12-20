@@ -11,6 +11,8 @@ npm run dev
 Dokumente: [Game Design](docs/GAME-DESIGN.md) · [Art Direction](docs/ART-DIRECTION.md) · [Stimmungsanalyse](docs/ESSENCE.md) · [M1-Spezifikation](docs/specs/M1-gefuehl-prototyp.md)
 
 ## Deployment
-Cloudflare Pages ist direkt mit diesem Repo verbunden (Build: `npm run build`, Ausgabe: `dist`, `NODE_VERSION=22`).
-Jeder Push auf `main` geht live unter https://driftholm.pages.dev, andere Branches bekommen eine eigene Vorschau-URL.
-GitHub Actions prüft parallel Typen, Unit- und E2E-Tests.
+Cloudflare Workers Builds ist direkt mit diesem Repo verbunden (statische Assets, Konfiguration in `wrangler.jsonc`):
+- Build command: `npm run build`
+- Deploy command: `npx wrangler deploy`
+
+Jeder Push auf `main` geht live. GitHub Actions prüft parallel Typen, Unit- und E2E-Tests.

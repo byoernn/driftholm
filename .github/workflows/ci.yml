@@ -5,7 +5,7 @@ on:
     branches: [main]
   pull_request:
 
-# Deployment übernimmt Cloudflare Pages per Git-Integration (Build: npm run build, Ausgabe: dist)
+# Deployment übernimmt Cloudflare Workers Builds per Git-Integration (siehe wrangler.jsonc)
 permissions:
   contents: read
 
