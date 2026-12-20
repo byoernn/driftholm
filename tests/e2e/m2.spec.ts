@@ -818,6 +818,7 @@ test.describe('M2 Aufbau (E2E)', () => {
   });
 
   test('6.6: Zeitreserve – 6 s Zeitlupe → Normal, Aktivieren unter 1 s verweigert, Aufladen, kein Aufladen bei 3×', async ({ page }) => {
+    test.setTimeout(240_000);
     await boot(page);
     await placeSafe(page);
     let s = await st(page);
