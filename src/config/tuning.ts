@@ -24,6 +24,26 @@ export const TUNING = {
     turnSpeedDeg: 720,
     respawnDelay: 3,
     killY: -80,
+    /** Kleine Abwärtsgeschwindigkeit am Boden, damit der Charakter-Controller Bodenkontakt/Rutschen erkennt (m/s) */
+    groundStick: 0.6,
+    /** Rapier-Charakter-Controller */
+    controller: {
+      /** Hautabstand zur Geometrie */
+      offset: 0.02,
+      autostepMaxHeight: 0.45,
+      autostepMinWidth: 0.25,
+      snapToGround: 0.35,
+      maxSlopeClimbDeg: 50,
+      minSlopeSlideDeg: 55,
+      /** Bewegt sich der Spieler nach oben weniger als dieser Anteil der gewünschten Strecke, gilt die Decke als getroffen */
+      ceilingHitRatio: 0.5,
+    },
+    /** Optik: Lauf-Wippen und Vorlage */
+    walkBobFreq: 2.2,
+    walkBobHeight: 0.06,
+    walkBobFullSpeed: 3,
+    leanPerSpeed: 0.015,
+    leanMax: 0.15,
   },
   jetpack: {
     /** Beschleunigung nach oben (zusätzlich zur Schwerkraft wird diese kompensiert) */
@@ -52,23 +72,67 @@ export const TUNING = {
     mouseSensitivity: 0.0022,
     gamepadSensitivity: 2.8,
     invertY: false,
+    /** Abstand zu Hindernissen beim Kamera-Raycast und Mindestabstand zur Figur */
+    collisionPadding: 0.3,
+    minDistance: 0.6,
+    /** Kamera-Neigung nach dem Aussteigen aus einem Turm (rad) */
+    exitPitch: -0.15,
+    /** Kamera hinter/über dem Turm-Drehpunkt (m), normal und mit Zoom */
+    turretOffsetUp: 2.0,
+    turretOffsetBack: 6.0,
+    turretZoomOffsetUp: 1.2,
+    turretZoomOffsetBack: 2.6,
+    /** Glättung der FOV-Annäherung außerhalb von Übergängen */
+    fovSharpness: 10,
+    /** Rückstoß-Kick (Abklingrate 1/s) und Screen Shake */
+    kickDecay: 14,
+    shakeDecay: 6,
+    /** maximaler Zitterwinkel bei voller Shake-Stärke (rad) */
+    shakeAngle: 0.03,
+    shakePerShot: 0.12,
+    shakePerHit: 0.2,
   },
   turret: {
+    /** Horizontale Reichweite zum Besetzen, gemessen vom Sockelrand (baseRadius) */
     interactRange: 2.6,
+    /** Bezugsradius des Sockels für die Reichweite */
+    baseRadius: 1.4,
+    /** Maximale Höhendifferenz Füße ↔ Sockelfuß zum Besetzen */
+    interactMaxHeight: 2.5,
+    /** Höhe des Dreh-/Kamerapunkts über dem Sockelfuß */
+    pivotHeight: 2.2,
+    /** Aussteigen: Abstand hinter dem Turm und Luft über dem Gelände */
+    exitDistance: 2.4,
+    exitClearance: 0.15,
     maxYawSpeedDeg: 110,
     maxPitchSpeedDeg: 80,
     /** Trägheit: Zeitkonstante, mit der der Turm seine Drehrate aufbaut */
-    inertia: 0.09,
+    inertia: 0.06,
+    /**
+     * Verstärkung Winkel­fehler → Wunsch-Drehrate (1/s). Ausgelegt auf Dämpfung ζ ≈ 0,8:
+     * ζ = 1 / (2·√(aimGain·inertia)) → aimGain = 1 / (4·0,8²·0,06) ≈ 6,5
+     */
+    aimGain: 6.5,
     minPitchDeg: -25,
     maxPitchDeg: 55,
+    /** Mittlerer Schussabstand (≈ 9,1 Schuss/s); wird nicht auf 60-Hz-Schritte gerundet */
     fireInterval: 0.11,
     projectileSpeed: 140,
     projectileLife: 2.2,
-    heatPerShot: 0.055,
-    coolPerSec: 0.45,
+    /** Sinkrate der Geschosse (m/s²) */
+    projectileGravity: 2,
+    /** 38 Schüsse bis Überhitzung → 37 · 0,11 s ≈ 4,07 s Dauerfeuer (A13: 4,0 ± 0,5 s) */
+    heatPerShot: 0.027,
+    /** Abkühlung erst, wenn so lange nicht gefeuert wurde */
+    coolDelay: 0.35,
+    /** 0,35 s + (1 − 0,35) / 0,65 = 1,35 s bis feuerbereit nach Überhitzung (A13: ≤ 1,5 s) */
+    coolPerSec: 0.65,
     /** Unter diesem Wert ist ein überhitzter Turm wieder feuerbereit */
     overheatRecover: 0.35,
     recoilKickDeg: 0.6,
+    /** Rohr-Rücklauf: Weg (m) und Rückstellrate (1/s) */
+    recoilDistance: 0.25,
+    recoilReturn: 6,
     aimSensitivity: 0.0018,
   },
   targets: {
@@ -77,6 +141,12 @@ export const TUNING = {
     radius: 1.1,
     orbitMin: 45,
     orbitMax: 110,
+    /** Trefferradius = radius · hitRadiusFactor (etwas großzügiger als das Modell) */
+    hitRadiusFactor: 1.25,
+  },
+  debug: {
+    /** Glättung der FPS-Anzeige (Anteil pro Frame) */
+    fpsSmoothing: 0.05,
   },
 } as const;
 

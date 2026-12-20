@@ -1,6 +1,6 @@
 import * as THREE from 'three/webgpu';
 import { TUNING } from '../config/tuning';
-import { aimTurret, createTurretState, dirFromAngles, stepTurret, type TurretState } from './turretLogic';
+import { aimTurret, createTurretState, dirFromAngles, stepTurret, turretExitPoint, turretReach, type TurretState } from './turretLogic';
 
 /** Geschützturm: Steinsockel, drehbarer Kopf aus Holz und Messing, Doppellauf. */
 export class Turret {
@@ -55,7 +55,9 @@ export class Turret {
 
   /** Weltposition des Drehpunkts (für Kamera). */
   getPivot(out = this.pivot) {
-    return out.copy(this.group.position).add(new THREE.Vector3(0, 2.2, 0));
+    out.copy(this.group.position);
+    out.y += TUNING.turret.pivotHeight;
+    return out;
   }
 
   aim(dYaw: number, dPitch: number) { aimTurret(this.state, dYaw, dPitch); }
@@ -63,7 +65,7 @@ export class Turret {
   /** Liefert Mündungsposition + Richtung, wenn geschossen wurde. */
   step(dt: number, wantFire: boolean): { origin: THREE.Vector3; dir: THREE.Vector3 } | null {
     const fired = stepTurret(this.state, dt, wantFire);
-    this.recoil = this.recoil.map((r) => Math.max(0, r - dt * 6));
+    for (let i = 0; i < this.recoil.length; i++) this.recoil[i] = Math.max(0, this.recoil[i] - dt * TUNING.turret.recoilReturn);
     if (!fired) return null;
     const b = this.barrels[this.barrelIdx];
     this.recoil[this.barrelIdx] = 1;
@@ -77,17 +79,21 @@ export class Turret {
   sync() {
     this.yawNode.rotation.y = this.state.yaw;
     this.pitchNode.rotation.x = this.state.pitch;
-    this.barrels.forEach((b, i) => { b.position.z = -1.1 + this.recoil[i] * 0.25; });
+    this.barrels.forEach((b, i) => { b.position.z = -1.1 + this.recoil[i] * TUNING.turret.recoilDistance; });
     this.group.updateMatrixWorld(true);
   }
 
-  /** Wo der Spieler beim Aussteigen landet (hinter dem Turm). */
-  exitPoint(): THREE.Vector3 {
-    const [x, , z] = dirFromAngles(this.state.yaw, 0);
-    return this.group.position.clone().add(new THREE.Vector3(-x * 2.4, 1.6, -z * 2.4));
+  /** Wo der Spieler beim Aussteigen landet (Kapselmitte hinter dem Turm, über dem Gelände). */
+  exitPoint(heightAt: (x: number, z: number) => number) {
+    return turretExitPoint(this.group.position.x, this.group.position.z, this.state.yaw, heightAt);
+  }
+
+  /** Abstand der Füße zum Sockelrand, wenn in Reichweite, sonst -1. */
+  reach(feet: THREE.Vector3) {
+    const p = this.group.position;
+    return turretReach(feet.x, feet.y, feet.z, p.x, p.y, p.z);
   }
 
   get heatRatio() { return this.state.heat; }
   get isOverheated() { return this.state.overheated; }
-  static readonly range = TUNING.turret.interactRange;
 }

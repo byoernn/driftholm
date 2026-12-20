@@ -272,36 +272,71 @@ test.describe('M1 Abnahme (E2E)', () => {
     expect(exit.mode).toBe('foot');
   });
 
-  test('A13: Dauerfeuer → Überhitzung; Feuern erst wieder unter 35 % Hitze', async ({ page }) => {
+  test('A13: Überhitzung nach 4,0 ± 0,5 s Dauerfeuer; feuerbereit ≤ 1,5 s nach Loslassen, erst ≤ 35 % Hitze', async ({ page }) => {
     await boot(page);
     await enterTurret(page, 0);
     await page.screenshot({ path: `${SHOTS}/m1-turm.png` });
     await press(page, 'Mouse0');
     const r = await page.evaluate(() => {
       const d = (window as any).__driftholm;
-      let frames = 0, maxShots = 0;
-      // Überhitzen dauert lange (s. Befund) → in 0,1-s-Frames vorspulen; Physik/Turm laufen trotzdem im festen 60-Hz-Schritt
-      while (!d.state().turret.overheated && frames < 1200) { d.advance(1, 0.1); frames++; maxShots = Math.max(maxShots, d.state().shots); }
-      const overheatedAfter = frames * 0.1;
-      // weiter halten: wann wird wieder gefeuert, und bei welcher Hitze?
-      let prev = d.state().turret.heat, resumeHeatBefore = -1, waited = 0, shotsWhileOverheated = 0;
-      for (let i = 0; i < 60 * 10; i++) {
-        d.advance(1, 1 / 60); waited++;
-        const s = d.state().turret;
-        if (s.heat > prev + 1e-6) { resumeHeatBefore = prev; break; }
-        if (s.overheated && s.heat > prev + 1e-6) shotsWhileOverheated++;
-        prev = s.heat;
+      const shots0 = d.state().shots;
+      let frames = 0, firstShot = -1, prevHeat = d.state().turret.heat;
+      while (!d.state().turret.overheated && frames < 60 * 10) {
+        d.advance(1, 1 / 60); frames++;
+        const h = d.state().turret.heat;
+        if (firstShot < 0 && h > prevHeat + 1e-9) firstShot = frames;
+        prevHeat = h;
       }
-      return { overheatedAfter, maxShots, resumeHeatBefore, waited, shotsWhileOverheated };
+      return { secs: (frames - firstShot) / 60, frames, firstShot, shots: d.state().shots - shots0, heat: d.state().turret.heat };
     });
     await release(page, 'Mouse0');
-    record('A13 Zeit bis Überhitzung bei Dauerfeuer s', +r.overheatedAfter.toFixed(2));
-    record('A13 Hitze im Schritt des ersten Schusses nach Überhitzung (nach Abkühlung)', +(r.resumeHeatBefore - TUNING.turret.coolPerSec / 60).toFixed(4));
-    record('A13 Sperrzeit s', +(r.waited / 60).toFixed(2));
-    expect(r.maxShots).toBeGreaterThan(0);
-    expect(r.overheatedAfter).toBeLessThan(120);
-    expect(r.resumeHeatBefore).toBeGreaterThanOrEqual(0);
-    expect(r.resumeHeatBefore - TUNING.turret.coolPerSec / 60).toBeLessThanOrEqual(0.35 + 1e-9);
+    const rec = await page.evaluate(() => {
+      const d = (window as any).__driftholm;
+      let waited = 0;
+      while (d.state().turret.overheated && waited < 600) { d.advance(1, 1 / 60); waited++; }
+      const heatReady = d.state().turret.heat;
+      // wieder feuern: der erste Schritt mit gedrücktem Feuer schießt
+      const prev = d.state().turret.heat;
+      d.press('Mouse0'); d.advance(1, 1 / 60); d.release('Mouse0');
+      return { waited, heatReady, fired: d.state().turret.heat > prev + 1e-9 };
+    });
+    record('A13 Zeit bis Überhitzung bei Dauerfeuer s', +r.secs.toFixed(2));
+    record('A13 feuerbereit nach Loslassen s', +(rec.waited / 60).toFixed(2));
+    record('A13 Hitze bei Feuerbereitschaft', +rec.heatReady.toFixed(4));
+    expect(r.firstShot).toBeGreaterThan(0);
+    expect(Math.abs(r.secs - 4.0)).toBeLessThanOrEqual(0.5);
+    expect(rec.waited / 60).toBeLessThanOrEqual(1.5);
+    expect(rec.heatReady).toBeLessThanOrEqual(TUNING.turret.overheatRecover + 1e-9);
+    expect(rec.fired).toBe(true);
+  });
+
+  test('R1: Sprung löst bei 144 Hz zuverlässig aus (Flanke bis zum nächsten Fixed-Step gepuffert)', async ({ page }) => {
+    await boot(page);
+    const r = await page.evaluate(() => {
+      const d = (window as any).__driftholm;
+      const results: { jumped: boolean; vy: number }[] = [];
+      // 144:60 = 12:5 → 12 Versuche mit je 1 Frame Phasenversatz decken alle Lagen des Akkumulators ab
+      for (let trial = 0; trial < 12; trial++) {
+        d.advance(1, 1 / 144);
+        d.press('Space'); d.advance(1, 1 / 144); d.release('Space');
+        d.advance(3, 1 / 144); // spätestens hier lief ein Fixed-Step
+        const vy = d.state().player.vy;
+        results.push({ jumped: vy > 3, vy });
+        d.advance(10, 0.1); // landen (Fixed-Steps laufen trotzdem in 1/60 s)
+      }
+      return results;
+    });
+    record('R1 vy kurz nach Tippen bei 144 Hz', r.map((x) => +x.vy.toFixed(2)));
+    expect(r.every((x) => x.jumped)).toBe(true);
+  });
+
+  test('Debug-API: Kameraposition und Ziele abrufbar', async ({ page }) => {
+    await boot(page);
+    const s = await st(page) as State & { camera: { position: V3 } };
+    const tg = await page.evaluate(() => (window as any).__driftholm.targets() as (V3 & { alive: boolean })[]);
+    expect(Number.isFinite(s.camera.position.x)).toBe(true);
+    expect(tg.length).toBe(TUNING.targets.count);
+    expect(tg.every((t) => t.alive)).toBe(true);
   });
 
   test('A14: Q/Tab wechselt zum nächsten Turm ohne Aussteigen', async ({ page }) => {
@@ -329,7 +364,7 @@ test.describe('M1 Abnahme (E2E)', () => {
     await boot(page);
     const s0 = await enterTurret(page, 0);
     const tp = (await turretPositions(page))[s0.turret.index];
-    const pivot = { x: tp.x, y: tp.y + 2.2, z: tp.z };
+    const pivot = { x: tp.x, y: tp.y + TUNING.turret.pivotHeight, z: tp.z };
 
     // Nachbildung der Ballonbahnen aus src/world/targets.ts (deterministisch, rng(7))
     const T = TUNING.targets;
@@ -348,13 +383,14 @@ test.describe('M1 Abnahme (E2E)', () => {
       return { x: Math.cos(a) * g.radius, y: g.height + Math.sin(t * 0.7 + g.phase) * 1.5, z: Math.sin(a) * g.radius };
     };
     const V = TUNING.turret.projectileSpeed;
+    const G = TUNING.turret.projectileGravity;
     const ad = (a: number, b: number) => { let d = (b - a) % (2 * Math.PI); if (d > Math.PI) d -= 2 * Math.PI; if (d <= -Math.PI) d += 2 * Math.PI; return d; };
     const solve = (g: Tg, t: number) => {
       let tf = 0.3, yaw = 0, pitch = 0, dist = 0;
       for (let k = 0; k < 6; k++) {
         const p = posAt(g, t + tf);
         const dx = p.x - pivot.x, dz = p.z - pivot.z;
-        const dy = p.y + tf * tf - pivot.y; // Geschoss-Sinkrate 2 m/s² (projectiles.ts) → Fall 0,5·2·t²
+        const dy = p.y + 0.5 * G * tf * tf - pivot.y; // Geschoss-Sinkrate (tuning) → Fall 0,5·G·t²
         dist = Math.hypot(dx, dy, dz);
         yaw = Math.atan2(-dx, -dz);
         pitch = Math.asin(dy / dist);
@@ -369,7 +405,8 @@ test.describe('M1 Abnahme (E2E)', () => {
      * Verfolgt Ziel g im Browser (eine evaluate-Schleife, schnell) und schießt, sobald das Geschütz
      * genau genug ausgerichtet ist. Liefert Score-Differenz und Diagnose.
      */
-    const engage = (g: Tg, maxFrames = 600, maxMiss = 0.6) => page.evaluate(({ g, pivot, V, sens, maxFrames, maxMiss }) => {
+    const K = TUNING.turret.aimGain;
+    const engage = (g: Tg, maxFrames = 600, maxMiss = 0.6) => page.evaluate(({ g, pivot, V, G, K, sens, maxFrames, maxMiss }) => {
       const d = (window as any).__driftholm;
       const ad = (a: number, b: number) => { let x = (b - a) % (2 * Math.PI); if (x > Math.PI) x -= 2 * Math.PI; if (x <= -Math.PI) x += 2 * Math.PI; return x; };
       const posAt = (t: number) => { const a = g.phase + t * g.speed; return { x: Math.cos(a) * g.radius, y: g.height + Math.sin(t * 0.7 + g.phase) * 1.5, z: Math.sin(a) * g.radius }; };
@@ -377,11 +414,16 @@ test.describe('M1 Abnahme (E2E)', () => {
         let tf = 0.3, yaw = 0, pitch = 0, dist = 0;
         for (let k = 0; k < 6; k++) {
           const p = posAt(t + tf);
-          const dx = p.x - pivot.x, dz = p.z - pivot.z, dy = p.y + tf * tf - pivot.y;
+          const dx = p.x - pivot.x, dz = p.z - pivot.z, dy = p.y + 0.5 * G * tf * tf - pivot.y;
           dist = Math.hypot(dx, dy, dz); yaw = Math.atan2(-dx, -dz); pitch = Math.asin(dy / dist);
           tf = Math.max(0, dist - 2.05) / V;
         }
         return { yaw, pitch, dist };
+      };
+      // Spieler-Vorhalt: Der Turm folgt dem Zielpunkt mit Nachlauf ω/aimGain → Zielpunkt um diesen Betrag vorverlegen
+      const solLead = (t: number) => {
+        const a = solve(t), b = solve(t + 0.1);
+        return { yaw: a.yaw + ad(a.yaw, b.yaw) / 0.1 / K, pitch: a.pitch + (b.pitch - a.pitch) / 0.1 / K };
       };
       const start = d.state().score;
       let shotsFired = 0, since = 999, minMiss = Infinity;
@@ -389,7 +431,8 @@ test.describe('M1 Abnahme (E2E)', () => {
         const s = d.state();
         if (s.score > start) return { gained: s.score - start, shotsFired, frames: f, minMiss };
         const sol = solve(s.time + 1 / 60);
-        d.look(-ad(s.turret.aimYaw, sol.yaw) / sens, (s.turret.aimPitch - sol.pitch) / sens);
+        const lead = solLead(s.time + 1 / 60);
+        d.look(-ad(s.turret.aimYaw, lead.yaw) / sens, (s.turret.aimPitch - lead.pitch) / sens);
         const ey = ad(s.turret.yaw, sol.yaw), ep = s.turret.pitch - sol.pitch;
         const miss = Math.hypot(ey * Math.cos(sol.pitch), ep) * sol.dist;
         minMiss = Math.min(minMiss, miss);
@@ -398,7 +441,7 @@ test.describe('M1 Abnahme (E2E)', () => {
         } else { d.advance(1, 1 / 60); since++; }
       }
       return { gained: d.state().score - start, shotsFired, frames: maxFrames, minMiss };
-    }, { g, pivot, V, sens, maxFrames, maxMiss });
+    }, { g, pivot, V, G, K, sens, maxFrames, maxMiss });
 
     // Ziel wählen: kleinster Schwenkwinkel, Höhenwinkel innerhalb der Turmgrenzen
     const now = (await st(page)).time;

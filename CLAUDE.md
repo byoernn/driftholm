@@ -15,4 +15,4 @@ Rollen liegen in `.claude/agents/`. Ablauf pro Feature: game-designer (Spezifika
 - `npm run dev` – Entwicklungsserver
 - `npm run typecheck`, `npm test`, `npm run test:e2e`
 - `?test` in der URL überspringt den Startbildschirm, `?webgl` erzwingt WebGL2
-- Debug-API im Browser: `window.__driftholm` (state, press, release, look, advance, teleport)
+- Debug-API im Browser: `window.__driftholm` (state inkl. camera.position, targets, press, release, look, advance, teleport, stopLoop/startLoop)
