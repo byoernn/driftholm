@@ -103,3 +103,20 @@ export function sphereOccludes(cam: P3, target: P3, c: P3, r: number, margin: nu
   if (Math.hypot(cam.x - c.x, cam.y - c.y, cam.z - c.z) < r + near) return true;
   return pointSegmentDistance(c, cam, target) < r + margin;
 }
+
+/** Seedbarer Zufallsgenerator (mulberry32) mit neu setzbarem Seed – für Mission/Gegner (deterministische Tests). */
+export class Rng {
+  private a = 0;
+  constructor(seed = 1) { this.seed(seed); }
+  seed(n: number) { this.a = n >>> 0; }
+  next(): number {
+    this.a = (this.a + 0x6d2b79f5) >>> 0;
+    let t = this.a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  }
+  range(lo: number, hi: number): number { return lo + (hi - lo) * this.next(); }
+  /** −1 oder +1 */
+  sign(): number { return this.next() < 0.5 ? -1 : 1; }
+}

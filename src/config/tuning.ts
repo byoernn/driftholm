@@ -145,6 +145,10 @@ export const TUNING = {
     recoilDistance: 0.25,
     recoilReturn: 6,
     aimSensitivity: 0.0018,
+    /** M3: Schaden je Geschosstreffer (bemannt wie automatisch) */
+    damage: 10,
+    /** M3: Zielhilfe bemannt mit Gamepad/Touch – Geschosse werden in diesem Kegel zum nächsten Gegner gelenkt (Grad) */
+    aimAssistDeg: 2,
   },
   targets: {
     count: 7,
@@ -379,10 +383,15 @@ export const TUNING = {
       pylon: {
         cost: 50, buildTime: 10, hp: 200,
         drain: 1.0,
-        /** Kuppelradius um den Pylon (m); Wirkung gegen Schaden ab M3 */
-        radius: 12,
-        /** Schaden, den die Kuppel in M3 abfängt (Anteil) – nur vorgemerkt */
+        /**
+         * Kuppelradius um den Pylon (m). M3: 15 statt 12, damit ein Pylon auf Sockel 3/6 (14 m von der Mitte) den Herzstein deckt
+         * (Spezifikation M3 5.3). Glut × 1,3 = 19,5 m.
+         */
+        radius: 15,
+        /** Schaden an Zielen, deren Mittelpunkt in einer eingeschalteten, versorgten Kuppel liegt, wird um diesen Anteil verringert */
         absorb: 0.6,
+        /** Energie je abgefangenem HP, dem nächstgelegenen deckenden Pylon belastet */
+        absorbCost: 0.05,
         /** Kuppel: Grund-Deckkraft, Atmen (Amplitude, Hz), Kristall-Drehung (°/s) */
         domeOpacity: 0.16,
         domeBreathAmp: 0.05,
@@ -454,6 +463,25 @@ export const TUNING = {
     creakMinSpeed: 0.1,
     /** Generator-Brummen: volle Lautstärke am Gebäude, linear leiser bis zu dieser Entfernung (m) */
     humRange: 30,
+    /** M3 (Spezifikation 8.2): gleichzeitig höchstens so viele Effekt-Stimmen; älteste wird verworfen */
+    maxVoices: 24,
+    /** Signalhorn: Stöße, Dauer je Stoß (s), Abstand (s), Frequenzen (Hz), Tiefpass (Hz), Anschwellen (s) */
+    hornBlasts: 3,
+    hornBlastTime: 1.2,
+    hornGap: 0.35,
+    hornHz: [110, 116] as readonly number[],
+    hornLowpass: 900,
+    hornAttack: 0.3,
+    /** Kampftrommel: Tempo, Lautstärke, Akzent jede n-te Zählzeit, Ausklang nach Wellenende (s) */
+    drumBpm: 96,
+    drumGain: 0.12,
+    drumAccentEvery: 4,
+    drumFadeOut: 4,
+    /** Hörweiten (m) */
+    swarmerRange: 80,
+    bomberRange: 150,
+    boltRange: 60,
+    explosionRange: 220,
   },
   /** Zeitsteuerung (Spezifikation 6) */
   time: {
@@ -490,7 +518,11 @@ export const TUNING = {
       /** Obergrenzen für Fortschritt/Speicherstand (Review R2): Kapazität höchstens maxCap s, Aufladerate höchstens regenCap s/s */
       maxCap: 30,
       regenCap: 2,
+      /** M3: Abschuss-Bonus auf die Reserve (s), gedeckelt durch die Kapazität */
+      killBonus: { swarmer: 0.25, bomber: 1.0 },
     },
+    /** M3: Hinweis „Im Kampf kein Schnellvorlauf“ höchstens so oft (s, Echtzeit) */
+    fastDeniedHintCooldown: 3,
   },
   relics: {
     /** Aufsammeln: horizontal bzw. vertikal zur Spielermitte */
@@ -538,9 +570,12 @@ export const TUNING = {
     yOffset: -4,
   },
   save: {
-    /** Spezifikation 9: Schlüssel bleibt, Format-Version 2 (Gürtel, abgelegte Relikte, Reparatur); Version 1 wird migriert */
+    /**
+     * Schlüssel bleibt. Format-Version 3 (M3: Mission, Herzstein, Turm-Automatik, Gleiter, Wellen-Checkpoint);
+     * Version 2 (Gürtel, abgelegte Relikte, Reparatur) und 1 werden migriert.
+     */
     key: 'driftholm.save.v1',
-    version: 2,
+    version: 3,
     /** Migration v1: überzählige Relikt-Arten werden im Kreis mit diesem Radius um den Spawnpunkt abgelegt (m) */
     migrateDropRadius: 3,
     /**
@@ -550,6 +585,197 @@ export const TUNING = {
     maxDropped: 72,
     /** zusätzlich zu ereignisbasiertem Speichern */
     autosaveInterval: 10,
+  },
+  /** M3 – Kampf (docs/specs/M3-kampf.md). Herzstein in der Inselmitte (Spezifikation 2). */
+  heart: {
+    hp: 800,
+    /** Collider-Zylinder ab Boden (m) */
+    radius: 1.4,
+    height: 3.2,
+    /** Deko hält diesen Abstand zur Mitte */
+    clearRadius: 4,
+    /** Reparatur: HP/s und Energie je HP (voll von 0: 40 E in 32 s) */
+    repairHpPerSec: 25,
+    repairCostPerHp: 0.05,
+    /** Risse erscheinen unter diesen Anteilen (Stufe 1..3) */
+    crackStages: [0.66, 0.33, 0.15] as readonly number[],
+    /** Unter diesem Anteil: Knarzen der Insel, Mini-Shake, HUD-Rahmen pulsiert */
+    lowWarn: 0.25,
+    lowCreakInterval: 4,
+    lowShake: 0.05,
+    /** dumpfer Doppelschlag unter lowWarn (s) */
+    lowThumpInterval: 1.5,
+    /** Stein schwebt über der Wiege (m), Drehung (°/s), Puls bei vollen HP / bei 0 HP (Hz) */
+    floatHeight: 0.4,
+    spinDegPerSec: 12,
+    pulseHzFull: 0.5,
+    pulseHzEmpty: 1.6,
+    colorFull: '#ffc84a',
+    colorMid: '#ff8a3c',
+    colorLow: '#c8452f',
+    /** weißer Lichtblitz bei Treffer (s) */
+    hitFlash: 0.1,
+  },
+  /** Himmelsräuber (Spezifikation 3). Winkel in Grad, Zeiten in s (Simulationszeit). */
+  enemies: {
+    swarmer: {
+      hp: 30, speed: 16, turnDeg: 140, hitRadius: 1.4,
+      boltInterval: 1.5, boltDamage: 6, fireRange: 30, fireConeDeg: 20,
+      /** Formation: Abstand (m); Kreisen beginnt so weit vor dem Ziel (m, horizontal) */
+      formation: 4, circleStart: 60,
+      /** Kreisbahn um das Ziel: Radius und Höhe über Zieloberkante (m); Bahn wird innen gewählt, damit Schwenks im Band bleiben */
+      circleMin: 14, circleMax: 22, circleUpMin: 4, circleUpMax: 10,
+      /** Bahnradius wird so weit innerhalb des Bands gewählt (m) */
+      circleInset: 2,
+      /** Radialkorrektur: Kurs neigt sich um atan(gain · Abweichung) zur Bahn */
+      circleGain: 0.6,
+      /** Kursschwenks (Ausweichen) */
+      jinkInterval: 1.2, jinkJitter: 0.4, jinkDeg: 25,
+      /** Schwenks nur, solange die Bahnabweichung kleiner ist (m) */
+      jinkBand: 2,
+      /** Gleiter-Aggro: Reichweite (m), Wahrscheinlichkeit je Prüfung, Prüfabstand (s) */
+      gliderAggroRange: 40, gliderAggroChance: 0.3, gliderAggroCheck: 3,
+      loot: 2,
+      length: 2.2,
+    },
+    bomber: {
+      hp: 300, speed: 6, turnDeg: 25, hitRadius: 3.0,
+      /** Flughöhe über Herzstein-Oberkante (m) */
+      altitude: 28,
+      /** Abwurf, wenn der vorhergesagte Aufschlagpunkt so nah am Herzstein liegt (m, horizontal) */
+      dropWindow: 3,
+      bombsPerPass: 3, bombsTotal: 6, bombSpacing: 0.35,
+      /** nach dem Überflug so weit weiterfliegen, dann wenden (m) */
+      overshoot: 60,
+      /** Kreisen der Anflugphase beginnt in dieser Entfernung (m, horizontal) – ab dann Bombenlauf */
+      runStart: 90,
+      /** verschwindet beim Abflug in dieser Entfernung (m) und zählt als entkommen */
+      escapeRange: 260,
+      loot: 10,
+      length: 7,
+    },
+    bomb: {
+      radius: 0.6, damage: 40,
+      /** voller Schaden bis fullRadius Abstand zur Collider-Oberfläche, linear auf falloffMin bei falloffRadius, darüber 0 */
+      fullRadius: 1.5, falloffRadius: 4.0, falloffMin: 0.3,
+      gravity: 24,
+      /** Bomben unter dieser Höhe verfallen (ins Nichts gefallen) */
+      killY: -120,
+    },
+    bolt: { speed: 45, life: 3 },
+    /** höchste Steig-/Sinkrate (m/s) und Höhenregler (1/s) */
+    climbRate: 6,
+    climbGain: 1.5,
+    /** Mindestabstand über Gelände (m); Bodenstrahl voraus mit dieser Frequenz (Hz), Vorausschau (s) */
+    minClearance: 3,
+    groundProbeHz: 4,
+    groundLookahead: 0.6,
+    /** Gegner außerhalb dieser Entfernung (m) werden entfernt (Sicherheitsnetz) */
+    despawnRange: 600,
+  },
+  /** Wellen der Mission „Erste Wacht“ (Spezifikation 4). Richtung = Polarwinkel, AUS dem die Gruppe kommt. */
+  waves: {
+    calmFirst: 150,
+    calmBetween: 90,
+    warningTime: 15,
+    attackTimeout: 180,
+    spawnDistance: 220,
+    spawnMinHeight: 18,
+    spawnMaxHeight: 45,
+    /** Gruppenhöhe wird so weit innen gewählt, dass die Formation in [min, max] bleibt (m) */
+    spawnHeightJitter: 2,
+    list: [
+      { groups: [{ t: 0, dir: 200, swarmers: 4, bombers: 0 }], reward: { kind: 'energy', amount: 30 } },
+      { groups: [{ t: 0, dir: 60, swarmers: 6, bombers: 0 }, { t: 8, dir: 60, swarmers: 0, bombers: 1 }], reward: { kind: 'relic', key: 'generator:glut' } },
+      {
+        groups: [{ t: 0, dir: 300, swarmers: 4, bombers: 0 }, { t: 0, dir: 120, swarmers: 4, bombers: 0 }, { t: 10, dir: 300, swarmers: 0, bombers: 1 }, { t: 10, dir: 120, swarmers: 0, bombers: 1 }],
+        reward: { kind: 'reserve', amount: 2 },
+      },
+      { groups: [{ t: 0, dir: 20, swarmers: 5, bombers: 1 }, { t: 20, dir: 200, swarmers: 5, bombers: 2 }], reward: { kind: 'relic', key: 'turret:crystal' } },
+      {
+        groups: [{ t: 0, dir: 90, swarmers: 6, bombers: 1 }, { t: 15, dir: 250, swarmers: 6, bombers: 2 }, { t: 35, dir: 160, swarmers: 2, bombers: 1 }],
+        reward: { kind: 'relic', key: 'pylon:glut' },
+      },
+    ] as readonly WaveDef[],
+  },
+  mission: {
+    id: 'm1',
+    /** seedbarer RNG (Kursschwenks, Höhe, Aggro, Streuung) */
+    seed: 1,
+    /** Schwierigkeit nur als Multiplikatoren (Menü ab M4); Vorschlag „leicht“: 0,7 / 0,7 / 1,3 */
+    difficulty: { enemyHp: 1.0, enemyDamage: 1.0, calmMul: 1.0 },
+    /** Relikt-Belohnungen schweben so weit neben dem Herzstein (m) */
+    rewardDistance: 2.5,
+    /** Niederlage-Sequenz: Dauer (s, Echtzeit), Zeitfaktor, Kamerafahrt (s), Shake */
+    defeatTime: 2.5,
+    defeatScale: 0.3,
+    defeatCamTime: 0.6,
+    defeatShake: 0.4,
+    /** Totale des Herzsteins: Abstand und Höhe der Kamera (m) */
+    defeatCamDistance: 20,
+    defeatCamHeight: 11,
+  },
+  /** Kampf: Grenzen, Automatik-Türme, Rückmeldung (Spezifikation 5, 8, 12) */
+  combat: {
+    maxEnemies: 24,
+    maxEnemyShots: 64,
+    maxBombs: 24,
+    maxPlayerShots: 200,
+    maxParticles: 300,
+    maxParticlesTouch: 150,
+    /** Baustellen haben HP = Fortschritt × max HP, mindestens so viel (M3 3.4) */
+    minSiteHp: 20,
+    autoTurret: {
+      range: 75,
+      /** Zielwahl-Takt (s) – je Turm versetzt */
+      retarget: 0.25,
+      /** Vorrang Bomber, sobald ein Bomber so nah am Herzstein ist (m, horizontal) */
+      bomberPriorityRange: 45,
+      /** gleichverteilte Streuung (Kegel, Grad) */
+      spreadDeg: 1.2,
+      /** Feuerfreigabe bei Zielfehler unter (Grad) */
+      fireErrorDeg: 3,
+      /** Schussabstand = turret.fireInterval × intervalMul */
+      intervalMul: 2,
+      energyPerShot: 0.25,
+    },
+    /** Hit-Stop bei Bomber-Abschuss (s, Echtzeit) */
+    hitStop: 0.04,
+    /** Treffermarker (s, Echtzeit), Abschuss-Marker */
+    hitMarkTime: 0.15,
+    killMarkTime: 0.35,
+    /** Gebäude-HP-Leiste nach Treffer so lange sichtbar (s, Echtzeit) */
+    hpBarAfterHit: 3,
+    /** Richtungs-Marker: höchstens so viele, Abstand zum Bildrand (px), Touch-Abstand zu Bedienelementen (px) */
+    markers: 8,
+    markerMargin: 44,
+    markerTouchClear: 56,
+    /** Gegner-HP-Leiste über Bombern bis zu dieser Entfernung (m) */
+    enemyHpRange: 120,
+    /** Explosion: Partikel je Schwärmer / Bomber / Bombe, Lebensdauer (s) */
+    burstSwarmer: 14,
+    burstBomber: 34,
+    burstBomb: 12,
+    particleLife: 0.9,
+    /** Kamera-Shake bei Bombeneinschlag in der Nähe */
+    shakeBomb: 0.25,
+    /** Lichtstreifen am Horizont in der Vorwarnung: Entfernung (m) */
+    warnStreakDistance: 260,
+  },
+  /**
+   * Gleiter (Spezifikation 6) – wird von einem eigenen Arbeitspaket gebaut. Hier nur, was Kampf/Schnittstellen schon brauchen:
+   * Startsteg-Lage (Platzhalter-Geometrie), Trefferkugel für Feindbolzen, HP.
+   */
+  glider: {
+    hp: 120,
+    /** Trefferkugel gegen Feindbolzen (m) */
+    hitRadius: 1.5,
+    /** Startsteg: Richtung (Grad), Fußpunkt edge − inset (m), Länge, Breite, Deko-Abstand */
+    padAngleDeg: 345,
+    padInset: 2.5,
+    padLength: 6,
+    padWidth: 1.2,
+    padClearRadius: 5,
   },
   render: {
     maxPixelRatio: 2,
@@ -565,3 +791,11 @@ export const TUNING = {
 } as const;
 
 export type Tuning = typeof TUNING;
+
+/** Welle der Mission (Spezifikation M3 4.2): Gruppen mit Zeitversatz (s nach Angriffsbeginn), Richtung (Grad) und Inhalt. */
+export interface WaveGroupDef { t: number; dir: number; swarmers: number; bombers: number }
+export type WaveReward =
+  | { kind: 'energy'; amount: number }
+  | { kind: 'relic'; key: string }
+  | { kind: 'reserve'; amount: number };
+export interface WaveDef { groups: readonly WaveGroupDef[]; reward: WaveReward }

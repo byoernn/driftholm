@@ -107,3 +107,68 @@ export function turretExitPoint(baseX: number, baseZ: number, yaw: number, heigh
   const x = baseX - dx * T.exitDistance, z = baseZ - dz * T.exitDistance;
   return { x, y: heightAt(x, z) + P.halfHeight + P.radius + T.exitClearance, z };
 }
+
+// ---------- M3: Automatikbetrieb (Spezifikation M3 5.1) ----------
+
+/** Yaw/Pitch (Konvention wie dirFromAngles) für eine Richtung. */
+export function anglesFromDir(dx: number, dy: number, dz: number): { yaw: number; pitch: number } {
+  return { yaw: Math.atan2(-dx, -dz), pitch: Math.atan2(dy, Math.hypot(dx, dz)) };
+}
+
+/** Automatik setzt das Ziel des Turms: kürzester Weg vom aktuellen (ungewrappten) Yaw, Neigung im Turmbereich. */
+export function setAimAngles(s: TurretState, yaw: number, pitch: number) {
+  const T = TUNING.turret;
+  let d = (yaw - s.yaw) % (Math.PI * 2);
+  if (d > Math.PI) d -= Math.PI * 2;
+  if (d < -Math.PI) d += Math.PI * 2;
+  s.aimYaw = s.yaw + d;
+  s.aimPitch = clamp(pitch, T.minPitchDeg * DEG, T.maxPitchDeg * DEG);
+}
+
+/** Winkel (rad) zwischen der aktuellen Rohrrichtung und der Richtung (dx, dy, dz). */
+export function aimError(s: TurretState, dx: number, dy: number, dz: number): number {
+  const [x, y, z] = dirFromAngles(s.yaw, s.pitch);
+  const d = Math.hypot(dx, dy, dz) || 1;
+  return Math.acos(clamp((x * dx + y * dy + z * dz) / d, -1, 1));
+}
+
+export interface AutoCandidate { alive: boolean; id: number; type: 'swarmer' | 'bomber'; x: number; y: number; z: number }
+
+/**
+ * Zielwahl der Automatik: Gegner in Reichweite (Drehpunkt → Gegner), Neigung im Turmbereich; Vorrang für Bomber, sobald einer
+ * ≤ bomberPriorityRange (horizontal) vom Herzstein (hx, hz) ist; sonst der nächste. Höchstens ein Sichtstrahl (los) je Wahl.
+ * Gibt die Gegner-ID oder −1 zurück.
+ */
+export function autoTarget(px: number, py: number, pz: number, list: readonly AutoCandidate[], hx: number, hz: number, los: (x: number, y: number, z: number) => boolean): number {
+  const A = TUNING.combat.autoTurret, T = TUNING.turret;
+  const minP = T.minPitchDeg * DEG, maxP = T.maxPitchDeg * DEG;
+  let best: AutoCandidate | null = null, bestD = Infinity, bestPrio = false;
+  for (const e of list) {
+    if (!e.alive) continue;
+    const dx = e.x - px, dy = e.y - py, dz = e.z - pz;
+    const d = Math.hypot(dx, dy, dz);
+    if (d > A.range) continue;
+    const p = Math.atan2(dy, Math.hypot(dx, dz));
+    if (p < minP || p > maxP) continue;
+    const prio = e.type === 'bomber' && Math.hypot(e.x - hx, e.z - hz) <= A.bomberPriorityRange;
+    if ((prio && !bestPrio) || (prio === bestPrio && d < bestD)) { best = e; bestD = d; bestPrio = prio; }
+  }
+  if (!best) return -1;
+  return los(best.x, best.y, best.z) ? best.id : -1;
+}
+
+/** Richtung (normiert, wird überschrieben) gleichverteilt im Kegel maxDeg streuen; rnd liefert [0, 1). */
+export function spreadDir(dir: { x: number; y: number; z: number }, maxDeg: number, rnd: () => number) {
+  const cosMax = Math.cos(maxDeg * DEG);
+  const ct = 1 - rnd() * (1 - cosMax), st = Math.sqrt(Math.max(0, 1 - ct * ct));
+  const ph = rnd() * Math.PI * 2;
+  // orthonormale Basis um dir
+  const ax = Math.abs(dir.y) < 0.9 ? 0 : 1, ay = Math.abs(dir.y) < 0.9 ? 1 : 0;
+  let ux = ay * dir.z - 0 * dir.y, uy = 0 * dir.x - ax * dir.z, uz = ax * dir.y - ay * dir.x;
+  const ul = Math.hypot(ux, uy, uz) || 1; ux /= ul; uy /= ul; uz /= ul;
+  const vx = dir.y * uz - dir.z * uy, vy = dir.z * ux - dir.x * uz, vz = dir.x * uy - dir.y * ux;
+  const c = Math.cos(ph) * st, s = Math.sin(ph) * st;
+  dir.x = dir.x * ct + ux * c + vx * s;
+  dir.y = dir.y * ct + uy * c + vy * s;
+  dir.z = dir.z * ct + uz * c + vz * s;
+}

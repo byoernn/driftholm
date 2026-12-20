@@ -6,7 +6,7 @@ import { BUILDING_NAMES, buildingStats, fmt, VARIANT_NAMES, type BuildingType, t
  * Gebäudemenü an bestehenden Gebäuden (Spezifikation 5.5) – reine Logik: Zeilen je Zustand, Ausgrauen,
  * Glut-Doppelbestätigung (Frist in Echtzeit), Navigation. Darstellung in src/ui/hud.ts.
  */
-export type RowId = 'enter' | 'toggle' | 'repair' | 'demolish' | 'cancel' | 'close';
+export type RowId = 'enter' | 'auto' | 'toggle' | 'repair' | 'demolish' | 'cancel' | 'close';
 
 export interface MenuRow {
   id: RowId;
@@ -37,7 +37,11 @@ export function menuRows(s: SocketSim, sim: Pick<BaseSim, 'demolishRefund' | 're
   const row = (id: RowId, label: string, sub = '', enabled = true, reason = '', glutLoss = false) => rows.push({ id, label, sub, enabled, reason, glutLoss });
   if (s.state === 'ready' && s.type) {
     const st = buildingStats(s.type, s.variant!);
-    if (s.type === 'turret') row('enter', 'Turm besetzen');
+    if (s.type === 'turret') {
+      row('enter', 'Turm besetzen');
+      // M3 5.1: Automatik je Turm (ausgeschaltet spart Energie)
+      row('auto', s.auto ? 'Automatik an' : 'Automatik aus', s.auto ? `${fmt(TUNING.combat.autoTurret.energyPerShot, 2)} E/Schuss · ausschalten` : 'einschalten');
+    }
     if (s.type === 'pylon') row('toggle', s.on ? 'Schild aus' : 'Schild an');
     const full = s.hp >= st.hp - 1e-6;
     if (s.repairing) row('repair', 'Reparieren', '', false, `Wird repariert – ${Math.round((s.hp / st.hp) * 100)} %`);
@@ -61,6 +65,29 @@ export interface MenuHeader {
   progress: number | null; paused: boolean;
   /** Pylon: „an · mit Strom“ usw. */
   pylon: string;
+  /** Untertitel statt „Variante · Sockel n“ (Herzstein) */
+  sub?: string;
+}
+
+/** Gebäudemenü am Herzstein (M3 2): nur Reparieren und Schließen, kein Abriss. */
+export function heartMenuRows(sim: Pick<BaseSim, 'heartHp' | 'heartRepairing' | 'heartRepairCost'>): MenuRow[] {
+  const H = TUNING.heart;
+  const rows: MenuRow[] = [];
+  const row = (id: RowId, label: string, sub = '', enabled = true, reason = '') => rows.push({ id, label, sub, enabled, reason, glutLoss: false });
+  if (sim.heartRepairing) row('repair', 'Reparieren', '', false, `Wird repariert – ${Math.round((sim.heartHp / H.hp) * 100)} %`);
+  else if (sim.heartHp >= H.hp - 1e-6) row('repair', 'Reparieren', '', false, 'Unbeschädigt');
+  else row('repair', 'Reparieren', `≈ ${Math.round(sim.heartRepairCost())} E`);
+  row('close', 'Schließen');
+  return rows;
+}
+
+export function heartMenuHeader(hp: number, wave: number, wavesTotal: number): MenuHeader {
+  const H = TUNING.heart;
+  return {
+    title: 'Herzstein', variant: '', socket: -1, hp: Math.round(hp), maxHp: H.hp,
+    rate: `Reparatur ${H.repairHpPerSec} HP/s · ${fmt(H.repairCostPerHp, 2)} E je HP`,
+    progress: null, paused: false, pylon: '', sub: `HP ${Math.round(hp)} / ${H.hp} · Welle ${wave}/${wavesTotal}`,
+  };
 }
 
 export function menuHeader(s: SocketSim, wind: number): MenuHeader {

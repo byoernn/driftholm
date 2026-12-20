@@ -1,0 +1,535 @@
+import { TUNING } from '../config/tuning';
+import { clamp, DEG, Rng } from '../core/math';
+import type { BaseSim } from './base';
+import { newEnemy, stepBomber, stepSwarmer, type Enemy, type EnemyCtx, type EnemyType, type GliderTarget, type TargetGeo, type TargetRef } from './enemies';
+import { buildingStats } from './types';
+
+/**
+ * Kampf-Simulation (M3 3, 5, 12) – rein logisch: Gegner-Pool, Feindbolzen, Bomben, Spielergeschosse, Schadensregeln
+ * (Kuppel-Dämpfung mit Energiekosten, Bomben-Flächenschaden), Beute. Läuft im festen Physikschritt (Simulationszeit).
+ */
+
+/** Gelände und Lage der Ziele – vom Spiel gesetzt (Tests: flacher Boden). */
+export interface CombatWorld {
+  /** Geländehöhe; null = kein Boden (Himmel) */
+  groundAt(x: number, z: number): number | null;
+  /** Bodenhöhe am Herzstein (Unterkante des Herzstein-Colliders) */
+  heartBase: number;
+  /** Unterkante der Sockelscheibe */
+  socketBase(id: number): number;
+}
+
+export interface Bolt { alive: boolean; x: number; y: number; z: number; vx: number; vy: number; vz: number; life: number; damage: number; serial: number }
+export interface Bomb { alive: boolean; x: number; y: number; z: number; vx: number; vy: number; vz: number; age: number; damage: number; serial: number; fallTime: number }
+/** Herkunft eines Spielergeschosses: bemannter Turm, Automatik, Gleiter */
+export type ShotSource = 'manned' | 'auto' | 'glider';
+export interface Shot {
+  alive: boolean; x: number; y: number; z: number; vx: number; vy: number; vz: number; life: number; gravity: number;
+  damage: number; source: ShotSource; serial: number;
+  /** letzte Position (für die Leuchtspur der Darstellung) */
+  px: number; py: number; pz: number;
+}
+
+export type DamageTarget = { kind: 'heart' } | { kind: 'socket'; id: number } | { kind: 'glider' };
+
+export type CombatEvent =
+  | { kind: 'enemyHit'; id: number; type: EnemyType; x: number; y: number; z: number; source: ShotSource | 'debug'; kill: boolean }
+  | { kind: 'kill'; id: number; type: EnemyType; x: number; y: number; z: number; source: ShotSource | 'debug'; loot: number; wave: number }
+  | { kind: 'escaped'; id: number; type: EnemyType; wave: number }
+  | { kind: 'boltFired'; x: number; y: number; z: number }
+  | { kind: 'bombDropped'; x: number; y: number; z: number; fallTime: number }
+  | { kind: 'bombExploded'; x: number; y: number; z: number; air: boolean }
+  | { kind: 'boltImpact'; x: number; y: number; z: number }
+  | { kind: 'damage'; target: DamageTarget; amount: number; absorbed: number; pylon: number; x: number; y: number; z: number }
+  | { kind: 'domePass'; pylon: number; x: number; y: number; z: number };
+
+/** Abstand eines Punkts zur Oberfläche eines senkrechten Zylinders (0 im Inneren). */
+export function distToCylinder(px: number, py: number, pz: number, c: TargetGeo): number {
+  const dr = Math.max(0, Math.hypot(px - c.x, pz - c.z) - c.r);
+  const dy = py < c.y ? c.y - py : py > c.y + c.h ? py - (c.y + c.h) : 0;
+  return Math.hypot(dr, dy);
+}
+
+/** Bombenschaden nach Abstand zur Collider-Oberfläche (M3 3.2): voll bis fullRadius, linear auf falloffMin bei falloffRadius, darüber 0. */
+export function bombDamage(dist: number, damage: number = TUNING.enemies.bomb.damage): number {
+  const B = TUNING.enemies.bomb;
+  if (dist <= B.fullRadius) return damage;
+  if (dist > B.falloffRadius + 1e-9) return 0;
+  const t = (dist - B.fullRadius) / (B.falloffRadius - B.fullRadius);
+  return damage * (1 - t * (1 - B.falloffMin));
+}
+
+/** Parameter t∈[0,1] des Segments a→b am nächsten zur Kugel (Mitte c), wenn der Abstand < r, sonst −1. */
+export function segmentSphere(ax: number, ay: number, az: number, bx: number, by: number, bz: number, cx: number, cy: number, cz: number, r: number): number {
+  const abx = bx - ax, aby = by - ay, abz = bz - az;
+  const len2 = abx * abx + aby * aby + abz * abz;
+  let t = len2 > 0 ? ((cx - ax) * abx + (cy - ay) * aby + (cz - az) * abz) / len2 : 0;
+  t = clamp(t, 0, 1);
+  const dx = ax + abx * t - cx, dy = ay + aby * t - cy, dz = az + abz * t - cz;
+  return dx * dx + dy * dy + dz * dz < r * r ? t : -1;
+}
+
+/** Trifft das Segment a→b den senkrechten Zylinder (aufgeblasen um pad)? */
+export function segmentCylinder(ax: number, ay: number, az: number, bx: number, by: number, bz: number, c: TargetGeo, pad = 0): boolean {
+  const abx = bx - ax, abz = bz - az;
+  const len2 = abx * abx + abz * abz;
+  let t = len2 > 0 ? ((c.x - ax) * abx + (c.z - az) * abz) / len2 : 0;
+  t = clamp(t, 0, 1);
+  const px = ax + abx * t, pz = az + abz * t, py = ay + (by - ay) * t;
+  return Math.hypot(px - c.x, pz - c.z) <= c.r + pad && py >= c.y - pad && py <= c.y + c.h + pad;
+}
+
+/** Vorhalt: Abfangpunkt bei Geschossgeschwindigkeit v (eine Iteration, M3 5.1). */
+export function leadPoint(ox: number, oy: number, oz: number, tx: number, ty: number, tz: number, tvx: number, tvy: number, tvz: number, v: number, out: { x: number; y: number; z: number; t: number }) {
+  const t0 = Math.hypot(tx - ox, ty - oy, tz - oz) / v;
+  const px = tx + tvx * t0, py = ty + tvy * t0, pz = tz + tvz * t0;
+  const t1 = Math.hypot(px - ox, py - oy, pz - oz) / v;
+  out.x = tx + tvx * t1; out.y = ty + tvy * t1; out.z = tz + tvz * t1; out.t = t1;
+  return out;
+}
+
+const tmpGeo: TargetGeo = { x: 0, y: 0, z: 0, r: 0, h: 0 };
+const tmpGeo2: TargetGeo = { x: 0, y: 0, z: 0, r: 0, h: 0 };
+
+export class CombatSim {
+  readonly enemies: Enemy[] = [];
+  readonly bolts: Bolt[] = [];
+  readonly bombs: Bomb[] = [];
+  readonly shots: Shot[] = [];
+  readonly rng = new Rng(TUNING.mission.seed);
+  /** KI an (Debug setEnemyAI): aus = Gegner schweben und feuern nicht */
+  aiEnabled = true;
+  /** Gleiter als Ziel/Treffer-Empfänger (Gleiter-Arbeitspaket setzt beides) */
+  glider: GliderTarget | null = null;
+  onGliderHit: ((amount: number) => void) | null = null;
+  /** Zusätzliche Trefferprüfung für Spielergeschosse (Übungsballons M1); true = verbraucht */
+  extraHit: ((ax: number, ay: number, az: number, bx: number, by: number, bz: number) => boolean) | null = null;
+  events: CombatEvent[] = [];
+  /** abgefangene Energie gesamt (E), letzter Schaden */
+  absorbedEnergy = 0;
+  lastDamage: { target: string; amount: number; absorbed: number } | null = null;
+  shotsFired = 0;
+  private serial = 0;
+  private nextId = 1;
+  private ctx: EnemyCtx;
+
+  constructor(private sim: BaseSim, public world: CombatWorld) {
+    const C = TUNING.combat;
+    for (let i = 0; i < C.maxEnemies; i++) this.enemies.push(newEnemy(-1));
+    for (let i = 0; i < C.maxEnemyShots; i++) this.bolts.push({ alive: false, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, life: 0, damage: 0, serial: 0 });
+    for (let i = 0; i < C.maxBombs; i++) this.bombs.push({ alive: false, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, age: 0, damage: 0, serial: 0, fallTime: 0 });
+    for (let i = 0; i < C.maxPlayerShots; i++) this.shots.push({ alive: false, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, life: 0, gravity: 0, damage: 0, source: 'auto', serial: 0, px: 0, py: 0, pz: 0 });
+    const self = this;
+    this.ctx = {
+      rng: this.rng,
+      targetGeo: (ref, out) => this.targetGeo(ref, out),
+      pickTarget: (e) => this.pickTarget(e),
+      get glider() { return self.glider; },
+      heartX: 0, heartZ: 0,
+      get heartBase() { return self.world.heartBase; },
+      get heartTop() { return self.world.heartBase + TUNING.heart.height; },
+      groundAt: (x, z) => this.world.groundAt(x, z),
+      fireBolt: (e, tx, ty, tz) => this.fireBolt(e, tx, ty, tz),
+      dropBomb: (e) => this.dropBomb(e),
+      escaped: (e) => this.escape(e),
+    };
+  }
+
+  // ---------- Abfragen ----------
+
+  get heartTop() { return this.world.heartBase + TUNING.heart.height; }
+
+  /** Geometrie eines Ziels; false, wenn es nicht (mehr) existiert. */
+  targetGeo(ref: TargetRef, out: TargetGeo): boolean {
+    if (ref === 'heart') {
+      out.x = 0; out.z = 0; out.y = this.world.heartBase; out.r = TUNING.heart.radius; out.h = TUNING.heart.height;
+      return true;
+    }
+    if (ref === 'glider') {
+      const g = this.glider;
+      if (!g || !g.present) return false;
+      const r = TUNING.glider.hitRadius;
+      out.x = g.x; out.z = g.z; out.y = g.y - r; out.r = r; out.h = 2 * r;
+      return true;
+    }
+    const s = this.sim.sockets[ref];
+    if (!s || (s.state !== 'ready' && s.state !== 'building' && s.state !== 'demolishing') || !s.type) return false;
+    const col = buildingStats(s.type, s.variant!).collider;
+    out.x = s.x; out.z = s.z; out.y = this.world.socketBase(ref); out.r = col.radius; out.h = TUNING.build.socketHeight + col.height;
+    return true;
+  }
+
+  /** Schwärmer-Zielwahl (M3 3.2): nächster fertiger Turm; sonst nächstes Gebäude (auch Baustelle); sonst Herzstein. */
+  pickTarget(e: { x: number; z: number }): TargetRef {
+    let best = -1, bestD = Infinity;
+    for (const s of this.sim.sockets) {
+      if (s.state !== 'ready' || s.type !== 'turret') continue;
+      const d = Math.hypot(s.x - e.x, s.z - e.z);
+      if (d < bestD) { bestD = d; best = s.id; }
+    }
+    if (best >= 0) return best;
+    for (const s of this.sim.sockets) {
+      if (s.state !== 'ready' && s.state !== 'building') continue;
+      const d = Math.hypot(s.x - e.x, s.z - e.z);
+      if (d < bestD) { bestD = d; best = s.id; }
+    }
+    return best >= 0 ? best : 'heart';
+  }
+
+  get(id: number): Enemy | null {
+    for (const e of this.enemies) if (e.alive && e.id === id) return e;
+    return null;
+  }
+
+  /** existierende Gegner (optional nur einer Welle, ohne abgedrehte) */
+  count(wave = -1, includeCountedOut = true): number {
+    let n = 0;
+    for (const e of this.enemies) if (e.alive && (wave < 0 || e.wave === wave) && (includeCountedOut || !e.countedOut)) n++;
+    return n;
+  }
+
+  get boltCount() { let n = 0; for (const b of this.bolts) if (b.alive) n++; return n; }
+  get bombCount() { let n = 0; for (const b of this.bombs) if (b.alive) n++; return n; }
+  get shotCount() { let n = 0; for (const s of this.shots) if (s.alive) n++; return n; }
+
+  // ---------- Erzeugen / Entfernen ----------
+
+  /** Gegner erzeugen; −1, wenn maxEnemies erreicht. yaw = Anfangskurs (Standard: zum Herzstein). */
+  spawn(type: EnemyType, x: number, y: number, z: number, opts: { target?: TargetRef; wave?: number; lateral?: number; yaw?: number } = {}): number {
+    const e = this.enemies.find((q) => !q.alive);
+    if (!e) return -1;
+    const T = TUNING.enemies, D = TUNING.mission.difficulty;
+    const S = T.swarmer;
+    Object.assign(e, newEnemy(this.nextId++));
+    e.alive = true; e.type = type;
+    e.x = x; e.y = y; e.z = z;
+    e.yaw = opts.yaw ?? Math.atan2(-z, -x);
+    e.facingYaw = e.yaw;
+    e.maxHp = e.hp = T[type].hp * D.enemyHp;
+    e.wave = opts.wave ?? 0;
+    e.lateral = opts.lateral ?? 0;
+    e.state = 'approach';
+    e.target = type === 'bomber' ? 'heart' : opts.target ?? this.pickTarget(e);
+    if (type === 'swarmer' && opts.target !== undefined && opts.target !== 'heart' && opts.target !== 'glider' && !this.targetGeo(opts.target, tmpGeo)) e.target = this.pickTarget(e);
+    const inset = S.circleInset;
+    e.orbitR = this.rng.range(S.circleMin + inset, S.circleMax - inset);
+    e.orbitUp = this.rng.range(S.circleUpMin, S.circleUpMax);
+    e.orbitDir = this.rng.sign();
+    e.jinkTimer = this.rng.range(0, S.jinkInterval);
+    e.aggroTimer = this.rng.range(0, S.gliderAggroCheck);
+    e.groundTimer = this.rng.range(0, 1 / T.groundProbeHz);
+    e.groundMin = -Infinity;
+    e.fireTimer = 0;
+    e.bombsLeft = T.bomber.bombsTotal;
+    const v = type === 'bomber' ? T.bomber.speed : S.speed;
+    e.vx = Math.cos(e.yaw) * v; e.vz = Math.sin(e.yaw) * v;
+    return e.id;
+  }
+
+  /** Alle Gegner, Bolzen, Bomben und Spielergeschosse entfernen (Niederlage, Laden). */
+  clearAll() {
+    for (const e of this.enemies) e.alive = false;
+    for (const b of this.bolts) b.alive = false;
+    for (const b of this.bombs) b.alive = false;
+    for (const s of this.shots) s.alive = false;
+  }
+
+  /** Nach Timeout: alle Übrigen drehen ab und zählen nicht mehr (M3 4.1). Gibt die Zahl zurück. */
+  allLeave(): number {
+    let n = 0;
+    for (const e of this.enemies) {
+      if (!e.alive || e.countedOut) continue;
+      e.state = 'leave'; e.countedOut = true; n++;
+    }
+    return n;
+  }
+
+  private escape(e: Enemy) {
+    e.alive = false;
+    if (!e.countedOut) this.events.push({ kind: 'escaped', id: e.id, type: e.type, wave: e.wave });
+  }
+
+  // ---------- Waffen der Gegner ----------
+
+  private fireBolt(e: Enemy, tx: number, ty: number, tz: number) {
+    const B = TUNING.enemies.bolt;
+    const b = this.oldestOrFree(this.bolts);
+    const len = 1.2;
+    const fx = Math.cos(e.facingYaw) * Math.cos(e.facingPitch), fy = Math.sin(e.facingPitch), fz = Math.sin(e.facingYaw) * Math.cos(e.facingPitch);
+    b.x = e.x + fx * len; b.y = e.y + fy * len; b.z = e.z + fz * len;
+    const dx = tx - b.x, dy = ty - b.y, dz = tz - b.z, d = Math.hypot(dx, dy, dz) || 1;
+    b.vx = (dx / d) * B.speed; b.vy = (dy / d) * B.speed; b.vz = (dz / d) * B.speed;
+    b.life = B.life;
+    b.damage = TUNING.enemies.swarmer.boltDamage * TUNING.mission.difficulty.enemyDamage;
+    b.alive = true;
+    b.serial = this.serial++;
+    this.events.push({ kind: 'boltFired', x: b.x, y: b.y, z: b.z });
+  }
+
+  private dropBomb(e: Enemy) {
+    const b = this.bombs.find((q) => !q.alive);
+    if (!b) return; // Grenze maxBombs: Abwurf ausgelassen
+    b.alive = true; b.x = e.x; b.y = e.y - 1.2; b.z = e.z;
+    b.vx = e.vx; b.vy = 0; b.vz = e.vz; b.age = 0;
+    b.damage = TUNING.enemies.bomb.damage * TUNING.mission.difficulty.enemyDamage;
+    b.serial = this.serial++;
+    b.fallTime = Math.sqrt(Math.max(0, 2 * (b.y - this.world.heartBase) / TUNING.enemies.bomb.gravity));
+    this.events.push({ kind: 'bombDropped', x: b.x, y: b.y, z: b.z, fallTime: b.fallTime });
+  }
+
+  /** Freier Platz im Pool, sonst der älteste (Grenze: ältester verfällt). */
+  private oldestOrFree<T extends { alive: boolean; serial: number }>(pool: T[]): T {
+    let oldest = pool[0];
+    for (const p of pool) {
+      if (!p.alive) return p;
+      if (p.serial < oldest.serial) oldest = p;
+    }
+    return oldest;
+  }
+
+  // ---------- Spielergeschosse ----------
+
+  /** Spielergeschoss abfeuern (Türme, Gleiter). Richtung normiert. */
+  fireShot(ox: number, oy: number, oz: number, dx: number, dy: number, dz: number, opts: { source: ShotSource; damage?: number; speed?: number; life?: number; gravity?: number }) {
+    const T = TUNING.turret;
+    const s = this.oldestOrFree(this.shots);
+    const v = opts.speed ?? T.projectileSpeed;
+    s.alive = true; s.x = s.px = ox; s.y = s.py = oy; s.z = s.pz = oz;
+    s.vx = dx * v; s.vy = dy * v; s.vz = dz * v;
+    s.life = opts.life ?? T.projectileLife;
+    s.gravity = opts.gravity ?? T.projectileGravity;
+    s.damage = opts.damage ?? T.damage;
+    s.source = opts.source;
+    s.serial = this.serial++;
+    this.shotsFired++;
+  }
+
+  /**
+   * Zielhilfe (M3 5.2/6.3): liegt ein Gegner (bzw. bei Bomben-fähigen Quellen auch eine Bombe) innerhalb des Kegels coneDeg
+   * um dir, wird dir auf ihn (mit Vorhalt) gelenkt. dir wird überschrieben; true = gelenkt.
+   */
+  aimAssist(ox: number, oy: number, oz: number, dir: { x: number; y: number; z: number }, coneDeg: number, speed: number = TUNING.turret.projectileSpeed): boolean {
+    const cosMax = Math.cos(coneDeg * DEG);
+    let best = -1, bx = 0, by = 0, bz = 0;
+    const lp = leadTmp;
+    for (const e of this.enemies) {
+      if (!e.alive) continue;
+      leadPoint(ox, oy, oz, e.x, e.y, e.z, e.vx, e.vy, e.vz, speed, lp);
+      const dx = lp.x - ox, dy = lp.y - oy, dz = lp.z - oz, d = Math.hypot(dx, dy, dz);
+      if (d < 1e-6) continue;
+      const c = (dx * dir.x + dy * dir.y + dz * dir.z) / d;
+      if (c >= cosMax && c > best) { best = c; bx = dx / d; by = dy / d; bz = dz / d; }
+    }
+    if (best < 0) return false;
+    dir.x = bx; dir.y = by; dir.z = bz;
+    return true;
+  }
+
+  // ---------- Schaden ----------
+
+  /** Mittelpunkt des Ziels liegt in einer eingeschalteten, versorgten Kuppel → nächster deckender Pylon, sonst −1. */
+  coveringPylon(x: number, z: number): number {
+    let best = -1, bestD = Infinity;
+    for (const s of this.sim.sockets) {
+      if (s.state !== 'ready' || s.type !== 'pylon' || !s.on || !s.powered) continue;
+      const d = Math.hypot(x - s.x, z - s.z);
+      if (d <= buildingStats('pylon', s.variant!).domeRadius && d < bestD) { bestD = d; best = s.id; }
+    }
+    return best;
+  }
+
+  /**
+   * Schaden an einem Ziel nach Kuppel-Regel (M3 5.3): in versorgter Kuppel −60 %, Kosten 0,05 E je abgefangenem HP beim
+   * nächsten Pylon; reicht der Speicher nicht, schaltet der Pylon ab und der Schaden bleibt ungedämpft. Mehrere Kuppeln stapeln nicht.
+   */
+  applyDamage(target: DamageTarget, amount: number): { applied: number; absorbed: number } {
+    if (amount <= 0) return { applied: 0, absorbed: 0 };
+    const g = tmpGeo2;
+    const ref: TargetRef = target.kind === 'heart' ? 'heart' : target.kind === 'glider' ? 'glider' : target.id;
+    if (!this.targetGeo(ref, g)) return { applied: 0, absorbed: 0 };
+    const P = TUNING.build.buildings.pylon;
+    let absorbed = 0;
+    const pylon = this.coveringPylon(g.x, g.z);
+    if (pylon >= 0) {
+      const a = amount * P.absorb;
+      if (this.sim.spend(a * P.absorbCost)) { absorbed = a; this.absorbedEnergy += a * P.absorbCost; }
+      else this.sim.pylonOff(pylon);
+    }
+    const dmg = amount - absorbed;
+    if (target.kind === 'heart') this.sim.damageHeart(dmg);
+    else if (target.kind === 'socket') this.sim.hitSocket(target.id, dmg);
+    else this.onGliderHit?.(dmg);
+    const name = target.kind === 'socket' ? String(target.id) : target.kind;
+    this.lastDamage = { target: name, amount: dmg, absorbed };
+    this.events.push({ kind: 'damage', target, amount: dmg, absorbed, pylon: absorbed > 0 ? pylon : -1, x: g.x, y: g.y + g.h * 0.5, z: g.z });
+    return { applied: dmg, absorbed };
+  }
+
+  /** Schaden an einem Gegner (Treffer). Gibt true zurück, wenn er dabei fällt. */
+  damageEnemy(id: number, n: number, source: ShotSource | 'debug' = 'debug', at?: { x: number; y: number; z: number }): boolean {
+    const e = this.get(id);
+    if (!e) return false;
+    e.hp -= n;
+    e.flash = 0.08;
+    const kill = e.hp <= 1e-9;
+    this.events.push({ kind: 'enemyHit', id, type: e.type, x: at?.x ?? e.x, y: at?.y ?? e.y, z: at?.z ?? e.z, source, kill });
+    if (kill) this.kill(e, source);
+    return kill;
+  }
+
+  /** Abschuss mit Beute (Energie wird hier gutgeschrieben, Zeitreserve-Bonus beim Aufrufer über das Ereignis). */
+  killEnemy(id: number): boolean {
+    const e = this.get(id);
+    if (!e) return false;
+    this.kill(e, 'debug');
+    return true;
+  }
+
+  killAll(): number {
+    let n = 0;
+    for (const e of this.enemies) if (e.alive) { this.kill(e, 'debug'); n++; }
+    return n;
+  }
+
+  private kill(e: Enemy, source: ShotSource | 'debug') {
+    e.alive = false;
+    const loot = this.sim.credit(TUNING.enemies[e.type].loot);
+    this.events.push({ kind: 'kill', id: e.id, type: e.type, x: e.x, y: e.y, z: e.z, source, loot, wave: e.wave });
+  }
+
+  /** Bombe explodiert: Flächenschaden an Herzstein und Gebäuden (Abstand zur Collider-Oberfläche). */
+  private explode(b: Bomb, air: boolean) {
+    b.alive = false;
+    this.events.push({ kind: 'bombExploded', x: b.x, y: b.y, z: b.z, air });
+    if (air) return;
+    const g = tmpGeo;
+    if (this.targetGeo('heart', g)) {
+      const d = bombDamage(distToCylinder(b.x, b.y, b.z, g), b.damage);
+      if (d > 0) this.applyDamage({ kind: 'heart' }, d);
+    }
+    for (const s of this.sim.sockets) {
+      if (!this.targetGeo(s.id, g)) continue;
+      const d = bombDamage(distToCylinder(b.x, b.y, b.z, g), b.damage);
+      if (d > 0) this.applyDamage({ kind: 'socket', id: s.id }, d);
+    }
+    if (this.glider && this.glider.present && this.targetGeo('glider', g)) {
+      const d = bombDamage(distToCylinder(b.x, b.y, b.z, g), b.damage);
+      if (d > 0) this.applyDamage({ kind: 'glider' }, d);
+    }
+  }
+
+  // ---------- Schritt ----------
+
+  step(h: number) {
+    // Gegner
+    if (this.aiEnabled) {
+      for (const e of this.enemies) {
+        if (!e.alive) continue;
+        e.age += h;
+        e.flash = Math.max(0, e.flash - h);
+        if (e.type === 'swarmer') stepSwarmer(e, h, this.ctx);
+        else stepBomber(e, h, this.ctx);
+        if (e.alive && Math.hypot(e.x, e.z) > TUNING.enemies.despawnRange) this.escape(e);
+      }
+    } else {
+      for (const e of this.enemies) if (e.alive) { e.flash = Math.max(0, e.flash - h); e.vx = e.vy = e.vz = 0; }
+    }
+    this.stepBolts(h);
+    this.stepBombs(h);
+    this.stepShots(h);
+  }
+
+  private stepBolts(h: number) {
+    const g = tmpGeo;
+    for (const b of this.bolts) {
+      if (!b.alive) continue;
+      const ax = b.x, ay = b.y, az = b.z;
+      b.x += b.vx * h; b.y += b.vy * h; b.z += b.vz * h;
+      b.life -= h;
+      let hit: DamageTarget | null = null;
+      if (this.targetGeo('heart', g) && segmentCylinder(ax, ay, az, b.x, b.y, b.z, g)) hit = { kind: 'heart' };
+      if (!hit) {
+        for (const s of this.sim.sockets) {
+          if (this.targetGeo(s.id, g) && segmentCylinder(ax, ay, az, b.x, b.y, b.z, g)) { hit = { kind: 'socket', id: s.id }; break; }
+        }
+      }
+      if (!hit && this.glider && this.glider.present) {
+        const gl = this.glider;
+        if (segmentSphere(ax, ay, az, b.x, b.y, b.z, gl.x, gl.y, gl.z, TUNING.glider.hitRadius) >= 0) hit = { kind: 'glider' };
+      }
+      if (hit) {
+        b.alive = false;
+        this.applyDamage(hit, b.damage);
+        this.events.push({ kind: 'boltImpact', x: b.x, y: b.y, z: b.z });
+        continue;
+      }
+      const gr = this.world.groundAt(b.x, b.z);
+      if ((gr !== null && b.y <= gr) || b.life <= 0) {
+        if (gr !== null && b.y <= gr) this.events.push({ kind: 'boltImpact', x: b.x, y: b.y, z: b.z });
+        b.alive = false;
+      }
+    }
+  }
+
+  private stepBombs(h: number) {
+    const B = TUNING.enemies.bomb;
+    const g = tmpGeo;
+    for (const b of this.bombs) {
+      if (!b.alive) continue;
+      b.vy -= B.gravity * h;
+      b.x += b.vx * h; b.y += b.vy * h; b.z += b.vz * h;
+      b.age += h;
+      // Herzstein / Gebäude / Gelände
+      if (this.targetGeo('heart', g) && distToCylinder(b.x, b.y, b.z, g) <= B.radius) { this.explode(b, false); continue; }
+      let boom = false;
+      for (const s of this.sim.sockets) {
+        if (this.targetGeo(s.id, g) && distToCylinder(b.x, b.y, b.z, g) <= B.radius) { boom = true; break; }
+      }
+      if (!boom) {
+        const gr = this.world.groundAt(b.x, b.z);
+        boom = gr !== null && b.y - B.radius <= gr;
+      }
+      if (boom) { this.explode(b, false); continue; }
+      if (b.y < B.killY) b.alive = false;
+    }
+  }
+
+  private stepShots(h: number) {
+    const B = TUNING.enemies.bomb;
+    for (const s of this.shots) {
+      if (!s.alive) continue;
+      s.px = s.x; s.py = s.y; s.pz = s.z;
+      s.vy -= s.gravity * h;
+      s.x += s.vx * h; s.y += s.vy * h; s.z += s.vz * h;
+      s.life -= h;
+      // nächster Treffer entlang des Segments
+      let bestT = 2, bestE: Enemy | null = null, bestBomb: Bomb | null = null;
+      for (const e of this.enemies) {
+        if (!e.alive) continue;
+        const t = segmentSphere(s.px, s.py, s.pz, s.x, s.y, s.z, e.x, e.y, e.z, TUNING.enemies[e.type].hitRadius);
+        if (t >= 0 && t < bestT) { bestT = t; bestE = e; }
+      }
+      // Bomben: nur bemannte Türme und Gleiter (Automaten zielen nie auf Bomben, M3 3.2)
+      if (s.source !== 'auto') {
+        for (const b of this.bombs) {
+          if (!b.alive) continue;
+          const t = segmentSphere(s.px, s.py, s.pz, s.x, s.y, s.z, b.x, b.y, b.z, B.radius);
+          if (t >= 0 && t < bestT) { bestT = t; bestBomb = b; bestE = null; }
+        }
+      }
+      if (bestBomb) { s.alive = false; this.explode(bestBomb, true); continue; }
+      if (bestE) {
+        s.alive = false;
+        const t = bestT;
+        hitAt.x = s.px + (s.x - s.px) * t; hitAt.y = s.py + (s.y - s.py) * t; hitAt.z = s.pz + (s.z - s.pz) * t;
+        this.damageEnemy(bestE.id, s.damage, s.source, hitAt);
+        continue;
+      }
+      if (this.extraHit && this.extraHit(s.px, s.py, s.pz, s.x, s.y, s.z)) { s.alive = false; continue; }
+      if (s.life <= 0) s.alive = false;
+    }
+  }
+}
+
+const leadTmp = { x: 0, y: 0, z: 0, t: 0 };
+const hitAt = { x: 0, y: 0, z: 0 };

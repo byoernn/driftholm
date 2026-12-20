@@ -251,7 +251,7 @@ describe('Glut-Werte (B29)', () => {
     expect(buildingStats('turret', 'glut').hp).toBe(450);
     const shots = Math.ceil(1 / (TUNING.turret.heatPerShot * buildingStats('turret', 'glut').heatMul));
     expect(Math.abs(shots - 53)).toBeLessThanOrEqual(2);
-    expect(buildingStats('pylon', 'glut').domeRadius).toBeCloseTo(15.6, 6);
+    expect(buildingStats('pylon', 'glut').domeRadius).toBeCloseTo(19.5, 6);
     expect(buildingStats('generator', 'glut').output).toBeCloseTo(1.8, 6);
   });
 });
