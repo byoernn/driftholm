@@ -1,0 +1,165 @@
+import * as THREE from 'three/webgpu';
+import { fbm, makeNoise2D, rng } from '../core/math';
+
+export interface IslandData {
+  group: THREE.Group;
+  /** Geometrie für den Physik-Collider (Weltkoordinaten relativ zur Insel) */
+  colliderVertices: Float32Array;
+  colliderIndices: Uint32Array;
+  /** Höhe der Oberfläche an (x,z), für Platzierung von Objekten */
+  heightAt: (x: number, z: number) => number;
+  radius: number;
+}
+
+const GRASS_A = new THREE.Color('#7fae4f');
+const GRASS_B = new THREE.Color('#a9c35a');
+const DIRT = new THREE.Color('#9a7448');
+const ROCK_A = new THREE.Color('#8a6f5c');
+const ROCK_B = new THREE.Color('#5e4a40');
+const ROCK_C = new THREE.Color('#b08a68');
+
+/**
+ * Prozedurale schwebende Insel: welliges Plateau oben, zerklüfteter Felskegel unten.
+ * Flat Shading + Vertex-Farben für einen handgemachten, stilisierten Look.
+ */
+export function createIsland(seed: number, radius: number, opts: { plateau?: number; depth?: number } = {}): IslandData {
+  const noise = makeNoise2D(seed);
+  const r = rng(seed + 7);
+  const plateau = opts.plateau ?? 1.4;
+  const depth = opts.depth ?? radius * 1.1;
+  const rings = 14, segs = 48;
+
+  // Randradius variiert mit dem Winkel -> organische Silhouette
+  const edge = (a: number) => radius * (0.82 + 0.28 * fbm(noise, Math.cos(a) * 1.3 + 10, Math.sin(a) * 1.3 + 10, 3));
+  const heightAt = (x: number, z: number) => {
+    const a = Math.atan2(z, x);
+    const d = Math.hypot(x, z) / edge(a);
+    const hills = (fbm(noise, x * 0.06, z * 0.06, 4) - 0.5) * 2 * plateau;
+    const falloff = Math.max(0, 1 - Math.pow(d, 4));
+    return hills * falloff + 0.4 * falloff;
+  };
+
+  const pos: number[] = [], col: number[] = [], idx: number[] = [];
+  const c = new THREE.Color();
+
+  // Oberseite: Ringe von innen nach außen
+  pos.push(0, heightAt(0, 0), 0); col.push(GRASS_A.r, GRASS_A.g, GRASS_A.b);
+  for (let i = 1; i <= rings; i++) {
+    for (let j = 0; j < segs; j++) {
+      const a = (j / segs) * Math.PI * 2;
+      const rr = (i / rings) * edge(a);
+      const x = Math.cos(a) * rr, z = Math.sin(a) * rr;
+      const y = i === rings ? 0.1 : heightAt(x, z);
+      pos.push(x, y, z);
+      const t = fbm(noise, x * 0.15 + 50, z * 0.15, 2);
+      c.copy(GRASS_A).lerp(GRASS_B, t);
+      if (i >= rings - 1) c.lerp(DIRT, i === rings ? 0.85 : 0.35);
+      col.push(c.r, c.g, c.b);
+    }
+  }
+  const ringStart = (i: number) => 1 + (i - 1) * segs;
+  for (let j = 0; j < segs; j++) idx.push(0, ringStart(1) + ((j + 1) % segs), ringStart(1) + j);
+  for (let i = 1; i < rings; i++) {
+    for (let j = 0; j < segs; j++) {
+      const a = ringStart(i) + j, b = ringStart(i) + ((j + 1) % segs);
+      const cc = ringStart(i + 1) + j, d = ringStart(i + 1) + ((j + 1) % segs);
+      idx.push(a, b, cc, b, d, cc);
+    }
+  }
+  const topVertexCount = pos.length / 3;
+  const topIndexCount = idx.length;
+
+  // Unterseite: Felskegel mit Schichten, endet in einer Spitze
+  const layers = 9;
+  const edgeRing = ringStart(rings);
+  let prev = edgeRing;
+  for (let L = 1; L <= layers; L++) {
+    const t = L / layers;
+    const start = pos.length / 3;
+    for (let j = 0; j < segs; j++) {
+      const a = (j / segs) * Math.PI * 2;
+      const shrink = Math.pow(1 - t, 1.35);
+      const jag = 0.75 + 0.5 * noise(j * 0.9 + L * 3.1, L * 1.7);
+      const rr = edge(a) * shrink * (L === layers ? 0 : jag) + (L === layers ? 0 : 0.3);
+      const y = -depth * t - (r() * 0.6) * depth * 0.08;
+      pos.push(Math.cos(a) * rr, y, Math.sin(a) * rr);
+      const band = (Math.sin(y * 1.6) * 0.5 + 0.5);
+      c.copy(ROCK_A).lerp(ROCK_C, band * 0.6).lerp(ROCK_B, t * 0.8);
+      col.push(c.r, c.g, c.b);
+    }
+    for (let j = 0; j < segs; j++) {
+      const a = prev + j, b = prev + ((j + 1) % segs);
+      const cc = start + j, d = start + ((j + 1) % segs);
+      idx.push(a, cc, b, b, cc, d);
+    }
+    prev = start;
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  geo.setIndex(idx);
+  const nonIndexed = geo.toNonIndexed();
+  nonIndexed.computeVertexNormals();
+  const mat = new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 0.95 });
+  const mesh = new THREE.Mesh(nonIndexed, mat);
+  mesh.castShadow = true; mesh.receiveShadow = true;
+
+  const group = new THREE.Group();
+  group.add(mesh);
+
+  // Collider nur aus der Oberseite (+ Rand) – genügt zum Laufen
+  const colliderVertices = new Float32Array(pos.slice(0, topVertexCount * 3));
+  const colliderIndices = new Uint32Array(idx.slice(0, topIndexCount));
+
+  return { group, colliderVertices, colliderIndices, heightAt, radius };
+}
+
+/** Deko: Bäume, Felsen, hängende Wurzeln, Wasserfall. */
+export function decorateIsland(data: IslandData, seed: number, avoid: { x: number; z: number; r: number }[]) {
+  const r = rng(seed);
+  const trunkMat = new THREE.MeshStandardMaterial({ color: '#6b4a30', flatShading: true, roughness: 1 });
+  const leafMats = ['#5f9a3e', '#7bb04a', '#4e8a44', '#c49a3c'].map((c) => new THREE.MeshStandardMaterial({ color: c, flatShading: true, roughness: 0.9 }));
+  const rockMat = new THREE.MeshStandardMaterial({ color: '#9a8574', flatShading: true, roughness: 1 });
+  const trunkGeo = new THREE.CylinderGeometry(0.12, 0.2, 1.6, 6);
+  const leafGeo = new THREE.IcosahedronGeometry(1, 0);
+  const rockGeo = new THREE.DodecahedronGeometry(0.6, 0);
+  const free = (x: number, z: number) => avoid.every((a) => Math.hypot(x - a.x, z - a.z) > a.r);
+
+  let placed = 0, tries = 0;
+  while (placed < 22 && tries++ < 400) {
+    const a = r() * Math.PI * 2, d = Math.sqrt(r()) * data.radius * 0.72;
+    const x = Math.cos(a) * d, z = Math.sin(a) * d;
+    if (!free(x, z)) continue;
+    const y = data.heightAt(x, z);
+    if (r() < 0.7) {
+      const tree = new THREE.Group();
+      const s = 0.6 + r() * 0.6;
+      const trunk = new THREE.Mesh(trunkGeo, trunkMat); trunk.position.y = 0.8; tree.add(trunk);
+      const leaf = new THREE.Mesh(leafGeo, leafMats[Math.floor(r() * leafMats.length)]);
+      leaf.position.y = 2.0; leaf.scale.set(1.1, 1.3, 1.1); leaf.rotation.y = r() * 6; tree.add(leaf);
+      const leaf2 = leaf.clone(); leaf2.position.set(0.35, 2.6, 0.1); leaf2.scale.setScalar(0.75); tree.add(leaf2);
+      tree.scale.setScalar(s); tree.position.set(x, y - 0.05, z); tree.rotation.y = r() * 6;
+      tree.traverse((o) => { if ((o as THREE.Mesh).isMesh) { o.castShadow = true; o.receiveShadow = true; } });
+      data.group.add(tree);
+    } else {
+      const rock = new THREE.Mesh(rockGeo, rockMat);
+      rock.scale.set(0.6 + r(), 0.4 + r() * 0.6, 0.6 + r());
+      rock.position.set(x, y, z); rock.rotation.set(r(), r() * 6, r());
+      rock.castShadow = true; rock.receiveShadow = true;
+      data.group.add(rock);
+    }
+    placed++;
+  }
+
+  // hängende Wurzeln an der Unterseite
+  const rootMat = new THREE.MeshStandardMaterial({ color: '#5a4030', flatShading: true });
+  for (let i = 0; i < 26; i++) {
+    const a = r() * Math.PI * 2, d = data.radius * (0.35 + r() * 0.45);
+    const len = 2 + r() * 5;
+    const root = new THREE.Mesh(new THREE.ConeGeometry(0.12 + r() * 0.1, len, 4), rootMat);
+    root.position.set(Math.cos(a) * d, -data.radius * 0.35 * (1 - d / data.radius) - len / 2 - 0.5, Math.sin(a) * d);
+    root.rotation.set(Math.PI + (r() - 0.5) * 0.3, 0, (r() - 0.5) * 0.3);
+    data.group.add(root);
+  }
+}

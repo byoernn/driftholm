@@ -1,0 +1,23 @@
+html, body { margin: 0; height: 100%; overflow: hidden; background: #8fc2e8; font-family: 'Trebuchet MS', 'Segoe UI', sans-serif; color: #fff8ec; }
+#app canvas { display: block; }
+#hud { position: fixed; inset: 0; pointer-events: none; }
+#crosshair { position: absolute; left: 50%; top: 50%; width: 22px; height: 22px; margin: -11px 0 0 -11px; border: 2px solid #fff4d6; border-radius: 50%; box-shadow: 0 0 4px #0006; transition: opacity .2s; opacity: 0; }
+#barrel-mark { position: absolute; left: 50%; top: 50%; width: 8px; height: 8px; margin: -4px 0 0 -4px; background: #ffcf70; border-radius: 50%; box-shadow: 0 0 6px #ff8a3c; opacity: 0; }
+#hitmark { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); font-size: 30px; color: #ffe08a; text-shadow: 0 0 6px #c33; opacity: 0; }
+#fuel { position: absolute; left: calc(50% + 70px); top: calc(50% - 30px); width: 8px; height: 60px; border-radius: 4px; background: #0004; overflow: hidden; transition: opacity .3s; opacity: 0; }
+#fuel-fill { position: absolute; inset: 0; background: linear-gradient(#ffd27a, #ff8a3c); transform-origin: bottom; }
+#heat { position: absolute; left: 50%; bottom: 90px; width: 220px; height: 10px; margin-left: -110px; border-radius: 5px; background: #0005; overflow: hidden; opacity: 0; transition: opacity .3s; }
+#heat-fill { position: absolute; inset: 0; background: linear-gradient(90deg, #ffd27a, #ff5a2c); transform-origin: left; }
+#heat span { position: absolute; width: 100%; text-align: center; top: -1px; font-size: 9px; letter-spacing: 2px; text-transform: uppercase; }
+#heat.over #heat-fill { background: #d23; animation: blink .25s infinite alternate; }
+@keyframes blink { to { opacity: .4 } }
+#score-box { position: absolute; right: 24px; top: 20px; font-size: 18px; text-shadow: 0 1px 3px #0008; }
+#hint { position: absolute; right: 24px; bottom: 22px; font-size: 14px; text-shadow: 0 1px 3px #000a; max-width: 70vw; text-align: right; }
+kbd { display: inline-block; padding: 1px 7px; margin: 0 2px; border-radius: 5px; background: #fff3; border: 1px solid #fff8; font-family: inherit; font-size: 12px; }
+#backend { position: absolute; left: 12px; bottom: 8px; font-size: 11px; opacity: .55; }
+#start { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; background: radial-gradient(ellipse at center, #f6d6a855, #3f7fc4aa); cursor: pointer; text-shadow: 0 2px 6px #0007; }
+#start.hidden { display: none; }
+#start h1 { font-size: 64px; margin: 0; letter-spacing: 6px; }
+#start button { margin-top: 18px; font: inherit; font-size: 20px; padding: 12px 28px; border-radius: 30px; border: 2px solid #fff8ec; background: #c8452fcc; color: #fff8ec; cursor: pointer; }
+#start .small { font-size: 13px; opacity: .8; }
+#error { display: none; position: fixed; left: 20px; top: 20px; padding: 12px; background: #a00d; color: #fff; }

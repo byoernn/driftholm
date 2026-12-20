@@ -1,0 +1,271 @@
+import * as THREE from 'three/webgpu';
+import RAPIER from '@dimforge/rapier3d-compat';
+import { TUNING } from './config/tuning';
+import { Input } from './input/input';
+import { createIsland, decorateIsland } from './world/island';
+import { createSky } from './world/sky';
+import { Player } from './player/player';
+import { Turret } from './turret/turret';
+import { dirFromAngles } from './turret/turretLogic';
+import { CameraRig } from './camera/cameraRig';
+import { Targets } from './world/targets';
+import { Projectiles } from './world/projectiles';
+import { Hud } from './ui/hud';
+import { Sfx } from './audio/audio';
+
+type Mode = 'foot' | 'turret';
+
+async function boot() {
+  const params = new URLSearchParams(location.search);
+  const testMode = params.has('test');
+  await RAPIER.init();
+
+  const renderer = new THREE.WebGPURenderer({ antialias: true, forceWebGL: params.has('webgl') });
+  renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+  renderer.setSize(innerWidth, innerHeight);
+  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.type = THREE.PCFShadowMap;
+  renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  renderer.toneMappingExposure = 1.05;
+  document.getElementById('app')!.appendChild(renderer.domElement);
+  await renderer.init();
+  const backendName = (renderer.backend as { isWebGPUBackend?: boolean }).isWebGPUBackend ? 'WebGPU' : 'WebGL2';
+
+  const scene = new THREE.Scene();
+  const camera = new THREE.PerspectiveCamera(TUNING.camera.fovFoot, innerWidth / innerHeight, 0.1, 4000);
+  const sky = createSky(scene);
+
+  // Physik
+  const world = new RAPIER.World({ x: 0, y: TUNING.physics.gravity, z: 0 });
+
+  // Heimatinsel
+  const island = createIsland(3, 30, { plateau: 1.6, depth: 34 });
+  scene.add(island.group);
+  world.createCollider(RAPIER.ColliderDesc.trimesh(island.colliderVertices, island.colliderIndices));
+
+  const turretSpots = [
+    { x: 11, z: -9, yaw: Math.atan2(-11, 9) },
+    { x: -12, z: 6, yaw: Math.atan2(12, -6) },
+  ];
+  const turrets = turretSpots.map((s) => {
+    const p = new THREE.Vector3(s.x, island.heightAt(s.x, s.z) - 0.15, s.z);
+    const t = new Turret(p, s.yaw);
+    scene.add(t.group);
+    world.createCollider(RAPIER.ColliderDesc.cylinder(0.75, 1.45).setTranslation(p.x, p.y + 0.75, p.z));
+    world.createCollider(RAPIER.ColliderDesc.cylinder(0.6, 1.0).setTranslation(p.x, p.y + 1.8, p.z));
+    return t;
+  });
+
+  const spawn = new THREE.Vector3(0, island.heightAt(0, 6) + 2, 6);
+  decorateIsland(island, 11, [...turretSpots.map((s) => ({ x: s.x, z: s.z, r: 4.5 })), { x: spawn.x, z: spawn.z, r: 4 }]);
+  // Bäume/Felsen bekommen einfache Collider
+  island.group.children.forEach((c) => {
+    if (c === island.group.children[0]) return;
+    if (c.position.y < -1) return;
+    world.createCollider(RAPIER.ColliderDesc.cylinder(1.0, 0.35 * c.scale.x + 0.15).setTranslation(c.position.x, c.position.y + 1, c.position.z));
+  });
+
+  const player = new Player(RAPIER, world, spawn);
+  scene.add(player.mesh);
+
+  const input = new Input(renderer.domElement);
+  const rig = new CameraRig(camera);
+  rig.yaw = 0;
+  const targets = new Targets(scene);
+  const shots = new Projectiles(scene);
+  const hud = new Hud();
+  hud.setBackend(backendName);
+  const sfx = new Sfx();
+
+  let mode: Mode = 'foot';
+  let activeTurret = 0;
+  let paused = !testMode;
+  const overlay = document.getElementById('start')!;
+  const startGame = () => {
+    paused = false;
+    overlay.classList.add('hidden');
+    sfx.start();
+    renderer.domElement.requestPointerLock?.();
+  };
+  overlay.addEventListener('click', startGame);
+  if (testMode) overlay.classList.add('hidden');
+  document.addEventListener('pointerlockchange', () => {
+    if (!document.pointerLockElement && !testMode) { paused = true; overlay.classList.remove('hidden'); }
+  });
+
+  const ray = new RAPIER.Ray({ x: 0, y: 0, z: 0 }, { x: 0, y: 0, z: 1 });
+  const castDistance = (o: THREE.Vector3, d: THREE.Vector3, max: number) => {
+    ray.origin = { x: o.x, y: o.y, z: o.z };
+    ray.dir = { x: d.x, y: d.y, z: d.z };
+    const hit = world.castRay(ray, max, true, undefined, undefined, player.collider);
+    return hit ? hit.timeOfImpact : max;
+  };
+
+  const nearestTurret = (): number => {
+    const p = player.position;
+    let best = -1, bestD = Infinity;
+    turrets.forEach((t, i) => {
+      const d = Math.hypot(p.x - t.group.position.x, p.z - t.group.position.z) - 1.4;
+      if (d < Turret.range && d < bestD) { best = i; bestD = d; }
+    });
+    return best;
+  };
+
+  const enterTurret = (i: number) => {
+    rig.startTransition();
+    mode = 'turret';
+    activeTurret = i;
+    player.mesh.visible = false;
+    sfx.click();
+  };
+  const exitTurret = () => {
+    const t = turrets[activeTurret];
+    rig.startTransition();
+    mode = 'foot';
+    player.setPosition(t.exitPoint());
+    rig.yaw = t.state.aimYaw; rig.pitch = -0.15;
+    player.mesh.visible = true;
+    sfx.click();
+  };
+
+  let acc = 0;
+  let time = 0;
+  let fps = 60;
+  let last = performance.now();
+  const tmp = new THREE.Vector3();
+
+  const frame = (now: number) => {
+    const dt = Math.min(0.1, (now - last) / 1000);
+    last = now;
+    fps += (1 / Math.max(dt, 1e-4) - fps) * 0.05;
+    tick(dt);
+  };
+
+  const tick = (dt: number) => {
+    input.poll(dt, mode === 'turret' ? TUNING.turret.aimSensitivity : TUNING.camera.mouseSensitivity);
+    if (!paused) {
+      time += dt;
+      // Moduswechsel
+      if (input.pressed('interact')) {
+        if (mode === 'foot') { const i = nearestTurret(); if (i >= 0 && !player.dead) enterTurret(i); }
+        else exitTurret();
+      }
+      if (mode === 'turret' && input.pressed('nextTurret') && turrets.length > 1) {
+        rig.startTransition();
+        activeTurret = (activeTurret + 1) % turrets.length;
+        sfx.click();
+      }
+
+      if (mode === 'foot') rig.look(input.look.x, input.look.y);
+      else turrets[activeTurret].aim(input.look.x, input.look.y);
+
+      // Feste Physikschritte
+      acc += dt;
+      let first = true;
+      const h = TUNING.physics.fixedStep;
+      while (acc >= h) {
+        if (mode === 'foot') {
+          player.fixedStep(h, input.move, rig.yaw, input.held('sprint'), first && input.pressed('jump'), input.held('jump'));
+        }
+        turrets.forEach((t, i) => {
+          const shot = t.step(h, mode === 'turret' && i === activeTurret && input.held('fire'));
+          if (shot) {
+            shots.fire(shot.origin, shot.dir);
+            rig.addKick(TUNING.turret.recoilKickDeg * Math.PI / 180);
+            rig.addShake(0.12);
+            sfx.shot();
+          }
+        });
+        world.step();
+        acc -= h;
+        first = false;
+      }
+
+      player.update(dt, acc / h);
+      turrets.forEach((t) => t.sync());
+      targets.update(dt, time);
+      shots.update(dt, (a, b) => {
+        const hit = targets.hitTest(a, b);
+        if (hit) { hud.showHit(); sfx.hit(); rig.addShake(0.2); return true; }
+        return false;
+      });
+      sfx.setJetpack(mode === 'foot' && player.state.jetpackActive);
+    }
+    sky.update(time);
+
+    // Kamera
+    let barrel: { x: number; y: number } | null = null;
+    if (mode === 'foot') {
+      rig.apply(rig.footPose(player.position, castDistance, dt), dt);
+    } else {
+      const t = turrets[activeTurret];
+      const zoom = input.held('aim');
+      rig.apply(rig.turretPose(t.getPivot(), t.state.aimYaw, t.state.aimPitch, zoom), dt);
+      const [x, y, z] = dirFromAngles(t.state.yaw, t.state.pitch);
+      tmp.copy(t.getPivot()).add(new THREE.Vector3(x, y, z).multiplyScalar(150)).project(camera);
+      barrel = { x: tmp.x * innerWidth / 2, y: -tmp.y * innerHeight / 2 };
+    }
+
+    // Schatten folgen dem Geschehen
+    const focus = mode === 'foot' ? player.position : turrets[activeTurret].group.position;
+    sky.sun.target.position.copy(focus);
+    sky.sun.position.copy(focus).add(new THREE.Vector3(-0.55, 0.42, -0.72).normalize().multiplyScalar(120));
+
+    // Kontexthinweise
+    const pad = input.usingGamepad;
+    const key = (k: string, p: string) => `<kbd>${pad ? p : k}</kbd>`;
+    if (mode === 'foot') {
+      const near = nearestTurret();
+      hud.setHint(near >= 0
+        ? `${key('E', 'Y')} Geschützturm besetzen`
+        : `${key('WASD', 'L')} Laufen · ${key('Leertaste', 'A')} Springen (halten: Jetpack) · ${key('Shift', 'L3')} Sprinten`);
+    } else {
+      hud.setHint(`${key('Maus', 'R')} Zielen · ${key('LMB', 'RT')} Feuer · ${key('RMB', 'LT')} Zoom · ${key('Q', 'LB/RB')} Nächster Turm · ${key('E', 'Y')} Aussteigen`);
+    }
+    const t = turrets[activeTurret];
+    hud.update(dt, { mode, fuel: player.state.fuel, heat: t.heatRatio, overheated: t.isOverheated, score: targets.score, barrel, gamepad: pad });
+
+    renderer.render(scene, camera);
+    input.endFrame();
+  };
+
+  renderer.setAnimationLoop(frame);
+
+  addEventListener('resize', () => {
+    camera.aspect = innerWidth / innerHeight;
+    camera.updateProjectionMatrix();
+    renderer.setSize(innerWidth, innerHeight);
+  });
+
+  // Debug-API für QA (Playwright)
+  (window as unknown as { __driftholm: unknown }).__driftholm = {
+    backend: backendName,
+    state: () => {
+      const p = player.position, t = turrets[activeTurret];
+      return {
+        mode, fps: Math.round(fps), time,
+        player: { x: p.x, y: p.y, z: p.z, vx: player.state.vx, vy: player.state.vy, vz: player.state.vz, grounded: player.state.grounded, fuel: player.state.fuel, jetpack: player.state.jetpackActive, dead: player.dead },
+        turret: { index: activeTurret, yaw: t.state.yaw, pitch: t.state.pitch, aimYaw: t.state.aimYaw, aimPitch: t.state.aimPitch, heat: t.state.heat, overheated: t.state.overheated },
+        camera: { fov: camera.fov, transitioning: rig.transitioning, yaw: rig.yaw, pitch: rig.pitch },
+        score: targets.score, shots: shots.count, paused,
+        nearTurret: nearestTurret(),
+      };
+    },
+    press: (code: string) => input.simulate(code, true),
+    release: (code: string) => input.simulate(code, false),
+    look: (dx: number, dy: number) => input.simulateLook(dx, dy),
+    /** Simuliert n Frames mit festem dt (unabhängig von der echten Bildrate). */
+    advance: (frames: number, dt = 1 / 60) => { for (let i = 0; i < frames; i++) tick(dt); },
+    stopLoop: () => renderer.setAnimationLoop(null),
+    startLoop: () => { last = performance.now(); renderer.setAnimationLoop(frame); },
+    teleport: (x: number, y: number, z: number) => player.setPosition(new THREE.Vector3(x, y, z)),
+    turretPositions: () => turrets.map((t) => ({ x: t.group.position.x, y: t.group.position.y, z: t.group.position.z })),
+    tuning: TUNING,
+  };
+}
+
+boot().catch((e) => {
+  console.error(e);
+  const el = document.getElementById('error');
+  if (el) { el.textContent = 'Fehler beim Start: ' + (e?.message ?? e); el.style.display = 'block'; }
+});
