@@ -74,6 +74,9 @@ export class Player {
 
   getPosition(out: THREE.Vector3): THREE.Vector3 { return out.copy(this.currPos); }
 
+  /** Blickrichtung der Figur (Gierwinkel; vorne = (−sin, −cos)). */
+  get facingYaw(): number { return this.facing; }
+
   setPosition(p: { x: number; y: number; z: number }) {
     this.body.setTranslation({ x: p.x, y: p.y, z: p.z }, true);
     this.body.setNextKinematicTranslation({ x: p.x, y: p.y, z: p.z });

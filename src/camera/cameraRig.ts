@@ -17,6 +17,7 @@ export class CameraRig {
   private from = newPose();
   private hasFrom = false;
   private t = 1;
+  private duration: number = TUNING.camera.transitionTime;
   private shake = 0;
   private kick = 0;
   private smoothPos = new THREE.Vector3();
@@ -38,7 +39,9 @@ export class CameraRig {
     this.pitch = clamp(this.pitch - dy, C.minPitchDeg * DEG, C.maxPitchDeg * DEG);
   }
 
-  startTransition() {
+  /** Weicher Übergang zur nächsten Pose (Echtzeit). duration: Standard = Moduswechsel 0,35 s; Bauansicht 0,6 s. */
+  startTransition(duration: number = TUNING.camera.transitionTime) {
+    this.duration = duration;
     this.from.pos.copy(this.camera.position);
     this.from.quat.copy(this.camera.quaternion);
     this.from.fov = this.camera.fov;
@@ -85,11 +88,24 @@ export class CameraRig {
     return this.pose;
   }
 
+  /** Draufsicht der Bauansicht: Position gegeben, Blick mit Gierwinkel yaw und Neigung pitchDeg nach unten. */
+  viewPose(pos: { x: number; y: number; z: number }, yaw: number, pitchDeg: number, fov: number): CamPose {
+    this.euler.set(-pitchDeg * DEG, yaw, 0, 'YXZ');
+    this.pose.quat.setFromEuler(this.euler);
+    this.pose.pos.set(pos.x, pos.y, pos.z);
+    this.pose.fov = fov;
+    this.hasSmooth = false;
+    return this.pose;
+  }
+
+  /** Übergangsfortschritt 0..1. */
+  get progress() { return this.t; }
+
   apply(target: CamPose, dt: number) {
     const C = TUNING.camera;
     const cam = this.camera;
     if (this.t < 1 && this.hasFrom) {
-      this.t = Math.min(1, this.t + dt / C.transitionTime);
+      this.t = Math.min(1, this.t + dt / this.duration);
       const e = easeInOutCubic(this.t);
       cam.position.lerpVectors(this.from.pos, target.pos, e);
       cam.quaternion.slerpQuaternions(this.from.quat, target.quat, e);

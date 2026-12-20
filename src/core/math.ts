@@ -83,3 +83,23 @@ export function fbm(noise: (x: number, y: number) => number, x: number, y: numbe
   }
   return sum / norm;
 }
+
+type P3 = { x: number; y: number; z: number };
+
+/** Abstand eines Punkts p zur Strecke a–b (3D). */
+export function pointSegmentDistance(p: P3, a: P3, b: P3): number {
+  const abx = b.x - a.x, aby = b.y - a.y, abz = b.z - a.z;
+  const len2 = abx * abx + aby * aby + abz * abz;
+  let t = len2 > 0 ? ((p.x - a.x) * abx + (p.y - a.y) * aby + (p.z - a.z) * abz) / len2 : 0;
+  t = clamp(t, 0, 1);
+  return Math.hypot(a.x + abx * t - p.x, a.y + aby * t - p.y, a.z + abz * t - p.z);
+}
+
+/**
+ * Verdeckt eine Kugel (Baumkrone, Mitte c, Radius r) die Sicht der Kamera auf die Figur? Ja, wenn sie die Sichtlinie
+ * Kamera → Ziel bis auf `margin` berührt oder der Kamera näher als r + `near` ist (füllt sonst das halbe Bild).
+ */
+export function sphereOccludes(cam: P3, target: P3, c: P3, r: number, margin: number, near: number): boolean {
+  if (Math.hypot(cam.x - c.x, cam.y - c.y, cam.z - c.z) < r + near) return true;
+  return pointSegmentDistance(c, cam, target) < r + margin;
+}

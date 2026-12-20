@@ -1,0 +1,75 @@
+import { TUNING } from '../config/tuning';
+
+/** Gebäudetypen und Varianten (M2, docs/specs/M2-aufbau.md 2.1/2.2). */
+export type BuildingType = 'windmill' | 'generator' | 'turret' | 'pylon';
+export type Variant = 'crystal' | 'glut';
+export type RelicKey = `${BuildingType}:${Variant}`;
+
+export const BUILDING_TYPES: readonly BuildingType[] = ['turret', 'windmill', 'generator', 'pylon'];
+export const VARIANTS: readonly Variant[] = ['crystal', 'glut'];
+
+export const BUILDING_NAMES: Record<BuildingType, string> = {
+  turret: 'Geschützturm', windmill: 'Windrad', generator: 'Generator', pylon: 'Schildpylon',
+};
+export const VARIANT_NAMES: Record<Variant, string> = { crystal: 'Kristall', glut: 'Glut' };
+
+export const relicKey = (type: BuildingType, variant: Variant): RelicKey => `${type}:${variant}`;
+
+export function isBuildingType(v: unknown): v is BuildingType {
+  return typeof v === 'string' && (BUILDING_TYPES as readonly string[]).includes(v);
+}
+export function isVariant(v: unknown): v is Variant {
+  return v === 'crystal' || v === 'glut';
+}
+export function parseRelicKey(k: string): { type: BuildingType; variant: Variant } | null {
+  const [t, v] = k.split(':');
+  return isBuildingType(t) && isVariant(v) ? { type: t, variant: v } : null;
+}
+
+export interface BuildingStats {
+  cost: number; buildTime: number; hp: number;
+  /** Erzeugung E/s (Windrad: Faktor vor wind(t)) */
+  output: number;
+  /** zusätzliche Speicherkapazität */
+  capacity: number;
+  /** Dauerverbrauch E/s (Pylon, wenn eingeschaltet) */
+  drain: number;
+  /** Kuppelradius (Pylon) */
+  domeRadius: number;
+  /** Hitze-Multiplikator pro Schuss (Turm) */
+  heatMul: number;
+  collider: { radius: number; height: number };
+  /** nur auf diesen Sockeln baubar; null = überall */
+  onlySockets: readonly number[] | null;
+}
+
+/** Werte eines Gebäudes inkl. Glut-Multiplikatoren. */
+export function buildingStats(type: BuildingType, variant: Variant): BuildingStats {
+  const B = TUNING.build.buildings, G = TUNING.build.glut;
+  const glut = variant === 'glut';
+  const base = {
+    cost: B[type].cost, buildTime: B[type].buildTime, collider: B[type].collider,
+    onlySockets: type === 'pylon' ? B.pylon.onlySockets : null,
+  };
+  switch (type) {
+    case 'windmill':
+      return { ...base, hp: B.windmill.hp, output: B.windmill.output * (glut ? G.outputMul : 1), capacity: 0, drain: 0, domeRadius: 0, heatMul: 1 };
+    case 'generator':
+      return { ...base, hp: B.generator.hp, output: B.generator.output * (glut ? G.outputMul : 1), capacity: B.generator.capacity, drain: 0, domeRadius: 0, heatMul: 1 };
+    case 'turret':
+      return { ...base, hp: B.turret.hp * (glut ? G.turretHpMul : 1), output: 0, capacity: 0, drain: 0, domeRadius: 0, heatMul: glut ? G.turretHeatMul : 1 };
+    case 'pylon':
+      return { ...base, hp: B.pylon.hp, output: 0, capacity: 0, drain: B.pylon.drain, domeRadius: B.pylon.radius * (glut ? G.pylonRadiusMul : 1), heatMul: 1 };
+  }
+}
+
+/** Darf dieser Gebäudetyp auf dem Sockel stehen (Kraftlinien-Sockel)? */
+export function allowedOnSocket(type: BuildingType, socket: number): boolean {
+  const only = type === 'pylon' ? TUNING.build.buildings.pylon.onlySockets : null;
+  return !only || only.includes(socket);
+}
+
+/** Zahl mit deutschem Dezimalkomma. */
+export function fmt(n: number, digits = 1): string {
+  return n.toFixed(digits).replace('.', ',');
+}

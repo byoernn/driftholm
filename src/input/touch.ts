@@ -4,15 +4,30 @@ import { TUNING } from '../config/tuning';
 export const TOUCH_CODES = {
   jump: 'TouchJump', fire: 'TouchFire', aim: 'TouchAim', interact: 'TouchInteract',
   nextTurret: 'TouchNext', pause: 'TouchPause', sprint: 'TouchSprint',
+  /** Gürtelplatz 1–5: 'TouchBelt1' … 'TouchBelt5' */
+  belt: 'TouchBelt',
+  buildingMenu: 'TouchBuildingMenu', confirm: 'TouchConfirm', cancel: 'TouchCancel', drop: 'TouchDrop',
+  timeSlow: 'TouchTimeSlow', timeNormal: 'TouchTimeNormal', timeFast: 'TouchTimeFast',
 } as const;
 
 export const isTouchDevice = () =>
   typeof window !== 'undefined' && (matchMedia('(pointer: coarse)').matches || 'ontouchstart' in window);
 
 export interface TouchContext {
-  mode: 'foot' | 'turret';
+  /** view = Bauansicht, menu = Gebäudemenü offen */
+  mode: 'foot' | 'turret' | 'view' | 'menu';
   /** Beschriftung des Kontextknopfs, leer = ausblenden */
   interactLabel: string;
+  /** Knopf „⚙“ (Gebäudemenü) zeigen */
+  gear: boolean;
+  /** aktive Zeitstufe (Drei-Feld-Schalter) */
+  timeStep: 'slow' | 'normal' | 'fast';
+  /** „Bauen ✓“ bedienbar (Übergang fertig, Sockel gewählt) */
+  canConfirm: boolean;
+  /** Zeitreserve 0..1 (Füllstand im Zeitlupe-Feld), unter der Warnschwelle, Wechsel gerade verweigert */
+  reserve?: number;
+  reserveLow?: boolean;
+  timeDenied?: boolean;
   paused: boolean;
 }
 
@@ -36,6 +51,10 @@ export class TouchControls {
   private stickKnob: HTMLDivElement;
   private buttons: Record<string, HTMLButtonElement> = {};
   private aimToggled = false;
+  private timeButtons: HTMLButtonElement[] = [];
+  private mode: TouchContext['mode'] = 'foot';
+  /** Tippen ins Bild in Bauansicht/Gebäudemenü (CSS-px), vom Spiel abgeholt */
+  private taps: { x: number; y: number }[] = [];
   active = false;
 
   constructor(private setCode: (code: string, down: boolean) => void) {
@@ -82,6 +101,26 @@ export class TouchControls {
     mk('aim', '<span>◎</span><small>Zoom</small>', TOUCH_CODES.aim, { toggle: true });
     mk('next', '<span>⇆</span><small>Turm</small>', TOUCH_CODES.nextTurret);
     mk('interact', '', TOUCH_CODES.interact);
+    mk('gear', '⚙', TOUCH_CODES.buildingMenu);
+    mk('confirm', '<span>✓</span><small>Bauen</small>', TOUCH_CODES.confirm);
+    mk('drop', '<small>Ablegen</small>', TOUCH_CODES.drop);
+    mk('cancel', '✕', TOUCH_CODES.cancel);
+    // Drei-Feld-Zeitschalter oben links neben Pause
+    const ts = document.createElement('div');
+    ts.className = 'time-switch';
+    for (const [code, label, step] of [[TOUCH_CODES.timeSlow, '0,3×', 'slow'], [TOUCH_CODES.timeNormal, '1×', 'normal'], [TOUCH_CODES.timeFast, '3×', 'fast']] as const) {
+      const b = document.createElement('button');
+      b.className = 'tseg';
+      b.dataset.step = step;
+      b.textContent = label;
+      b.addEventListener('pointerdown', (e) => { e.preventDefault(); e.stopPropagation(); this.setCode(code, true); });
+      const up = (e: PointerEvent) => { e.preventDefault(); e.stopPropagation(); this.setCode(code, false); };
+      b.addEventListener('pointerup', up);
+      b.addEventListener('pointercancel', up);
+      ts.appendChild(b);
+      this.timeButtons.push(b);
+    }
+    root.appendChild(ts);
 
     root.addEventListener('pointerdown', (e) => this.onDown(e));
     root.addEventListener('pointermove', (e) => this.onMove(e));
@@ -100,6 +139,8 @@ export class TouchControls {
   private onDown(e: PointerEvent) {
     if (!this.active) return;
     e.preventDefault();
+    // Bauansicht/Gebäudemenü: kein Stick/Blick – Tippen wählt Sockel bzw. schließt das Menü
+    if (this.mode === 'view' || this.mode === 'menu') { this.taps.push({ x: e.clientX, y: e.clientY }); return; }
     const leftZone = e.clientX < innerWidth * TUNING.touch.stickZone;
     if (leftZone && this.stickId === null) {
       this.stickId = e.pointerId;
@@ -147,6 +188,17 @@ export class TouchControls {
     }
   }
 
+  /** Tippen ins Bild (Bauansicht/Menü) seit dem letzten Aufruf. */
+  takeTaps(): readonly { x: number; y: number }[] {
+    if (this.taps.length === 0) return EMPTY;
+    const t = this.taps;
+    this.taps = [];
+    return t;
+  }
+
+  /** Simuliertes Tippen (Debug viewTap). */
+  pushTap(x: number, y: number) { this.taps.push({ x, y }); }
+
   /** Blick-Delta in Pixeln seit dem letzten Aufruf. */
   takeLook(): { x: number; y: number } {
     const r = { x: this.lookDX, y: this.lookDY };
@@ -156,18 +208,40 @@ export class TouchControls {
 
   /** Knöpfe passend zum Spielzustand ein-/ausblenden. */
   update(ctx: TouchContext) {
-    const foot = ctx.mode === 'foot';
+    const foot = ctx.mode === 'foot', turret = ctx.mode === 'turret', view = ctx.mode === 'view';
+    if (ctx.mode !== this.mode) {
+      // Moduswechsel: laufende Stick-/Blickgesten beenden
+      this.stickId = this.lookId = null;
+      this.move.x = this.move.y = 0; this.sprint = false;
+      this.stickBase.classList.remove('visible', 'sprint');
+      this.mode = ctx.mode;
+      this.root.dataset.mode = ctx.mode;
+    }
     show(this.buttons.jump, foot);
-    show(this.buttons.fire, !foot);
-    show(this.buttons.aim, !foot);
-    show(this.buttons.next, !foot);
-    const lbl = ctx.interactLabel;
+    show(this.buttons.fire, turret);
+    show(this.buttons.aim, turret);
+    show(this.buttons.next, turret);
+    show(this.buttons.gear, ctx.gear && foot);
+    show(this.buttons.confirm, view);
+    show(this.buttons.drop, view);
+    show(this.buttons.cancel, view || ctx.mode === 'menu');
+    this.buttons.confirm.classList.toggle('disabled', !ctx.canConfirm);
+    for (const b of this.timeButtons) b.classList.toggle('on', b.dataset.step === ctx.timeStep);
+    const slowBtn = this.timeButtons[0];
+    const r = (ctx.reserve ?? 1).toFixed(3);
+    if (slowBtn.style.getPropertyValue('--res') !== r) slowBtn.style.setProperty('--res', r);
+    slowBtn.classList.toggle('low', !!ctx.reserveLow);
+    if (ctx.timeDenied) {
+      const ts = slowBtn.parentElement!;
+      ts.classList.remove('deny'); void ts.offsetWidth; ts.classList.add('deny');
+    }
+    const lbl = foot || turret ? ctx.interactLabel : '';
     show(this.buttons.interact, lbl !== '');
     if (this.buttons.interact.dataset.label !== lbl) {
       this.buttons.interact.dataset.label = lbl;
       this.buttons.interact.textContent = lbl;
     }
-    if (foot && this.aimToggled) {
+    if (!turret && this.aimToggled) {
       this.aimToggled = false;
       this.buttons.aim.classList.remove('on');
       this.setCode(TOUCH_CODES.aim, false);
@@ -176,5 +250,6 @@ export class TouchControls {
   }
 }
 
+const EMPTY: readonly { x: number; y: number }[] = [];
 function div(cls: string) { const d = document.createElement('div'); d.className = cls; return d; }
 function show(el: HTMLElement, on: boolean) { el.style.display = on ? '' : 'none'; }

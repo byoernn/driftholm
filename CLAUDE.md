@@ -6,6 +6,7 @@ Eigenes Insel-Action-Webspiel (Three.js WebGPURenderer + Rapier WASM, TypeScript
 Rollen liegen in `.claude/agents/`. Ablauf pro Feature: game-designer (Spezifikation) → gameplay-/systems-engineer (Umsetzung) → qa-engineer + reviewer (parallel) → Preview-Deploy → Playtest durch den Product Owner → Merge.
 
 ## Regeln
+- **Abgleich mit dem Original:** Jede Spezifikation enthält den Abschnitt „Abgleich mit dem Original“: Wie löst das Vorbild (Project Nomads, 2002) diese Mechanik? Was übernehmen wir als Mechanik, was ändern wir und warum? Unbekanntes als unbekannt markieren. Übernommen werden nur Spielmechaniken und Spielgefühl – nie Namen, Figuren, Grafik, Sound, Levels oder UI-Gestaltung.
 - **IP:** Driftholm ist ein eigenes Spiel. Nichts aus bestehenden Spielen übernehmen (Namen, Figuren, Orte, Levels, Modelle, Texturen, Musik, Sounds, Look). Siehe `docs/ESSENCE.md` 6.5.
 - Spielwerte nur in `src/config/tuning.ts`.
 - Eingaben nur über Aktionen in `src/input` – Maus/Tastatur und Gamepad gleichwertig.
