@@ -158,6 +158,182 @@ export const TUNING = {
     /** Anteil der Bildschirmbreite links, der den Stick startet */
     stickZone: 0.45,
   },
+  /**
+   * M2 – Aufbau (docs/specs/M2-aufbau.md). Nur Daten; Logik liegt in den Systemen.
+   * Energie in „E“, Raten in E/s, Zeiten in s, Winkel in Grad (Polarkoordinaten: atan2(z, x)).
+   */
+  energy: {
+    /** Speicherstand bei frischem Spielstand */
+    startStored: 60,
+    /** Grundspeicher der Insel (ohne Generator) */
+    baseCapacity: 100,
+    /** Grundstrom der Insel – verhindert jede Sackgasse */
+    baseIncome: 0.5,
+    /** Zeitkonstante der geglätteten Bilanzanzeige (+x/s) */
+    balanceSmoothing: 1.0,
+    /** Ab diesem Stand schalten wegen Energiemangel abgeschaltete Schildpylone wieder ein */
+    pylonRestartAt: 10,
+    /** Unter diesem Speicherstand gilt die Insel als „leer“ (Flaute) */
+    emptyEpsilon: 0.01,
+  },
+  wind: {
+    /** wind(t) = clamp(mean + slowAmp·sin(2πt/slowPeriod) + fastAmp·sin(2πt/fastPeriod + fastPhase), min, max) */
+    mean: 0.7,
+    slowAmp: 0.2,
+    slowPeriod: 47,
+    fastAmp: 0.1,
+    fastPeriod: 13,
+    fastPhase: 1.3,
+    min: 0.4,
+    max: 1.0,
+    /** Richtung, AUS der der Wind weht (Grad, atan2(z, x)); alle Windräder drehen sich dorthin */
+    fromDeg: 250,
+  },
+  build: {
+    /** Sockel auf der Heimatinsel; prebuilt = fertiges Gebäude bei frischem Spielstand */
+    sockets: [
+      { id: 0, x: 11.0, z: -9.0, prebuilt: 'turret' },
+      { id: 1, x: -12.0, z: 6.0, prebuilt: 'turret' },
+      { id: 2, x: 13.52, z: 3.62, prebuilt: null },
+      { id: 3, x: 5.92, z: 12.69, prebuilt: null },
+      { id: 4, x: -4.79, z: 13.16, prebuilt: null },
+      { id: 5, x: -13.16, z: -4.79, prebuilt: null },
+      { id: 6, x: -5.92, z: -12.69, prebuilt: null },
+      { id: 7, x: 3.62, z: -13.52, prebuilt: null },
+    ],
+    /** Steinscheibe des Sockels */
+    socketRadius: 1.6,
+    socketHeight: 0.3,
+    /** Deko (Bäume/Felsen) hält diesen Abstand zur Sockelmitte */
+    socketClearRadius: 4.5,
+    /** Reichweite wie beim Turm: horizontal ab Bezugsradius, plus Höhendifferenz */
+    interactRange: 2.6,
+    interactBaseRadius: 1.4,
+    interactMaxHeight: 2.5,
+    /** E / Y so lange halten → Radialmenü an bebautem Sockel */
+    menuHoldTime: 0.35,
+    /** Abriss eines fertigen Gebäudes */
+    demolishTime: 2.0,
+    /** Anteil der Baukosten, der beim Abriss zurückkommt */
+    demolishRefund: 0.5,
+    /** Anteil der bereits verbauten Energie, der bei Bauabbruch zurückkommt */
+    cancelRefund: 0.5,
+    /** Kristall-Relikt kehrt nach Zerstörung nach dieser Zeit ins Inventar zurück */
+    crystalReturnTime: 20,
+    /** Spieler wird bei Fertigstellung so weit hinter den Gebäuderand geschoben */
+    pushOutMargin: 0.5,
+    /** Schwebende Sockel-Raute über leeren Sockeln bis zu dieser Entfernung */
+    markerRange: 25,
+    /** Gebäude-HP-Leiste in dieser Entfernung (oder wenn beschädigt) */
+    hpBarRange: 8,
+    /** Gerüst wächst in so vielen Stufen */
+    scaffoldStages: 4,
+    /** Hammerschlag-Intervall beim Bau (± Zufall) */
+    hammerInterval: 0.45,
+    hammerJitter: 0.12,
+    menu: {
+      /** Außenradius = clamp(outerFrac · min(Breite, Höhe), outerMin, outerMax) px */
+      outerFrac: 0.3,
+      outerMin: 110,
+      outerMax: 170,
+      /** Innenradius als Anteil des Außenradius */
+      innerFrac: 0.4,
+      /** Segmente im Uhrzeigersinn ab oben (60° je Segment) */
+      slots: ['turret', 'windmill', 'generator', 'demolish', 'pylon', null],
+      /** Maus: virtueller Cursor in px, Auswahl ab dieser Auslenkung */
+      mouseDeadzonePx: 30,
+      /** Gamepad: Auswahl ab dieser Stick-Auslenkung */
+      stickDeadzone: 0.5,
+      /** Touch: Mindestgröße eines Segments (kürzeste Kante, px) */
+      minTouchTargetPx: 64,
+      /** Öffnen/Schließen-Animation */
+      openTime: 0.12,
+    },
+    /** Glut-Varianten: Multiplikatoren auf die Kristall-Werte */
+    glut: {
+      outputMul: 1.5,
+      turretHeatMul: 0.7,
+      turretHpMul: 1.5,
+      pylonRadiusMul: 1.3,
+    },
+    buildings: {
+      windmill: {
+        cost: 20, buildTime: 6, hp: 150,
+        /** Erzeugung = output · wind(t) */
+        output: 1.5,
+        /** Rotor-Winkelgeschwindigkeit = rotorSpeed · wind(t) (rad/s) */
+        rotorSpeed: 2.4,
+        /** Kopf dreht sich zum Wind (°/s) */
+        yawFollowDegPerSec: 30,
+        collider: { radius: 0.9, height: 6.5 },
+      },
+      generator: {
+        cost: 45, buildTime: 10, hp: 250,
+        output: 1.2,
+        /** zusätzliche Speicherkapazität */
+        capacity: 100,
+        collider: { radius: 1.3, height: 2.6 },
+      },
+      turret: {
+        cost: 40, buildTime: 8, hp: 300,
+        energyPerShot: 0.25,
+        /** Notbetrieb ohne Energie: Schussabstand = fireInterval · Faktor (≈ 3,0 Schuss/s) */
+        starvedIntervalMul: 3,
+        collider: { radius: 1.45, height: 2.6 },
+      },
+      pylon: {
+        cost: 50, buildTime: 10, hp: 200,
+        drain: 1.0,
+        /** Kuppelradius um den Pylon (m); Wirkung gegen Schaden ab M3 */
+        radius: 12,
+        /** Schaden, den die Kuppel in M3 abfängt (Anteil) – nur vorgemerkt */
+        absorb: 0.6,
+        collider: { radius: 0.8, height: 4.2 },
+      },
+    },
+  },
+  relics: {
+    /** Aufsammeln: horizontal bzw. vertikal zur Spielermitte */
+    pickupRadius: 1.2,
+    pickupHeight: 2.0,
+    /** Schwebehöhe über dem Boden, Wippen, Drehung */
+    floatHeight: 1.0,
+    bobAmp: 0.25,
+    bobFreq: 0.6,
+    spinDegPerSec: 40,
+    /** Lichtsäule über nicht gefundenen Relikten sichtbar bis */
+    beamRange: 60,
+    beamHeight: 14,
+    /** Inventar bei frischem Spielstand: Schlüssel = "<gebäude>:<variante>" */
+    startInventory: { 'windmill:crystal': 1 },
+    /** Fundorte; island 'home' relativ zur Heimatinselmitte, 'neighbor' relativ zur Nachbarinselmitte */
+    spawns: [
+      { id: 'H1', island: 'home', r: 21, angleDeg: 40, building: 'generator', variant: 'crystal' },
+      { id: 'H2', island: 'home', r: 19, angleDeg: 230, building: 'turret', variant: 'crystal' },
+      { id: 'H3', island: 'home', r: 7, angleDeg: 300, building: 'windmill', variant: 'glut' },
+      { id: 'N1', island: 'neighbor', r: 3, angleDeg: 0, building: 'pylon', variant: 'crystal' },
+      { id: 'N2', island: 'neighbor', r: 6, angleDeg: 120, building: 'turret', variant: 'glut' },
+      { id: 'N3', island: 'neighbor', r: 7, angleDeg: 240, building: 'windmill', variant: 'crystal' },
+    ],
+  },
+  neighborIsland: {
+    seed: 41,
+    radius: 12,
+    plateau: 1.0,
+    depth: 14,
+    /** Richtung von der Heimatinselmitte (Grad, atan2(z, x)) */
+    angleDeg: 135,
+    /** kürzester Kante-zu-Kante-Abstand entlang der Verbindungslinie */
+    edgeGap: 12,
+    /** Höhe relativ zur Heimatinsel (negativ = tiefer) */
+    yOffset: -4,
+  },
+  save: {
+    key: 'driftholm.save.v1',
+    version: 1,
+    /** zusätzlich zu ereignisbasiertem Speichern */
+    autosaveInterval: 10,
+  },
   render: {
     maxPixelRatio: 2,
     /** Smartphones: niedrigere Auflösung und Schattenkarte für flüssige Bildrate */
