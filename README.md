@@ -11,6 +11,6 @@ npm run dev
 Dokumente: [Game Design](docs/GAME-DESIGN.md) · [Art Direction](docs/ART-DIRECTION.md) · [Stimmungsanalyse](docs/ESSENCE.md) · [M1-Spezifikation](docs/specs/M1-gefuehl-prototyp.md)
 
 ## Deployment
-GitHub Actions baut und testet jeden Push. Deployment nach Cloudflare Pages braucht zwei Repository-Secrets:
-`CLOUDFLARE_API_TOKEN` (Berechtigung „Cloudflare Pages: Edit“) und `CLOUDFLARE_ACCOUNT_ID`.
-Pull Requests bekommen eine eigene Preview-URL, `main` geht live.
+Cloudflare Pages ist direkt mit diesem Repo verbunden (Build: `npm run build`, Ausgabe: `dist`, `NODE_VERSION=22`).
+Jeder Push auf `main` geht live unter https://driftholm.pages.dev, andere Branches bekommen eine eigene Vorschau-URL.
+GitHub Actions prüft parallel Typen, Unit- und E2E-Tests.

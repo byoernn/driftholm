@@ -1,14 +1,13 @@
-name: CI & Deploy
+name: CI
 
 on:
   push:
     branches: [main]
   pull_request:
 
+# Deployment übernimmt Cloudflare Pages per Git-Integration (Build: npm run build, Ausgabe: dist)
 permissions:
   contents: read
-  deployments: write
-  pull-requests: write
 
 jobs:
   test:
@@ -25,18 +24,3 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: screenshots, path: tests/e2e/screenshots, if-no-files-found: ignore }
-
-  deploy:
-    needs: test
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with: { node-version: 22, cache: npm }
-      - run: npm ci && npm run build
-      - name: Deploy nach Cloudflare Pages
-        uses: cloudflare/wrangler-action@v3
-        with:
-          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          command: pages deploy dist --project-name=driftholm --branch=${{ github.head_ref || github.ref_name }}
