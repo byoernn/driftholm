@@ -5,6 +5,7 @@ import { BaseSim } from '../../src/systems/base';
 import { bombDamage, CombatSim, distToCylinder, leadPoint, segmentCylinder, segmentSphere, type CombatWorld } from '../../src/systems/combat';
 import { predictImpact } from '../../src/systems/enemies';
 import { Mission, applyReward } from '../../src/systems/mission';
+import { buildingStats } from '../../src/systems/types';
 
 const H = 1 / 60;
 const ISLAND = 30;
@@ -79,8 +80,42 @@ describe('M3 Kuppel (C29–C31)', () => {
     expect(combat.coveringPylon(sim.sockets[3].x, sim.sockets[3].z)).toBe(3);
     expect(combat.applyDamage({ kind: 'heart' }, 100).applied).toBeCloseTo(40, 9);
   });
-  it('Radien: Kristall 15, Glut 19,5', () => {
+  it('C31: Kosten beim näheren Pylon (angedockter Gleiter unter beiden Kuppeln, Pylon 3 näher)', () => {
+    const { sim, combat } = setup();
+    sim.build(3, 'pylon', 'crystal', { instant: true, free: true });
+    sim.build(6, 'pylon', 'glut', { instant: true, free: true });
+    sim.setEnergy(80);
+    combat.glider = { airborne: false, present: true, x: 1, y: 2, z: 3, vx: 0, vy: 0, vz: 0 };
+    const d3 = Math.hypot(1 - sim.sockets[3].x, 3 - sim.sockets[3].z), d6 = Math.hypot(1 - sim.sockets[6].x, 3 - sim.sockets[6].z);
+    expect(d6).toBeLessThanOrEqual(buildingStats('pylon', 'glut').domeRadius);
+    expect(d3).toBeLessThan(d6);
+    expect(combat.coveringPylon(1, 3)).toBe(3);
+    // gedämpft einmal (nicht doppelt), Kosten einmal
+    expect(combat.applyDamage({ kind: 'glider' }, 100).applied).toBeCloseTo(40, 9);
+    expect(sim.stored).toBeCloseTo(80 - 60 * TUNING.build.buildings.pylon.absorbCost, 9);
+    expect(combat.events.find((e) => e.kind === 'damage')).toMatchObject({ pylon: 3 });
+    // Speicher reicht nicht: der nähere Pylon (3) schaltet ab, Pylon 6 bleibt an und deckt danach
+    sim.setEnergy(0.5);
+    expect(combat.applyDamage({ kind: 'glider' }, 50).applied).toBe(50);
+    expect(sim.sockets[3].on).toBe(false);
+    expect(sim.sockets[6].on).toBe(true);
+    expect(combat.coveringPylon(1, 3)).toBe(6);
+  });
+  it('Nachbesserung: fliegender Gleiter wird von der Kuppel nicht gedämpft, angedockter schon', () => {
+    const { sim, combat } = setup();
+    sim.build(3, 'pylon', 'crystal', { instant: true, free: true });
+    sim.setEnergy(80);
+    const g = { airborne: true, present: true, x: 5, y: 8, z: 10, vx: 0, vy: 0, vz: 0 };
+    combat.glider = g;
+    expect(combat.applyDamage({ kind: 'glider' }, 100)).toEqual({ applied: 100, absorbed: 0 });
+    expect(sim.stored).toBe(80);
+    g.airborne = false;
+    expect(combat.applyDamage({ kind: 'glider' }, 100).applied).toBeCloseTo(40, 9);
+  });
+  it('Radien: Kristall 15, Glut 19,5 (Tuning und buildingStats)', () => {
     expect(TUNING.build.buildings.pylon.radius).toBe(15);
+    expect(buildingStats('pylon', 'crystal').domeRadius).toBe(15);
+    expect(buildingStats('pylon', 'glut').domeRadius).toBeCloseTo(19.5, 9);
   });
 });
 
@@ -282,13 +317,75 @@ describe('M3 Mission (C15–C19)', () => {
     expect(m.phase).toBe('won');
     expect(m.data.wavesDone).toBe(5);
   });
-  it('C4: Herz 0 → lost, auch bei angehaltener Mission', () => {
+  it('C4: Herz 0 → lost, auch bei angehaltener Mission (im Angriff)', () => {
     const { sim, combat, m } = mk();
+    m.startWave(1, { skipWarning: true });
     m.paused = true;
     sim.heartHp = 1;
     combat.applyDamage({ kind: 'heart' }, 5);
     m.step(H);
     expect(m.phase).toBe('lost');
+  });
+  it('Nachbesserung: in calm/won zerbricht der Herzstein nicht (Schaden bis 1 HP), Debug-force schon', () => {
+    for (const phase of ['calm', 'won'] as const) {
+      const { sim, combat, m } = mk();
+      m.setPhase(phase);
+      sim.heartHp = 10;
+      expect(combat.applyDamage({ kind: 'heart' }, 50).applied).toBe(10 - TUNING.heart.minHpOutsideWave);
+      expect(sim.heartHp).toBe(TUNING.heart.minHpOutsideWave);
+      sim.heartHp = 0;
+      m.step(H);
+      expect(m.phase).toBe(phase);
+      expect(m.checkLoss(true)).toBe(true);
+      expect(m.phase).toBe('lost');
+    }
+  });
+  it('Nachbesserung: letzter Bomber abgeschossen, Bombe fällt noch → Welle läuft weiter, Einschlag zählt in der Welle (Niederlage)', () => {
+    const { sim, combat, m } = mk();
+    m.startWave(2, { skipWarning: true });
+    // Schwärmer weg, auf den Bomber warten (Gruppe 2 nach 8 s)
+    let bomber = -1;
+    for (let i = 0; i < 10 * 60 && bomber < 0; i++) {
+      m.step(H);
+      for (const e of combat.enemies) if (e.alive && e.type === 'swarmer') combat.killEnemy(e.id);
+      for (const ev of m.events) if (ev.kind === 'spawn' && ev.type === 'bomber') bomber = ev.id;
+      m.events = [];
+    }
+    expect(bomber).toBeGreaterThan(0);
+    // Bomber kurz vor dem Abwurfpunkt über dem Herzstein
+    const b = combat.get(bomber)!;
+    const fall = Math.sqrt(2 * (b.y - 0) / TUNING.enemies.bomb.gravity);
+    b.x = TUNING.enemies.bomber.speed * fall + 2; b.z = 0; b.yaw = Math.PI; b.state = 'bombRun';
+    let dropped = false;
+    for (let i = 0; i < 3 * 60 && !dropped; i++) { combat.step(H); m.step(H); dropped = combat.bombCount > 0; }
+    expect(dropped).toBe(true);
+    combat.killEnemy(bomber);
+    sim.heartHp = 10;
+    combat.events = [];
+    m.step(H);
+    // Bombe noch unterwegs: Welle nicht vorbei
+    expect(m.phase).toBe('attack');
+    expect(combat.projectiles(2)).toBeGreaterThan(0);
+    for (let i = 0; i < 4 * 60 && m.phase === 'attack'; i++) { combat.step(H); m.step(H); }
+    expect(combat.events.some((e) => e.kind === 'bombExploded' && !e.air)).toBe(true);
+    expect(m.phase).toBe('lost');
+    expect(m.events.find((e) => e.kind === 'lost')).toMatchObject({ wave: 2 });
+    expect(m.events.some((e) => e.kind === 'waveEnd')).toBe(false);
+  });
+  it('Nachbesserung: ohne Herz-Treffer endet die Welle erst nach dem Einschlag der letzten Bombe', () => {
+    const { combat, m } = mk();
+    m.startWave(1, { skipWarning: true });
+    m.step(H);
+    const e = combat.enemies.find((q) => q.alive)!;
+    // Bolzen eines Schwärmers dieser Welle ins Leere
+    (combat as unknown as { fireBolt(e: unknown, x: number, y: number, z: number): void }).fireBolt(e, e.x + 100, e.y + 50, e.z);
+    combat.killAll();
+    m.step(H);
+    expect(m.phase).toBe('attack');
+    let n = 0;
+    while (m.phase === 'attack' && n < 5 * 60) { combat.step(H); m.step(H); n++; }
+    expect(m.phase).toBe('calm');
+    expect(n * H).toBeLessThanOrEqual(TUNING.enemies.bolt.life + 2 * H);
   });
   it('Grenze: Gruppe wartet, wenn maxEnemies erreicht', () => {
     const { combat, m } = mk();

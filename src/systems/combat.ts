@@ -19,8 +19,9 @@ export interface CombatWorld {
   socketBase(id: number): number;
 }
 
-export interface Bolt { alive: boolean; x: number; y: number; z: number; vx: number; vy: number; vz: number; life: number; damage: number; serial: number }
-export interface Bomb { alive: boolean; x: number; y: number; z: number; vx: number; vy: number; vz: number; age: number; damage: number; serial: number; fallTime: number }
+/** wave = Welle des Schützen (Wellenende wartet, bis Bolzen und Bomben der Welle weg sind) */
+export interface Bolt { alive: boolean; x: number; y: number; z: number; vx: number; vy: number; vz: number; life: number; damage: number; serial: number; wave: number }
+export interface Bomb { alive: boolean; x: number; y: number; z: number; vx: number; vy: number; vz: number; age: number; damage: number; serial: number; fallTime: number; wave: number }
 /** Herkunft eines Spielergeschosses: bemannter Turm, Automatik, Gleiter */
 export type ShotSource = 'manned' | 'auto' | 'glider';
 export interface Shot {
@@ -117,8 +118,8 @@ export class CombatSim {
   constructor(private sim: BaseSim, public world: CombatWorld) {
     const C = TUNING.combat;
     for (let i = 0; i < C.maxEnemies; i++) this.enemies.push(newEnemy(-1));
-    for (let i = 0; i < C.maxEnemyShots; i++) this.bolts.push({ alive: false, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, life: 0, damage: 0, serial: 0 });
-    for (let i = 0; i < C.maxBombs; i++) this.bombs.push({ alive: false, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, age: 0, damage: 0, serial: 0, fallTime: 0 });
+    for (let i = 0; i < C.maxEnemyShots; i++) this.bolts.push({ alive: false, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, life: 0, damage: 0, serial: 0, wave: 0 });
+    for (let i = 0; i < C.maxBombs; i++) this.bombs.push({ alive: false, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, age: 0, damage: 0, serial: 0, fallTime: 0, wave: 0 });
     for (let i = 0; i < C.maxPlayerShots; i++) this.shots.push({ alive: false, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, life: 0, gravity: 0, damage: 0, source: 'auto', serial: 0, px: 0, py: 0, pz: 0 });
     const self = this;
     this.ctx = {
@@ -186,6 +187,14 @@ export class CombatSim {
   count(wave = -1, includeCountedOut = true): number {
     let n = 0;
     for (const e of this.enemies) if (e.alive && (wave < 0 || e.wave === wave) && (includeCountedOut || !e.countedOut)) n++;
+    return n;
+  }
+
+  /** Feindbolzen und Bomben einer Welle, die noch unterwegs sind */
+  projectiles(wave: number): number {
+    let n = 0;
+    for (const b of this.bolts) if (b.alive && b.wave === wave) n++;
+    for (const b of this.bombs) if (b.alive && b.wave === wave) n++;
     return n;
   }
 
@@ -265,6 +274,7 @@ export class CombatSim {
     b.life = B.life;
     b.damage = TUNING.enemies.swarmer.boltDamage * TUNING.mission.difficulty.enemyDamage;
     b.alive = true;
+    b.wave = e.wave;
     b.serial = this.serial++;
     this.events.push({ kind: 'boltFired', x: b.x, y: b.y, z: b.z });
   }
@@ -273,7 +283,7 @@ export class CombatSim {
     const b = this.bombs.find((q) => !q.alive);
     if (!b) return; // Grenze maxBombs: Abwurf ausgelassen
     b.alive = true; b.x = e.x; b.y = e.y - 1.2; b.z = e.z;
-    b.vx = e.vx; b.vy = 0; b.vz = e.vz; b.age = 0;
+    b.vx = e.vx; b.vy = 0; b.vz = e.vz; b.age = 0; b.wave = e.wave;
     b.damage = TUNING.enemies.bomb.damage * TUNING.mission.difficulty.enemyDamage;
     b.serial = this.serial++;
     b.fallTime = Math.sqrt(Math.max(0, 2 * (b.y - this.world.heartBase) / TUNING.enemies.bomb.gravity));
@@ -352,14 +362,20 @@ export class CombatSim {
     if (!this.targetGeo(ref, g)) return { applied: 0, absorbed: 0 };
     const P = TUNING.build.buildings.pylon;
     let absorbed = 0;
-    const pylon = this.coveringPylon(g.x, g.z);
+    // Kuppel schützt Herzstein, Gebäude und den angedockten Gleiter – nicht den fliegenden (Nachbesserung M3)
+    const pylon = target.kind === 'glider' && this.glider?.airborne ? -1 : this.coveringPylon(g.x, g.z);
     if (pylon >= 0) {
       const a = amount * P.absorb;
       if (this.sim.spend(a * P.absorbCost)) { absorbed = a; this.absorbedEnergy += a * P.absorbCost; }
       else this.sim.pylonOff(pylon);
     }
-    const dmg = amount - absorbed;
-    if (target.kind === 'heart') this.sim.damageHeart(dmg);
+    let dmg = amount - absorbed;
+    if (target.kind === 'heart') {
+      // außerhalb einer Welle (calm/won) zerbricht der Herzstein nie (Nachbesserung M3): Schaden höchstens bis minHpOutsideWave
+      const ph = this.sim.mission.phase;
+      if (ph === 'calm' || ph === 'won') dmg = Math.max(0, Math.min(dmg, this.sim.heartHp - TUNING.heart.minHpOutsideWave));
+      this.sim.damageHeart(dmg);
+    }
     else if (target.kind === 'socket') this.sim.hitSocket(target.id, dmg);
     else this.onGliderHit?.(dmg);
     const name = target.kind === 'socket' ? String(target.id) : target.kind;

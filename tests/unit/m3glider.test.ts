@@ -227,8 +227,18 @@ describe('GliderSim: Startlauf, Kollision, Flugraum (6.1, 6.2)', () => {
 });
 
 describe('GliderSim: Autopilot, Abspringen, Zerstörung, Nachbau (6.4)', () => {
-  it('C42: Autopilot aus 150 m landet in ≤ 150/24 + 6 s am Steg, dann wenden und docked', () => {
-    for (const start of [{ x: 177, z: 0, yaw: 90 * DEG }, { x: 0, z: 150, yaw: 0 }, { x: -150, z: 20, yaw: 90 * DEG }]) {
+  it('C42: Autopilot aus 150 m landet am Steg, dann wenden und docked – Zeitgrenze für jeden Startpunkt', () => {
+    const tipX = PAD.fx + PAD.length, gateX = tipX + G.autopilot.gateDistance;
+    const turnR = G.speedCruise / (G.yawRateDeg * DEG);
+    const starts: { x: number; z: number; yaw: number; front: boolean }[] = [
+      { x: 177, z: 0, yaw: 90 * DEG, front: true }, { x: 0, z: 150, yaw: 0, front: false }, { x: -150, z: 20, yaw: 90 * DEG, front: false },
+    ];
+    // Ring 150 m um das Stegende, Nase zum Steg
+    for (let a = 0; a < 360; a += 45) {
+      const x = tipX + Math.cos(a * DEG) * 150, z = Math.sin(a * DEG) * 150;
+      starts.push({ x, z, yaw: Math.atan2(-(tipX - x), -(0 - z)), front: a <= 90 || a >= 270 });
+    }
+    for (const start of starts) {
       const { g } = glider();
       fly(g, { x: start.x, y: 25, z: start.z, yaw: start.yaw });
       expect(g.home()).toBe(true);
@@ -239,9 +249,15 @@ describe('GliderSim: Autopilot, Abspringen, Zerstörung, Nachbau (6.4)', () => {
         g.events.length = 0;
         if (docked > 0) break;
       }
-      const dist = Math.hypot(start.x - (PAD.fx + PAD.length), start.z);
-      expect(landed, `Start ${JSON.stringify(start)}`).toBeGreaterThan(0);
-      if (start.x > 0 && start.z === 0) expect(landed).toBeLessThanOrEqual(dist / 24 + 6);
+      const msg = `Start ${JSON.stringify(start)}`;
+      expect(landed, msg).toBeGreaterThan(0);
+      // Spezifikation C42: vor dem Steg (Anflug ohne Umweg) ≤ 150/24 + 6 s
+      if (start.front) expect(landed, msg).toBeLessThanOrEqual(150 / G.speedCruise + 6);
+      // jeder Startpunkt: Weg über das Tor (Wendebogen + Strecke zum Tor + Endanflug) / 24 m/s + 7 s (Nachbesserung M3)
+      const want = Math.atan2(-(gateX - start.x), -(0 - start.z));
+      const turn = Math.abs((((want - start.yaw) % (2 * Math.PI)) + 3 * Math.PI) % (2 * Math.PI) - Math.PI);
+      const path = turnR * turn + Math.hypot(gateX - start.x, start.z) + G.autopilot.gateDistance;
+      expect(landed, msg).toBeLessThanOrEqual(path / G.speedCruise + 7);
       expect(docked).toBeGreaterThan(landed);
       expect(g.state).toBe('docked');
       expect(g.f.x).toBeCloseTo(PAD.fx + G.dockOffset, 3);

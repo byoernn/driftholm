@@ -599,6 +599,8 @@ export const TUNING = {
   /** M3 – Kampf (docs/specs/M3-kampf.md). Herzstein in der Inselmitte (Spezifikation 2). */
   heart: {
     hp: 800,
+    /** Außerhalb einer Welle (calm/won) sinkt der Herzstein nie unter diese HP (keine Niederlage ohne Welle) */
+    minHpOutsideWave: 1,
     /** Collider-Zylinder ab Boden (m) */
     radius: 1.4,
     height: 3.2,

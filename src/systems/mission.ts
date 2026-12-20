@@ -141,10 +141,14 @@ export class Mission {
     return out;
   }
 
-  /** Herzstein auf 0 → Niederlage (auch bei angehaltener Mission). */
-  checkLoss(): boolean {
+  /**
+   * Herzstein auf 0 → Niederlage (auch bei angehaltener Mission) – nur in warning/attack; in calm/won kann er nicht
+   * zerbrechen (Schaden dort auf minHpOutsideWave begrenzt). force (Debug): in jeder Phase.
+   */
+  checkLoss(force = false): boolean {
     const d = this.sim.mission;
     if (this.sim.heartHp > 0 || d.phase === 'lost') return false;
+    if (!force && d.phase !== 'warning' && d.phase !== 'attack') return false;
     const wave = d.phase === 'warning' || d.phase === 'attack' ? d.wavesDone + 1 : Math.min(WAVES.length, d.wavesDone + 1);
     d.phase = 'lost';
     d.timer = 0;
@@ -189,7 +193,10 @@ export class Mission {
           this.countEscaped(n);
           this.pending = [];
           this.endWave(true);
-        } else if (this.pending.length === 0 && this.combat.count(wave, false) === 0) this.endWave(false);
+        } else if (this.pending.length === 0 && this.combat.count(wave, false) === 0 && this.combat.projectiles(wave) === 0) {
+          // Ende erst, wenn auch Bomben und Bolzen der Welle eingeschlagen bzw. verfallen sind (sonst Niederlage in calm möglich)
+          this.endWave(false);
+        }
         break;
       }
       default: break;

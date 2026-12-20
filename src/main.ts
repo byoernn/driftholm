@@ -1967,13 +1967,13 @@ async function boot() {
     damageEnemy: (id: number, n: number) => combat.damageEnemy(id, n, 'debug'),
     startWave: (n: number, opts: { skipWarning?: boolean; skipCalm?: boolean } = {}) => { mission.startWave(n, { skipWarning: !!opts.skipWarning, skipCalm: opts.skipCalm ?? true }); },
     setMissionPhase: (phase: 'calm' | 'warning' | 'attack' | 'won' | 'lost', timer?: number) => {
-      if (phase === 'lost') { sim.heartHp = 0; mission.checkLoss(); return; }
+      if (phase === 'lost') { sim.heartHp = 0; mission.checkLoss(true); return; }
       mission.setPhase(phase, timer);
     },
     resumeMission: () => { mission.paused = false; },
     pauseMission: () => { mission.paused = true; },
-    setHeartHp: (n: number) => { sim.heartHp = Math.max(0, Math.min(HT.hp, n)); mission.checkLoss(); },
-    damageHeart: (n: number) => { const r = combat.applyDamage({ kind: 'heart' }, n); mission.checkLoss(); return r; },
+    setHeartHp: (n: number) => { sim.heartHp = Math.max(0, Math.min(HT.hp, n)); mission.checkLoss(true); },
+    damageHeart: (n: number) => { const r = combat.applyDamage({ kind: 'heart' }, n); mission.checkLoss(true); return r; },
     setEnemyAI: (on: boolean) => { combat.aiEnabled = on; },
     /** RNG der Mission + Streuung; Zielwahl-Takt der Türme neu versetzt (reproduzierbare Läufe nach Seiten-Neuladen) */
     setSeed: (n: number) => {
