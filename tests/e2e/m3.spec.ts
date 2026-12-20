@@ -387,6 +387,7 @@ test.describe('M3 Kampf (E2E)', () => {
   });
 
   test('C23, C24, C26: Automatik feuert, Schussabstand, Reichweite, Energie, Bomber-Abschuss', async ({ page }) => {
+    test.setTimeout(240_000); // C26: Bomber 480 HP, ≈ 12 s Simulationszeit Bild für Bild
     await boot(page);
     await call(page, 'setEnemyAI', false);
     await call(page, 'setTurretAuto', 1, false);
@@ -439,24 +440,31 @@ test.describe('M3 Kampf (E2E)', () => {
     log('C24 Schüsse / Energie in 1 s', [shots, used.toFixed(3)]);
     expect(used).toBeCloseTo(shots * 0.25, 1);
     await call(page, 'killAllEnemies');
-    // C26: eingefrorener Bomber 60 m → Abschuss nach 30 Treffern
+    // C26: eingefrorener Bomber 60 m → Abschuss nach hp/Schaden Treffern (480/10 = 48), mit einer Überhitzungspause
+    const T = TUNING.turret, A = TUNING.combat.autoTurret, BHP = TUNING.enemies.bomber.hp;
+    const need = Math.ceil(BHP / T.damage);
+    const burst = Math.ceil(1 / T.heatPerShot - 1e-9); // Schüsse bis zur Überhitzung (38)
+    const gap = T.fireInterval * A.intervalMul;
+    const recover = T.coolDelay + (1 - T.overheatRecover) / T.coolPerSec; // 1,35 s
+    const pauses = Math.floor((need - 1) / burst);
+    const expectKill = (need - 1 - pauses) * gap + pauses * recover + 60 / T.projectileSpeed;
     await advUntil(page, 's.turrets.find((q) => q.socket === 0).heat < 0.01', 1200, 10); // Hitze abkühlen
     id = await call(page, 'spawnEnemy', 'bomber', await outward(page, 0, 60, 8));
     const before = (await st(page)).turrets.find((q: S) => q.socket === 0).shotsFired;
     await advUntil(page, `s.turrets.find((q) => q.socket === 0).shotsFired > ${before}`, 120);
     const tFirst = (await st(page)).time;
-    let hits = 0, lastHp = 300, killT = -1, shotsAtKill = 0;
-    for (let i = 0; i < 12 * 60; i++) {
+    let hits = 0, lastHp = BHP, killT = -1, shotsAtKill = 0;
+    for (let i = 0; i < 20 * 60; i++) {
       await adv(page, 1);
       s = await st(page);
       const b = s.enemies.find((q: S) => q.id === id);
       if (!b) { killT = s.time; hits++; shotsAtKill = s.turrets.find((q: S) => q.socket === 0).shotsFired - before; break; }
-      if (b.hp < lastHp - 1e-6) { hits += Math.round((lastHp - b.hp) / 10); lastHp = b.hp; }
+      if (b.hp < lastHp - 1e-6) { hits += Math.round((lastHp - b.hp) / T.damage); lastHp = b.hp; }
     }
-    log('C26 Treffer bis Abschuss / Zeit ab erstem Schuss / Schüsse bis dahin', [hits, (killT - tFirst).toFixed(3), shotsAtKill]);
-    expect(Math.abs(hits - 30)).toBeLessThanOrEqual(1);
-    // 29 Schussabstände (6,38 s) + Flugzeit 60 m / 140 m/s (0,43 s)
-    expect(Math.abs(killT - tFirst - (6.38 + 60 / 140))).toBeLessThanOrEqual(0.3);
+    log('C26 Treffer bis Abschuss / Zeit ab erstem Schuss (Soll) / Schüsse bis dahin', [hits, (killT - tFirst).toFixed(3), expectKill.toFixed(3), shotsAtKill]);
+    expect(Math.abs(hits - need)).toBeLessThanOrEqual(1);
+    // (need − 1 − Pausen) Schussabstände + Überhitzungspause(n) + Flugzeit 60 m / 140 m/s
+    expect(Math.abs(killT - tFirst - expectKill)).toBeLessThanOrEqual(0.3);
   });
 
   test('C25, C27, C28: Vorrang Bomber, Automatik-Schalter im Menü, bemannt ohne Automatik', async ({ page }) => {
@@ -771,10 +779,11 @@ test.describe('M3 Kampf (E2E)', () => {
     expect(max.enemies).toBeLessThanOrEqual(24);
   });
 
-  test('C22 (Messung): Welle 5 nur mit Start-Türmen, ohne/mit Kristall-Kuppel auf Sockel 3, Seeds 1–10', async ({ page }) => {
-    // Balance-Messung: Die Spezifikation erwartet Herzschaden in 10/10 Seeds und mit Kuppel ≤ 45 %. Das Ergebnis wird
-    // protokolliert (Befund an das Game-Design, siehe Bericht); geprüft werden nur stabile Eigenschaften.
+  test('C22: Welle 5 nur mit Start-Türmen schwer beschädigt; Kristall-Kuppel auf Sockel 3 ≤ 45 %, Seeds 1–8', async ({ page }) => {
+    // Balance (Spezifikation 9.5, Messtabelle): passiv 2 Türme → 3 Bomber-Überflüge ≈ 434 Schaden; Kuppel ≈ 40 % davon.
+    // Schwellen mit Abstand zur Messung, damit kleine Tuning-Änderungen den Test nicht kippen.
     test.setTimeout(1_500_000);
+    const seeds = [1, 2, 3, 4, 5, 6, 7, 8];
     const runWave5 = async (seed: number, pylon: boolean) => {
       await boot(page);
       await call(page, 'setSeed', seed);
@@ -793,18 +802,24 @@ test.describe('M3 Kampf (E2E)', () => {
       };
     };
     const out: S[] = [];
-    for (let seed = 1; seed <= 10; seed++) {
+    for (const seed of seeds) {
       const a = await runWave5(seed, false);
       const b = await runWave5(seed, true);
       out.push({ seed, ohne: a, mit: b });
       log(`C22 Seed ${seed}`, out[out.length - 1]);
-      for (const r of [a, b]) expect(['won', 'lost']).toContain(r.phase);
+      expect(['won', 'lost']).toContain(a.phase);
+      expect(['won', 'lost']).toContain(b.phase);
+      // ohne Kuppel: schwer beschädigt (≥ 2 volle Überflüge) oder verloren
+      expect(a.dmg, `Seed ${seed} ohne Kuppel`).toBeGreaterThanOrEqual(250);
+      // mit Kuppel: deutlich weniger
+      expect(b.dmg, `Seed ${seed} mit Kuppel`).toBeLessThanOrEqual(0.45 * a.dmg + 1);
     }
-    const dmgOhne = out.filter((o) => o.ohne.dmg > 0).length;
-    const lostOhne = out.filter((o) => o.ohne.phase === 'lost').length, lostMit = out.filter((o) => o.mit.phase === 'lost').length;
-    log('C22 Zusammenfassung', { herzschadenOhneKuppel: `${dmgOhne}/10`, verlorenOhne: lostOhne, verlorenMit: lostMit,
-      schadenOhne: out.map((o) => o.ohne.dmg), schadenMit: out.map((o) => o.mit.dmg) });
-    test.info().annotations.push({ type: 'Befund C22', description: `Herzschaden ohne Kuppel in ${dmgOhne}/10 Seeds (Soll 10/10); verloren ohne/mit Kuppel ${lostOhne}/${lostMit}` });
+    const mean = out.reduce((q, o) => q + o.ohne.dmg, 0) / out.length;
+    log('C22 Zusammenfassung', { schadenOhne: out.map((o) => o.ohne.dmg), schadenMit: out.map((o) => o.mit.dmg), mittelOhne: Math.round(mean),
+      verlorenOhne: out.filter((o) => o.ohne.phase === 'lost').length });
+    // nicht trivial, aber für einen aktiven Spieler nicht chancenlos: im Mittel 40–80 % der Herz-HP
+    expect(mean).toBeGreaterThanOrEqual(320);
+    expect(mean).toBeLessThanOrEqual(640);
   });
 
   test('C21: Welle 1 nur mit den Start-Türmen (Automatik), Seeds 1–10', async ({ page }) => {

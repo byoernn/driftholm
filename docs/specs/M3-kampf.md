@@ -74,13 +74,13 @@ Prozedural, Low-Poly, **InstancedMesh je Typ** (Draw-Calls: höchstens +6 für G
 
 | | Schwärmer (`swarmer`) | Bomber (`bomber`) |
 |---|---|---|
-| HP | **30** | **300** |
+| HP | **30** | **480** (Balance 9.5; vorher 300) |
 | Fluggeschwindigkeit | **16 m/s** | **6 m/s** |
 | Wenderate | 140°/s | 25°/s |
-| Trefferkugel (großzügig) | r = 1,4 m | r = 3,0 m |
+| Trefferkugel (Rumpf + Flügelansatz, 9.5) | r = **1,1 m** (vorher 1,4 – umschloss das ganze Modell) | r = **2,5 m** (vorher 3,0) |
 | Ziel | nächster fertiger **Turm**; sonst nächstes Gebäude (auch Baustelle); sonst Herzstein. Neu wählen, wenn Ziel zerstört | **Herzstein** (immer) |
 | Angriff | Bolzen: alle **1,5 s**, **6 Schaden**, 45 m/s, Lebensdauer 3 s, ab ≤ 30 m Abstand | Bomben: Abwurf mit Vorhalt, **3 je Überflug** im Abstand 0,35 s, **6 je Bomber** (dann Abflug) |
-| Schaden | 6 je Bolzen (Treffer am Ziel-Collider) | **40** je Bombe, voll bis 1,5 m Abstand zur Collider-Oberfläche, linear auf 30 % bei 4,0 m (`bombRadius`) |
+| Schaden | 6 je Bolzen (Treffer am Ziel-Collider) | **50** je Bombe (9.5; vorher 40), voll bis 1,5 m Abstand zur Collider-Oberfläche, linear auf 30 % bei 4,0 m (`bombRadius`) |
 | Beute (Energie) | **+2 E** | **+10 E** |
 | Zeitreserve-Bonus | +0,25 s | +1,0 s |
 
@@ -89,6 +89,14 @@ Prozedural, Low-Poly, **InstancedMesh je Typ** (Draw-Calls: höchstens +6 für G
 das Ziel im 20°-Kegel vor ihm liegt. **Gleiter-Aggro:** Ist der Gleiter in der Luft und ≤ 40 m entfernt, wechselt jeder
 Schwärmer mit 30 % Wahrscheinlichkeit (einmal je 3 s geprüft) auf den Gleiter. Fliegt nie tiefer als 3 m über Gelände
 (Bodenstrahl voraus, 4 Hz).
+
+**Ausweichen der Schwärmer (9.5):**
+- **Weben im Anflug:** Der Kurs pendelt sinusförmig um den Formationskurs, **±25°** (`weaveDeg`), Periode je Schwärmer zufällig
+  **1,6–2,6 s** (`weavePeriodMin/Max`), Phase zufällig – die Formation fliegt nicht mehr wie an der Schnur gezogen.
+- **Unter Feuer:** Fliegt ein Spielergeschoss (Turm, Automatik, Gleiter) näher als **6 m** (`threatRadius`) vorbei oder trifft, gilt der
+  Schwärmer **0,5 s** als bedroht (`threatMemory`) und weicht **sofort** aus: im Anflug kehrt er die Webrichtung um (Kurs springt auf
+  die Gegenseite), beim Kreisen schlägt er einen neuen Kursschwenk zur Gegenseite (½…1 × 25°) und eine neue Bahnhöhe (4–10 m) ein.
+  Danach Sperre **0,9 ± 0,3 s** (`evadeInterval`, `evadeJitter`). Die Bahn bleibt im 14–22-m-Band (C9).
 
 **Verhalten Bomber:** Fliegt in **28 m über Herzstein-Oberkante** gerade auf den Herzstein zu. Abwurf, wenn der
 vorhergesagte Aufschlagpunkt (Bombe erbt die Horizontalgeschwindigkeit, Fallzeit √(2·28/24) ≈ 1,53 s, Vorhalt ≈ 9 m)
@@ -177,6 +185,7 @@ Jeder fertige, **nicht bemannte** Turm mit `auto = true` (Standard) bekämpft Ge
 | Reichweite | **75 m** (Turmdrehpunkt → Gegner) | deckt von r = 14 m aus die ganze Insel plus Anflugschneise |
 | Zielwahl | alle 0,25 s: nächster Gegner in Reichweite, Sichtlinie frei (1 Strahl gegen Insel-Collider), Neigung im Turmbereich (−25…55°). **Vorrang Bomber**, sobald ein Bomber ≤ 45 m (horizontal) vom Herzstein ist | Spieler muss die Schwärmer selbst abfangen, wenn die Türme auf Bomber gehen |
 | Ausrichten | gleiche `rotateTurret`-Dynamik wie bemannt (Trägheit, 110°/s), aber in **Simulationszeit** | Zeitlupe verlangsamt Automaten wie die Welt |
+| Vorsteuerung | Winkelrate des Zielpunkts (aus zwei Schritten desselben Ziels geschätzt, × `feedForward` = 1) wird der Drehrate aufgeschaltet; bei Zielwechsel neu | ohne sie läuft der Turm einem Schwärmer, der ihn in 18 m umkreist (≈ 50°/s), um ω/`aimGain` ≈ 8° hinterher und kommt nie unter die Feuerfreigabe – ein einzelner Turm konnte sich nicht selbst verteidigen (9.5) |
 | Vorhalt | Abfangpunkt mit `projectileSpeed` 140 m/s und Zielgeschwindigkeit (eine Iteration) | |
 | Streuung | ±1,2° (gleichverteilt, Kegel) | Automaten sind brauchbar, nicht perfekt |
 | Feuerfreigabe | Zielfehler < 3° | |
@@ -340,17 +349,21 @@ Bauansicht für eine Notreparatur), zu wenig, um den Kampf durchgehend zu verlan
 ### 9.1 Treffer- und Zeitrechnungen
 - **Anflug:** Schwärmer 220 m / 16 m/s ≈ **14 s**; Bomber 220 m / 6 m/s ≈ **37 s** bis zum Herzstein, davon ab Eintritt in die
   Reichweite eines Turms auf der Anflugseite (≈ 89 m von der Mitte) noch ≈ **13 s** bis zum Abwurf (Vorhalt 9 m).
-- **Automatik gegen Bomber:** 4,5 Schuss/s · 70 % Treffer · 10 = 31,5 Schaden/s → 300 HP in 9,5 s; Überhitzung nach 38 Schuss
-  (≈ 266 Schaden) + 1,35 s Pause → **≈ 11 s**. Ein ungestörter Turm auf der Anflugseite schafft einen Bomber knapp vor dem Abwurf;
-  ein Turm auf der Gegenseite nicht. Zwei Türme: ≈ 5,5 s.
-- **Bemannt gegen Bomber:** 9,1 · 80 % · 10 = 73 Schaden/s → **≈ 4,1 s** (genau an der Überhitzungsgrenze von 4,07 s).
-- **Gleiter gegen Bomber:** 11 · 60 % · 6 = 40 Schaden/s → ≈ 7,5 s + Überhitzung ≈ **9 s**; Vorteil: man fängt ihn 150 m vor der Insel ab.
-- **Automatik gegen Schwärmer:** Trefferquote ≈ 35 % (Ausweichen) → 3 Treffer in ≈ 8,6 Schuss ≈ **1,9 s**. Vier Schwärmer
-  (W1) machen 4 · 4 Schaden/s = 16 Schaden/s; zwei Türme brauchen ≈ 4–8 s → Türme verlieren zusammen ≈ 60–130 HP →
-  Reparatur danach ≈ 4–9 E (0,5 · 40 · HP/300). Welle 1 ist **ohne Spielereingriff** zu schaffen, hinterlässt aber Arbeit.
-- **Herzstein:** Ein Überflug mit 3 Bomben ≈ 40 + 40 + 30 = **≈ 110 Schaden** (ungeschützt) bzw. **≈ 44** unter der Kuppel.
-  800 HP ≈ **7 ungeschützte Überflüge**. Welle 5 bringt 4 Bomber à 2 Überflüge = 8 → wer Bomber ignoriert und das Herz nicht
-  schützt/repariert, verliert in Welle 5. Mit Kuppel über dem Herz: 8 · 44 = 352 → überlebbar. Gewollt: **Mission 1 ist gnädig**,
+(Werte nach der Balance-Überarbeitung 9.5; gemessene Trefferquoten statt Annahmen.)
+- **Automatik gegen Bomber:** Bomber fliegen langsam und gerade → gemessen **≈ 95 %** Treffer (nicht 70 %): 4,5 · 0,95 · 10 ≈ 43 Schaden/s
+  → 480 HP in ≈ 11 s; Überhitzung nach 38 Schuss + 1,35 s Pause → **≈ 12,5 s** je Turm, zwei Türme ≈ 6 s. Unter **≈ 21 m** horizontalem
+  Abstand zum Turm liegt ein Bomber in 28 m Höhe über der Neigungsgrenze (55°) – über der Inselmitte können die Türme nicht auf ihn feuern.
+  Darum entscheidet der **Anflug** (75 m Reichweite → ≈ 21 m), ob der erste Überflug stattfindet; im Wendemanöver nach dem Überflug
+  (60 m weiter, ≈ 7 s Kurve) fällt er fast immer. Passiv bedeutet das: **ein Überflug je Bomber**, wenn die Türme vorher mit Schwärmern beschäftigt sind.
+- **Bemannt gegen Bomber:** 9,1 · 85 % · 10 ≈ 77 Schaden/s → 480 HP ≈ 6,2 s, also mit einer Überhitzungspause **≈ 7,6 s**; zusammen mit der
+  Automatik des Nachbarturms ≈ 4 s – bemannt holt man den Bomber vor dem Abwurf herunter, passiv nicht.
+- **Gleiter gegen Bomber:** 11 · 60 % · 6 = 40 Schaden/s → 480 HP ≈ 12 s + Überhitzung ≈ **14 s**; Vorteil: man fängt ihn 150 m vor der Insel ab
+  (Gleiter-Werte gehören zum Gleiter-Arbeitspaket und bleiben hier unverändert).
+- **Automatik gegen Schwärmer:** gemessen **≈ 40–50 %** Treffer (Trefferkugel 1,1 m, Weben, Ausweichschwenks) → 3 Treffer in ≈ 6–7 Schuss ≈ **1,4 s**.
+  Vier Schwärmer (W1) beschädigen die Türme um zusammen ≈ 30 HP; Welle 1 ist **ohne Spielereingriff** zu schaffen.
+- **Herzstein:** Ein Überflug mit 3 Bomben ≈ 50 + 50 + 46 = **≈ 146 Schaden** (ungeschützt) bzw. **≈ 58** unter der Kuppel.
+  800 HP ≈ **5–6 ungeschützte Überflüge**. Welle 5 passiv: 3 Überflüge ≈ 434; zusammen mit Welle 3 und 4 (je ≈ 292) verliert, wer nie
+  repariert, nie baut und nie selbst schießt, die Mission in Welle 5 knapp. Mit Kuppel über dem Herz: 3 · 58 = 174. Gewollt: **Mission 1 ist gnädig**,
   aber Bomber zu ignorieren rächt sich.
 
 ### 9.2 Energie
@@ -371,6 +384,102 @@ für 1–2 Bauten (6–10 s) + Reparatur + Relikt-Weg zur Nachbarinsel (≈ 40 s
 
 ### 9.4 Schwierigkeit (nur Tuning, Menü in M4)
 `mission.difficulty = { enemyHp: 1.0, enemyDamage: 1.0, calmMul: 1.0 }`. Vorschlag „leicht“ für Playtests: 0,7 / 0,7 / 1,3.
+
+### 9.5 Balance-Messung und Überarbeitung (Abnahme C22)
+
+**Befund (vorher, Stand `feat/m3-kampf`):** Welle 5 mit nur den 2 Start-Türmen ging in 18 von 20 Seeds **ohne Herzschaden** aus
+(C22 verlangte 10/10 mit Schaden). Die gemeldete Automatik-Trefferquote von 75–82 % war ein Mittel, das die Bomber-Treffer dominierten:
+gegen Bomber ≈ 94 % (langsam, gerade), gegen Schwärmer ≈ 50 %. Die Messungen zeigten zwei weitere Fehler im Verhalten:
+- Ein Turm konnte Schwärmer, die **ihn selbst** in 14–22 m umkreisen, praktisch nicht treffen: Die Drehung lief ohne Vorsteuerung
+  ω/`aimGain` ≈ 8° hinterher, über der Feuerfreigabe von 3°. Zwei Türme deckten sich gegenseitig, ein einzelner Turm verlor schon
+  Welle 1 (16/20 Seeds verloren) – „Automaten verteidigen sinnvoll“ war verletzt.
+- Weil daran hing, ob ein Turm überlebt, kippte Welle 3 hart zwischen 0 und 800 Schaden (4/20 verloren), Welle 5 dagegen war trivial.
+- Allein die Streuung zu erhöhen hätte das nicht behoben: sie trifft alle Fälle gleich und kippte in der Messung des Engineers hart.
+
+**Änderungen**
+| Bereich | vorher | nachher | Warum |
+|---|---|---|---|
+| Automatik: Vorsteuerung (`autoTurret.feedForward`) | – | **1** (Winkelrate des Zielpunkts aufgeschaltet) | Türme verteidigen sich selbst; Treffer entscheiden Ausweichen und Trefferkugel, nicht ein Regelfehler |
+| Schwärmer: Weben im Anflug (`weaveDeg`, `weavePeriodMin/Max`) | – | **±25°**, 1,6–2,6 s | keine Formation „an der Schnur“; Weitschüsse (bemannt, Gleiter) brauchen Gefühl |
+| Schwärmer: Ausweichen unter Feuer (`threatRadius`, `threatMemory`, `evadeInterval`, `evadeJitter`) | – | **6 m**, 0,5 s, 0,9 ± 0,3 s | reagiert auf Beschuss: Webrichtung umkehren bzw. Schwenk + neue Bahnhöhe |
+| Schwärmer: Trefferkugel | 1,4 m | **1,1 m** | 1,4 m umschloss das ganze Modell (Spannweite 2,9 m, dünne Flügel); 1,1 m = Rumpf + Flügelansatz |
+| Bomber: Trefferkugel | 3,0 m | **2,5 m** | Rumpf + Tragkörper ohne Segelspitzen; Wirkung auf die Balance klein (Bomber werden zu ≈ 95 % getroffen) |
+| Bomber: HP | 300 | **480** | entscheidet, ob ein Bomber den Anflug durch die Automatik übersteht (9.1); 480 liegt mitten im stabilen Bereich |
+| Bombe: Schaden | 40 | **50** | ein Überflug ≈ 146 statt 110, damit „ein Überflug je Bomber“ das Herz spürbar trifft |
+
+**Messverfahren:** `npm run balance` (Harness `tests/sim/harness.ts`): dieselben Logik-Module wie das Spiel (BaseSim, CombatSim,
+Mission, Turm-Logik, Insel-Gelände, Rapier-Sichtlinie), Automatik-Schritt wie `main.ts`, 60-Hz-Schritt, Welle ohne Vorwarnung
+nach 1 s Vorlauf – wie der E2E-Test C22. Abgleich im Browser (`?test&webgl`, C22, Seeds 1–8): Herzschaden ohne/mit Kuppel
+434/174 in allen Seeds, identisch zum Harness. „Bot“ = bemannter Turm 0 mit voller Feuerrate, Zielhilfe 2°, mitführendem Zielen
+und ±1° wanderndem Zielfehler (Näherung für einen Menschen; die Vorher-Zeile nutzt den Bot ohne Vorsteuerung, nur bedingt vergleichbar).
+Energie: Start 60 E, keine Reparatur; Kuppel-Szenario mit voller Energie. 20 Seeds je Zeile, Trefferquoten Automatik gegen Schwärmer/Bomber.
+
+| Szenario | Welle | vorher: Herzschaden Ø (min–max) · verloren | nachher: Herzschaden Ø (min–max) · verloren | Automatik-Treffer S/B vorher → nachher |
+|---|---|---|---|---|
+| passiv, 2 Start-Türme | 1 | 0 (0–0) · 0/20 | 0 (0–0) · 0/20 | 57%/- → 41%/- |
+| passiv, 2 Start-Türme | 2 | 0 (0–0) · 0/20 | 0 (0–0) · 0/20 | 49%/91% → 45%/92% |
+| passiv, 2 Start-Türme | 3 | 279 (0–800) · 4/20 | 290 (242–292) · 0/20 | 56%/97% → 47%/96% |
+| passiv, 2 Start-Türme | 4 | 80 (0–234) · 0/20 | 292 (292–292) · 0/20 | 52%/94% → 49%/94% |
+| passiv, 2 Start-Türme | 5 | 6 (0–75) · 0/20 | 434 (434–434) · 0/20 | 51%/94% → 45%/95% |
+| passiv, 2 Türme + Kristall-Kuppel (Sockel 3) | 1 | 0 (0–0) · 0/20 | 0 (0–0) · 0/20 | 57%/- → 41%/- |
+| passiv, 2 Türme + Kristall-Kuppel (Sockel 3) | 2 | 0 (0–0) · 0/20 | 0 (0–0) · 0/20 | 49%/91% → 45%/92% |
+| passiv, 2 Türme + Kristall-Kuppel (Sockel 3) | 3 | 189 (0–800) · 3/20 | 116 (97–117) · 0/20 | 56%/97% → 47%/96% |
+| passiv, 2 Türme + Kristall-Kuppel (Sockel 3) | 4 | 32 (0–93) · 0/20 | 117 (117–117) · 0/20 | 52%/94% → 49%/94% |
+| passiv, 2 Türme + Kristall-Kuppel (Sockel 3) | 5 | 2 (0–30) · 0/20 | 174 (174–174) · 0/20 | 51%/94% → 45%/95% |
+| passiv, 4 Türme | 1 | 0 (0–0) · 0/20 | 0 (0–0) · 0/20 | 51%/- → 31%/- |
+| passiv, 4 Türme | 2 | 0 (0–0) · 0/20 | 0 (0–0) · 0/20 | 43%/79% → 36%/85% |
+| passiv, 4 Türme | 3 | 6 (0–117) · 0/20 | 0 (0–0) · 0/20 | 44%/91% → 41%/94% |
+| passiv, 4 Türme | 4 | 0 (0–0) · 0/20 | 0 (0–0) · 0/20 | 53%/84% → 38%/88% |
+| passiv, 4 Türme | 5 | 0 (0–0) · 0/20 | 0 (0–0) · 0/20 | 41%/88% → 36%/89% |
+| passiv, 4 Türme + Kuppel + Windrad + Generator | 1 | 0 (0–0) · 0/20 | 0 (0–0) · 0/20 | 51%/- → 31%/- |
+| passiv, 4 Türme + Kuppel + Windrad + Generator | 2 | 0 (0–0) · 0/20 | 0 (0–0) · 0/20 | 43%/79% → 36%/85% |
+| passiv, 4 Türme + Kuppel + Windrad + Generator | 3 | 2 (0–47) · 0/20 | 0 (0–0) · 0/20 | 44%/91% → 41%/94% |
+| passiv, 4 Türme + Kuppel + Windrad + Generator | 4 | 0 (0–0) · 0/20 | 0 (0–0) · 0/20 | 53%/84% → 38%/88% |
+| passiv, 4 Türme + Kuppel + Windrad + Generator | 5 | 0 (0–0) · 0/20 | 0 (0–0) · 0/20 | 41%/88% → 36%/89% |
+| Turm 0 bemannt (Bot) + Turm 1 Automatik | 1 | 0 (0–0) · 0/20 | 0 (0–0) · 0/20 | 65%/- → 45%/- |
+| Turm 0 bemannt (Bot) + Turm 1 Automatik | 2 | 0 (0–0) · 0/20 | 0 (0–0) · 0/20 | 72%/84% → 55%/88% |
+| Turm 0 bemannt (Bot) + Turm 1 Automatik | 3 | 23 (0–233) · 0/20 | 0 (0–0) · 0/20 | 63%/96% → 49%/98% |
+| Turm 0 bemannt (Bot) + Turm 1 Automatik | 4 | 0 (0–0) · 0/20 | 131 (0–146) · 0/20 | 54%/91% → 42%/94% |
+| Turm 0 bemannt (Bot) + Turm 1 Automatik | 5 | 0 (0–0) · 0/20 | 153 (0–289) · 0/20 | 44%/94% → 44%/96% |
+| nur Turm 0 (Automatik) | 1 | 734 (420–800) · 16/20 | 0 (0–0) · 0/20 | 74%/- → 56%/- |
+| nur Turm 0 (Automatik) | 2 | 800 (800–800) · 20/20 | 146 (146–146) · 0/20 | 75%/- → 58%/97% |
+| nur Turm 0 (Automatik) | 3 | 800 (800–800) · 20/20 | 419 (292–800) · 5/20 | 66%/- → 52%/97% |
+| nur Turm 0 (Automatik) | 4 | 800 (800–800) · 20/20 | 688 (438–800) · 13/20 | 64%/100% → 57%/97% |
+| nur Turm 0 (Automatik) | 5 | 800 (800–800) · 20/20 | 800 (800–800) · 20/20 | 72%/- → 56%/100% |
+
+**Lesart:** Welle 1 schaffen die 2 Start-Türme allein (0 Schaden, kein Turm verloren). Ab Welle 3 trifft es passiv das Herz deutlich
+(≈ 290 je Welle), Welle 5 passiv: **434 (54 %) in allen Seeds** – schwer beschädigt; wer seit Welle 3 nie repariert, verliert die
+Mission in Welle 5 (290 + 292 + 434 > 800). Aktiv lohnt sich jede Maßnahme: Kuppel über dem Herz −60 %, zwei zusätzliche Türme
+halten alle Wellen schadlos, **der bemannte Turm** halbiert den Schaden in Welle 4/5 (Bot). Die Werte hängen kaum vom Seed ab, weil
+der Ablauf von den Bombern bestimmt wird (gerader Anflug), nicht vom Zufall der Schwärmer.
+
+**Robustheit** (Welle 1/3/4/5 passiv, 10 Seeds, je ein Wert geändert; Ø (min–max), v = verloren):
+
+| Änderung | W1 | W3 | W4 | W5 |
+|---|---|---|---|---|
+| Basis | 0 (0–0) v0 | 287 (242–292) v0 | 292 (292–292) v0 | 434 (434–434) v0 |
+| combat.autoTurret.spreadDeg=0.8 | 0 (0–0) v0 | 292 (292–292) v0 | 292 (292–292) v0 | 434 (434–434) v0 |
+| combat.autoTurret.spreadDeg=2 | 0 (0–0) v0 | 292 (292–292) v0 | 292 (292–292) v0 | 449 (434–580) v0 |
+| combat.autoTurret.range=65 | 0 (0–0) v0 | 292 (292–292) v0 | 330 (292–388) v0 | 449 (434–580) v0 |
+| combat.autoTurret.range=85 | 0 (0–0) v0 | 0 (0–0) v0 | 292 (292–292) v0 | 434 (434–434) v0 |
+| enemies.swarmer.hitRadius=0.9 | 0 (0–0) v0 | 292 (292–292) v0 | 292 (292–292) v0 | 475 (434–800) v1 |
+| enemies.swarmer.hitRadius=1.3 | 0 (0–0) v0 | 292 (292–292) v0 | 292 (292–292) v0 | 434 (434–434) v0 |
+| enemies.bomber.hitRadius=2.0 | 0 (0–0) v0 | 292 (292–292) v0 | 292 (292–292) v0 | 434 (434–434) v0 |
+| enemies.bomber.hitRadius=3.0 | 0 (0–0) v0 | 287 (242–292) v0 | 292 (292–292) v0 | 434 (434–434) v0 |
+| enemies.bomber.hp=430 | 0 (0–0) v0 | 136 (0–292) v0 | 292 (292–292) v0 | 434 (434–434) v0 |
+| enemies.bomber.hp=530 | 0 (0–0) v0 | 292 (292–292) v0 | 292 (292–292) v0 | 449 (434–580) v0 |
+| combat.autoTurret.fireErrorDeg=2 | 0 (0–0) v0 | 287 (242–292) v0 | 292 (292–292) v0 | 434 (434–434) v0 |
+| combat.autoTurret.fireErrorDeg=4 | 0 (0–0) v0 | 292 (292–292) v0 | 292 (292–292) v0 | 434 (434–434) v0 |
+| combat.autoTurret.feedForward=0.7 | 0 (0–0) v0 | 292 (292–292) v0 | 292 (292–292) v0 | 434 (434–434) v0 |
+| enemies.swarmer.weaveDeg=0;enemies.swarmer.threatRadius=0 | 0 (0–0) v0 | 287 (242–292) v0 | 292 (292–292) v0 | 434 (434–434) v0 |
+
+Welle 4 und 5 bleiben unter allen Einzeländerungen stabil: Schaden 292–580, nie unter 290 (Ausnahme: Schwärmer-Kugel 0,9 m → 1/10 Seeds
+verloren, weil ein Turm fällt). Welle 3 liegt an einer Kante: Reichweite 85 m lässt beide W3-Bomber vor dem Abwurf fallen, Bomber 430 HP etwa die Hälfte. Das ist gewollt tolerierbar (W3 ist die erste Welle mit zwei Bombern), wird aber
+beim nächsten Tuning der Reichweite/Bomber-HP mitgemessen. **Ausweichen** (Weben + Ausweichschwenk) verändert die passiven Ergebnisse
+kaum: Die Automatik schießt fast nur auf kreisende Schwärmer aus kurzer Entfernung (≈ 15–30 m), wo die Geschossflugzeit (≈ 0,15 s)
+zu kurz ist, um auszuweichen. Gedacht ist es für Weitschüsse (bemannt im Anflug, Gleiter) und für das Bild – das ist im Harness nicht
+messbar (die Automatik schießt kaum auf anfliegende Schwärmer) und wird im Playtest beurteilt. Die Balance tragen Vorsteuerung,
+Trefferkugeln, Bomber-HP und Bombenschaden.
 
 ---
 
@@ -487,7 +596,8 @@ UI und Level sind eigen (ESSENCE 6.5).
 | neu `src/systems/enemies.ts` | Gegner-KI (Zielwahl, Kreisen, Bombenlauf mit Vorhalt), seedbarer RNG, Pools – ohne Three.js |
 | neu `src/systems/combat.ts` | Schaden, Kuppel-Dämpfung + Energiekosten, Bomben-Flächenschaden, Treffer gegen Collider |
 | neu `src/systems/glider.ts` | Flugmodell (6.2), Autopilot, Startlauf, Flugraum – rein logisch; Kollision über übergebenen Shape-Cast |
-| `src/turret/turretLogic.ts` | `autoTarget`, `leadPoint`, Feuerfreigabe; `fireTurret` unverändert nutzbar (intervalMul 2) |
+| `src/turret/turretLogic.ts` | `autoTarget`, `leadPoint`, Feuerfreigabe; `fireTurret` unverändert nutzbar (intervalMul 2); `autoTrack` + `rotateTurret(…, feedForward)` für die Vorsteuerung der Automatik (9.5) |
+| neu `tests/sim/harness.ts`, `npm run balance` | kopfloses Balance-Harness und Messtabelle (9.5); Regressionsprüfung in `tests/unit/m3balance.test.ts` |
 | `src/systems/base.ts` | Herzstein als Sonder-Ziel (HP, Reparatur in Schritt 4), `auto` je Turm, Gleiter-Nachbau in Schritt 4, Beute-Gutschrift, Absorptionskosten |
 | `src/systems/buildingMenu.ts` | Zeile `auto`; Menü am Herzstein (`['repair','close']`) |
 | `src/systems/time.ts` | `enemiesStarted()` bei `warning`; Abschuss-Bonus; `autoSlowed` nur bei gelungener Aktivierung |
@@ -524,8 +634,8 @@ Alle Werte über `?test&webgl` mit `advance()`, Mission per Debug-API gestartet,
 | C8 | Schwärmer-Zielwahl: mit Türmen → nächster Turm; alle Türme abgerissen → nächstes Gebäude; keine Gebäude → `target = 'heart'`; Zielwechsel ≤ 0,25 s nach Zerstörung | ja |
 | C9 | Kreisender Schwärmer bleibt 14–22 m (horizontal) vom Ziel und ≥ 3 m über Gelände (10 s Messung, jedes Frame) | ja |
 | C10 | Bolzen: Abstand 1,5 ± 0,05 s je Schwärmer, 6 Schaden am Ziel ohne Kuppel; Figur zu Fuß im Schussweg wird nicht getroffen und nicht geschoben | ja |
-| C11 | Bomber mit `setEnemyAI` normal, keine Türme (Automatik aus): 1. Überflug 3 Bomben, Herz −110 ± 15; nach 2. Überflug `leave`, entkommt bei 260 m (`escaped` +1), Herz −220 ± 30 gesamt | ja |
-| C12 | Bomben-Fallzeit aus 28 m: 1,53 ± 0,05 s; Schaden 40 bei Abstand ≤ 1,5 m zur Oberfläche, 12 ± 1 bei 4,0 m, 0 bei 4,2 m | ja |
+| C11 | Bomber mit `setEnemyAI` normal, keine Türme (Automatik aus): 1. Überflug 3 Bomben, Herz −146 ± 15; nach 2. Überflug `leave`, entkommt bei 260 m (`escaped` +1), Herz −292 ± 30 gesamt | ja |
+| C12 | Bomben-Fallzeit aus 28 m: 1,53 ± 0,05 s; Schaden 50 bei Abstand ≤ 1,5 m zur Oberfläche, 15 ± 1 bei 4,0 m, 0 bei 4,2 m | ja |
 | C13 | Gleiter-Aggro: Gleiter fliegend 30 m neben 10 Schwärmern, 9 s → mindestens 1, höchstens 9 zielen auf `'glider'` (Seed 1: Wert festhalten, deterministisch) | ja |
 | C14 | Beute: Schwärmer-Abschuss +2 E, Bomber +10 E (gedeckelt durch Kapazität); Zeitreserve +0,25 / +1,0 s (gedeckelt) | ja |
 
@@ -540,7 +650,7 @@ Alle Werte über `?test&webgl` mit `advance()`, Mission per Debug-API gestartet,
 | C19 | Nach Welle 5: `phase = 'won'`, Sieg-Tafel; „Weiter bauen“ → keine weiteren Wellen in 10 min, Schnell erlaubt | ja |
 | C20 | Übungsballons in `warning`/`attack` unsichtbar und nicht treffbar, in `calm` wieder da | ja |
 | C21 | Welle 1 nur mit den 2 Start-Türmen im Automatikbetrieb, kein Spielereingriff, Seed 1–10: in 10/10 überstanden, Herz 800 HP, mindestens 1 Turm steht | ja |
-| C22 | Welle 5 ohne Bau (nur Start-Türme), keine Reparatur, Herz zu Beginn 800: Herz-HP am Ende < 800 in 10/10 Seeds (Bomber richten Schaden an); mit Kristall-Pylon auf Sockel 3 eingeschaltet und genug Energie: Schaden am Herz ≤ 45 % des Schadens ohne Kuppel (gleicher Seed) | ja |
+| C22 | Welle 5 ohne Bau (nur Start-Türme), keine Reparatur, Herz zu Beginn 800, Seeds 1–8: **schwer beschädigt** – Schaden ≥ 250 in jedem Seed, Mittel 320–640 (gemessen 434); mit Kristall-Pylon auf Sockel 3 eingeschaltet und genug Energie: Schaden am Herz ≤ 45 % des Schadens ohne Kuppel (gleicher Seed; gemessen 174 = 40 %). Unit-Test `m3balance`: zusätzlich 4 Türme ≤ 25 %, bemannter Turm 0 ≤ 70 % des passiven Schadens, Wellen 3/4 passiv mit Herzschaden ohne Verlust, ein einzelner Turm übersteht Welle 1 | ja |
 
 **Türme und Kuppel**
 
@@ -549,7 +659,7 @@ Alle Werte über `?test&webgl` mit `advance()`, Mission per Debug-API gestartet,
 | C23 | Automatik: Gegner (KI eingefroren) 60 m vor Turm 0 → Turm feuert innerhalb 1,0 s; Schussabstand 0,22 ± 0,02 s; bei 80 m kein Feuer | ja |
 | C24 | Automatik-Energie: 0,25 E/Schuss; `setEnergy(0)` und Grundstrom unter 0,25 E: Automaten feuern nicht; bemannter Turm feuert im Notbetrieb (M2 B40) | ja |
 | C25 | Vorrang: Schwärmer bei 30 m und Bomber bei 60 m vom Turm, Bomber 40 m vom Herzstein → Turm zielt auf den Bomber; Bomber 60 m vom Herzstein → auf den Schwärmer | ja |
-| C26 | Treffer: Geschossschaden 10; eingefrorener Bomber 60 m vor Turm 0, nur dieser automatisch: Abschuss nach 30 ± 1 Schuss = 6,4 ± 0,3 s nach dem ersten Schuss (ruhendes Ziel, Streuung 1,2° < Trefferkugel) | ja |
+| C26 | Treffer: Geschossschaden 10; eingefrorener Bomber 60 m vor Turm 0, nur dieser automatisch: Abschuss nach 48 ± 1 Treffern (480 HP) = **11,9 ± 0,3 s** nach dem ersten Schuss: 46 Schussabstände à 0,22 s + eine Überhitzungspause 1,35 s (nach 38 Schuss) + **Flugzeit** 60 m / 140 m/s = 0,43 s (ruhendes Ziel, Streuung 1,2° ≈ 1,3 m < Trefferkugel 2,5 m). Korrektur: Der frühere Sollwert 6,4 s (300 HP) vergaß die Flugzeit des letzten Geschosses; richtig wären 6,8 s gewesen | ja |
 | C27 | Gebäudemenü am Turm: Zeilen `['enter', 'auto', 'repair', 'demolish', 'close']`; `auto` aus → keine Automatik-Schüsse, wird gespeichert | ja |
 | C28 | Bemannter Turm feuert nicht automatisch, volle Feuerrate (0,11 s); Aussteigen → Automatik übernimmt ≤ 0,5 s | ja |
 | C29 | Kuppel: Pylon Kristall-Radius 15,0, Glut 19,5; `damageHeart(100)` mit versorgter Kuppel über dem Herz (Sockel 3) → −40 HP, Energie −3,0 ± 0,05 E; ohne Kuppel −100 HP | ja |
@@ -616,3 +726,4 @@ Standardentscheidungen sind getroffen; die Umsetzung kann ohne Antwort starten.
 8. **Abschuss-Bonus für die Zeitreserve** – schöne Belohnung oder zu kompliziert?
 9. Sollen **Wellen früher gerufen** werden können (Knopf „Welle jetzt“, mit Bonus), oder reicht der Schnellvorlauf in der Ruhe?
 10. Figur zu Fuß unverwundbar in M3 – okay bis zur Handwaffe/Entermannschaft (M4)?
+11. **Bomber 480 HP** (9.5): Mit dem Gleiter-MG dauert ein Bomber jetzt ≈ 14 s statt 9 s. Gleiter-MG-Schaden im Playtest prüfen (Gleiter-Arbeitspaket).
