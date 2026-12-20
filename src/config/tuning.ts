@@ -210,8 +210,13 @@ export const TUNING = {
     interactRange: 2.6,
     interactBaseRadius: 1.4,
     interactMaxHeight: 2.5,
-    /** E / Y so lange halten → Radialmenü an bebautem Sockel */
+    /**
+     * E / Y so lange halten → Gebäudemenü an Turm/Pylon (dort ist E-Tippen = Benutzen).
+     * Bleibt gültig (Spezifikation 5.5), früher: Radialmenü.
+     */
     menuHoldTime: 0.35,
+    /** Glut-Abriss: zweite Bestätigung muss innerhalb dieser Zeit kommen (s, Echtzeit) */
+    glutConfirmTime: 3,
     /** Abriss eines fertigen Gebäudes */
     demolishTime: 2.0,
     /** Anteil der Baukosten, der beim Abriss zurückkommt */
@@ -231,6 +236,10 @@ export const TUNING = {
     /** Hammerschlag-Intervall beim Bau (± Zufall) */
     hammerInterval: 0.45,
     hammerJitter: 0.12,
+    /**
+     * @deprecated Radialmenü entfällt (Spezifikation 5 / „Auswirkung auf bestehenden Code“).
+     * Wird noch von src/systems/radialMenu.ts gelesen; mit dem Entfernen der Datei löschen.
+     */
     menu: {
       /** Außenradius = clamp(outerFrac · min(Breite, Höhe), outerMin, outerMax) px */
       outerFrac: 0.3,
@@ -248,6 +257,54 @@ export const TUNING = {
       minTouchTargetPx: 64,
       /** Öffnen/Schließen-Animation */
       openTime: 0.12,
+    },
+    /** Draufsicht-Bauansicht (Spezifikation 5.3). Kamera-/UI-Zeiten laufen in Echtzeit (nicht mit timeScale). */
+    view: {
+      /** Kamera-Ziel = Heimatinselmitte; Kamera so hoch darüber (m) */
+      height: 36,
+      /** Neigung nach unten (90 = senkrecht); leicht schräg, damit Gebäude lesbar bleiben */
+      pitchDeg: 68,
+      /** Kamera-Gierwinkel bleibt der der Fußkamera beim Öffnen (Orientierung bleibt erhalten); Kamera-Ziel wird um so viel zur Figur hin verschoben (Anteil 0..1) */
+      focusTowardPlayer: 0.25,
+      fov: 50,
+      /** Kamera-Übergang Fuß ↔ Draufsicht, ease-in-out (s, Echtzeit) */
+      transitionTime: 0.6,
+      /** Bauansicht nur, wenn die Figur horizontal höchstens so weit außerhalb des Heimatinsel-Rands ist (m) */
+      islandMargin: 1.0,
+      /** Figur blockiert einen Sockel, wenn ihr Abstand zur Sockelmitte < socketRadius + player.radius + Wert (m) */
+      playerBlockMargin: 0.2,
+      /** Maus: virtueller Cursor (rohe Deltas, px); gewählt wird der nächste wählbare Sockel innerhalb dieses Bildschirmradius */
+      cursorSnapPx: 90,
+      /** Gamepad: Stick-Auslenkung, ab der ein Sockel in Stickrichtung gewählt wird; Wiederholsperre */
+      stickDeadzone: 0.55,
+      stickRepeat: 0.25,
+      /** Touch: Mindest-Trefferradius eines Sockels auf dem Bildschirm (px) */
+      touchHitPx: 44,
+      /** Deckkraft der Geister-Vorschau auf dem gewählten Sockel */
+      ghostOpacity: 0.45,
+      /**
+       * Zeit beim Öffnen: 'combat' = automatisch Zeitlupe nur, wenn Gegner aktiv (ab M3; in M2 nie),
+       * 'always' = immer Zeitlupe, 'never' = Tempo bleibt. Beim Schließen wird ein automatisch gesetztes Tempo zurückgenommen.
+       */
+      autoSlow: 'combat' as 'combat' | 'always' | 'never',
+      /** Nach dem Bestätigen offen bleiben (für mehrere Bauten am Stück) statt zur Fußkamera zurückzukehren */
+      stayOpenAfterBuild: false,
+    },
+    /** Gebäudemenü an bestehenden Gebäuden (Spezifikation 5.5) */
+    buildingMenu: {
+      /** Zeilenhöhe (px), Touch mindestens 48 */
+      rowPx: 40,
+      rowPxTouch: 48,
+      /** Menü schließt, wenn die Figur weiter als interactRange + Wert vom Sockel entfernt ist (m) */
+      closeExtraRange: 1.0,
+      openTime: 0.12,
+    },
+    /** Reparieren (Spezifikation 5.5) – in M2 nur nach debug damage() relevant */
+    repair: {
+      /** wiederhergestellte HP pro Sekunde (Simulationszeit) */
+      hpPerSec: 30,
+      /** Kosten = Anteil · Baukosten · (fehlende HP / max HP); Energie wird wie beim Bau laufend gezogen */
+      costFraction: 0.5,
     },
     /** Glut-Varianten: Multiplikatoren auf die Kristall-Werte */
     glut: {
@@ -288,9 +345,48 @@ export const TUNING = {
         radius: 12,
         /** Schaden, den die Kuppel in M3 abfängt (Anteil) – nur vorgemerkt */
         absorb: 0.6,
+        /** Nur auf diesen Sockeln baubar (Kraftlinien-Sockel); null = überall */
+        onlySockets: [3, 6] as readonly number[] | null,
         collider: { radius: 0.8, height: 4.2 },
       },
     },
+  },
+  /** Relikt-Gürtel (Spezifikation 5.2) – ersetzt das unbegrenzte Inventar */
+  belt: {
+    /** Plätze; jeder Platz hält genau eine Relikt-Art ("<typ>:<variante>"), gestapelt */
+    slots: 5,
+    /** höchste Stapelgröße je Platz; volle Stapel nehmen nichts mehr auf */
+    stackMax: 9,
+    /** Kantenlänge eines Platzes in der Leiste (px) */
+    slotPx: 60,
+    slotPxTouch: 48,
+    /** Hinweis „Gürtel voll“ höchstens so oft (s, Echtzeit) */
+    fullToastCooldown: 3,
+    /** Abgelegtes Relikt: erst aufsammelbar, nachdem die Figur den Aufsammelradius verlassen hat und mindestens so lange vergangen ist (s) */
+    dropPickupDelay: 1.5,
+    /** Abgelegtes Relikt schwebt so weit vor der Figur (m) */
+    dropForward: 1.2,
+  },
+  /** Zeitsteuerung (Spezifikation 6) */
+  time: {
+    /** Stufen: Zeitlupe, Normal, Schnell */
+    slow: 0.3,
+    normal: 1,
+    fast: 3,
+    /** Übergang zwischen Stufen: exponentielle Annäherung mit dieser Zeitkonstante (s, Echtzeit) */
+    rampTime: 0.12,
+    /** Höchstens so viele Physikschritte pro Bild; reicht das nicht, läuft das Spiel langsamer statt zu stocken */
+    maxStepsPerFrame: 12,
+    /** Zeitlupe: Tiefpass auf Effekt-Sounds (Hz) und Tonhöhenfaktor neu ausgelöster Effekt-Sounds */
+    slowLowpassHz: 2200,
+    slowPitch: 0.8,
+    /** Schnell: Mindestabstand gleichartiger Effekt-Sounds pro Quelle (s, Echtzeit), damit Hammerschläge nicht rattern */
+    fastSoundMinInterval: 0.15,
+    /** Zeitlupe: Vignette/Entsättigung des Bildes (0..1) */
+    slowVignette: 0.25,
+    slowDesaturate: 0.2,
+    /** M3: Schnell nur ohne aktive Gegner; beginnt eine Welle, fällt Schnell auf Normal zurück */
+    fastOnlyWithoutEnemies: true,
   },
   relics: {
     /** Aufsammeln: horizontal bzw. vertikal zur Spielermitte */
@@ -304,7 +400,7 @@ export const TUNING = {
     /** Lichtsäule über nicht gefundenen Relikten sichtbar bis */
     beamRange: 60,
     beamHeight: 14,
-    /** Inventar bei frischem Spielstand: Schlüssel = "<gebäude>:<variante>" */
+    /** Gürtel bei frischem Spielstand (Platz 1): Schlüssel = "<gebäude>:<variante>" */
     startInventory: { 'windmill:crystal': 1 },
     /** Fundorte; island 'home' relativ zur Heimatinselmitte, 'neighbor' relativ zur Nachbarinselmitte */
     spawns: [
@@ -329,6 +425,7 @@ export const TUNING = {
     yOffset: -4,
   },
   save: {
+    /** Spezifikation 8: Gürtel und abgelegte Relikte → Format-Version 2 mit Migration von 1. Umstellung durch Engineer zusammen mit save.ts. */
     key: 'driftholm.save.v1',
     version: 1,
     /** zusätzlich zu ereignisbasiertem Speichern */
