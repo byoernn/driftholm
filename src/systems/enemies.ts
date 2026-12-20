@@ -226,10 +226,37 @@ export function stepSwarmer(e: Enemy, h: number, ctx: EnemyCtx) {
     const fx = Math.cos(e.facingYaw) * Math.cos(e.facingPitch), fy = Math.sin(e.facingPitch), fz = Math.sin(e.facingYaw) * Math.cos(e.facingPitch);
     const cos = dist > 1e-6 ? (fx * tx + fy * ty + fz * tz) / dist : 1;
     if (dist <= S.fireRange && cos >= Math.cos(S.fireConeDeg * DEG)) {
-      ctx.fireBolt(e, tg.x, aimY, tg.z);
+      if (e.target === 'glider' && gl) aimAtGlider(e, gl, dist, ctx);
+      else ctx.fireBolt(e, tg.x, aimY, tg.z);
       e.fireTimer += S.boltInterval;
     } else e.fireTimer = 0;
   }
+}
+
+/**
+ * Bolzen auf den Gleiter (Nachbesserung M3): Vorhalt mit leadFactor (Anteil des vollen Vorhalts) und Zielfehler – zufälliger
+ * Versatz quer zur Schussrichtung, gleichverteilt in einem Kegel scatterDeg. Fliegt der Gleiter geradeaus, trifft ein Teil;
+ * Kurven und Tempowechsel lassen den Vorhalt ins Leere gehen.
+ */
+function aimAtGlider(e: Enemy, gl: GliderTarget, dist: number, ctx: EnemyCtx) {
+  const L = TUNING.enemies.swarmer.gliderLead, v = TUNING.enemies.bolt.speed;
+  // Abfangzeit (eine Iteration wie leadPoint), davon leadFactor
+  let t = dist / v;
+  const px = gl.x + gl.vx * t, py = gl.y + gl.vy * t, pz = gl.z + gl.vz * t;
+  t = Math.hypot(px - e.x, py - e.y, pz - e.z) / v * L.leadFactor;
+  let ax = gl.x + gl.vx * t, ay = gl.y + gl.vy * t, az = gl.z + gl.vz * t;
+  // Zielfehler: Kreisscheibe senkrecht zur Schusslinie, Radius = Entfernung · tan(scatterDeg)
+  const dx = ax - e.x, dy = ay - e.y, dz = az - e.z, d = Math.hypot(dx, dy, dz) || 1;
+  const rr = d * Math.tan(L.scatterDeg * DEG) * Math.sqrt(ctx.rng.next()), ph = ctx.rng.next() * Math.PI * 2;
+  // Basis senkrecht zur Schusslinie: u = waagerecht quer, w = u × Richtung
+  let ux = -dz, uz = dx;
+  const ul = Math.hypot(ux, uz);
+  if (ul > 1e-6) { ux /= ul; uz /= ul; } else { ux = 1; uz = 0; }
+  const fx = dx / d, fy = dy / d, fz = dz / d;
+  const wx = -uz * fy, wy = uz * fx - ux * fz, wz = ux * fy;
+  const c = Math.cos(ph) * rr, s = Math.sin(ph) * rr;
+  ax += ux * c + wx * s; ay += wy * s; az += uz * c + wz * s;
+  ctx.fireBolt(e, ax, ay, az);
 }
 
 /** Vorhergesagter Aufschlagpunkt einer jetzt abgeworfenen Bombe (Bodenhöhe am Herzstein). */

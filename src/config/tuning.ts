@@ -655,6 +655,9 @@ export const TUNING = {
       threatRadius: 6, threatMemory: 0.5, evadeInterval: 0.9, evadeJitter: 0.3,
       /** Gleiter-Aggro: Reichweite (m), Wahrscheinlichkeit je Prüfung, Prüfabstand (s) */
       gliderAggroRange: 40, gliderAggroChance: 0.3, gliderAggroCheck: 3,
+      /** Bolzen auf den Gleiter (Nachbesserung M3): Anteil des vollen Vorhalts, Zielfehler (Kegel, Grad) –
+       *  6 Verfolger zerstören einen geradeaus fliegenden Gleiter in ≈ 25–40 s, kurvend/boostend deutlich später */
+      gliderLead: { leadFactor: 0.7, scatterDeg: 4 },
       loot: 2,
       length: 2.2,
     },
