@@ -1,6 +1,6 @@
 /**
  * Kopfloses Balance-Harness (M3): gleiche Logik-Module wie das Spiel (BaseSim, CombatSim, Mission, Turm-Logik, Insel-Gelände,
- * Rapier-Sichtlinie), Automatik-Turm-Schritt wie main.ts (stepAutoTurret). Kein Rendering.
+ * Rapier-Sichtlinie), Automatik-Turm-Schritt aus demselben Modul wie main.ts (src/turret/autoTurret.ts). Kein Rendering.
  */
 import RAPIER from '@dimforge/rapier3d-compat';
 import * as THREE from 'three/webgpu';
@@ -13,14 +13,8 @@ import { neighborPlacement } from '../../src/systems/geometry';
 import { buildingStats, type BuildingType, type Variant } from '../../src/systems/types';
 import { createIsland } from '../../src/world/island';
 import { Turret } from '../../src/turret/turret';
-import * as TL from '../../src/turret/turretLogic';
-import { aimError, anglesFromDir, autoTarget, rotateTurret, spreadDir, type TurretState } from '../../src/turret/turretLogic';
-
-// Vergleichsläufe gegen ältere Stände ohne Vorsteuerung: dann wie damals nur setAimAngles
-const autoTrack = (s: TurretState, h: number, id: number, yaw = 0, pitch = 0) => {
-  const f = (TL as Record<string, unknown>).autoTrack as ((s: TurretState, h: number, id: number, yaw?: number, pitch?: number) => void) | undefined;
-  if (f) f(s, h, id, yaw, pitch); else if (id >= 0) TL.setAimAngles(s, yaw, pitch);
-};
+import { aimError, anglesFromDir, autoTarget, autoTrack, rotateTurret } from '../../src/turret/turretLogic';
+import { newAutoRuns, newAutoShot, stepAutoTurret, type AutoTurretCtx } from '../../src/turret/autoTurret';
 
 let rapierReady: Promise<void> | null = null;
 export const initRapier = () => (rapierReady ??= RAPIER.init());
@@ -41,6 +35,8 @@ export interface Scenario {
   maxTime?: number;
   /** Sockel vor dem Start leeren (Abriss) */
   remove?: number[];
+  /** Automatik dieser Türme aus (Menü-Schalter) */
+  autoOff?: number[];
   trace?: string[];
 }
 
@@ -82,6 +78,7 @@ export async function runScenario(sc: Scenario): Promise<Result> {
   for (const id of sc.remove ?? []) sim.demolish(id, { instant: true });
   for (const b of sc.builds ?? []) sim.build(b.socket, b.type, b.variant, { instant: true, free: true });
   if (sc.energy !== undefined) sim.setEnergy(sc.energy);
+  for (const id of sc.autoOff ?? []) sim.setTurretAuto(id, false);
 
   const turrets = new Map<number, Turret>();
   const getTurret = (id: number) => {
@@ -90,7 +87,7 @@ export async function runScenario(sc: Scenario): Promise<Result> {
     return t;
   };
   const C = TUNING.combat;
-  const runs = sim.sockets.map((_, i) => ({ target: -1, timer: (i / sim.sockets.length) * C.autoTurret.retarget }));
+  const runs = newAutoRuns(sim.sockets.length);
   const spreadRng = new Rng(sc.seed + 101);
   const spreadRnd = () => spreadRng.next();
   combat.rng.seed(sc.seed);
@@ -113,11 +110,28 @@ export async function runScenario(sc: Scenario): Promise<Result> {
     hits: { auto: { swarmer: 0, bomber: 0 }, manned: { swarmer: 0, bomber: 0 } }, bySt: { approach: { shots: 0, hits: 0 }, circle: { shots: 0, hits: 0 } }, turretsLost: 0, buildingDmg: 0, energyEnd: 0, minEnergy: Infinity,
   };
 
+  const autoCtx: AutoTurretCtx = { combat, sim, los: losFrom, rnd: spreadRnd, pivot };
+  const autoShot = newAutoShot();
+
   const stepTurret = (id: number, h: number) => {
-    const A = C.autoTurret, T = TUNING.turret;
     const t = getTurret(id);
     const run = runs[id];
-    const manned = sc.manned === id;
+    const s = sim.sockets[id];
+    if (sc.manned !== id) {
+      // Automatik: derselbe Schritt wie im Spiel (respektiert den Automatik-Schalter)
+      const r = stepAutoTurret(run, t, s.variant!, s.auto, h, autoCtx, autoShot);
+      if (r.fired) {
+        res.shots.auto++;
+        const e = r.target;
+        if (e) {
+          res.shotsAt.auto[e.type]++;
+          if (e.type === 'swarmer') res.bySt[e.state === 'approach' ? 'approach' : 'circle'].shots++;
+        }
+      }
+      return;
+    }
+    // Bot-Spieler im bemannten Turm: Zielwahl wie die Automatik, Zielfehler wandert langsam (menschliches Nachführen)
+    const A = C.autoTurret, T = TUNING.turret;
     let want = false;
     let e = run.target >= 0 ? combat.get(run.target) : null;
     if (!e) run.target = -1;
@@ -128,41 +142,28 @@ export async function runScenario(sc: Scenario): Promise<Result> {
       run.target = autoTarget(pivot.x, pivot.y, pivot.z, combat.enemies, 0, 0, losFrom);
       e = run.target >= 0 ? combat.get(run.target) : null;
     }
-    if (manned) {
-      // Bot-Spieler: Zielfehler wandert langsam (menschliches Nachführen)
-      botErrTimer -= h;
-      if (botErrTimer <= 0) { botErrTimer = 0.4; const n = (sc.mannedNoiseDeg ?? 1.0) * DEG; botErrYaw = botRng.range(-n, n); botErrPitch = botRng.range(-n, n) * 0.6; }
-    }
+    botErrTimer -= h;
+    if (botErrTimer <= 0) { botErrTimer = 0.4; const n = (sc.mannedNoiseDeg ?? 1.0) * DEG; botErrYaw = botRng.range(-n, n); botErrPitch = botRng.range(-n, n) * 0.6; }
     if (e) {
       const o = t.getPivot(pivot);
       leadPoint(o.x, o.y, o.z, e.x, e.y, e.z, e.vx, e.vy, e.vz, T.projectileSpeed, lead);
       const dx = lead.x - o.x, dy = lead.y - o.y + 0.5 * T.projectileGravity * lead.t * lead.t, dz = lead.z - o.z;
       const ang = anglesFromDir(dx, dy, dz);
       // Bot: führt wie ein Mensch mit (Vorsteuerung), aber mit wanderndem Zielfehler
-      if (manned) autoTrack(t.state, h, e.id, ang.yaw + botErrYaw, ang.pitch + botErrPitch);
-      else autoTrack(t.state, h, e.id, ang.yaw, ang.pitch);
-      want = aimError(t.state, dx, dy, dz) < (manned ? 3 : A.fireErrorDeg) * DEG && (manned || sim.canPayShot());
+      autoTrack(t.state, h, e.id, ang.yaw + botErrYaw, ang.pitch + botErrPitch);
+      want = aimError(t.state, dx, dy, dz) < 3 * DEG;
     }
     else autoTrack(t.state, h, -1);
     rotateTurret(t.state, h, true);
     const starved = !sim.canPayShot();
-    const shot = t.step(h, want, manned
-      ? { intervalMul: starved ? TUNING.build.buildings.turret.starvedIntervalMul : 1, heatMul: buildingStats('turret', sim.sockets[id].variant!).heatMul }
-      : { intervalMul: A.intervalMul, heatMul: buildingStats('turret', sim.sockets[id].variant!).heatMul });
+    const shot = t.step(h, want, { intervalMul: starved ? TUNING.build.buildings.turret.starvedIntervalMul : 1, heatMul: buildingStats('turret', s.variant!).heatMul });
     if (shot) {
-      if (e) res.shotsAt[manned ? 'manned' : 'auto'][e.type]++;
-      if (e && !manned && e.type === 'swarmer') { const k = e.state === 'approach' ? 'approach' : 'circle'; res.bySt[k].shots++; }
-      if (!manned || !starved) sim.payShot();
+      if (e) res.shotsAt.manned[e.type]++;
+      if (!starved) sim.payShot();
       shotDir.x = shot.dir.x; shotDir.y = shot.dir.y; shotDir.z = shot.dir.z;
-      if (manned) {
-        combat.aimAssist(shot.origin.x, shot.origin.y, shot.origin.z, shotDir, T.aimAssistDeg);
-        combat.fireShot(shot.origin.x, shot.origin.y, shot.origin.z, shotDir.x, shotDir.y, shotDir.z, { source: 'manned' });
-        res.shots.manned++;
-      } else {
-        spreadDir(shotDir, A.spreadDeg, spreadRnd);
-        combat.fireShot(shot.origin.x, shot.origin.y, shot.origin.z, shotDir.x, shotDir.y, shotDir.z, { source: 'auto' });
-        res.shots.auto++;
-      }
+      combat.aimAssist(shot.origin.x, shot.origin.y, shot.origin.z, shotDir, T.aimAssistDeg);
+      combat.fireShot(shot.origin.x, shot.origin.y, shot.origin.z, shotDir.x, shotDir.y, shotDir.z, { source: 'manned' });
+      res.shots.manned++;
     }
   };
 

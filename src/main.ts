@@ -8,7 +8,8 @@ import { createIsland, decorateIsland, type IslandData } from './world/island';
 import { createSky } from './world/sky';
 import { Player } from './player/player';
 import type { Turret } from './turret/turret';
-import { aimError, autoTarget, autoTrack, dirFromAngles, rotateTurret, anglesFromDir, spreadDir } from './turret/turretLogic';
+import { dirFromAngles } from './turret/turretLogic';
+import { newAutoRuns, newAutoShot, stepAutoTurret, type AutoTurretCtx, type AutoTurretRun } from './turret/autoTurret';
 import { CameraRig } from './camera/cameraRig';
 import { DEG, Rng } from './core/math';
 import { Targets } from './world/targets';
@@ -17,7 +18,7 @@ import { CombatView, type BurstKind } from './world/combatView';
 import { createLaunchPad } from './world/launchPad';
 import { GliderView } from './world/gliderView';
 import { GliderSim, forwardOf, type CastHit, type GliderInput } from './systems/glider';
-import { CombatSim, leadPoint, type CombatEvent } from './systems/combat';
+import { CombatSim, type CombatEvent } from './systems/combat';
 import { Mission, type MissionEvent } from './systems/mission';
 import { crackStage, heartPercent, mss } from './systems/heart';
 import { Hud, newWorldLabel, type EdgeMarker, type EnemyBar, type HudState, type WorldLabel } from './ui/hud';
@@ -808,14 +809,9 @@ async function boot() {
   /** Zweiter Toast nach dem ersten (Wellenende → Belohnung) */
   const toastQueue: string[] = [];
   const queueToast = (t: string) => { if (!hud.toastVisible && toastQueue.length === 0) hud.toast(t); else toastQueue.push(t); };
-  interface AutoTurretRun { target: number; timer: number; firing: boolean; shotsFired: number }
-  const autoRuns: AutoTurretRun[] = sim.sockets.map((_, i) => ({
-    // versetzt, damit nicht alle Türme im selben Schritt wählen (Leistung)
-    target: -1, timer: (i / sim.sockets.length) * C.autoTurret.retarget, firing: false, shotsFired: 0,
-  }));
+  const autoRuns: AutoTurretRun[] = newAutoRuns(sim.sockets.length);
   const spreadRng = new Rng(TUNING.mission.seed + 101);
   const spreadRnd = () => spreadRng.next();
-  const leadTmp = { x: 0, y: 0, z: 0, t: 0 };
   const shotDir = { x: 0, y: 0, z: 0 };
   const pivotTmp = new THREE.Vector3();
   const losRay = new RAPIER.Ray({ x: 0, y: 0, z: 0 }, { x: 0, y: 0, z: 1 });
@@ -828,46 +824,8 @@ async function boot() {
     losRay.dir.x = dx / d; losRay.dir.y = dy / d; losRay.dir.z = dz / d;
     return islandCollider.castRay(losRay, d, true) < 0;
   };
-
-  /** Automatikbetrieb eines unbemannten Turms im festen Schritt (Simulationszeit, M3 5.1). */
-  const stepAutoTurret = (id: number, t: Turret, variant: Variant, auto: boolean, h: number) => {
-    const A = C.autoTurret, T = TUNING.turret;
-    const run = autoRuns[id];
-    let want = false;
-    let e = run.target >= 0 ? combat.get(run.target) : null;
-    if (!e) run.target = -1;
-    if (auto) {
-      run.timer -= h;
-      if (run.timer <= 0) {
-        run.timer += A.retarget;
-        t.getPivot(pivotTmp);
-        run.target = autoTarget(pivotTmp.x, pivotTmp.y, pivotTmp.z, combat.enemies, 0, 0, losFrom);
-        e = run.target >= 0 ? combat.get(run.target) : null;
-      }
-      if (e) {
-        const o = t.getPivot(pivotTmp);
-        leadPoint(o.x, o.y, o.z, e.x, e.y, e.z, e.vx, e.vy, e.vz, T.projectileSpeed, leadTmp);
-        // Fallausgleich der Geschosse
-        const dx = leadTmp.x - o.x, dy = leadTmp.y - o.y + 0.5 * T.projectileGravity * leadTmp.t * leadTmp.t, dz = leadTmp.z - o.z;
-        const ang = anglesFromDir(dx, dy, dz);
-        autoTrack(t.state, h, e.id, ang.yaw, ang.pitch);
-        want = aimError(t.state, dx, dy, dz) < A.fireErrorDeg * DEG && sim.canPayShot();
-      } else autoTrack(t.state, h, -1);
-    } else { run.target = -1; run.timer = 0; autoTrack(t.state, h, -1); }
-    rotateTurret(t.state, h, true);
-    run.firing = want;
-    const shot = t.step(h, want, { intervalMul: A.intervalMul, heatMul: buildingStats('turret', variant).heatMul });
-    if (shot) {
-      sim.payShot();
-      shotDir.x = shot.dir.x; shotDir.y = shot.dir.y; shotDir.z = shot.dir.z;
-      spreadDir(shotDir, A.spreadDeg, spreadRnd);
-      combat.fireShot(shot.origin.x, shot.origin.y, shot.origin.z, shotDir.x, shotDir.y, shotDir.z, { source: 'auto' });
-      run.shotsFired++;
-      shotsFired++;
-      const sp = spatial(shot.origin.x, shot.origin.y, shot.origin.z);
-      if (sp.dist <= TUNING.audio.hammerRange) sfx.shot();
-    }
-  };
+  const autoCtx: AutoTurretCtx = { combat, sim, los: losFrom, rnd: spreadRnd, pivot: pivotTmp };
+  const autoShot = newAutoShot();
 
   const burstAt = (kind: BurstKind, x: number, y: number, z: number, n: number, speed?: number) => combatView.burst(kind, x, y, z, n, speed);
   /** Treffer je Quelle und Gegnertyp (Debug-API, Balance-Messung) */
@@ -1229,7 +1187,15 @@ async function boot() {
       const t = baseView.turret(s.id);
       if (!t) continue;
       const active = mode === 'turret' && s.id === activeTurret;
-      if (!active) { stepAutoTurret(s.id, t, s.variant!, s.auto, h); continue; }
+      if (!active) {
+        // Automatikbetrieb (M3 5.1) – gemeinsames Modul mit dem Balance-Harness
+        if (stepAutoTurret(autoRuns[s.id], t, s.variant!, s.auto, h, autoCtx, autoShot).fired) {
+          shotsFired++;
+          const sp = spatial(autoShot.x, autoShot.y, autoShot.z);
+          if (sp.dist <= TUNING.audio.hammerRange) sfx.shot();
+        }
+        continue;
+      }
       // bemannt: volle Feuerrate, Notbetrieb ohne Energie (M2), Zielhilfe für Gamepad/Touch (M3 5.2)
       autoRuns[s.id].target = -1; autoRuns[s.id].firing = false;
       const starved = !sim.canPayShot();

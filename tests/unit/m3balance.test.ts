@@ -119,6 +119,14 @@ describe('M3 Balance (Harness, Seeds 1–8)', () => {
       for (const q of r) { expect(q.heartDmg).toBeGreaterThan(0); expect(q.phase).toBe('calm'); }
     }
   });
+  it('Harness respektiert den Automatik-Schalter: Turm 1 aus → feuert nicht, Turm 0 allein verteidigt', async () => {
+    const off = await runScenario({ wave: 1, seed: 1, autoOff: [1] });
+    const both = await runScenario({ wave: 1, seed: 1 });
+    const none = await runScenario({ wave: 1, seed: 1, autoOff: [0, 1], maxTime: 20 });
+    expect(none.shots.auto).toBe(0);
+    expect(off.shots.auto).toBeGreaterThan(0);
+    expect(off.shots.auto).not.toBe(both.shots.auto);
+  });
   it('Automatik trifft Schwärmer nicht zuverlässig (25–60 %)', async () => {
     const r = await runAll((seed) => ({ wave: 5, seed }));
     const hits = r.reduce((a, q) => a + q.hits.auto.swarmer, 0), shots = r.reduce((a, q) => a + q.shotsAt.auto.swarmer, 0);
