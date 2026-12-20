@@ -107,12 +107,12 @@ export const TUNING = {
     maxYawSpeedDeg: 110,
     maxPitchSpeedDeg: 80,
     /** Trägheit: Zeitkonstante, mit der der Turm seine Drehrate aufbaut */
-    inertia: 0.09,
+    inertia: 0.06,
     /**
      * Verstärkung Winkel­fehler → Wunsch-Drehrate (1/s). Ausgelegt auf Dämpfung ζ ≈ 0,8:
-     * ζ = 1 / (2·√(aimGain·inertia)) → aimGain = 1 / (4·0,8²·0,09) ≈ 4,3
+     * ζ = 1 / (2·√(aimGain·inertia)) → aimGain = 1 / (4·0,8²·0,06) ≈ 6,5
      */
-    aimGain: 4.3,
+    aimGain: 6.5,
     minPitchDeg: -25,
     maxPitchDeg: 55,
     /** Mittlerer Schussabstand (≈ 9,1 Schuss/s); wird nicht auf 60-Hz-Schritte gerundet */
