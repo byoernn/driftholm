@@ -168,6 +168,9 @@ export class BaseView {
    * Abgleich mit der Simulation und Animation. simDt = Simulationszeit dieses Bilds, realDt = Echtzeit.
    * player = Füße der Figur (für Nähe), near = Sockel in Reichweite.
    */
+  /** M3: Kuppel-Aufhellen 0..1 (vom Spiel bei Absorption gesetzt) */
+  domeFlash = 0;
+
   sync(sim: BaseSim, simDt: number, realDt: number, player: THREE.Vector3, near: number) {
     this.realTime += realDt;
     const B = TUNING.build;
@@ -200,7 +203,9 @@ export class BaseView {
     }
     // Kuppel atmet (geteiltes Material)
     const P = TUNING.build.buildings.pylon;
-    this.mats.dome.opacity = P.domeOpacity + P.domeBreathAmp * Math.sin(sim.time * Math.PI * 2 * P.domeBreathHz);
+    // M3 5.3: bei abgefangenem Schaden atmet die Kuppel kurz heller (Echtzeit-Abklingen)
+    this.domeFlash = Math.max(0, this.domeFlash - realDt * P.domeFlashDecay);
+    this.mats.dome.opacity = P.domeOpacity + P.domeBreathAmp * Math.sin(sim.time * Math.PI * 2 * P.domeBreathHz) + P.domeFlashOpacity * this.domeFlash;
     this.updateDebris(simDt);
   }
 

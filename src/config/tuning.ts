@@ -395,6 +395,9 @@ export const TUNING = {
         /** Kuppel: Grund-Deckkraft, Atmen (Amplitude, Hz), Kristall-Drehung (°/s) */
         domeOpacity: 0.16,
         domeBreathAmp: 0.05,
+        /** M3: Aufhellen der Kuppel bei abgefangenem Schaden (Deckkraft-Zuschlag, Abklingen je s) */
+        domeFlashOpacity: 0.22,
+        domeFlashDecay: 4,
         domeBreathHz: 0.25,
         crystalSpinDegPerSec: 50,
         /** Nur auf diesen Sockeln baubar (Kraftlinien-Sockel); null = überall */

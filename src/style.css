@@ -230,3 +230,52 @@ body.touch-mode #backend { top: calc(62px + env(safe-area-inset-top)); left: cal
   body:not(.touch-mode) #view-info { bottom: 96px; font-size: 12px; padding: 5px 10px; }
   body:not(.touch-mode) #view-info .vi-keys { display: none; }
 }
+
+/* ---------- M3: Herz-Medaillon, Wellen-Zeile, Richtungs-Marker, Tafeln ---------- */
+#time-hint { top: 62px; }
+#heart-medal { position: absolute; right: 100%; margin-right: 10px; top: 50%; width: 48px; height: 48px; transform: translateY(-50%); }
+#heart-medal svg { width: 100%; height: 100%; display: block; overflow: visible; }
+#heart-medal .hm-rim { fill: #6b4a30; stroke: #c9a24a; stroke-width: 3; }
+#heart-medal .hm-bg { fill: none; stroke: #120c08cc; stroke-width: 5; }
+#heart-medal .hm-ring { fill: none; stroke: var(--hc, #ffc84a); stroke-width: 5; stroke-dasharray: var(--hp, 100) 100; transform: rotate(-90deg); transform-origin: 24px 24px; }
+#heart-medal .hm-stone { fill: var(--hc, #ffc84a); stroke: #fff3c4; stroke-width: 1; filter: drop-shadow(0 0 3px var(--hc, #ffc84a)); }
+#heart-text { position: absolute; left: 50%; top: 100%; transform: translateX(-50%); margin-top: 1px; font-size: 11px; font-weight: bold; white-space: nowrap; text-shadow: 0 0 3px #000, 0 1px 2px #000; }
+#heart-medal.flash .hm-stone { fill: #fff; }
+#heart-medal.flash { filter: brightness(1.8); }
+#heart-medal.low .hm-rim { animation: hlow 1s infinite; }
+@keyframes hlow { 50% { stroke: #c8452f; fill: #8a2a1c; } }
+#wave-line { position: absolute; left: 0; right: 0; top: 100%; margin-top: 4px; text-align: center; font-size: 13px; font-weight: bold; white-space: nowrap; color: #fff3dc; text-shadow: 0 0 3px #000, 0 1px 3px #000; }
+#wave-line.warn { color: #ff7a5c; animation: blink .4s infinite alternate; }
+#wave-line.won { color: #ffd27a; }
+body.touch-mode #heart-medal { right: auto; left: 100%; margin: 0 0 0 6px; width: 40px; height: 40px; top: 0; transform: none; }
+body.touch-mode #heart-text { top: 50%; left: 50%; transform: translate(-50%, -50%); margin: 0; font-size: 9px; }
+body.touch-mode #wave-line { margin-top: 1px; font-size: 11px; }
+#markers .mk { position: absolute; left: 0; top: 0; width: 0; height: 0; display: none; }
+#markers .mk i { position: absolute; left: -11px; top: -9px; width: 22px; height: 18px; background: #5ff0e0; clip-path: polygon(0 0, 100% 50%, 0 100%, 28% 50%); filter: drop-shadow(0 0 3px #000); }
+#markers .mk.swarm i { box-shadow: none; }
+#markers .mk.swarm b { position: absolute; left: -19px; top: -6px; width: 14px; height: 12px; background: #5ff0e0; clip-path: polygon(0 0, 100% 50%, 0 100%, 28% 50%); }
+#markers .mk.bomber i { left: -17px; top: -14px; width: 34px; height: 28px; background: #ff9a6a; }
+#markers .mk.bomber b { position: absolute; left: -26px; top: -5px; width: 10px; height: 10px; border-radius: 50%; background: #262b36; border: 2px solid #ff9a6a; }
+#markers .mk.group i { left: -20px; top: -16px; width: 40px; height: 32px; background: #ff5a3c; animation: blink .4s infinite alternate; }
+#ehp .eb { position: absolute; left: -30px; top: 0; width: 60px; height: 6px; border-radius: 3px; background: #120c08cc; border: 1px solid #5ff0e099; overflow: hidden; display: none; }
+#ehp .eb div { position: absolute; inset: 0; background: #ff7a5c; transform-origin: left; }
+#hitmark.kill { font-size: 48px; color: #fff1c0; text-shadow: 0 0 10px #ff8a3c; }
+.wlabel .gear { position: absolute; left: -9px; top: -48px; width: 18px; height: 18px; color: #e6c46a; filter: drop-shadow(0 1px 2px #000); display: none; font-size: 16px; line-height: 18px; text-align: center; }
+#panel { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); min-width: 320px; max-width: calc(100vw - 32px); box-sizing: border-box; padding: 16px 18px 12px;
+  border-radius: 14px; background: linear-gradient(#7b5434, #5a3a24); border: 3px solid #c9a24a; box-shadow: 0 8px 26px #000c, inset 0 1px 0 #9a6d44; color: #fff3dc; display: none; text-align: center; pointer-events: auto; z-index: 30; }
+#panel.open { display: block; }
+#panel .pn-title { font-size: 24px; font-weight: bold; margin-bottom: 6px; text-shadow: 0 2px 4px #000a; }
+#panel .pn-stats { font-size: 13px; line-height: 1.5; opacity: .92; margin-bottom: 10px; }
+#panel .pn-btns { display: flex; flex-direction: column; gap: 8px; }
+#panel .pn-btn { min-height: 64px; font: inherit; font-size: 17px; font-weight: bold; border-radius: 10px; border: 2px solid #0000; background: #3a2616cc; color: #fff3dc; cursor: pointer; padding: 6px 14px; }
+#panel .pn-btn.sel { background: #c9a24a; color: #2b1d12; border-color: #fff3c4; }
+#panel .pn-btn.armed { background: #c8452f; color: #fff8ec; border-color: #ffd0a0; }
+#panel .pn-keys { font-size: 11px; opacity: .75; margin-top: 8px; }
+body.touch-mode #panel .pn-keys { display: none; }
+body.touch-mode #panel { padding: 10px 14px 10px; }
+body.touch-mode #panel .pn-title { font-size: 19px; }
+body.touch-mode #panel .pn-stats { font-size: 11px; margin-bottom: 6px; }
+body.touch-mode #panel .pn-btns { flex-direction: row; }
+body.touch-mode #panel .pn-btn { flex: 1; font-size: 15px; }
+#hud.overlay #hint, #hud.overlay #crosshair, #hud.overlay #markers, #hud.overlay #ehp { display: none; }
+body.defeat #vignette { opacity: 1; background: radial-gradient(ellipse at center, #fff0 40%, #fff6 140%); }

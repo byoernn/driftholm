@@ -7,12 +7,17 @@ import { createIsland, decorateIsland, type IslandData } from './world/island';
 import { createSky } from './world/sky';
 import { Player } from './player/player';
 import type { Turret } from './turret/turret';
-import { dirFromAngles } from './turret/turretLogic';
+import { aimError, autoTarget, dirFromAngles, rotateTurret, setAimAngles, anglesFromDir, spreadDir } from './turret/turretLogic';
 import { CameraRig } from './camera/cameraRig';
-import { DEG } from './core/math';
+import { DEG, Rng } from './core/math';
 import { Targets } from './world/targets';
-import { Projectiles } from './world/projectiles';
-import { Hud, newWorldLabel, type HudState, type WorldLabel } from './ui/hud';
+import { HeartView } from './world/heartView';
+import { CombatView, type BurstKind } from './world/combatView';
+import { createLaunchPad } from './world/launchPad';
+import { CombatSim, leadPoint, type CombatEvent } from './systems/combat';
+import { Mission, type MissionEvent } from './systems/mission';
+import { crackStage, heartPercent, mss } from './systems/heart';
+import { Hud, newWorldLabel, type EdgeMarker, type EnemyBar, type HudState, type WorldLabel } from './ui/hud';
 import { Sfx } from './audio/audio';
 import { BaseSim, type SimEvent, type SpawnPoint } from './systems/base';
 import { BaseView } from './world/baseView';
@@ -23,10 +28,10 @@ import {
   BuildViewState, clockwiseOrder, cursorPick, fitView, fitViewPx, initialSelection, markReason, marksSignature, nearestPoint,
   projectView, socketMarks, stepSelection, viewCameraPosition, type Mark, type P2, type PxRect, type V3,
 } from './systems/buildView';
-import { BuildingMenuState, menuHeader, menuRows, rateText, type MenuRow } from './systems/buildingMenu';
+import { BuildingMenuState, heartMenuHeader, heartMenuRows, menuHeader, menuRows, rateText, type MenuRow } from './systems/buildingMenu';
 import { InteractHold, interactKind } from './systems/interact';
 import { edgeGap, neighborPlacement, onHomeIsland, pushOut, socketReach } from './systems/geometry';
-import { loadFrom, saveTo } from './systems/save';
+import { applySave, loadFrom, saveTo, snapshot } from './systems/save';
 import {
   allowedOnSocket, BUILDING_NAMES, buildingStats, fmt, isBuildingType, isVariant, parseRelicKey, relicKey,
   VARIANT_NAMES, type BuildingType, type Variant,
@@ -34,6 +39,9 @@ import {
 
 type Mode = 'foot' | 'turret';
 const ZERO = { x: 0, y: 0 };
+/** Menü-Kennung des Herzsteins (kein Sockel) */
+const HEART_MENU = -1;
+type Panel = 'none' | 'victory' | 'defeat';
 
 async function boot() {
   const params = new URLSearchParams(location.search);
@@ -63,7 +71,15 @@ async function boot() {
   // Heimatinsel
   const island = createIsland(3, 30, { plateau: 1.6, depth: 34 });
   scene.add(island.group);
-  world.createCollider(RAPIER.ColliderDesc.trimesh(island.colliderVertices, island.colliderIndices));
+  const islandCollider = world.createCollider(RAPIER.ColliderDesc.trimesh(island.colliderVertices, island.colliderIndices));
+  // Herzstein (M3 2): Zylinder-Collider in der Inselmitte
+  const HT = TUNING.heart;
+  const heartBase = island.heightAt(0, 0);
+  world.createCollider(RAPIER.ColliderDesc.cylinder(HT.height / 2, HT.radius).setTranslation(0, heartBase + HT.height / 2, 0));
+  // Startsteg (Platzhalter für den Gleiter, M3 6.1)
+  const GL = TUNING.glider;
+  const padA = GL.padAngleDeg * DEG;
+  const padFoot = { x: Math.cos(padA) * (island.edge(padA) - GL.padInset), z: Math.sin(padA) * (island.edge(padA) - GL.padInset) };
 
   // Nachbarinsel „Mooszahn“ (begehbar, Spezifikation 4.1)
   const NI = TUNING.neighborIsland;
@@ -96,6 +112,8 @@ async function boot() {
     ...TUNING.build.sockets.map((s) => ({ x: s.x, z: s.z, r: 4.5 })),
     ...spawnPoints.filter((s) => TUNING.relics.spawns.find((r) => r.id === s.id)!.island === 'home').map((s) => ({ x: s.x, z: s.z, r: 2 })),
     { x: spawn.x, z: spawn.z, r: 4 },
+    { x: 0, z: 0, r: HT.clearRadius },
+    { x: padFoot.x, z: padFoot.z, r: GL.padClearRadius },
   ], { crowns });
   const nbDecor = decorateIsland(nb, NI.seed + 5, TUNING.relics.spawns.filter((r) => r.island === 'neighbor').map((r) => ({
     x: Math.cos(r.angleDeg * DEG) * r.r, z: Math.sin(r.angleDeg * DEG) * r.r, r: 2,
@@ -114,6 +132,20 @@ async function boot() {
 
   const baseView = new BaseView(scene, RAPIER, world, island.heightAt);
   const relicsView = new RelicsView(scene, spawnPoints);
+  const heartView = new HeartView(scene, heartBase);
+  const launchPad = createLaunchPad(scene, RAPIER, world, island.edge, island.heightAt);
+
+  // ---------- Kampf (M3) ----------
+  const insideEdge = (x: number, z: number, edge: (a: number) => number) => Math.hypot(x, z) <= edge(Math.atan2(z, x));
+  const combat = new CombatSim(sim, {
+    groundAt: (x, z) => insideEdge(x, z, island.edge) ? island.heightAt(x, z) : insideEdge(x - nbPos.x, z - nbPos.z, nb.edge) ? nbHeightAt(x, z) : null,
+    heartBase,
+    socketBase: (id) => baseView.sockets[id].bottom.y,
+  });
+  const mission = new Mission(sim, combat);
+  // ?test: Mission angehalten, damit M1/M2-Tests unverändert laufen (M3 14)
+  mission.paused = testMode;
+  const combatView = new CombatView(scene, touchDevice);
 
   const player = new Player(RAPIER, world, spawn);
   scene.add(player.mesh);
@@ -122,7 +154,6 @@ async function boot() {
   const rig = new CameraRig(camera);
   rig.yaw = 0;
   const targets = new Targets(scene);
-  const shots = new Projectiles(scene);
   const hud = new Hud();
   hud.setBackend(backendName);
   const sfx = new Sfx();
@@ -135,6 +166,8 @@ async function boot() {
   const store = (() => { try { return window.localStorage; } catch { return null; } })();
   const doSave = (force = false) => {
     if (!store || (!saveEnabled && !force)) return false;
+    // M3 10: gespeichert wird in calm/won; in warning/attack gilt der Checkpoint (beim Vorwarnungsbeginn geschrieben)
+    if (!force && sim.mission.phase !== 'calm' && sim.mission.phase !== 'won') return false;
     return saveTo(store, sim, Date.now());
   };
   const doLoad = () => {
@@ -146,12 +179,29 @@ async function boot() {
   if (saveEnabled && !params.has('fresh')) doLoad();
   else if (saveEnabled) doSave();
   timeCtl.configureReserve(sim.reserveMax, sim.reserveRegen, true);
+  /** Frischer Missionsbeginn: Hinweis beim ersten Spielstart (M3 4.3) */
+  const START_TOAST = `Räuber sind unterwegs – erste Welle in ${mss(TUNING.waves.calmFirst * TUNING.mission.difficulty.calmMul)}. Bau deine Verteidigung!`;
+  let pendingToast = !testMode && sim.mission.phase === 'calm' && sim.mission.wavesDone === 0 && sim.mission.timer >= mission.calmTime(0) - 1 ? START_TOAST : '';
+  // Neuladen während einer Welle: Checkpoint ist geladen → Vorwarnung dieser Welle beginnt erneut (M3 10, C56)
+  if (sim.mission.phase === 'warning' || sim.mission.phase === 'attack') {
+    mission.startWarning(sim.mission.wavesDone + 1);
+    pendingToast = `Welle ${sim.mission.wavesDone + 1} beginnt erneut`;
+    if (testMode) hud.toast(pendingToast);
+  }
   let saveTimer = 0;
   let saveDirty = false;
   addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') doSave(); });
   addEventListener('pagehide', () => doSave());
+  // Zustand der Tafeln (Sieg/Niederlage) und der Niederlage-Sequenz
+  let panel: Panel = 'none';
+  let panelSel = 0;
+  let panelArmed = false;
+  /** Echtzeit seit Beginn der Niederlage-Sequenz, < 0 = keine */
+  let defeatTimer = -1;
 
   let mode: Mode = 'foot';
+  /** bemannter Turm wurde zerstört (Toast „Turm zerstört!“ statt des allgemeinen) */
+  let mannedLost = -1;
   let activeTurret = -1;
   let activeTurretObj: Turret | null = null;
   let paused = !testMode;
@@ -176,9 +226,10 @@ async function boot() {
   const resume = () => {
     paused = false;
     mouseStartPending = false;
-    input.lockOnClick = !input.usingTouch;
+    input.lockOnClick = !input.usingTouch && panel === 'none';
     overlay.classList.add('hidden');
     sfx.start();
+    if (pendingToast) { hud.toast(pendingToast); pendingToast = ''; }
   };
   overlay.addEventListener('click', () => {
     if (!paused || mouseStartPending) return;
@@ -190,7 +241,8 @@ async function boot() {
   if (testMode) overlay.classList.add('hidden');
   else input.lockOnClick = false;
   document.addEventListener('pointerlockchange', () => {
-    if (!document.pointerLockElement && !testMode && !paused) showPause();
+    // Tafel offen: Maus wird für die Knöpfe freigegeben, das ist keine Pause
+    if (!document.pointerLockElement && !testMode && !paused && panel === 'none' && defeatTimer < 0) showPause();
   });
   const handlePause = (): boolean => {
     if (paused) {
@@ -366,7 +418,7 @@ async function boot() {
     view.autoSlowed = false;
   };
   /** M2: keine Gegner. */
-  const enemiesActive = () => false;
+  const enemiesActive = () => mission.enemiesActive;
 
   const selectViewSocket = (id: number) => {
     if (id < 0 || id === view.socket) return;
@@ -409,7 +461,7 @@ async function boot() {
   const refreshMenuRows = (s: (typeof sim.sockets)[number], force = false) => {
     const P = menuSigParts;
     P.length = 0;
-    P.push(s.id, s.state, s.type, s.variant, s.on, s.repairing, Math.round(s.hp), Math.round(s.drawn));
+    P.push(s.id, s.state, s.type, s.variant, s.on, s.repairing, Math.round(s.hp), Math.round(s.drawn), s.auto);
     let same = !force && P.length === menuLast.length;
     for (let i = 0; same && i < P.length; i++) if (P[i] !== menuLast[i]) same = false;
     if (same) return;
@@ -425,6 +477,19 @@ async function boot() {
     sfx.paper();
   };
   const closeMenu = () => { if (menu.open) { menu.close(); sfx.woodClick(); } };
+  /** Herzstein-Menü (M3 2): Zeilen nur bei Änderung neu bauen */
+  let heartRowsSig = '';
+  const refreshHeartRows = (force = false) => {
+    const sig = `${Math.round(sim.heartHp)}|${sim.heartRepairing}|${Math.round(sim.heartRepairCost())}`;
+    if (!force && sig === heartRowsSig) return;
+    heartRowsSig = sig;
+    menuRowsCache = heartMenuRows(sim);
+  };
+  const openHeartMenu = () => {
+    menu.openAt(HEART_MENU, false);
+    refreshHeartRows(true);
+    sfx.paper();
+  };
   const execMenuRow = (index: number) => {
     const rows = menuRowsCache;
     const a = menu.confirm(rows, index);
@@ -435,12 +500,21 @@ async function boot() {
     switch (a.id) {
       case 'enter': closeMenu(); enterTurret(id); break;
       case 'toggle': sim.togglePylon(id); sfx.woodClick(); break;
-      case 'repair': sim.repair(id); sfx.woodClick(); break;
+      case 'repair': if (id === HEART_MENU) sim.repairHeart(); else sim.repair(id); sfx.woodClick(); break;
+      case 'auto': sim.setTurretAuto(id, !sim.sockets[id].auto); sfx.woodClick(); saveDirty = true; break;
       case 'demolish': case 'cancel': sim.demolish(id); closeMenu(); break;
       case 'close': closeMenu(); break;
     }
   };
   hud.onMenuRow = (i) => { if (menu.open && !paused) execMenuRow(i); };
+  // Übungsballons: Schüsse treffen sie über die Kampf-Simulation (nur in calm/won sichtbar, M3 4.1)
+  const segA = new THREE.Vector3(), segB = new THREE.Vector3();
+  combat.extraHit = (ax, ay, az, bx, by, bz) => {
+    if (!targets.enabled) return false;
+    const hit = targets.hitTest(segA.set(ax, ay, az), segB.set(bx, by, bz));
+    if (hit) { hud.showHit(); sfx.hit(); rig.addShake(TUNING.camera.shakePerHit); return true; }
+    return false;
+  };
 
   // Touch: Gürtelplätze antippen
   for (let i = 0; i < TUNING.belt.slotsMax; i++) {
@@ -463,6 +537,7 @@ async function boot() {
       // zu wenig Zeitreserve (6.6) bzw. Schnell im Kampf (M3): Doppelklopfen, Anzeige wackelt
       sfx.deny(); timeDenied = true;
       if (step === 'slow') hint('Zeitreserve zu gering');
+      else if (step === 'fast' && enemiesActive()) hint('Im Kampf kein Schnellvorlauf', TUNING.time.fastDeniedHintCooldown);
       return;
     }
     sfx.setTimeStep(step);
@@ -511,6 +586,20 @@ async function boot() {
       case 'destroyed': {
         const b = socketPos(e.socket); const s = spatial(b.x, b.y, b.z); sfx.destroyed(s.dist, s.pan);
         if (menu.open && menu.socket === e.socket) closeMenu();
+        sim.mission.stats.lost++;
+        burstAt('wood', b.x, b.y + 1.5, b.z, 14, 8);
+        if ((mode === 'turret' && e.socket === activeTurret) || e.socket === mannedLost) {
+          mannedLost = -1;
+          hud.toast('Turm zerstört!');
+          if (mode === 'turret') exitTurret();
+        }
+        else hud.toast(`${BUILDING_NAMES[e.type]} zerstört`);
+        saveDirty = true; break;
+      }
+      case 'siteDestroyed': {
+        const b = socketPos(e.socket); const s = spatial(b.x, b.y, b.z); sfx.destroyed(s.dist, s.pan);
+        if (menu.open && menu.socket === e.socket) closeMenu();
+        hud.toast(`Baustelle zerstört: ${BUILDING_NAMES[e.type]}`);
         saveDirty = true; break;
       }
       case 'collected': {
@@ -535,6 +624,398 @@ async function boot() {
       case 'pylonAutoOff': sfx.deny(); hint('Schild abgeschaltet – keine Energie', 0); saveDirty = true; break;
       default: saveDirty = true;
     }
+  };
+
+  // ---------- Kampf (M3) ----------
+  const C = TUNING.combat;
+  /** Echtzeit-Einfrieren der Simulation nach Bomber-Abschuss (M3 5.2) */
+  let hitStop = 0;
+  let heartFlash = 0;
+  let heartLowTimer = 0;
+  let heartThumpTimer = 0;
+  /** HP-Leiste je Sockel nach Treffer sichtbar (Echtzeit) */
+  const hpShow: number[] = sim.sockets.map(() => 0);
+  /** Zweiter Toast nach dem ersten (Wellenende → Belohnung) */
+  const toastQueue: string[] = [];
+  const queueToast = (t: string) => { if (!hud.toastVisible && toastQueue.length === 0) hud.toast(t); else toastQueue.push(t); };
+  interface AutoTurretRun { target: number; timer: number; firing: boolean; shotsFired: number }
+  const autoRuns: AutoTurretRun[] = sim.sockets.map((_, i) => ({
+    // versetzt, damit nicht alle Türme im selben Schritt wählen (Leistung)
+    target: -1, timer: (i / sim.sockets.length) * C.autoTurret.retarget, firing: false, shotsFired: 0,
+  }));
+  const spreadRng = new Rng(TUNING.mission.seed + 101);
+  const spreadRnd = () => spreadRng.next();
+  const leadTmp = { x: 0, y: 0, z: 0, t: 0 };
+  const shotDir = { x: 0, y: 0, z: 0 };
+  const pivotTmp = new THREE.Vector3();
+  const losRay = new RAPIER.Ray({ x: 0, y: 0, z: 0 }, { x: 0, y: 0, z: 1 });
+  /** Sichtlinie Turm → Gegner gegen den Insel-Collider (≤ 1 Strahl je Zielwahl) */
+  const losFrom = (x: number, y: number, z: number) => {
+    const o = pivotTmp;
+    const dx = x - o.x, dy = y - o.y, dz = z - o.z, d = Math.hypot(dx, dy, dz);
+    if (d < 1e-3) return true;
+    losRay.origin.x = o.x; losRay.origin.y = o.y; losRay.origin.z = o.z;
+    losRay.dir.x = dx / d; losRay.dir.y = dy / d; losRay.dir.z = dz / d;
+    return islandCollider.castRay(losRay, d, true) < 0;
+  };
+
+  /** Automatikbetrieb eines unbemannten Turms im festen Schritt (Simulationszeit, M3 5.1). */
+  const stepAutoTurret = (id: number, t: Turret, variant: Variant, auto: boolean, h: number) => {
+    const A = C.autoTurret, T = TUNING.turret;
+    const run = autoRuns[id];
+    let want = false;
+    let e = run.target >= 0 ? combat.get(run.target) : null;
+    if (!e) run.target = -1;
+    if (auto) {
+      run.timer -= h;
+      if (run.timer <= 0) {
+        run.timer += A.retarget;
+        t.getPivot(pivotTmp);
+        run.target = autoTarget(pivotTmp.x, pivotTmp.y, pivotTmp.z, combat.enemies, 0, 0, losFrom);
+        e = run.target >= 0 ? combat.get(run.target) : null;
+      }
+      if (e) {
+        const o = t.getPivot(pivotTmp);
+        leadPoint(o.x, o.y, o.z, e.x, e.y, e.z, e.vx, e.vy, e.vz, T.projectileSpeed, leadTmp);
+        // Fallausgleich der Geschosse
+        const dx = leadTmp.x - o.x, dy = leadTmp.y - o.y + 0.5 * T.projectileGravity * leadTmp.t * leadTmp.t, dz = leadTmp.z - o.z;
+        const ang = anglesFromDir(dx, dy, dz);
+        setAimAngles(t.state, ang.yaw, ang.pitch);
+        want = aimError(t.state, dx, dy, dz) < A.fireErrorDeg * DEG && sim.canPayShot();
+      }
+    } else { run.target = -1; run.timer = 0; }
+    rotateTurret(t.state, h);
+    run.firing = want;
+    const shot = t.step(h, want, { intervalMul: A.intervalMul, heatMul: buildingStats('turret', variant).heatMul });
+    if (shot) {
+      sim.payShot();
+      shotDir.x = shot.dir.x; shotDir.y = shot.dir.y; shotDir.z = shot.dir.z;
+      spreadDir(shotDir, A.spreadDeg, spreadRnd);
+      combat.fireShot(shot.origin.x, shot.origin.y, shot.origin.z, shotDir.x, shotDir.y, shotDir.z, { source: 'auto' });
+      run.shotsFired++;
+      shotsFired++;
+      const sp = spatial(shot.origin.x, shot.origin.y, shot.origin.z);
+      if (sp.dist <= TUNING.audio.hammerRange) sfx.shot();
+    }
+  };
+
+  const burstAt = (kind: BurstKind, x: number, y: number, z: number, n: number, speed?: number) => combatView.burst(kind, x, y, z, n, speed);
+  const handleCombatEvent = (e: CombatEvent) => {
+    switch (e.kind) {
+      case 'enemyHit':
+        if (!e.kill && (e.source === 'manned' || e.source === 'glider')) { hud.showHit(); sfx.hit(); }
+        burstAt('spark', e.x, e.y, e.z, 4, 6);
+        break;
+      case 'kill': {
+        mission.countKill();
+        // Abschuss-Bonus Zeitreserve (M3 7.1), gedeckelt
+        timeCtl.reserve = Math.min(timeCtl.reserveMax, timeCtl.reserve + TUNING.time.reserve.killBonus[e.type]);
+        const big = e.type === 'bomber';
+        const sp = spatial(e.x, e.y, e.z);
+        if (sp.dist <= TUNING.audio.explosionRange) sfx.explosion(sp.dist, sp.pan, big);
+        if (e.source === 'manned' || e.source === 'glider') { hud.showHit(true); sfx.kill(); }
+        burstAt('fire', e.x, e.y, e.z, big ? C.burstBomber : C.burstSwarmer, big ? 14 : 9);
+        burstAt('cold', e.x, e.y, e.z, big ? 8 : 4, 6);
+        // Hit-Stop nur bei eigenen Treffern (bemannt, Gleiter, Debug-Treffer), nicht bei Automatik oder Ablauf-Abschüssen
+        if (big && (e.source === 'manned' || e.source === 'glider' || e.source === 'debug')) hitStop = C.hitStop;
+        if (big) rig.addShake(C.shakeBomb * Math.max(0, 1 - sp.dist / 120));
+        break;
+      }
+      case 'escaped': mission.countEscaped(); break;
+      case 'boltFired': {
+        const sp = spatial(e.x, e.y, e.z);
+        if (sp.dist <= TUNING.audio.boltRange) sfx.bolt(sp.dist, sp.pan);
+        break;
+      }
+      case 'bombDropped': {
+        const sp = spatial(e.x, e.y, e.z);
+        if (sp.dist <= TUNING.audio.explosionRange) sfx.bombWhistle(e.fallTime, sp.dist, sp.pan);
+        break;
+      }
+      case 'bombExploded': {
+        const sp = spatial(e.x, e.y, e.z);
+        if (sp.dist <= TUNING.audio.explosionRange) sfx.explosion(sp.dist, sp.pan, false);
+        burstAt('fire', e.x, e.y, e.z, C.burstBomb, 10);
+        if (!e.air) { burstAt('wood', e.x, e.y, e.z, 6, 7); rig.addShake(C.shakeBomb * Math.max(0, 1 - sp.dist / 60)); }
+        break;
+      }
+      case 'boltImpact': burstAt('spark', e.x, e.y, e.z, 3, 5); break;
+      case 'damage': {
+        if (e.target.kind === 'heart') { heartFlash = TUNING.heart.hitFlash; heartView.hit(); sfx.heartHit(); }
+        else if (e.target.kind === 'socket') hpShow[e.target.id] = C.hpBarAfterHit;
+        if (e.absorbed > 0) { const sp = spatial(e.x, e.y, e.z); sfx.shieldPlop(sp.dist, sp.pan); baseView.domeFlash = 1; }
+        break;
+      }
+      default: break;
+    }
+  };
+
+  const rewardText = (r: (typeof TUNING.waves.list)[number]['reward']) => {
+    if (r.kind === 'energy') return `+${r.amount} Energie`;
+    if (r.kind === 'reserve') return `Zeitreserve +${r.amount} s`;
+    const k = parseRelicKey(r.key);
+    return k ? `${relicName(k.type, k.variant)} – am Herzstein` : '';
+  };
+  const handleMissionEvent = (e: MissionEvent) => {
+    switch (e.kind) {
+      case 'warning': {
+        // Checkpoint vom Beginn der Vorwarnung (M3 10) – sofort gespeichert
+        sim.checkpoint = snapshot(sim, Date.now()) as unknown as Record<string, unknown>;
+        if (store && saveEnabled) saveTo(store, sim, Date.now());
+        if (timeCtl.enemiesStarted()) {
+          sfx.setTimeStep('normal'); sfx.timeChange('normal');
+          hud.toast('Angriff naht! Zeit normal');
+        }
+        sfx.hornBlast();
+        sfx.setDrums(true);
+        targets.setEnabled(false);
+        const w = TUNING.waves.list[e.wave - 1];
+        combatView.setWarning(w ? w.groups.map((g) => g.dir) : []);
+        break;
+      }
+      case 'attack': combatView.setWarning([]); targets.setEnabled(false); sfx.setDrums(true); break;
+      case 'waveEnd': {
+        sim.checkpoint = null;
+        hud.toast(`Welle ${e.wave} überstanden`);
+        toastQueue.length = 0;
+        toastQueue.push(`Belohnung: ${rewardText(e.reward)}`);
+        if (e.reward.kind === 'reserve') timeCtl.configureReserve(sim.reserveMax, sim.reserveRegen);
+        sfx.hornBlast(1, true);
+        sfx.setDrums(false);
+        targets.setEnabled(true);
+        combatView.setWarning([]);
+        saveDirty = true;
+        break;
+      }
+      case 'won': openPanel('victory'); saveDirty = true; break;
+      case 'lost': startDefeat(); break;
+      default: break;
+    }
+  };
+
+  // ----- Sieg / Niederlage (M3 4.4, 4.5) -----
+  const openPanel = (p: Panel) => {
+    panel = p; panelSel = 0; panelArmed = false;
+    closeOverlays();
+    hold.cancel();
+    input.lockOnClick = false;
+    if (document.pointerLockElement) document.exitPointerLock();
+  };
+  const startDefeat = () => {
+    if (defeatTimer >= 0) return;
+    defeatTimer = 0;
+    closeOverlays();
+    if (mode === 'turret') exitTurret();
+    timeCtl.set('normal', { instant: true });
+    sfx.setTimeStep('normal');
+    sfx.stopDrums();
+    rig.startTransition(TUNING.mission.defeatCamTime);
+    rig.addShake(TUNING.mission.defeatShake);
+  };
+  const endDefeat = () => {
+    defeatTimer = -1;
+    combat.clearAll();
+    combatView.clearParticles();
+    combatView.setWarning([]);
+    rig.startTransition();
+    openPanel('defeat');
+  };
+  /** Checkpoint laden (Retry): Stand vom Beginn der Vorwarnung, Vorwarnung beginnt neu. */
+  const loadCheckpoint = (): boolean => {
+    const cp = sim.checkpoint;
+    const wave = Math.min(mission.wavesTotal, sim.mission.wavesDone + 1);
+    combat.clearAll();
+    combatView.clearParticles();
+    let ok = false;
+    if (cp && applySave(sim, cp, true)) { sim.checkpoint = cp; ok = true; }
+    else {
+      // ohne Checkpoint (Debug): nur Herzstein voll
+      sim.heartHp = TUNING.heart.hp;
+      sim.heartRepairing = false;
+    }
+    if (sim.heartHp <= 0) sim.heartHp = TUNING.heart.hp;
+    timeCtl.configureReserve(sim.reserveMax, sim.reserveRegen, true);
+    mission.startWarning(ok ? sim.mission.wavesDone + 1 : wave);
+    if (menu.open) closeMenu();
+    return ok;
+  };
+  /** Mission neu beginnen: frischer Stand wie ?fresh (Bauten gehen verloren). */
+  const restartMission = () => {
+    combat.clearAll();
+    combatView.clearParticles();
+    combatView.setWarning([]);
+    sim.reset();
+    mission.reset();
+    mission.paused = false;
+    targets.setEnabled(true);
+    sfx.stopDrums();
+    timeCtl.set('normal', { instant: true });
+    timeCtl.configureReserve(sim.reserveMax, sim.reserveRegen, true);
+    if (mode === 'turret') exitTurret();
+    player.setPosition(spawn);
+    rig.yaw = 0;
+    for (let i = 0; i < hpShow.length; i++) hpShow[i] = 0;
+    if (store && saveEnabled) saveTo(store, sim, Date.now());
+    hud.toast(START_TOAST);
+  };
+  const panelButtons = (): [string, string] => {
+    if (panel === 'defeat') return [`Welle ${Math.min(mission.wavesTotal, sim.mission.wavesDone + 1)} wiederholen`, panelArmed ? 'Wirklich? Bauten gehen verloren' : 'Mission neu beginnen'];
+    return ['Weiter bauen', panelArmed ? 'Wirklich? Bauten gehen verloren' : 'Mission neu beginnen'];
+  };
+  /** Tafel-Knopf ausführen; Neubeginn braucht eine Bestätigung. */
+  const panelChoose = (i: number) => {
+    if (panel === 'none') return;
+    if (i === 1 && !panelArmed) { panelArmed = true; panelSel = 1; sfx.deny(); return; }
+    const was = panel;
+    panel = 'none'; panelArmed = false;
+    input.lockOnClick = !input.usingTouch && !testMode;
+    sfx.woodClick();
+    if (i === 1) restartMission();
+    else if (was === 'defeat') loadCheckpoint();
+    // Sieg „Weiter bauen“: freies Spiel, Mission bleibt 'won'
+  };
+  hud.onPanelButton = (i) => { if (panel !== 'none') { panelSel = i; panelChoose(i); } };
+  const handlePanel = () => {
+    if (input.pressed('menuUp') || input.pressed('timeSlow')) { panelSel = 0; panelArmed = false; sfx.tick(); }
+    if (input.pressed('menuDown') || input.pressed('timeFast')) { panelSel = 1; sfx.tick(); }
+    const st = menu.stick(input.stick.y);
+    if (st !== 0) { panelSel = st > 0 ? 1 : 0; if (panelSel === 0) panelArmed = false; sfx.tick(); }
+    if (input.pressed('cancel') && panelArmed) { panelArmed = false; sfx.woodClick(); }
+    else if (input.pressed('confirm') || input.padPressed('jump')) panelChoose(panelSel);
+  };
+
+  // ----- Richtungs-Marker, Bomber-HP-Leisten (M3 8.1) -----
+  const markers: EdgeMarker[] = Array.from({ length: C.markers }, () => ({ visible: false, x: 0, y: 0, angle: 0, kind: 'swarm' as const }));
+  const enemyBars: EnemyBar[] = Array.from({ length: C.maxEnemies }, () => ({ visible: false, x: 0, y: 0, ratio: 1 }));
+  const markerCand: { d: number; x: number; y: number; z: number; kind: EdgeMarker['kind'] }[] = Array.from({ length: C.maxEnemies + 8 }, () => ({ d: 0, x: 0, y: 0, z: 0, kind: 'swarm' as const }));
+  const markerOrder: number[] = [];
+  const camSpace = new THREE.Vector3();
+  let blockerRects: PxRect[] = [];
+  let blockerTimer = 0;
+  /** Touch: freie Randpunkte (Abstand ≥ markerTouchClear zu allen Bedienelementen), bei jeder Neuvermessung berechnet */
+  const freeEdge: number[] = [];
+  const EDGE_STEP = 8;
+  const rebuildFreeEdge = (W: number, H: number, mg: number) => {
+    freeEdge.length = 0;
+    const r = C.markerTouchClear;
+    const clear = (x: number, y: number) => {
+      for (const b of blockerRects) if (x > b.x - r && x < b.x + b.w + r && y > b.y - r && y < b.y + b.h + r) return false;
+      return true;
+    };
+    const push = (x: number, y: number) => { if (clear(x, y)) freeEdge.push(x, y); };
+    for (let x = mg; x <= W - mg; x += EDGE_STEP) { push(x, mg); push(x, H - mg); }
+    for (let y = mg; y <= H - mg; y += EDGE_STEP) { push(mg, y); push(W - mg, y); }
+  };
+  const TOUCH_CONTROLS = ['.tbtn', '.time-switch', '#belt', '#energy', '#heart-medal'];
+  let markersShown = 0;
+  const updateMarkers = (dt: number) => {
+    let n = 0;
+    const ph = sim.mission.phase;
+    if (ph === 'warning') {
+      const w = TUNING.waves.list[mission.wave - 1];
+      if (w) {
+        for (const g of w.groups) {
+          if (n >= markerCand.length) break;
+          const a = g.dir * DEG, c = markerCand[n++];
+          c.x = Math.cos(a) * TUNING.waves.spawnDistance; c.z = Math.sin(a) * TUNING.waves.spawnDistance; c.y = 30; c.d = TUNING.waves.spawnDistance; c.kind = 'group';
+        }
+      }
+    }
+    if (panel === 'none' && defeatTimer < 0) {
+      for (const e of combat.enemies) {
+        if (!e.alive || n >= markerCand.length) continue;
+        const c = markerCand[n++];
+        c.x = e.x; c.y = e.y; c.z = e.z; c.kind = e.type === 'bomber' ? 'bomber' : 'swarm';
+        c.d = Math.hypot(e.x - camera.position.x, e.y - camera.position.y, e.z - camera.position.z);
+      }
+    }
+    // Bedienelemente (Touch) zwischenspeichern
+    blockerTimer -= dt;
+    if (input.usingTouch && blockerTimer <= 0 && n > 0) {
+      blockerTimer = 0.5;
+      blockerRects = [];
+      for (const sel of TOUCH_CONTROLS) document.querySelectorAll(sel).forEach((el) => {
+        const b = (el as HTMLElement).getBoundingClientRect();
+        if (b.width > 0 && b.height > 0 && getComputedStyle(el as HTMLElement).display !== 'none' && getComputedStyle(el as HTMLElement).visibility !== 'hidden') blockerRects.push({ x: b.x, y: b.y, w: b.width, h: b.height });
+      });
+      rebuildFreeEdge(innerWidth, innerHeight, C.markerMargin);
+    }
+    markerOrder.length = 0;
+    for (let i = 0; i < n; i++) markerOrder.push(i);
+    markerOrder.sort((a, b) => (markerCand[a].kind === 'group' ? -1 : markerCand[a].d) - (markerCand[b].kind === 'group' ? -1 : markerCand[b].d));
+    const W = innerWidth, H = innerHeight, cx = W / 2, cy = H / 2;
+    const mg = C.markerMargin;
+    let m = 0;
+    for (const i of markerOrder) {
+      if (m >= markers.length) break;
+      const c = markerCand[i];
+      camSpace.set(c.x, c.y, c.z).applyMatrix4(camera.matrixWorldInverse);
+      const front = camSpace.z < 0;
+      if (front) {
+        tmpV.set(c.x, c.y, c.z).project(camera);
+        if (Math.abs(tmpV.x) <= 1 && Math.abs(tmpV.y) <= 1 && c.kind !== 'group') continue; // im Bild
+      }
+      // Bildschirmrichtung (y nach unten); hinter der Kamera: Seite bleibt, Mitte unten
+      let sx = camSpace.x, sy = -camSpace.y;
+      if (!front && Math.hypot(sx, sy) < 1e-3) sy = 1;
+      const len = Math.hypot(sx, sy) || 1;
+      sx /= len; sy /= len;
+      const kx = sx !== 0 ? (cx - mg) / Math.abs(sx) : Infinity, ky = sy !== 0 ? (cy - mg) / Math.abs(sy) : Infinity;
+      const k = Math.min(kx, ky);
+      let px = cx + sx * k, py = cy + sy * k;
+      // Touch: Abstand zu Bedienelementen – nächster freier Randpunkt (der Pfeil zeigt weiter in die echte Richtung)
+      if (input.usingTouch && freeEdge.length > 0) {
+        let bi = -1, bd = Infinity;
+        for (let q = 0; q < freeEdge.length; q += 2) {
+          const d = (freeEdge[q] - px) ** 2 + (freeEdge[q + 1] - py) ** 2;
+          if (d < bd) { bd = d; bi = q; }
+        }
+        px = freeEdge[bi]; py = freeEdge[bi + 1];
+      }
+      const mk = markers[m++];
+      mk.visible = true; mk.x = px; mk.y = py; mk.angle = Math.atan2(sy, sx); mk.kind = c.kind;
+    }
+    for (let i = m; i < markers.length; i++) markers[i].visible = false;
+    markersShown = hud.setMarkers(markers);
+    // Bomber-HP
+    let b = 0;
+    for (const e of combat.enemies) {
+      if (b >= enemyBars.length) break;
+      if (!e.alive || e.type !== 'bomber' || e.hp >= e.maxHp - 1e-6 || panel !== 'none') continue;
+      const d = Math.hypot(e.x - camera.position.x, e.y - camera.position.y, e.z - camera.position.z);
+      if (d > C.enemyHpRange) continue;
+      tmpV.set(e.x, e.y + 3.2, e.z).project(camera);
+      if (tmpV.z >= 1 || Math.abs(tmpV.x) > 1 || Math.abs(tmpV.y) > 1) continue;
+      const bar = enemyBars[b++];
+      bar.visible = true; bar.x = (tmpV.x + 1) / 2 * W; bar.y = (1 - tmpV.y) / 2 * H; bar.ratio = e.hp / e.maxHp;
+    }
+    for (let i = b; i < enemyBars.length; i++) enemyBars[i].visible = false;
+    hud.setEnemyBars(enemyBars);
+  };
+  const markerSnapshot = () => markers.filter((mk) => mk.visible).map((mk) => ({ x: mk.x, y: mk.y, kind: mk.kind, angle: mk.angle }));
+
+  /** Herzstein in Reichweite (wie Sockel: interactRange ab Bezugsradius) */
+  const nearHeart = (): boolean => {
+    if (player.dead || mode !== 'foot') return false;
+    updateFeet();
+    const B = TUNING.build;
+    const d = Math.hypot(feet.x, feet.z) - HT.radius;
+    return d <= B.interactRange && Math.abs(feet.y - heartBase) <= TUNING.turret.interactMaxHeight;
+  };
+  let nearHeartNow = false;
+
+  /** Gegner-Geräusche: Pegel nach Nähe des nächsten Schwärmers/Bombers. */
+  const enemyAudio = () => {
+    let ds = Infinity, db = Infinity, ps = 0, pb = 0;
+    for (const e of combat.enemies) {
+      if (!e.alive) continue;
+      const sp = spatial(e.x, e.y, e.z);
+      const d = Math.hypot(sp.dist, e.y - player.position.y);
+      if (e.type === 'swarmer' && d < ds) { ds = d; ps = sp.pan; }
+      if (e.type === 'bomber' && d < db) { db = d; pb = sp.pan; }
+    }
+    const A = TUNING.audio;
+    sfx.setEnemyLoops(Math.max(0, 1 - ds / A.swarmerRange), ps, Math.max(0, 1 - db / A.bomberRange), pb);
   };
 
   // ---------- Schleife ----------
@@ -564,21 +1045,28 @@ async function boot() {
 
   const stepTurrets = (h: number) => {
     const firing = mode === 'turret' && input.held('fire');
+    const assist = input.usingGamepad || input.usingTouch;
     for (const s of sim.sockets) {
       if (s.state !== 'ready' || s.type !== 'turret') continue;
       const t = baseView.turret(s.id);
       if (!t) continue;
       const active = mode === 'turret' && s.id === activeTurret;
-      const starved = active && !sim.canPayShot();
-      const shot = t.step(h, active && firing, {
+      if (!active) { stepAutoTurret(s.id, t, s.variant!, s.auto, h); continue; }
+      // bemannt: volle Feuerrate, Notbetrieb ohne Energie (M2), Zielhilfe für Gamepad/Touch (M3 5.2)
+      autoRuns[s.id].target = -1; autoRuns[s.id].firing = false;
+      const starved = !sim.canPayShot();
+      const shot = t.step(h, firing, {
         intervalMul: starved ? TUNING.build.buildings.turret.starvedIntervalMul : 1,
         heatMul: buildingStats('turret', s.variant!).heatMul,
       });
-      if (active) sim.turretStarved = starved;
+      sim.turretStarved = starved;
       if (shot) {
         if (!starved) sim.payShot();
         shotsFired++;
-        shots.fire(shot.origin, shot.dir);
+        autoRuns[s.id].shotsFired++;
+        shotDir.x = shot.dir.x; shotDir.y = shot.dir.y; shotDir.z = shot.dir.z;
+        if (assist) combat.aimAssist(shot.origin.x, shot.origin.y, shot.origin.z, shotDir, TUNING.turret.aimAssistDeg);
+        combat.fireShot(shot.origin.x, shot.origin.y, shot.origin.z, shotDir.x, shotDir.y, shotDir.z, { source: 'manned' });
         rig.addKick(TUNING.turret.recoilKickDeg * DEG);
         rig.addShake(TUNING.camera.shakePerShot);
         sfx.shot();
@@ -597,12 +1085,19 @@ async function boot() {
     const viewWasOpen = view.open, menuWasOpen = menu.open;
     let contextChanged = false;
     let simDt = 0;
-    if (!paused && !toggled) {
-      handleTime();
-      nearSocketNow = nearestSocket();
+    if (!paused && !toggled && panel !== 'none') {
+      // Sieg-/Niederlage-Tafel: Eingaben nur für die Tafel, Simulation ruht
+      handlePanel();
+      jumpEdge = false;
+    } else if (!paused && !toggled) {
+      const live = defeatTimer < 0;
+      if (live) handleTime();
+      nearSocketNow = live ? nearestSocket() : -1;
+      nearHeartNow = live && nearSocketNow < 0 && nearHeart();
+      if (live) {
 
       if (mode === 'turret') {
-        if (activeTurret >= 0 && !isReadyTurret(activeTurret)) exitTurret();
+        if (activeTurret >= 0 && !isReadyTurret(activeTurret)) { mannedLost = activeTurret; exitTurret(); }
         else if (input.pressed('interact')) { exitTurret(); contextChanged = true; }
         else if (input.pressed('nextTurret')) {
           const list = readyTurrets();
@@ -640,11 +1135,12 @@ async function boot() {
         else if (input.pressed('confirm')) { viewConfirm(); contextChanged = !view.open; }
         if (view.open && (player.dead || !onHome())) closeBuildView();
       } else if (menuWasOpen) {
-        // ----- Gebäudemenü -----
-        const s = sim.sockets[menu.socket];
-        if (!s || s.state === 'empty' || s.state === 'demolishing') closeMenu();
+        // ----- Gebäudemenü (Sockel oder Herzstein) -----
+        const heartMenu = menu.socket === HEART_MENU;
+        const s = heartMenu ? null : sim.sockets[menu.socket];
+        if (!heartMenu && (!s || s.state === 'empty' || s.state === 'demolishing')) closeMenu();
         else {
-          refreshMenuRows(s);
+          if (s) refreshMenuRows(s); else refreshHeartRows();
           const n = menuRowsCache.length;
           if (anyPressed('menuUp', false)) { menu.move(-1, n); sfx.tick(); }
           if (anyPressed('menuDown', false)) { menu.move(1, n); sfx.tick(); }
@@ -655,9 +1151,10 @@ async function boot() {
           else if (input.pressed('confirm')) execMenuRow(menu.hovered);
           // automatisch schließen: zu weit weg
           updateFeet();
-          const sv = baseView.sockets[menu.socket];
           const B = TUNING.build;
-          if (menu.open && Math.hypot(feet.x - sv.bottom.x, feet.z - sv.bottom.z) > B.interactBaseRadius + B.interactRange + B.buildingMenu.closeExtraRange) closeMenu();
+          const mx = s ? baseView.sockets[menu.socket].bottom.x : 0, mz = s ? baseView.sockets[menu.socket].bottom.z : 0;
+          const r0 = s ? B.interactBaseRadius : HT.radius;
+          if (menu.open && Math.hypot(feet.x - mx, feet.z - mz) > r0 + B.interactRange + B.buildingMenu.closeExtraRange) closeMenu();
         }
         if (!menu.open) contextChanged = true;
       } else if (!player.dead) {
@@ -677,6 +1174,8 @@ async function boot() {
           else hint('Wird abgerissen');
         } else if (input.pressed('buildingMenu') && near >= 0) {
           openMenu(near, false); contextChanged = menu.open;
+        } else if ((input.pressed('interact') || input.pressed('buildingMenu')) && nearHeartNow) {
+          openHeartMenu(); contextChanged = true;
         } else {
           let opened = false;
           BELT_ACTIONS.forEach((a, i) => {
@@ -712,9 +1211,10 @@ async function boot() {
       // Blick / Zielen (Echtzeit)
       if (mode === 'foot' && !view.open && !menu.open) rig.look(input.look.x, input.look.y);
       else if (mode === 'turret' && activeTurretObj) activeTurretObj.aim(input.look.x, input.look.y);
+      }
 
       // ----- Simulation (Zeitfaktor) -----
-      const footControl = mode === 'foot' && !view.open && !menu.open && !contextChanged;
+      const footControl = live && mode === 'foot' && !view.open && !menu.open && !contextChanged;
       if (footControl) { if (input.pressed('jump')) jumpEdge = true; } else jumpEdge = false;
       // Tod: Zeit springt auf Normal (Respawn-Warten soll keine Reserve fressen)
       if (player.dead && timeCtl.step === 'slow') {
@@ -722,8 +1222,10 @@ async function boot() {
         sfx.setTimeStep('normal');
         sfx.timeChange('normal');
       }
-      // Zeitreserve (Echtzeit; auch im Gebäudemenü, nicht in der Pause – dann wird dies nicht aufgerufen – und nicht im Tod)
-      timeCtl.updateReserve(dt, !player.dead);
+      // Zeitreserve (Echtzeit; auch im Gebäudemenü, nicht in der Pause – dann wird dies nicht aufgerufen – und nicht im Tod).
+      // Hit-Stop und Niederlage-Sequenz verbrauchen keine Reserve (M3 7.1).
+      const frozen = hitStop > 0;
+      if (live && !frozen) timeCtl.updateReserve(dt, !player.dead);
       if (timeCtl.emptied) {
         timeCtl.emptied = false;
         sfx.setTimeStep('normal');
@@ -731,7 +1233,9 @@ async function boot() {
         sfx.tick();
         hint('Zeitreserve leer – Zeit normal');
       }
-      const scale = timeCtl.update(dt);
+      let scale = timeCtl.update(dt);
+      if (!live) scale = TUNING.mission.defeatScale;
+      if (frozen) { hitStop = Math.max(0, hitStop - dt); scale = 0; }
       simDt = dt * scale;
       acc += simDt;
       const h = TUNING.physics.fixedStep;
@@ -747,28 +1251,28 @@ async function boot() {
           else player.fixedStep(h, ZERO, rig.yaw, false, false, false);
           jumpEdge = false;
         }
+        // M3: Erzeugung/Pylone → Türme → Kampf → Mission → Bau/Reparatur (Herzstein gleichrangig)
         sim.beginStep(h);
         stepTurrets(h);
+        combat.step(h);
+        mission.step(h);
         sim.endStep(h);
         player.beforePhysics();
         world.step();
         player.afterPhysics();
       }
-      // Turm-Ausrichtung in Echtzeit
+      // Turm-Ausrichtung: bemannt in Echtzeit, Automatik dreht im Simulationsschritt (M3 5.1)
       for (const s of sim.sockets) {
         if (s.state !== 'ready' || s.type !== 'turret') continue;
         const t = baseView.turret(s.id);
-        if (t) { t.rotate(dt); t.sync(); }
+        if (!t) continue;
+        if (mode === 'turret' && s.id === activeTurret) t.rotate(dt);
+        t.sync();
       }
 
       player.update(simDt, acc / h);
       if (!player.dead && mode !== 'turret') sim.pickupAt(player.position.x, player.position.y, player.position.z);
       targets.update(simDt, gameTime);
-      shots.update(simDt, (a, b) => {
-        const hit = targets.hitTest(a, b);
-        if (hit) { hud.showHit(); sfx.hit(); rig.addShake(TUNING.camera.shakePerHit); return true; }
-        return false;
-      });
 
       // Ereignisse der Simulation
       if (sim.events.length) {
@@ -776,7 +1280,21 @@ async function boot() {
         sim.events = [];
         for (const e of evs) handleEvent(e);
       }
-      if (menu.open && sim.sockets[menu.socket].state === 'empty') closeMenu();
+      if (combat.events.length) {
+        const evs = combat.events;
+        combat.events = [];
+        for (const e of evs) handleCombatEvent(e);
+      }
+      if (mission.events.length) {
+        const evs = mission.events;
+        mission.events = [];
+        for (const e of evs) handleMissionEvent(e);
+      }
+      if (menu.open && menu.socket !== HEART_MENU && sim.sockets[menu.socket].state === 'empty') closeMenu();
+      // Niederlage-Sequenz (Echtzeit), danach Tafel
+      if (defeatTimer >= 0) { defeatTimer += dt; if (defeatTimer >= TUNING.mission.defeatTime - 1e-9) endDefeat(); }
+      if (!hud.toastVisible && toastQueue.length) hud.toast(toastQueue.shift()!);
+      heartWarnings(dt);
 
       // Speichern
       saveTimer += dt;
@@ -784,6 +1302,14 @@ async function boot() {
     }
     view.update(dt);
     menu.update(dt);
+    // Kampf-Darstellung
+    targets.setEnabled(!mission.enemiesActive && sim.mission.phase !== 'lost');
+    const hr = Math.max(0, sim.heartHp / HT.hp);
+    heartFlash = Math.max(0, heartFlash - dt);
+    heartView.update(hr, crackStage(hr), simDt, paused ? 0 : dt, defeatTimer >= 0 ? Math.min(1, defeatTimer / TUNING.mission.defeatTime) : 0);
+    combatView.sync(combat, simDt, paused ? 0 : dt);
+    if (!paused) { sfx.update(dt); enemyAudio(); }
+    for (let i = 0; i < hpShow.length; i++) hpShow[i] = Math.max(0, hpShow[i] - dt);
     sfx.setJetpack(!paused && mode === 'foot' && !player.dead && player.state.jetpackActive);
     sky.update(gameTime);
 
@@ -802,7 +1328,14 @@ async function boot() {
 
     // Kamera (Echtzeit)
     let barrel: { x: number; y: number } | null = null;
-    if (view.open) {
+    if (defeatTimer >= 0 || panel === 'defeat') {
+      // Niederlage: Totale des Herzsteins (M3 4.5)
+      const M = TUNING.mission;
+      const cyaw = rig.yaw;
+      defeatCam.x = Math.sin(cyaw) * M.defeatCamDistance; defeatCam.z = Math.cos(cyaw) * M.defeatCamDistance; defeatCam.y = heartBase + M.defeatCamHeight;
+      const pitch = Math.atan2(defeatCam.y - heartView.center.y, M.defeatCamDistance) / DEG;
+      rig.apply(rig.viewPose(defeatCam, cyaw, pitch, TUNING.camera.fovFoot), dt);
+    } else if (view.open) {
       rig.apply(rig.viewPose(viewCam, viewYaw, V.pitchDeg, V.fov), dt);
     } else if (mode === 'foot') {
       rig.apply(rig.footPose(player.renderPosition, castDistance, dt), dt);
@@ -827,6 +1360,17 @@ async function boot() {
     if (draw) renderer.render(scene, camera);
     input.endFrame();
     for (const c of releaseNext.splice(0)) input.simulate(c, false);
+  };
+
+  const defeatCam = { x: 0, y: 0, z: 0 };
+  /** Herzstein unter lowWarn: Insel knarzt alle 4 s + Mini-Shake (zu Fuß/Turm), dumpfer Doppelschlag alle 1,5 s (Echtzeit). */
+  const heartWarnings = (dt: number) => {
+    const H = TUNING.heart;
+    if (sim.heartHp / H.hp >= H.lowWarn || sim.heartHp <= 0 || defeatTimer >= 0) { heartLowTimer = 0; heartThumpTimer = 0; return; }
+    heartLowTimer -= dt;
+    if (heartLowTimer <= 0) { heartLowTimer = H.lowCreakInterval; sfx.islandCreak(); if (!view.open) rig.addShake(H.lowShake); }
+    heartThumpTimer -= dt;
+    if (heartThumpTimer <= 0) { heartThumpTimer = H.lowThumpInterval; sfx.heartLow(); }
   };
 
   /** Wind, Generator-Summen, Windrad-Knarzen, Feilen bei Reparatur. */
@@ -883,6 +1427,21 @@ async function boot() {
     return { html: `<div>${head} · ${vals}</div><div>${sock}${amber ? ' · <span class="amber">Speicher reicht nicht – Bau dauert länger</span>' : ''}</div>${keys}`, amber };
   };
 
+  const heartCol = new THREE.Color(), heartColFull = new THREE.Color(TUNING.heart.colorFull), heartColMid = new THREE.Color(TUNING.heart.colorMid);
+  const waveOut: [string, '' | 'warn' | 'won'] = ['', ''];
+  const waveLine = (): [string, '' | 'warn' | 'won'] => {
+    const d = sim.mission, n = mission.wavesTotal;
+    if (d.phase === 'calm') { waveOut[0] = `Welle ${Math.min(n, d.wavesDone + 1)}/${n} in ${mss(d.timer)}`; waveOut[1] = ''; }
+    else if (d.phase === 'warning') { waveOut[0] = `Räuber im Anflug · ${mss(d.timer)}`; waveOut[1] = 'warn'; }
+    else if (d.phase === 'attack') { const k = mission.enemiesLeft; waveOut[0] = `Welle ${d.wavesDone + 1}/${n} · ${k} ${k === 1 ? 'Räuber' : 'Räuber'}`; waveOut[1] = ''; }
+    else if (d.phase === 'won') { waveOut[0] = 'Insel gehalten'; waveOut[1] = 'won'; }
+    else { waveOut[0] = 'Herzstein zerbrochen'; waveOut[1] = 'warn'; }
+    return waveOut;
+  };
+  const panelStats = () => {
+    const st = sim.mission.stats;
+    return `Räuber besiegt: <b>${st.kills}</b> · entkommen: <b>${st.escaped}</b><br>Gebäude verloren: <b>${st.lost}</b> · Herzstein: <b>${Math.round(Math.max(0, sim.heartHp))} HP</b><br>Spielzeit: <b>${mss(st.time)}</b>`;
+  };
   const updateHud = (dt: number, barrel: { x: number; y: number } | null) => {
     const pad = input.usingGamepad;
     const near = nearSocketNow;
@@ -894,18 +1453,19 @@ async function boot() {
       if (ns.state === 'empty') touchLabel = 'Bauen';
       else if (ns.state === 'building') touchLabel = '⚙ Baustelle';
       else if (ns.state === 'ready') touchLabel = ns.type === 'turret' ? 'Turm besetzen' : ns.type === 'pylon' ? 'Schild an/aus' : '⚙ Gebäude';
-    }
+    } else if (nearHeartNow && mode === 'foot' && !view.open && !menu.open) touchLabel = '⚙ Herzstein';
+    if (panel !== 'none' || defeatTimer >= 0) touchLabel = '';
     const gear = !!ns && mode === 'foot' && !view.open && !menu.open && ns.state === 'ready' && (ns.type === 'turret' || ns.type === 'pylon');
     // Kontextobjekte werden wiederverwendet (keine Speicheranlage je Bild, Review R7)
     const tc = touchCtx;
-    tc.mode = view.open ? 'view' : menu.open ? 'menu' : mode; tc.paused = paused; tc.interactLabel = touchLabel; tc.gear = gear;
+    tc.mode = view.open ? 'view' : menu.open || panel !== 'none' ? 'menu' : mode; tc.paused = paused; tc.interactLabel = touchLabel; tc.gear = gear;
     tc.timeStep = timeCtl.step; tc.reserve = timeCtl.reserveMax > 0 ? timeCtl.reserve / timeCtl.reserveMax : 0;
     tc.reserveLow = timeCtl.reserve < TUNING.time.reserve.lowWarn; tc.timeDenied = timeDenied;
     tc.canConfirm = view.canConfirm && view.socket >= 0 && !!sim.belt.slots[view.relicSlot];
     input.touch.update(tc);
     const lockHint = !testMode && !paused && !pad && !input.usingTouch && !input.pointerLocked && !view.open && !menu.open ? `<kbd>Klick</kbd> Klicken für Mausblick<br>` : '';
     const E = keyHint('E', 'Y');
-    if (input.usingTouch || view.open) hud.setHint('');
+    if (input.usingTouch || view.open || panel !== 'none' || defeatTimer >= 0) hud.setHint('');
     else if (menu.open) hud.setHint(`${keyHint('W/S', '↑/↓')} Auswahl · ${keyHint('E', 'A')} Bestätigen · ${keyHint('RMB', 'B')} Schließen`);
     else if (mode === 'foot') {
       let h = '';
@@ -915,6 +1475,7 @@ async function boot() {
       else if (ns && ns.type === 'turret') h = `${E} Turm besetzen · <span class="holdkey">${E}<i></i></span> halten: Gebäude`;
       else if (ns && ns.type === 'pylon') h = `${E} Schild an/aus · <span class="holdkey">${E}<i></i></span> halten: Gebäude`;
       else if (ns) h = `${E} Gebäude`;
+      else if (nearHeartNow) h = `${E} Herzstein`;
       else h = `${keyHint('WASD', 'L')} Laufen · ${keyHint('Leertaste', 'A')} Springen (halten: Jetpack) · ${keyHint('Shift', 'L3')} Sprinten · ${keyHint('1–5', 'X')} Bauen`;
       hud.setHint(lockHint + h);
     } else {
@@ -940,9 +1501,28 @@ async function boot() {
       hud.setViewCursor(view.cursor.x, view.cursor.y, view.cursorVisible && !input.usingTouch);
     }
     if (menu.open || menu.anim > 0) {
-      const s = sim.sockets[menu.socket];
-      if (s && s.type) hud.setMenu(menuHeader(s, sim.wind), menuRowsCache, menu.hovered, menu.glutArmed, menu.shakeRow, menu.anim, input.usingTouch);
+      if (menu.socket === HEART_MENU) {
+        const wave = sim.mission.phase === 'won' ? mission.wavesTotal : Math.min(mission.wavesTotal, sim.mission.wavesDone + 1);
+        hud.setMenu(heartMenuHeader(sim.heartHp, wave, mission.wavesTotal), menuRowsCache, menu.hovered, menu.glutArmed, menu.shakeRow, menu.anim, input.usingTouch);
+      } else {
+        const s = sim.sockets[menu.socket];
+        if (s && s.type) hud.setMenu(menuHeader(s, sim.wind), menuRowsCache, menu.hovered, menu.glutArmed, menu.shakeRow, menu.anim, input.usingTouch);
+      }
     }
+    // Herz-Medaillon, Wellen-Zeile, Marker, Tafel (M3 8.1)
+    const H = TUNING.heart;
+    const hr = Math.max(0, sim.heartHp / H.hp);
+    if (hr > 0.5) heartCol.set(H.colorMid).lerp(heartColFull, (hr - 0.5) / 0.5);
+    else heartCol.set(H.colorLow).lerp(heartColMid, hr / 0.5);
+    hud.setHeart(hr, heartPercent(sim.heartHp), '#' + heartCol.getHexString(), heartFlash > 0, hr < H.lowWarn);
+    hud.setWave(...waveLine());
+    updateMarkers(dt);
+    hud.setPanel(panel === 'none' ? null : {
+      title: panel === 'victory' ? 'Die Insel hält stand' : 'Der Herzstein ist zerbrochen',
+      stats: panelStats(),
+      buttons: panelButtons(), selected: panelSel, armed: panelArmed,
+      keys: `${keyHint('↑/↓', '↑/↓')} Auswahl · ${keyHint('Enter', 'A')} Bestätigen`,
+    });
 
     // Beschriftungen über Sockeln/Gebäuden
     const B = TUNING.build;
@@ -957,10 +1537,11 @@ async function boot() {
       l.progress = s.state === 'building' && (view.open || d <= B.progressRange) ? s.progress : -1;
       l.paused = s.state === 'building' && s.waiting;
       const maxHp = s.type ? buildingStats(s.type, s.variant!).hp : 1;
-      l.hp = s.state === 'ready' && (s.hp < maxHp - 1e-6 || s.repairing || d <= B.hpBarRange) && !view.open ? s.hp / maxHp : -1;
+      l.hp = s.state === 'ready' && (s.hp < maxHp - 1e-6 || s.repairing || d <= B.hpBarRange || hpShow[s.id] > 0) && !view.open ? s.hp / maxHp : -1;
+      l.autoOff = s.state === 'ready' && s.type === 'turret' && !s.auto && !view.open;
       l.repairing = s.repairing;
       l.noPower = s.state === 'ready' && s.type === 'pylon' && s.on && !s.powered;
-      const vis = l.mark !== null || l.progress >= 0 || l.hp >= 0 || l.noPower;
+      const vis = l.mark !== null || l.progress >= 0 || l.hp >= 0 || l.noPower || l.autoOff;
       if (view.open) anchor.set(socketTops[s.id].x, socketTops[s.id].y + 0.2, socketTops[s.id].z);
       tmpV.copy(anchor).project(camera);
       l.visible = vis && tmpV.z < 1 && mode !== 'turret';
@@ -1005,7 +1586,7 @@ async function boot() {
           position: { x: camera.position.x, y: camera.position.y, z: camera.position.z },
           quaternion: { x: camera.quaternion.x, y: camera.quaternion.y, z: camera.quaternion.z, w: camera.quaternion.w },
         },
-        score: targets.score, shots: shots.count, shotsFired,
+        score: targets.score, shots: combat.shotCount, shotsFired,
         nearTurret: near >= 0 && isReadyTurret(near) ? near : -1,
         nearSocket: near,
         energy: { stored: e.stored, capacity: e.capacity, income: e.income, drain: e.drain, net: e.net, netSmoothed: e.netSmoothed, wind: e.wind, starved: e.starved },
@@ -1025,10 +1606,43 @@ async function boot() {
         timeScale: {
           step: timeCtl.step, target: timeCtl.target, current: timeCtl.current, actual: timeCtl.actual, display: timeCtl.displayFactor, limited: timeCtl.limited, steps: lastSteps,
           reserve: timeCtl.reserve, reserveMax: timeCtl.reserveMax, regenPerSec: timeCtl.regenPerSec,
+          enemiesActive: enemiesActive(), denied: timeCtl.denied,
         },
+        mission: {
+          phase: sim.mission.phase, wave: mission.wave, wavesTotal: mission.wavesTotal, wavesDone: sim.mission.wavesDone,
+          timer: sim.mission.timer, enemiesLeft: mission.enemiesLeft, spawnedPending: mission.pending.length,
+          kills: sim.mission.stats.kills, escaped: sim.mission.stats.escaped, lost: sim.mission.stats.lost, time: sim.mission.stats.time,
+          paused: mission.paused, checkpoint: !!sim.checkpoint, attackTime: mission.attackTime,
+        },
+        heart: (() => {
+          const hr = Math.max(0, sim.heartHp / HT.hp);
+          return { hp: sim.heartHp, max: HT.hp, ratio: hr, crackStage: crackStage(hr), shielded: combat.coveringPylon(0, 0) >= 0, repairing: sim.heartRepairing, x: 0, y: heartBase, z: 0, near: nearHeartNow };
+        })(),
+        enemies: combat.enemies.filter((q) => q.alive).map((q) => ({
+          id: q.id, type: q.type, x: q.x, y: q.y, z: q.z, vx: q.vx, vy: q.vy, vz: q.vz, hp: q.hp, maxHp: q.maxHp, state: q.state, target: q.target, wave: q.wave,
+          bombsLeft: q.bombsLeft, countedOut: q.countedOut,
+        })),
+        combat: {
+          enemyShots: combat.boltCount, bombs: combat.bombCount, playerShots: combat.shotCount, particles: combatView.particleCount,
+          hitStop, absorbed: combat.absorbedEnergy, lastDamage: combat.lastDamage, defeatTimer, aiEnabled: combat.aiEnabled,
+        },
+        turrets: sim.sockets.filter((q) => q.state === 'ready' && q.type === 'turret').map((q) => {
+          const tt = baseView.turret(q.id);
+          return {
+            socket: q.id, auto: q.auto, manned: mode === 'turret' && activeTurret === q.id, target: autoRuns[q.id].target, firing: autoRuns[q.id].firing,
+            shotsFired: autoRuns[q.id].shotsFired, yaw: tt?.state.yaw ?? 0, pitch: tt?.state.pitch ?? 0, heat: tt?.state.heat ?? 0,
+            pivot: tt ? { x: tt.getPivot(pivotTmp).x, y: pivotTmp.y, z: pivotTmp.z } : null,
+          };
+        }),
+        glider: { state: sim.glider.state, hp: sim.glider.hp, rebuildLeft: sim.glider.rebuildLeft, placeholder: true },
+        launchPad: { foot: { x: launchPad.foot.x, y: launchPad.foot.y, z: launchPad.foot.z }, tip: { x: launchPad.tip.x, y: launchPad.tip.y, z: launchPad.tip.z }, angle: launchPad.angle, deckY: launchPad.deckY },
         reserve: { value: timeCtl.reserve, max: timeCtl.reserveMax, regenPerSec: timeCtl.regenPerSec, sinceSlow: timeCtl.sinceSlow },
-        audio: { lowpass: sfx.fxLowpass },
-        hud: { toast: hud.toastText, slowmo: document.body.classList.contains('slowmo') },
+        audio: { lowpass: sfx.fxLowpass, drums: sfx.drums, horn: sfx.horn, voices: sfx.voiceCount },
+        hud: {
+          toast: hud.toastText, slowmo: document.body.classList.contains('slowmo'),
+          waveText: hud.waveText, heartText: hud.heartTextValue, markers: markerSnapshot(), markersShown,
+          overlay: panel === 'none' ? 'none' : panel, panelSel, panelArmed, panelButtons: panel === 'none' ? [] : panelButtons(),
+        },
         hold: hold.active ? hold.t : -1,
       };
     },
@@ -1065,7 +1679,7 @@ async function boot() {
       const T = TUNING.time;
       // Zahl → nächste Stufe (Grenzen in der Mitte zwischen den Faktoren)
       const s: TimeStep = typeof step === 'number' ? (step < (T.slow + T.normal) / 2 ? 'slow' : step > (T.normal + T.fast) / 2 ? 'fast' : 'normal') : step;
-      const ok = timeCtl.set(s, { instant: !!opts.instant });
+      const ok = timeCtl.set(s, { instant: !!opts.instant, enemiesActive: enemiesActive() });
       if (ok) sfx.setTimeStep(timeCtl.step);
       if (ok && view.open) view.userChangedTime = true;
       return ok;
@@ -1101,6 +1715,44 @@ async function boot() {
         menu: r('#bmenu'), viewInfo: r('#view-info'), time: r('#time-display'),
       };
     },
+    // ----- M3 -----
+    spawnEnemy: (type: string, opts: { x?: number; y?: number; z?: number; target?: 'heart' | 'glider' | number; yaw?: number } = {}) => {
+      if (type !== 'swarmer' && type !== 'bomber') return -1;
+      const W = TUNING.waves;
+      const x = opts.x ?? W.spawnDistance, z = opts.z ?? 0;
+      const y = opts.y ?? (type === 'bomber' ? combat.heartTop + TUNING.enemies.bomber.altitude : 30);
+      // im Angriff zählen Debug-Gegner zur laufenden Welle (sonst endet sie sofort)
+      return combat.spawn(type, x, y, z, { target: opts.target, yaw: opts.yaw, wave: sim.mission.phase === 'attack' ? mission.wave : 0 });
+    },
+    killEnemy: (id: number) => combat.killEnemy(id),
+    killAllEnemies: () => combat.killAll(),
+    damageEnemy: (id: number, n: number) => combat.damageEnemy(id, n, 'debug'),
+    startWave: (n: number, opts: { skipWarning?: boolean; skipCalm?: boolean } = {}) => { mission.startWave(n, { skipWarning: !!opts.skipWarning, skipCalm: opts.skipCalm ?? true }); },
+    setMissionPhase: (phase: 'calm' | 'warning' | 'attack' | 'won' | 'lost', timer?: number) => {
+      if (phase === 'lost') { sim.heartHp = 0; mission.checkLoss(); return; }
+      mission.setPhase(phase, timer);
+    },
+    resumeMission: () => { mission.paused = false; },
+    pauseMission: () => { mission.paused = true; },
+    setHeartHp: (n: number) => { sim.heartHp = Math.max(0, Math.min(HT.hp, n)); mission.checkLoss(); },
+    damageHeart: (n: number) => { const r = combat.applyDamage({ kind: 'heart' }, n); mission.checkLoss(); return r; },
+    setEnemyAI: (on: boolean) => { combat.aiEnabled = on; },
+    setSeed: (n: number) => { combat.rng.seed(n); spreadRng.seed(n + 101); },
+    setTurretAuto: (socket: number, on: boolean) => sim.setTurretAuto(socket, on),
+    checkpointSave: () => { sim.checkpoint = snapshot(sim, Date.now()) as unknown as Record<string, unknown>; return true; },
+    checkpointLoad: () => loadCheckpoint(),
+    defeatChoice: (c: 'retry' | 'restart') => {
+      if (panel !== 'defeat') return false;
+      if (c === 'restart') { panelArmed = true; panelChoose(1); } else panelChoose(0);
+      return true;
+    },
+    victoryChoice: (c: 'continue' | 'restart') => {
+      if (panel !== 'victory') return false;
+      if (c === 'restart') { panelArmed = true; panelChoose(1); } else panelChoose(0);
+      return true;
+    },
+    combatShots: () => combat.shots.filter((q) => q.alive).map((q) => ({ x: q.x, y: q.y, z: q.z, source: q.source })),
+    bombs: () => combat.bombs.filter((q) => q.alive).map((q) => ({ x: q.x, y: q.y, z: q.z, vx: q.vx, vy: q.vy, vz: q.vz })),
     tuning: TUNING,
   };
 }

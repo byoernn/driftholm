@@ -34,7 +34,8 @@ export type DamageTarget = { kind: 'heart' } | { kind: 'socket'; id: number } | 
 
 export type CombatEvent =
   | { kind: 'enemyHit'; id: number; type: EnemyType; x: number; y: number; z: number; source: ShotSource | 'debug'; kill: boolean }
-  | { kind: 'kill'; id: number; type: EnemyType; x: number; y: number; z: number; source: ShotSource | 'debug'; loot: number; wave: number }
+  /** source 'script' = killEnemy/killAll (Ablauf-Tests, kein Treffer) */
+  | { kind: 'kill'; id: number; type: EnemyType; x: number; y: number; z: number; source: ShotSource | 'debug' | 'script'; loot: number; wave: number }
   | { kind: 'escaped'; id: number; type: EnemyType; wave: number }
   | { kind: 'boltFired'; x: number; y: number; z: number }
   | { kind: 'bombDropped'; x: number; y: number; z: number; fallTime: number }
@@ -381,17 +382,17 @@ export class CombatSim {
   killEnemy(id: number): boolean {
     const e = this.get(id);
     if (!e) return false;
-    this.kill(e, 'debug');
+    this.kill(e, 'script');
     return true;
   }
 
   killAll(): number {
     let n = 0;
-    for (const e of this.enemies) if (e.alive) { this.kill(e, 'debug'); n++; }
+    for (const e of this.enemies) if (e.alive) { this.kill(e, 'script'); n++; }
     return n;
   }
 
-  private kill(e: Enemy, source: ShotSource | 'debug') {
+  private kill(e: Enemy, source: ShotSource | 'debug' | 'script') {
     e.alive = false;
     const loot = this.sim.credit(TUNING.enemies[e.type].loot);
     this.events.push({ kind: 'kill', id: e.id, type: e.type, x: e.x, y: e.y, z: e.z, source, loot, wave: e.wave });
