@@ -47,7 +47,7 @@ describe('M3 Geometrie und Schadensregeln', () => {
     expect(o.x).toBeLessThan(8.5);
   });
   it('Fallzeit aus 28 m: 1,53 ± 0,05 s', () => {
-    expect(predictImpact(0, 28, 0, 6, 0, 0).t).toBeCloseTo(1.53, 1);
+    expect(predictImpact(0, 28, 0, 6, 0, 0, { x: 0, z: 0, t: 0 }).t).toBeCloseTo(1.53, 1);
   });
 });
 
@@ -100,6 +100,31 @@ describe('M3 Kuppel (C29–C31)', () => {
     expect(sim.sockets[3].on).toBe(false);
     expect(sim.sockets[6].on).toBe(true);
     expect(combat.coveringPylon(1, 3)).toBe(6);
+  });
+  it('domePass: Bolzen tritt in eine versorgte Kuppel ein → genau ein Ereignis auf der Hülle; ausgeschaltet keins', () => {
+    const { sim, combat } = setup();
+    sim.build(3, 'pylon', 'crystal', { instant: true, free: true });
+    sim.setEnergy(50);
+    const s3 = sim.sockets[3];
+    const e = combat.enemies[0];
+    combat.spawn('swarmer', s3.x + 40, 4, s3.z);
+    const fire = () => (combat as unknown as { fireBolt(e: unknown, x: number, y: number, z: number): void }).fireBolt(e, s3.x - 40, 4, s3.z);
+    e.x = s3.x + 30; e.y = 4; e.z = s3.z; e.facingYaw = Math.PI; e.facingPitch = 0;
+    combat.aiEnabled = false;
+    fire();
+    for (let i = 0; i < 40; i++) combat.step(H);
+    const ev = combat.events.filter((q) => q.kind === 'domePass');
+    expect(ev.length).toBe(1);
+    const p = ev[0] as { pylon: number; x: number; y: number; z: number };
+    expect(p.pylon).toBe(3);
+    const R = buildingStats('pylon', 'crystal').domeRadius, Ry = R * TUNING.build.buildings.pylon.domeHeight;
+    expect(((p.x - s3.x) / R) ** 2 + (p.y / Ry) ** 2 + ((p.z - s3.z) / R) ** 2).toBeCloseTo(1, 6);
+    combat.events = [];
+    sim.togglePylon(3);
+    for (const b of combat.bolts) b.alive = false;
+    fire();
+    for (let i = 0; i < 40; i++) combat.step(H);
+    expect(combat.events.some((q) => q.kind === 'domePass')).toBe(false);
   });
   it('Nachbesserung: fliegender Gleiter wird von der Kuppel nicht gedämpft, angedockter schon', () => {
     const { sim, combat } = setup();
@@ -298,6 +323,20 @@ describe('M3 Mission (C15–C19)', () => {
     expect(Math.hypot(d.x, d.z)).toBeCloseTo(TUNING.mission.rewardDistance, 6);
     applyReward(sim, { kind: 'reserve', amount: 2 }, 3);
     expect(sim.reserveMax).toBe(8);
+  });
+  it('Niederlage friert die Statistik ein (Kills, Entkommene, Zeit)', () => {
+    const { sim, m } = mk();
+    m.startWave(1, { skipWarning: true });
+    m.step(H);
+    m.countKill();
+    sim.heartHp = 0;
+    m.checkLoss();
+    expect(m.phase).toBe('lost');
+    const before = { ...sim.mission.stats };
+    m.countKill(); m.countEscaped(3);
+    for (let i = 0; i < 120; i++) m.step(H);
+    expect(sim.mission.stats).toEqual(before);
+    expect(before.kills).toBe(1);
   });
   it('C18: Timeout nach 180 s, Übrige gelten als entkommen', () => {
     const { combat, m } = mk();

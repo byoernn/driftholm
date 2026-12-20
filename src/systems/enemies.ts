@@ -106,7 +106,7 @@ function probeGround(e: Enemy, h: number, ctx: EnemyCtx) {
 /** Höhe regeln (begrenzte Steig-/Sinkrate), nie unter die Mindesthöhe über Gelände. */
 function climbTo(e: Enemy, wantY: number, h: number) {
   const E = TUNING.enemies;
-  const target = Math.max(wantY, e.groundMin + 0.5);
+  const target = Math.max(wantY, e.groundMin + E.groundMargin);
   e.vy = clamp((target - e.y) * E.climbGain, -E.climbRate, E.climbRate);
   if (e.y < e.groundMin) e.vy = Math.max(e.vy, E.climbRate);
 }
@@ -123,7 +123,7 @@ function integrate(e: Enemy, speed: number, h: number) {
 function stepLeave(e: Enemy, h: number, ctx: EnemyCtx, speed: number, turn: number) {
   const out = Math.atan2(e.z - ctx.heartZ, e.x - ctx.heartX);
   e.yaw = turnTo(e.yaw, out, turn * h);
-  climbTo(e, ctx.heartTop + TUNING.enemies.bomber.altitude + 10, h);
+  climbTo(e, ctx.heartTop + TUNING.enemies.bomber.altitude + TUNING.enemies.leaveClimb, h);
   integrate(e, speed, h);
   e.facingYaw = e.yaw; e.facingPitch = 0;
   if (Math.hypot(e.x - ctx.heartX, e.z - ctx.heartZ) >= TUNING.enemies.bomber.escapeRange) ctx.escaped(e);
@@ -260,11 +260,15 @@ function aimAtGlider(e: Enemy, gl: GliderTarget, dist: number, ctx: EnemyCtx) {
 }
 
 /** Vorhergesagter Aufschlagpunkt einer jetzt abgeworfenen Bombe (Bodenhöhe am Herzstein). */
-export function predictImpact(x: number, y: number, z: number, vx: number, vz: number, groundY: number): { x: number; z: number; t: number } {
+export interface Impact { x: number; z: number; t: number }
+/** Schreibt in out (keine Allokation pro Schritt) und gibt out zurück. */
+export function predictImpact(x: number, y: number, z: number, vx: number, vz: number, groundY: number, out: Impact): Impact {
   const g = TUNING.enemies.bomb.gravity;
   const t = Math.sqrt(Math.max(0, 2 * (y - groundY) / g));
-  return { x: x + vx * t, z: z + vz * t, t };
+  out.x = x + vx * t; out.z = z + vz * t; out.t = t;
+  return out;
 }
+const impactTmp: Impact = { x: 0, z: 0, t: 0 };
 
 /** Ein Simulationsschritt eines Bombers. */
 export function stepBomber(e: Enemy, h: number, ctx: EnemyCtx) {
@@ -293,11 +297,11 @@ export function stepBomber(e: Enemy, h: number, ctx: EnemyCtx) {
   if (e.state !== 'bombRun' || passDone) return;
   e.bombTimer -= h;
   if (e.passBombs === 0) {
-    const p = predictImpact(e.x, e.y, e.z, e.vx, e.vz, ctx.heartBase);
+    const p = predictImpact(e.x, e.y, e.z, e.vx, e.vz, ctx.heartBase, impactTmp);
     if (Math.hypot(p.x - hx, p.z - hz) > B.dropWindow || e.bombTimer > 0) return;
   } else if (e.bombTimer > 0) return;
   ctx.dropBomb(e);
-  e.bayGlow = B.bombSpacing * 1.5;
+  e.bayGlow = B.bombSpacing * B.bayGlowFactor;
   e.passBombs++;
   e.bombsLeft--;
   e.bombTimer = B.bombSpacing;

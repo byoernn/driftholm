@@ -401,6 +401,8 @@ export const TUNING = {
         domeFlashOpacity: 0.22,
         domeFlashDecay: 4,
         domeBreathHz: 0.25,
+        /** Kuppel ist ein flaches Halbellipsoid: Höhe = Radius × domeHeight (Darstellung und Durchtritt) */
+        domeHeight: 0.62,
         crystalSpinDegPerSec: 50,
         /** Nur auf diesen Sockeln baubar (Kraftlinien-Sockel); null = überall */
         onlySockets: [3, 6] as readonly number[] | null,
@@ -420,7 +422,11 @@ export const TUNING = {
     stackSteps: [3, 5, 9] as readonly number[],
     /** Kantenlänge eines Platzes in der Leiste (px) */
     slotPx: 60,
-    slotPxTouch: 48,
+    /** Touch (Nachbesserung M3): Platz 40 px (≈ 70 % Fläche von 48 px, Tippziel ≥ 40 px), direkt unter Energie-/Wellenzeile;
+     *  im Turm und im Gleiter ausgeblendet; im Angriff halbtransparent, nach Berührung so lange voll (s, Echtzeit) */
+    slotPxTouch: 40,
+    attackOpacityTouch: 0.75,
+    touchFullTime: 2,
     /** Hinweis „Gürtel voll“ höchstens so oft (s, Echtzeit) */
     fullToastCooldown: 3,
     /** Abgelegtes Relikt: erst aufsammelbar, nachdem die Figur den Aufsammelradius verlassen hat und mindestens so lange vergangen ist (s) */
@@ -593,6 +599,8 @@ export const TUNING = {
      * (gespeicherte + Überlauf beim Laden/Migration). = belt.slotsMax × max(belt.stackSteps) = 8 × 9; Rest verfällt.
      */
     maxDropped: 72,
+    /** Härtung: Missionsstatistik (Abschüsse, entkommen, verloren) höchstens so groß */
+    maxStat: 1e6,
     /** zusätzlich zu ereignisbasiertem Speichern */
     autosaveInterval: 10,
   },
@@ -669,6 +677,8 @@ export const TUNING = {
       /** Abwurf, wenn der vorhergesagte Aufschlagpunkt so nah am Herzstein liegt (m, horizontal) */
       dropWindow: 3,
       bombsPerPass: 3, bombsTotal: 6, bombSpacing: 0.35,
+      /** Bombenschacht glüht nach einem Abwurf bombSpacing × bayGlowFactor s */
+      bayGlowFactor: 1.5,
       /** nach dem Überflug so weit weiterfliegen, dann wenden (m) */
       overshoot: 60,
       /** Kreisen der Anflugphase beginnt in dieser Entfernung (m, horizontal) – ab dann Bombenlauf */
@@ -680,13 +690,21 @@ export const TUNING = {
     },
     bomb: {
       radius: 0.6, damage: 50,
+      /** Abwurf so weit unter der Bombermitte (m) */
+      dropOffset: 1.2,
       /** voller Schaden bis fullRadius Abstand zur Collider-Oberfläche, linear auf falloffMin bei falloffRadius, darüber 0 */
       fullRadius: 1.5, falloffRadius: 4.0, falloffMin: 0.3,
       gravity: 24,
       /** Bomben unter dieser Höhe verfallen (ins Nichts gefallen) */
       killY: -120,
     },
-    bolt: { speed: 45, life: 3 },
+    /** Feindbolzen; muzzle = Abstand der Mündung vor der Nase (m) */
+    bolt: { speed: 45, life: 3, muzzle: 1.2 },
+    /** Aufblitzen bei Treffer (s) */
+    hitFlash: 0.08,
+    /** Höhenregler zielt so weit über die Mindesthöhe (m); Abflug steigt so weit über die Bomber-Flughöhe (m) */
+    groundMargin: 0.5,
+    leaveClimb: 10,
     /** höchste Steig-/Sinkrate (m/s) und Höhenregler (1/s) */
     climbRate: 6,
     climbGain: 1.5,
@@ -728,8 +746,10 @@ export const TUNING = {
     seed: 1,
     /** Schwierigkeit nur als Multiplikatoren (Menü ab M4); Vorschlag „leicht“: 0,7 / 0,7 / 1,3 */
     difficulty: { enemyHp: 1.0, enemyDamage: 1.0, calmMul: 1.0 },
-    /** Relikt-Belohnungen schweben so weit neben dem Herzstein (m) */
+    /** Relikt-Belohnungen schweben so weit neben dem Herzstein (m), Winkel je Welle = wave · step + offset (Grad) */
     rewardDistance: 2.5,
+    rewardAngleStepDeg: 72,
+    rewardAngleOffsetDeg: 15,
     /** Niederlage-Sequenz: Dauer (s, Echtzeit), Zeitfaktor, Kamerafahrt (s), Shake */
     defeatTime: 2.5,
     defeatScale: 0.3,
@@ -783,8 +803,25 @@ export const TUNING = {
     burstBomber: 34,
     burstBomb: 12,
     particleLife: 0.9,
-    /** Kamera-Shake bei Bombeneinschlag in der Nähe */
+    /** Kamera-Shake bei Bombeneinschlag in der Nähe; fällt bis shakeBombRange (Bombe) bzw. shakeBomberRange (Bomber-Abschuss) m auf 0 */
     shakeBomb: 0.25,
+    shakeBombRange: 60,
+    shakeBomberRange: 120,
+    /** Partikel je Ereignis (Anzahl, Geschwindigkeit m/s) */
+    fx: {
+      hit: { n: 4, speed: 6 }, boltImpact: { n: 3, speed: 5 },
+      killFire: { swarmerSpeed: 9, bomberSpeed: 14 }, killCold: { swarmer: 4, bomber: 8, speed: 6 },
+      bombFire: { speed: 10 }, bombWood: { n: 6, speed: 7 }, buildingWood: { n: 14, speed: 8, up: 1.5 },
+    },
+    /** Gruppen-Pfeil der Vorwarnung zielt auf diese Höhe (m); Bedienelemente (Touch) für Marker so oft neu vermessen (s, Echtzeit) */
+    groupMarkerHeight: 30,
+    markerBlockerInterval: 0.5,
+    /** HP-Leiste so hoch über dem Bomber (m) */
+    enemyBarLift: 3.2,
+    /** Durchtritt eines Bolzens/einer Bombe durch eine Kuppel (M3 5.3): warmer Ring (s, Echtzeit), Durchmesser (m), Pool */
+    domeRingTime: 0.3,
+    domeRingSize: 2.4,
+    domeRings: 16,
     /** Lichtstreifen am Horizont in der Vorwarnung: Entfernung (m) */
     warnStreakDistance: 260,
   },
@@ -861,6 +898,11 @@ export const TUNING = {
     /** Nickwinkel, auf den der Warnwind an Ober-/Untergrenze drückt (Grad); harte Grenze so weit außerhalb (m) */
     boundsPitchDeg: 15,
     boundsHardMargin: 4,
+    /** Warnwind legt den Gleiter mit diesem Anteil der vollen Kurvenlage in die Rückkehrkurve */
+    boundsBankFactor: 0.6,
+    /** Aufprall: Abstand vor der Oberfläche (m), Herausschieben bei Start im Hindernis (m) */
+    collisionBackoff: 0.02,
+    collisionPushOut: 0.05,
     /** Verfolgerkamera: hinter/über dem Gleiter, Blickpunkt voraus (m), Federschärfe (Echtzeit), FOV, Boost-FOV, Nachziehen je m/s (s) */
     camBack: 9,
     camUp: 2.6,
@@ -912,6 +954,8 @@ export const TUNING = {
       snapVertical: 3,
       /** Kollisionen sind im Endanflug ab so nah am Stegende aus (m) */
       noCollideNear: 10,
+      /** Endanflug abbrechen und neu anfliegen, wenn weiter als Tor + reapproachGateRadii × Torradius entfernt */
+      reapproachGateRadii: 3,
       /** Aussteigen: Figur so weit seitlich der Stegachse, so weit vom Fußpunkt nach außen (m) */
       exitSide: 1.8,
       exitAlong: 0.5,
@@ -925,6 +969,22 @@ export const TUNING = {
     /** Nachbau am Steg: Energie und Dauer bei vollem Speicher (wie Bau, M2 3.3 Schritt 4) */
     rebuildCost: 30,
     rebuildTime: 20,
+    /** Beschädigter Gleiter am Steg repariert sich selbst (Nachbesserung M3): HP/s, Energie je HP (Reparatur-Energieregel, ohne Energie Pause) */
+    dockRepairHpPerSec: 6,
+    dockRepairCostPerHp: 0.1,
+    /** Hinweis „wird nachgebaut“ bis boardRange + padHintExtra vom Gleiter (m) */
+    padHintExtra: 2,
+    /** Rückmeldung: Aufprall (Holzsplitter), Zerstörung (Feuer, Holz, Shake; Explosionsklang höchstens so fern wie destroySoundDist m) */
+    fx: {
+      bump: { n: 8, speed: 6 }, destroyFire: { speed: 12 }, destroyWood: { n: 14, speed: 9 }, destroyShake: 0.6, destroySoundDist: 10,
+      smoke: { n: 1, speed: 1.5, up: 0.2 },
+    },
+    /** Startsteg: Lampe blinkt beim Start (Wechsel je s), Windsack pendelt (rad/s, Ausschlag rad bei vollem Wind) */
+    padLampToggles: 6,
+    sockSwayRate: 2.3,
+    sockSwayAmp: 0.12,
+    /** Lenkpunkt der Maus im HUD: volle Auslenkung = so viele px */
+    steerDotPx: 60,
     /** Maus als virtueller Stick: so viele px = volle Auslenkung, Zentrieren mit Zeitkonstante (s) */
     mouseStickPx: 160,
     mouseStickTau: 0.35,

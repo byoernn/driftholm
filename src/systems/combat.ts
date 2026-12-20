@@ -266,7 +266,7 @@ export class CombatSim {
   private fireBolt(e: Enemy, tx: number, ty: number, tz: number) {
     const B = TUNING.enemies.bolt;
     const b = this.oldestOrFree(this.bolts);
-    const len = 1.2;
+    const len = B.muzzle;
     const fx = Math.cos(e.facingYaw) * Math.cos(e.facingPitch), fy = Math.sin(e.facingPitch), fz = Math.sin(e.facingYaw) * Math.cos(e.facingPitch);
     b.x = e.x + fx * len; b.y = e.y + fy * len; b.z = e.z + fz * len;
     const dx = tx - b.x, dy = ty - b.y, dz = tz - b.z, d = Math.hypot(dx, dy, dz) || 1;
@@ -282,7 +282,7 @@ export class CombatSim {
   private dropBomb(e: Enemy) {
     const b = this.bombs.find((q) => !q.alive);
     if (!b) return; // Grenze maxBombs: Abwurf ausgelassen
-    b.alive = true; b.x = e.x; b.y = e.y - 1.2; b.z = e.z;
+    b.alive = true; b.x = e.x; b.y = e.y - TUNING.enemies.bomb.dropOffset; b.z = e.z;
     b.vx = e.vx; b.vy = 0; b.vz = e.vz; b.age = 0; b.wave = e.wave;
     b.damage = TUNING.enemies.bomb.damage * TUNING.mission.difficulty.enemyDamage;
     b.serial = this.serial++;
@@ -389,7 +389,7 @@ export class CombatSim {
     const e = this.get(id);
     if (!e) return false;
     e.hp -= n;
-    e.flash = 0.08;
+    e.flash = TUNING.enemies.hitFlash;
     const kill = e.hp <= 1e-9;
     this.events.push({ kind: 'enemyHit', id, type: e.type, x: at?.x ?? e.x, y: at?.y ?? e.y, z: at?.z ?? e.z, source, kill });
     if (kill) this.kill(e, source);
@@ -437,6 +437,27 @@ export class CombatSim {
     }
   }
 
+  /**
+   * Durchtritt durch eine Kuppel (M3 5.3, nur Bild/Klang): Geschoss von a nach b tritt in die Halbellipsoid-Kuppel eines
+   * eingeschalteten, versorgten Pylons ein → Ereignis 'domePass' an der Eintrittsstelle (genähert: b auf die Hülle projiziert).
+   */
+  private domeCross(ax: number, ay: number, az: number, bx: number, by: number, bz: number) {
+    const P = TUNING.build.buildings.pylon;
+    for (const s of this.sim.sockets) {
+      if (s.state !== 'ready' || s.type !== 'pylon' || !s.on || !s.powered) continue;
+      const R = buildingStats('pylon', s.variant!).domeRadius, Ry = R * P.domeHeight, y0 = this.world.socketBase(s.id);
+      if (by < y0) continue;
+      const ex = (bx - s.x) / R, ey = (by - y0) / Ry, ez = (bz - s.z) / R;
+      const inB = ex * ex + ey * ey + ez * ez;
+      if (inB >= 1) continue;
+      const fx = (ax - s.x) / R, fy = (ay - y0) / Ry, fz = (az - s.z) / R;
+      if (fx * fx + fy * fy + fz * fz < 1) continue;
+      const k = 1 / Math.sqrt(Math.max(1e-9, inB));
+      this.events.push({ kind: 'domePass', pylon: s.id, x: s.x + ex * k * R, y: y0 + ey * k * Ry, z: s.z + ez * k * R });
+      return;
+    }
+  }
+
   // ---------- Schritt ----------
 
   step(h: number) {
@@ -465,6 +486,7 @@ export class CombatSim {
       const ax = b.x, ay = b.y, az = b.z;
       b.x += b.vx * h; b.y += b.vy * h; b.z += b.vz * h;
       b.life -= h;
+      this.domeCross(ax, ay, az, b.x, b.y, b.z);
       let hit: DamageTarget | null = null;
       if (this.targetGeo('heart', g) && segmentCylinder(ax, ay, az, b.x, b.y, b.z, g)) hit = { kind: 'heart' };
       if (!hit) {
@@ -496,8 +518,10 @@ export class CombatSim {
     for (const b of this.bombs) {
       if (!b.alive) continue;
       b.vy -= B.gravity * h;
+      const ax = b.x, ay = b.y, az = b.z;
       b.x += b.vx * h; b.y += b.vy * h; b.z += b.vz * h;
       b.age += h;
+      this.domeCross(ax, ay, az, b.x, b.y, b.z);
       // Herzstein / Gebäude / Gelände
       if (this.targetGeo('heart', g) && distToCylinder(b.x, b.y, b.z, g) <= B.radius) { this.explode(b, false); continue; }
       let boom = false;

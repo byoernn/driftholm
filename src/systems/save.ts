@@ -8,6 +8,8 @@ export interface SaveSocket {
   state: SocketSim['state'];
   type?: string; variant?: string;
   progress?: number; drawn?: number; hp?: number; on?: boolean; free?: boolean; repairing?: boolean;
+  /** M3: Schaden an einer Baustelle */
+  siteDamage?: number;
 }
 export interface SaveData {
   version: number;
@@ -21,7 +23,7 @@ export interface SaveData {
   beltStack?: number;
   /** Fortschritt: Zeitreserve-Kapazität (s) und Aufladerate (s/s) */
   timeReserve?: { max: number; regenPerSec: number };
-  dropped: { key: string; x: number; y: number; z: number }[];
+  dropped: { key: string; x: number; y: number; z: number; reward?: boolean }[];
   collected: string[];
   crystalReturns: CrystalReturn[];
   sockets: SaveSocket[];
@@ -67,7 +69,7 @@ function serializeBase(sim: BaseSim, savedAt: number): SaveData {
     beltSlots: sim.belt.slotCount,
     beltStack: sim.belt.stackLimit,
     timeReserve: { max: sim.reserveMax, regenPerSec: sim.reserveRegen },
-    dropped: sim.dropped.map((d) => ({ key: d.key, x: d.x, y: d.y, z: d.z })),
+    dropped: sim.dropped.map((d) => (d.reward ? { key: d.key, x: d.x, y: d.y, z: d.z, reward: true } : { key: d.key, x: d.x, y: d.y, z: d.z })),
     collected: [...sim.collected],
     crystalReturns: sim.crystalReturns.map((r) => ({ ...r })),
     sockets: sim.sockets.map((s) => {
@@ -75,6 +77,7 @@ function serializeBase(sim: BaseSim, savedAt: number): SaveData {
       const o: SaveSocket = { id: s.id, state: s.state, type: s.type!, variant: s.variant! };
       if (s.state === 'building' || s.state === 'demolishing') o.progress = s.progress;
       if (s.state === 'building') o.drawn = s.drawn;
+      if (s.state === 'building' && s.siteDamage > 0) o.siteDamage = s.siteDamage;
       if (s.state === 'ready' || s.state === 'demolishing') o.hp = s.hp;
       if (s.type === 'pylon') o.on = s.on;
       if (s.repairing) o.repairing = true;
@@ -152,7 +155,7 @@ function parseMission(raw: unknown, allowWarning: boolean): { mission: MissionDa
   if (phase === 'warning') timer = W.warningTime;
   if (phase === 'won') timer = 0;
   const st = (m.stats && typeof m.stats === 'object' ? m.stats : {}) as Record<string, unknown>;
-  const cnt = (v: unknown) => (num(v) ? Math.max(0, Math.min(1e6, Math.floor(v))) : 0);
+  const cnt = (v: unknown) => (num(v) ? Math.max(0, Math.min(TUNING.save.maxStat, Math.floor(v))) : 0);
   const mission: MissionData = {
     id: TUNING.mission.id, wavesDone: waves, phase: phase as MissionData['phase'], timer,
     stats: { kills: cnt(st.kills), escaped: cnt(st.escaped), lost: cnt(st.lost), time: num(st.time) ? Math.max(0, st.time) : 0 },
@@ -200,6 +203,8 @@ export function applySave(sim: BaseSim, raw: unknown, inCheckpoint = false): boo
     s.on = so.type === 'pylon' && so.state !== 'building' ? so.on !== false : false;
     s.powered = s.on;
     s.waiting = false;
+    // Baustellen-Schaden (M3 3.4): auf [0, max HP] geklemmt
+    s.siteDamage = so.state === 'building' && num(so.siteDamage) ? Math.max(0, Math.min(st.hp, so.siteDamage)) : 0;
   }
   const spill = fresh.belt.load(d.belt, d.beltSelected, d.beltSlots, d.beltStack);
   // Abgelegte Relikte: höchstens save.maxDropped insgesamt (QA F1); Überlauf aus dem Gürtel nur bis dahin
@@ -209,7 +214,7 @@ export function applySave(sim: BaseSim, raw: unknown, inCheckpoint = false): boo
     for (const r of d.dropped) {
       if (fresh.dropped.length >= maxDropped) break;
       if (r && typeof r === 'object' && parseRelicKey(r.key) && num(r.x) && num(r.y) && num(r.z)) {
-        fresh.dropped.push({ key: r.key as RelicKey, x: r.x, y: r.y, z: r.z, age: TUNING.belt.dropPickupDelay, left: true });
+        fresh.dropped.push({ key: r.key as RelicKey, x: r.x, y: r.y, z: r.z, age: TUNING.belt.dropPickupDelay, left: true, ...(r.reward === true ? { reward: true } : {}) });
       }
     }
   }
@@ -255,7 +260,7 @@ export function applySave(sim: BaseSim, raw: unknown, inCheckpoint = false): boo
     fresh.glider = {
       state: rebuilding ? 'rebuilding' : 'docked',
       hp: num(gl.hp) ? Math.max(1, Math.min(G.hp, gl.hp)) : G.hp,
-      rebuildLeft: rebuilding && num(gl.rebuildLeft) ? Math.max(0, Math.min(1e4, gl.rebuildLeft)) : 0,
+      rebuildLeft: rebuilding && num(gl.rebuildLeft) ? Math.max(0, Math.min(G.rebuildTime, gl.rebuildLeft)) : 0,
     };
   }
   fresh.checkpoint = null;

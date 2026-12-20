@@ -6,6 +6,7 @@ import { heartMenuHeader, heartMenuRows, menuRows } from '../../src/systems/buil
 import { crackStage, heartPercent, mss } from '../../src/systems/heart';
 import { autoTarget, spreadDir, anglesFromDir, setAimAngles, aimError, createTurretState, dirFromAngles } from '../../src/turret/turretLogic';
 import { Rng, DEG } from '../../src/core/math';
+import { buildingStats } from '../../src/systems/types';
 
 const flat = () => 0;
 const mkSim = () => { const s = new BaseSim(); s.groundAt = flat; return s; };
@@ -226,5 +227,95 @@ describe('M3 Automatik-Zielwahl (C23, C25)', () => {
     setAimAngles(s, a.yaw + Math.PI * 4, a.pitch);
     expect(s.aimYaw).toBeCloseTo(1.2, 9); // kürzester Weg
     expect(aimError(s, x, y, z)).toBeGreaterThan(0);
+  });
+});
+
+describe('M3 Nachbesserung: Speicherstand, Gleiter-Reparatur, Belohnung', () => {
+  it('Baustellenschaden wird gespeichert und beim Laden auf [0, max HP] begrenzt', () => {
+    const a = mkSim();
+    a.setEnergy(100);
+    a.build(3, 'windmill', 'crystal');
+    expect(a.sockets[3].state).toBe('building');
+    a.sockets[3].siteDamage = 40;
+    const raw = json(a);
+    const b = mkSim();
+    expect(applySave(b, raw)).toBe(true);
+    expect(b.sockets[3].state).toBe('building');
+    expect(b.sockets[3].siteDamage).toBe(40);
+    const bad = json(a);
+    (bad.sockets as { siteDamage?: number }[])[3].siteDamage = 1e9;
+    const c = mkSim();
+    expect(applySave(c, bad)).toBe(true);
+    expect(c.sockets[3].siteDamage).toBe(buildingStats('windmill', 'crystal').hp);
+    expect(c.sockets[3].siteDamage).toBeGreaterThan(0);
+    (bad.sockets as { siteDamage?: number }[])[3].siteDamage = -5;
+    const d = mkSim();
+    expect(applySave(d, bad)).toBe(true);
+    expect(d.sockets[3].siteDamage).toBe(0);
+  });
+
+  it('Nachbauzeit des Gleiters wird beim Laden auf glider.rebuildTime begrenzt', () => {
+    const a = mkSim();
+    a.glider = { state: 'rebuilding', hp: 0, rebuildLeft: 5 };
+    const raw = json(a);
+    (raw.glider as { rebuildLeft: number }).rebuildLeft = 1e7;
+    const b = mkSim();
+    expect(applySave(b, raw)).toBe(true);
+    expect(b.glider.rebuildLeft).toBe(TUNING.glider.rebuildTime);
+  });
+
+  it('Angedockter beschädigter Gleiter repariert sich: +6 HP/s für 0,1 E/HP, pausiert ohne Energie', () => {
+    const G = TUNING.glider;
+    const a = mkSim();
+    a.setEnergy(50);
+    a.glider = { state: 'docked', hp: G.hp - 30, rebuildLeft: 0 };
+    // Vergleich mit einem Zwilling ohne Schaden (Grundertrag des Herzsteins herausrechnen)
+    const ref = mkSim();
+    ref.setEnergy(50);
+    for (let i = 0; i < 60; i++) { a.step(1 / 60); ref.step(1 / 60); }
+    expect(a.glider.hp).toBeCloseTo(G.hp - 30 + G.dockRepairHpPerSec, 1);
+    expect(ref.stored - a.stored).toBeCloseTo(G.dockRepairHpPerSec * G.dockRepairCostPerHp, 2);
+    // nicht am Steg (geflogen/gelandet woanders): keine Reparatur
+    a.gliderAtPad = false;
+    const hp1 = a.glider.hp;
+    for (let i = 0; i < 60; i++) a.step(1 / 60);
+    expect(a.glider.hp).toBe(hp1);
+    // ohne Energie: pausiert und meldet Warten
+    a.gliderAtPad = true;
+    // ohne Vorrat: nur was im Schritt hereinkommt (Grundertrag), Rest wartet
+    a.setEnergy(0);
+    const r0 = mkSim(); r0.setEnergy(0); r0.step(1 / 60);
+    const income = r0.stored;
+    a.step(1 / 60);
+    expect(a.glider.hp - hp1).toBeCloseTo(income / G.dockRepairCostPerHp, 6);
+    expect(a.glider.hp - hp1).toBeLessThan(G.dockRepairHpPerSec / 60);
+    expect(a.gliderWaiting).toBe(true);
+    // voll repariert: kein Verbrauch mehr
+    a.setEnergy(50);
+    for (let i = 0; i < 60 * 10; i++) a.step(1 / 60);
+    expect(a.glider.hp).toBe(G.hp);
+    const r2 = mkSim(); r2.setEnergy(a.stored);
+    a.step(1 / 60); r2.step(1 / 60);
+    expect(a.stored).toBeCloseTo(r2.stored, 9);
+  });
+
+  it('Belohnungsrelikt bei vollem Boden: ältestes normales Relikt weicht, Belohnung bleibt', async () => {
+    const { applyReward } = await import('../../src/systems/mission');
+    const a = mkSim();
+    const max = TUNING.save.maxDropped;
+    for (let i = 0; i < max; i++) a.dropped.push({ key: 'turret:crystal', x: i, y: 0, z: 0, age: 0, left: true });
+    a.dropped[0].reward = true;
+    applyReward(a, { kind: 'relic', key: 'generator:glut' }, 1);
+    expect(a.dropped.length).toBe(max);
+    expect(a.dropped[0].reward).toBe(true);
+    expect(a.dropped[0].x).toBe(0);
+    expect(a.dropped.some((d) => d.x === 1)).toBe(false);
+    const last = a.dropped[max - 1];
+    expect(last.key).toBe('generator:glut');
+    expect(last.reward).toBe(true);
+    // Flag überlebt Speichern/Laden
+    const b = mkSim();
+    expect(applySave(b, json(a))).toBe(true);
+    expect(b.dropped.filter((d) => d.reward).length).toBe(2);
   });
 });

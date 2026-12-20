@@ -92,6 +92,8 @@ export interface DroppedRelic {
   age: number;
   /** Figur hat den Aufsammelradius seit dem Ablegen verlassen */
   left: boolean;
+  /** Wellen-Belohnung (wird bei vollem Boden nie zugunsten eines normalen Relikts verdrängt) */
+  reward?: boolean;
 }
 
 /** Fundort mit Weltposition (vom Aufrufer gesetzt, da abhängig von der Inselgeometrie). */
@@ -147,6 +149,10 @@ export class BaseSim {
   mission: MissionData = freshMission();
   /** M3: Gleiter-Zustand (gespeichert; Flug läuft in systems/glider.ts) */
   glider: GliderData = { state: 'docked', hp: TUNING.glider.hp, rebuildLeft: 0 };
+  /** Laufzeit (vom Spiel je Schritt gesetzt): Gleiter liegt am Steg (Selbstreparatur, Nachbesserung M3) */
+  gliderAtPad = true;
+  /** Gleiter-Reparatur am Steg wartet auf Energie */
+  gliderWaiting = false;
   /** M3: Wellen-Checkpoint (vollständiger v3-Stand ohne eigenen Checkpoint) oder null */
   checkpoint: Record<string, unknown> | null = null;
 
@@ -329,6 +335,10 @@ export class BaseSim {
     const GL = TUNING.glider, gRate = GL.rebuildCost / GL.rebuildTime;
     const gliderWant = this.glider.state === 'rebuilding' ? Math.min(gRate * h, this.glider.rebuildLeft * gRate) : 0;
     want += gliderWant;
+    // Beschädigter Gleiter am Steg repariert sich selbst (Nachbesserung M3): dockRepairHpPerSec, dockRepairCostPerHp, gleichrangig
+    const gRepair = this.glider.state === 'docked' && this.gliderAtPad && this.glider.hp < GL.hp
+      ? Math.min(GL.dockRepairHpPerSec * h, GL.hp - this.glider.hp) * GL.dockRepairCostPerHp : 0;
+    want += gRepair;
     const ratio = want > 0 ? Math.min(1, this.stored / want) : 0;
     if (this.heartRepairing) {
       const got = heartWant * ratio;
@@ -340,6 +350,15 @@ export class BaseSim {
         this.heartHp = H.hp; this.heartRepairing = false; this.heartWaiting = false;
         this.events.push({ kind: 'heartRepairDone' });
       }
+    }
+    this.gliderWaiting = false;
+    if (gRepair > 0) {
+      const got = gRepair * ratio;
+      this.stored -= got;
+      this.stepConsumed += got;
+      this.gliderWaiting = got < gRepair - EPS;
+      this.glider.hp = Math.min(GL.hp, this.glider.hp + got / GL.dockRepairCostPerHp);
+      if (GL.hp - this.glider.hp <= 1e-7) this.glider.hp = GL.hp;
     }
     if (this.glider.state === 'rebuilding') {
       const got = gliderWant * ratio;
@@ -413,6 +432,7 @@ export class BaseSim {
     for (const s of this.sockets) {
       if ((s.state === 'building' || (s.state === 'ready' && s.repairing)) && s.waiting) waiting = true;
       if (this.heartRepairing && this.heartWaiting) waiting = true;
+      if (this.gliderWaiting) waiting = true;
       if (s.state === 'ready' && s.type === 'pylon' && s.on && !s.powered) pylonOff = true;
     }
     this.starved = this.stored < TUNING.energy.emptyEpsilon && (waiting || pylonOff || this.turretStarved);

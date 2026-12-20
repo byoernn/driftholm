@@ -367,7 +367,7 @@ export class GliderSim implements GliderTarget {
       const want = yawToward(-f.x, -f.z);
       const e = angleDelta(f.yaw, want);
       f.yaw += clamp(e, -turn, turn);
-      f.bank = approach(f.bank, -Math.sign(e) * G.bankMaxDeg * DEG * 0.6, turn);
+      f.bank = approach(f.bank, -Math.sign(e) * G.bankMaxDeg * DEG * G.boundsBankFactor, turn);
     }
     if (f.y > top) { out = true; f.pitch = approach(f.pitch, -G.boundsPitchDeg * DEG, turn); }
     else if (f.y < bottom) { out = true; f.pitch = approach(f.pitch, G.boundsPitchDeg * DEG, turn); }
@@ -382,7 +382,7 @@ export class GliderSim implements GliderTarget {
     const x0 = f.x, y0 = f.y, z0 = f.z;
     if (collide && (dx !== 0 || dy !== 0 || dz !== 0) && this.world.cast(f.x, f.y, f.z, dx, dy, dz, G.collisionRadius, hit)) {
       const len = Math.hypot(dx, dy, dz);
-      const back = Math.min(hit.toi, Math.max(0, hit.toi - 0.02 / len));
+      const back = Math.min(hit.toi, Math.max(0, hit.toi - G.collisionBackoff / len));
       f.x += dx * back; f.y += dy * back; f.z += dz * back;
       // Normale gegen die Bewegung ausrichten (Rückseiten von Dreiecksnetzen)
       if (fwd.x * hit.nx + fwd.y * hit.ny + fwd.z * hit.nz > 0) { hit.nx = -hit.nx; hit.ny = -hit.ny; hit.nz = -hit.nz; }
@@ -390,7 +390,7 @@ export class GliderSim implements GliderTarget {
       const dn = fwd.x * hit.nx + fwd.y * hit.ny + fwd.z * hit.nz;
       let rx = fwd.x, ry = fwd.y, rz = fwd.z;
       if (dn < 0) { rx -= 2 * dn * hit.nx; ry -= 2 * dn * hit.ny; rz -= 2 * dn * hit.nz; }
-      if (hit.toi <= 1e-6) { f.x += hit.nx * 0.05; f.y += hit.ny * 0.05; f.z += hit.nz * 0.05; }
+      if (hit.toi <= 1e-6) { const k = G.collisionPushOut; f.x += hit.nx * k; f.y += hit.ny * k; f.z += hit.nz * k; }
       const hl = Math.hypot(rx, rz);
       if (hl > 1e-4) f.yaw = yawToward(rx, rz);
       f.pitch = clamp(Math.atan2(ry, hl) + G.collisionNoseUpDeg * DEG, -G.pitchMaxDeg * DEG, G.pitchMaxDeg * DEG);
@@ -437,7 +437,7 @@ export class GliderSim implements GliderTarget {
         const sp = Math.max(p.length, ax.s - A.lookahead);
         tx = p.fx + p.ux * sp; tz = p.fz + p.uz * sp; ty = this.glideY(sp);
         // weit weggeflogen → neu anfliegen
-        if (ax.s > p.length + A.gateDistance + 3 * A.gateRadius) this.phase = 'approach';
+        if (ax.s > p.length + A.gateDistance + A.reapproachGateRadii * A.gateRadius) this.phase = 'approach';
       }
       this.steerTo(tx, ty, tz);
       f.targetSpeed = G.speedCruise;

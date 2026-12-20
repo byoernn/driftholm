@@ -397,7 +397,7 @@ export class BaseView {
         shell.renderOrder = seams.renderOrder = 5;
         dome.add(shell, seams);
         const rad = buildingStats('pylon', variant).domeRadius;
-        dome.scale.set(rad, rad * 0.62, rad);
+        dome.scale.set(rad, rad * TUNING.build.buildings.pylon.domeHeight, rad);
         dome.visible = false;
         root.add(dome);
         b.dome = dome;

@@ -157,9 +157,9 @@ export class Mission {
     return true;
   }
 
-  /** Abschuss/Entkommen zählen (vom Aufrufer aus den Kampf-Ereignissen). */
-  countKill() { this.sim.mission.stats.kills++; }
-  countEscaped(n = 1) { this.sim.mission.stats.escaped += n; }
+  /** Abschuss/Entkommen zählen (vom Aufrufer aus den Kampf-Ereignissen); ab der Niederlage eingefroren. */
+  countKill() { if (this.phase !== 'lost') this.sim.mission.stats.kills++; }
+  countEscaped(n = 1) { if (this.phase !== 'lost') this.sim.mission.stats.escaped += n; }
 
   step(h: number) {
     if (this.checkLoss()) return;
@@ -228,9 +228,16 @@ export function applyReward(sim: BaseSim, r: WaveReward, wave: number) {
   if (r.kind === 'energy') sim.credit(r.amount);
   else if (r.kind === 'reserve') sim.reserveMax = Math.min(TUNING.time.reserve.maxCap, sim.reserveMax + r.amount);
   else if (parseRelicKey(r.key)) {
-    const a = (wave * 72 + 15) * DEG;
-    const R = TUNING.mission.rewardDistance;
+    const M = TUNING.mission;
+    const a = (wave * M.rewardAngleStepDeg + M.rewardAngleOffsetDeg) * DEG;
+    const R = M.rewardDistance;
     const x = Math.cos(a) * R, z = Math.sin(a) * R;
-    sim.dropped.push({ key: r.key as RelicKey, x, y: sim.groundAt(x, z) + TUNING.relics.floatHeight, z, age: TUNING.belt.dropPickupDelay, left: true });
+    // Boden voll (save.maxDropped): das älteste normale abgelegte Relikt weicht, die Belohnung geht nie verloren
+    if (sim.dropped.length >= TUNING.save.maxDropped) {
+      let i = sim.dropped.findIndex((d) => !d.reward);
+      if (i < 0) i = 0;
+      sim.dropped.splice(i, 1);
+    }
+    sim.dropped.push({ key: r.key as RelicKey, x, y: sim.groundAt(x, z) + TUNING.relics.floatHeight, z, age: TUNING.belt.dropPickupDelay, left: true, reward: true });
   }
 }
