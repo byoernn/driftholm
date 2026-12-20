@@ -95,6 +95,13 @@ export const TUNING = {
     shakeAngle: 0.03,
     shakePerShot: 0.12,
     shakePerHit: 0.2,
+    /**
+     * Baumkronen zwischen Kamera und Figur bzw. sehr nah an der Kamera werden durchsichtig statt die Kamera zu
+     * verkürzen (kein Springen der Kamera): Krone als Kugel, verdeckt bei Abstand zur Sichtlinie < Radius + margin (m)
+     * oder Abstand zur Kamera < Radius + near (m). Ausblenden auf minOpacity in fadeTime s (Echtzeit), in Stufen
+     * fadeLevels (vorab erzeugte Materialien, mobilgerät-tauglich). Sichtlinien-Ziel: Figurmitte + targetHeight (m, etwa Brust).
+     */
+    crownFade: { margin: 0.35, near: 1.2, minOpacity: 0.22, fadeTime: 0.18, fadeLevels: [0.75, 0.5, 0.22] as readonly number[], targetHeight: 0.5 },
   },
   turret: {
     /** Horizontale Reichweite zum Besetzen, gemessen vom Sockelrand (baseRadius) */
@@ -175,8 +182,6 @@ export const TUNING = {
     baseIncome: 0.5,
     /** Zeitkonstante der geglätteten Bilanzanzeige (+x/s) */
     balanceSmoothing: 1.0,
-    /** Ab diesem Stand schalten wegen Energiemangel abgeschaltete Schildpylone wieder ein */
-    pylonRestartAt: 10,
     /** Unter diesem Speicherstand gilt die Insel als „leer“ (Flaute) */
     emptyEpsilon: 0.01,
   },
@@ -285,9 +290,18 @@ export const TUNING = {
        * (Schritt/Grenze in m); erst wenn das nicht reicht, steigt die Kamera.
        */
       safeDesktop: { top: 0.84, bottom: -0.38, side: 0.92 },
-      safeTouch: { top: 0.28, bottom: -0.6, side: 0.62 },
+      /**
+       * Touch (B13): statt eines festen Bildfelds passt fitViewPx die Kamera an die tatsächlichen Bedienflächen an –
+       * Sockel-Marker (Radius touchMarkerPx inkl. Hervorhebung, Abstand touchEdgePx zum Bildrand) dürfen kein Bedienelement
+       * berühren; Gürtel/Infofeld dürfen den Inselrand überdecken.
+       */
+      touchMarkerPx: 20,
+      touchEdgePx: 2,
       fitShiftStep: 0.5,
       fitMaxShift: 24,
+      /** Touch-Einpassen: zusätzlich quer zur Blickrichtung verschieben (Schritt/Grenze in m) */
+      fitSideStep: 1,
+      fitMaxSide: 12,
       /** Sockel-Radius (m), der beim Einpassen ins Bild zusätzlich berücksichtigt wird */
       fitSocketPad: 1.8,
       /** Abdunklung von Wasser/Himmel am Bildrand in der Bauansicht (0..1) */
@@ -399,6 +413,8 @@ export const TUNING = {
     dropPickupDelay: 1.5,
     /** Abgelegtes Relikt schwebt so weit vor der Figur (m) */
     dropForward: 1.2,
+    /** … und so hoch über der Figurmitte (m) */
+    dropHeight: 0.3,
     /** Zu Fuß nach so vielen Sekunden ohne Änderung gedimmt (Echtzeit) auf diese Deckkraft */
     dimAfter: 4,
     dimOpacity: 0.5,
@@ -434,6 +450,10 @@ export const TUNING = {
     /** Windrad-Knarzen: Intervall bei Drehzahl 1 rad/s (s), nur bis zu dieser Entfernung (m) */
     creakInterval: 2.4,
     creakRange: 14,
+    /** Knarz-Takt läuft mindestens mit dieser Drehzahl (rad/s), auch bei Flaute */
+    creakMinSpeed: 0.1,
+    /** Generator-Brummen: volle Lautstärke am Gebäude, linear leiser bis zu dieser Entfernung (m) */
+    humRange: 30,
   },
   /** Zeitsteuerung (Spezifikation 6) */
   time: {
@@ -467,6 +487,9 @@ export const TUNING = {
       minToActivate: 1,
       /** Anzeige blinkt unter diesem Wert (s) */
       lowWarn: 1,
+      /** Obergrenzen für Fortschritt/Speicherstand (Review R2): Kapazität höchstens maxCap s, Aufladerate höchstens regenCap s/s */
+      maxCap: 30,
+      regenCap: 2,
     },
   },
   relics: {
@@ -486,6 +509,9 @@ export const TUNING = {
     /** Aufsammeln: Relikt fliegt so lange zur Figur; Gürtel voll: Relikt federt so lange weg */
     pickupFlyTime: 0.3,
     bounceTime: 0.3,
+    /** Rückkehr eines Kristall-Relikts nach Zerstörung: fliegt so lange (s) ab dieser Höhe über dem Sockel (m) zur Figur */
+    returnFlyTime: 0.8,
+    returnFlyHeight: 1.5,
     bounceDistance: 0.6,
     /** Gürtel bei frischem Spielstand (Platz 1): Schlüssel = "<gebäude>:<variante>" */
     startInventory: { 'windmill:crystal': 1 },
@@ -517,6 +543,11 @@ export const TUNING = {
     version: 2,
     /** Migration v1: überzählige Relikt-Arten werden im Kreis mit diesem Radius um den Spawnpunkt abgelegt (m) */
     migrateDropRadius: 3,
+    /**
+     * Härtung gegen manipulierte/fremde Stände (QA F1, Review R1): höchstens so viele abgelegte Relikte insgesamt
+     * (gespeicherte + Überlauf beim Laden/Migration). = belt.slotsMax × max(belt.stackSteps) = 8 × 9; Rest verfällt.
+     */
+    maxDropped: 72,
     /** zusätzlich zu ereignisbasiertem Speichern */
     autosaveInterval: 10,
   },

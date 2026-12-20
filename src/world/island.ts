@@ -133,9 +133,9 @@ function makeDecoShared() {
 
 /**
  * Deko: Bäume, Felsen, hängende Wurzeln. Materialien/Geometrien werden zwischen Inseln geteilt.
- * Gibt die Positionen (lokal) der platzierten Bäume/Felsen zurück.
+ * Gibt die Positionen (lokal) der platzierten Bäume/Felsen zurück; Baumkronen werden in `opts.crowns` gesammelt.
  */
-export function decorateIsland(data: IslandData, seed: number, avoid: { x: number; z: number; r: number }[], opts: { count?: number; roots?: number } = {}): { x: number; z: number }[] {
+export function decorateIsland(data: IslandData, seed: number, avoid: { x: number; z: number; r: number }[], opts: { count?: number; roots?: number; crowns?: THREE.Mesh[] } = {}): { x: number; z: number }[] {
   const r = rng(seed);
   const D = (decoShared ??= makeDecoShared());
   const { trunkMat, leafMats, rockMat, trunkGeo, leafGeo, rockGeo } = D;
@@ -156,6 +156,7 @@ export function decorateIsland(data: IslandData, seed: number, avoid: { x: numbe
       const leaf = new THREE.Mesh(leafGeo, leafMats[Math.floor(r() * leafMats.length)]);
       leaf.position.y = 2.0; leaf.scale.set(1.1, 1.3, 1.1); leaf.rotation.y = r() * 6; tree.add(leaf);
       const leaf2 = leaf.clone(); leaf2.position.set(0.35, 2.6, 0.1); leaf2.scale.setScalar(0.75); tree.add(leaf2);
+      opts.crowns?.push(leaf, leaf2);
       tree.scale.setScalar(s); tree.position.set(x, y - 0.05, z); tree.rotation.y = r() * 6;
       tree.traverse((o) => { if ((o as THREE.Mesh).isMesh) { o.castShadow = true; o.receiveShadow = true; } });
       data.group.add(tree);

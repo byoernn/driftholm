@@ -49,6 +49,13 @@ export class PartList {
     return this;
   }
 
+  /** Fügt die Geometrie eines bestehenden Meshes (Kopie) in dessen Weltlage hinzu. */
+  addMesh(mesh: THREE.Mesh, color: string) {
+    const g = mesh.geometry.clone();
+    g.applyMatrix4(mesh.matrixWorld);
+    return this.add(g, color);
+  }
+
   /** Stange zwischen zwei Punkten. */
   rod(a: [number, number, number], b: [number, number, number], r: number, color: string, sides = 6) {
     const dx = b[0] - a[0], dy = b[1] - a[1], dz = b[2] - a[2];

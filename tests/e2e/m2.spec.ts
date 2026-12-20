@@ -76,6 +76,8 @@ test.describe('M2 Aufbau (E2E)', () => {
     await call(page, 'setEnergy', 50);
     await adv(page, 120);
     await expect(page.locator('#energy-net')).toHaveClass(/neg/);
+    // leerer Speicher bei wartendem Bau → starved (der Pylon schaltet sich bei 0 selbst ab, 3.3)
+    await call(page, 'build', 5, 'windmill', 'crystal');
     await call(page, 'setEnergy', 0);
     await adv(page, 60);
     await expect(page.locator('#energy')).toHaveClass(/starved/);
@@ -613,10 +615,16 @@ test.describe('M2 Aufbau (E2E)', () => {
     await adv(page, 2);
     expect((await sockets(page))[6].powered).toBe(true);
     await call(page, 'setEnergy', 0);
-    await adv(page, 30);
+    await adv(page, 2);
+    // leer → schaltet sich ab, Hinweis; geht nicht von selbst wieder an (Spezifikation 3.3)
     expect((await sockets(page))[6].powered).toBe(false);
+    expect((await sockets(page))[6].on).toBe(false);
+    expect((await st(page)).hud.toast).toContain('Schild abgeschaltet');
     await call(page, 'setEnergy', 10.5);
     await adv(page, 2);
+    expect((await sockets(page))[6].on).toBe(false);
+    await call(page, 'togglePylon', 6);
+    expect((await sockets(page))[6].on).toBe(true);
     expect((await sockets(page))[6].powered).toBe(true);
     await call(page, 'togglePylon', 6);
     expect((await sockets(page))[6].on).toBe(false);
@@ -638,10 +646,10 @@ test.describe('M2 Aufbau (E2E)', () => {
     await call(page, 'setWind', 0);
     await call(page, 'setEnergy', 50);
     const e0 = (await st(page)).energy.stored;
-    const shots0 = (await st(page)).shots;
+    const shots0 = (await st(page)).shotsFired;
     await press(page, 'Mouse0'); await adv(page, 60); await release(page, 'Mouse0'); await adv(page, 1);
     const s1 = await st(page);
-    const n = s1.shots - shots0;
+    const n = s1.shotsFired - shots0;
     expect(n).toBeGreaterThan(5);
     expect(e0 - s1.energy.stored + (61 / 60) * TUNING.energy.baseIncome).toBeCloseTo(n * 0.25, 0);
     // Notbetrieb
@@ -834,7 +842,7 @@ test.describe('M2 Aufbau (E2E)', () => {
     const r0 = (await st(page)).reserve.value;
     await adv(page, 300);
     expect((await st(page)).reserve.value).toBeCloseTo(r0, 6);
-    // Gebäudemenü verbraucht nichts
+    // Entscheidung Producer: Gebäudemenü verbraucht ebenfalls (nur Pause nicht)
     await tap(page, 'KeyG'); await call(page, 'setReserve', 6);
     await placeNear(page, 0, 3.4);
     await press(page, 'KeyE'); await adv(page, 25); await release(page, 'KeyE'); await adv(page, 1);
@@ -843,10 +851,29 @@ test.describe('M2 Aufbau (E2E)', () => {
     const r1 = (await st(page)).reserve.value;
     await adv(page, 120);
     s = await st(page);
+    expect(s.buildingMenu.open).toBe(true);
     expect(s.timeScale.step).toBe('slow');
-    expect(s.reserve.value).toBeCloseTo(r1, 6);
+    expect(s.reserve.value).toBeCloseTo(r1 - 2, 1);
     await tap(page, 'Escape'); await adv(page, 60);
-    expect((await st(page)).reserve.value).toBeCloseTo(r1 - 1, 1);
+    expect((await st(page)).reserve.value).toBeCloseTo(r1 - 3, 1);
+    // Tod während Zeitlupe: sofort Normal, keine Reserve verbraucht bis zum Respawn; T im Tod verweigert
+    const r2 = (await st(page)).reserve.value;
+    await call(page, 'teleport', 0, -100, 0);
+    let dead = false, f = 0;
+    while (!dead && f < 600) { await adv(page, 1); f++; s = await st(page); dead = s.player.dead; }
+    expect(dead).toBe(true);
+    await adv(page, 1);
+    s = await st(page);
+    expect(s.timeScale.step).toBe('normal');
+    expect(s.reserve.value).toBeGreaterThanOrEqual(r2 - (f + 1) / 60 - 1e-6);
+    const r3 = s.reserve.value;
+    await tap(page, 'KeyT'); await adv(page, 60);
+    s = await st(page);
+    expect(s.player.dead).toBe(true);
+    expect(s.timeScale.step).toBe('normal');
+    expect(s.reserve.value).toBeGreaterThanOrEqual(r3);
+    await adv(page, 200);
+    expect((await st(page)).player.dead).toBe(false);
     await page.screenshot({ path: `${SHOTS}/m2-zeitreserve.png` });
   });
 
@@ -926,5 +953,80 @@ test.describe('M2 Aufbau (E2E)', () => {
     await adv(page, 60);
     await page.screenshot({ path: `${SHOTS}/m2-insel-gebaeude.png` });
     expect(yawToCenter(1, 1)).toBeCloseTo(Math.PI / 4, 5);
+  });
+
+  test('R8: Gamepad-Verdrahtung – Y tippen/halten am Turm, Steuerkreuz im Menü, Y = Ablegen in der Bauansicht', async ({ page }) => {
+    const errors = await boot(page);
+    // Y tippen am Turm → einsteigen beim Loslassen; Y im Turm → aussteigen
+    await placeNear(page, 0, 3.4);
+    await press(page, 'Pad3'); await adv(page, 5); await release(page, 'Pad3'); await adv(page, 2);
+    let s = await st(page);
+    expect(s.mode).toBe('turret');
+    expect(s.buildingMenu.open).toBe(false);
+    await tap(page, 'Pad3'); await adv(page, 30);
+    expect((await st(page)).mode).toBe('foot');
+    // Y halten → Gebäudemenü nach 0,35 s, Loslassen bestätigt nichts
+    await placeNear(page, 0, 3.4);
+    await press(page, 'Pad3'); await adv(page, Math.ceil(TUNING.build.menuHoldTime * 60) + 2);
+    s = await st(page);
+    expect(s.buildingMenu.open).toBe(true);
+    expect(s.buildingMenu.openedByHold).toBe(true);
+    await release(page, 'Pad3'); await adv(page, 2);
+    s = await st(page);
+    expect(s.buildingMenu.open).toBe(true);
+    expect(s.mode).toBe('foot');
+    // Steuerkreuz ↓/↑ bewegt die Markierung statt die Zeit zu ändern
+    expect(s.buildingMenu.hovered).toBe(0);
+    await tap(page, 'Pad13'); await adv(page, 1);
+    s = await st(page);
+    expect(s.buildingMenu.hovered).toBe(1);
+    expect(s.timeScale.step).toBe('normal');
+    await tap(page, 'Pad12'); await adv(page, 1);
+    s = await st(page);
+    expect(s.buildingMenu.hovered).toBe(0);
+    expect(s.timeScale.step).toBe('normal');
+    // B schließt
+    await tap(page, 'Pad1'); await adv(page, 2);
+    expect((await st(page)).buildingMenu.open).toBe(false);
+    // X öffnet die Bauansicht, Y legt ab
+    await placeSafe(page);
+    await tap(page, 'Pad2'); await adv(page, 40);
+    s = await st(page);
+    expect(s.buildView.open).toBe(true);
+    const n0 = s.belt.slots[0].n, d0 = (await call(page, 'dropped')).length;
+    await tap(page, 'Pad3'); await adv(page, 2);
+    s = await st(page);
+    expect(s.belt.slots[0]?.n ?? 0).toBe(n0 - 1);
+    expect((await call(page, 'dropped')).length).toBe(d0 + 1);
+    expect(errors).toEqual([]);
+  });
+
+  test('Kamera zu Fuß: Baumkrone zwischen Kamera und Figur wird ausgeblendet, Kamera springt nicht', async ({ page }) => {
+    const errors = await boot(page);
+    const dec = (await call(page, 'decor')).home as { x: number; z: number }[];
+    let found = false;
+    for (const t of dec) {
+      // Figur 2,2 m vor dem Baum, Kamera blickt nach −z (dahinter = +z) → Krone liegt zwischen Kamera und Figur
+      await call(page, 'setCameraYaw', 0);
+      await call(page, 'teleport', t.x, 6, t.z - 2.2);
+      await adv(page, 60);
+      const s = await st(page);
+      if (s.camera.crownsOccluding === 0) continue;
+      found = true;
+      expect(s.camera.crownsFaded).toBeGreaterThan(0);
+      // Kamera bleibt auf Abstand (keine Kollision mit der Krone)
+      const p = s.player, c = s.camera.position;
+      expect(Math.hypot(c.x - p.x, c.z - p.z)).toBeGreaterThan(TUNING.camera.distance - 1);
+      await page.screenshot({ path: `${SHOTS}/m2-kamera-krone.png` });
+      // umdrehen: Krone liegt vor der Figur, nicht mehr verdeckend → wieder eingeblendet nach fadeTime
+      await call(page, 'setCameraYaw', Math.PI);
+      await adv(page, Math.ceil(TUNING.camera.crownFade.fadeTime * 60) + 30);
+      const s2 = await st(page);
+      expect(s2.camera.crownsOccluding).toBe(0);
+      expect(s2.camera.crownsFaded).toBe(0);
+      break;
+    }
+    expect(found).toBe(true);
+    expect(errors).toEqual([]);
   });
 });

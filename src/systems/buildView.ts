@@ -23,6 +23,20 @@ export function socketMarks(sim: Pick<BaseSim, 'sockets'>, key: RelicKey | null,
   });
 }
 
+/**
+ * Zahl, die sich genau dann ändert, wenn sich socketMarks ändern würde (gleiche Relikt-Art vorausgesetzt) –
+ * ohne Speicheranlage je Bild (Review R7). Je Sockel 2 Bit.
+ */
+export function marksSignature(sim: Pick<BaseSim, 'sockets'>, key: RelicKey | null, px: number, pz: number): number {
+  const parsed = key ? parseRelicKey(key) : null;
+  let sig = 0;
+  for (const s of sim.sockets) {
+    const code = s.state !== 'empty' ? 0 : !parsed || !allowedOnSocket(parsed.type, s.id) ? 1 : socketBlocked(px, pz, s.x, s.z) ? 2 : 3;
+    sig = sig * 4 + code;
+  }
+  return sig;
+}
+
 /** Grund-Text für einen nicht wählbaren Sockel (Infofeld). */
 export function markReason(mark: Mark, occupiedName: string): string {
   switch (mark) {
@@ -169,6 +183,70 @@ export function fitView(focus: V3, yaw: number, aspect: number, points: readonly
     }
   }
   return { height: V.fitMaxHeight, shift: 0, focus: { ...focus } };
+}
+
+/** Bildschirm-Rechteck (CSS-px) eines Bedienelements, das keinen Sockel-Marker verdecken darf. */
+export interface PxRect { x: number; y: number; w: number; h: number }
+
+/** Bildschirmposition (CSS-px) eines Weltpunkts in der Bauansicht-Pose; null hinter der Kamera. */
+export function projectViewPx(pt: V3, cam: V3, yaw: number, width: number, height: number): { x: number; y: number } | null {
+  const V = TUNING.build.view;
+  const q = projectView(pt, cam, yaw, V.pitchDeg, V.fov, width / height);
+  return q ? { x: (q.x + 1) / 2 * width, y: (1 - q.y) / 2 * height } : null;
+}
+
+/** Abstand eines Punkts zu einem Rechteck (0 = innen). */
+function rectDist(x: number, y: number, r: PxRect): number {
+  const dx = Math.max(r.x - x, 0, x - (r.x + r.w));
+  const dy = Math.max(r.y - y, 0, y - (r.y + r.h));
+  return Math.hypot(dx, dy);
+}
+
+/**
+ * Einpassen der Touch-Bauansicht (Spezifikation 5.3, B13) auf die tatsächlichen Bedienflächen: Jeder Sockel-Marker
+ * (Kreis mit `markerPx`) muss ganz im Bild (Rand `edgePx`) liegen und darf kein Bedienelement (`blockers`) berühren –
+ * Gürtel und Infofeld dürfen dagegen den Inselrand überdecken. Gesucht wird die kleinste Höhe ab der Grundhöhe; je Höhe
+ * wird das Kamera-Ziel entlang (fitShiftStep/fitMaxShift) und quer zur Blickrichtung (fitSideStep/fitMaxSide) verschoben.
+ */
+export function fitViewPx(
+  focus: V3, yaw: number, width: number, height: number, points: readonly V3[], blockers: readonly PxRect[],
+  markerPx: number = TUNING.build.view.touchMarkerPx, edgePx: number = TUNING.build.view.touchEdgePx,
+): { height: number; shift: number; side: number; focus: V3 } {
+  const V = TUNING.build.view;
+  const fx = Math.sin(yaw), fz = Math.cos(yaw);
+  // quer zur Blickrichtung (Bildschirm rechts)
+  const rx = Math.cos(yaw), rz = -Math.sin(yaw);
+  const f = { x: 0, y: focus.y, z: 0 };
+  const ok = (h: number, shift: number, side: number) => {
+    f.x = focus.x + fx * shift + rx * side; f.z = focus.z + fz * shift + rz * side;
+    const cam = viewCameraPosition(f, yaw, h);
+    for (const pt of points) {
+      const q = projectViewPx(pt, cam, yaw, width, height);
+      if (!q) return false;
+      const m = markerPx + edgePx;
+      if (q.x < m || q.y < m || q.x > width - m || q.y > height - m) return false;
+      for (const r of blockers) if (rectDist(q.x, q.y, r) < markerPx) return false;
+    }
+    return true;
+  };
+  const n = Math.round(V.fitMaxShift / V.fitShiftStep), m = Math.round(V.fitMaxSide / V.fitSideStep);
+  const off = (k: number, d: number) => (k % 2 === 1 ? 1 : -1) * Math.ceil(k / 2) * d; // 0, +d, −d, +2d, …
+  for (let h: number = V.height; h <= V.fitMaxHeight; h += V.fitStep) {
+    for (let i = 0; i <= 2 * n; i++) {
+      for (let j = 0; j <= 2 * m; j++) {
+        const a = off(i, V.fitShiftStep), b = off(j, V.fitSideStep);
+        if (ok(h, a, b)) return { height: h, shift: a, side: b, focus: { x: f.x, y: f.y, z: f.z } };
+      }
+    }
+  }
+  return { height: V.fitMaxHeight, shift: 0, side: 0, focus: { ...focus } };
+}
+
+/** Kleinster Abstand zweier Punkte (px) – Lesbarkeit/Treffsicherheit der Sockel in der Touch-Bauansicht. */
+export function minPointGap(points: readonly { x: number; y: number }[]): number {
+  let g = Infinity;
+  for (let i = 0; i < points.length; i++) for (let j = i + 1; j < points.length; j++) g = Math.min(g, Math.hypot(points[i].x - points[j].x, points[i].y - points[j].y));
+  return g;
 }
 
 /** Höhe bei symmetrischem Rand (fitMargin) ohne Verschiebung – Grundfall von fitView. */

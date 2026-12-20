@@ -5,7 +5,7 @@ import { Belt } from '../../src/systems/belt';
 import { applySave, loadFrom, migrateV1, saveTo, serialize, type KeyValueStore } from '../../src/systems/save';
 import { canPickup, edgeGap, neighborPlacement, onHomeIsland, pushOut, socketBlocked, socketReach } from '../../src/systems/geometry';
 import { InteractHold, interactKind, usesHold } from '../../src/systems/interact';
-import { BuildViewState, clockwiseOrder, cursorPick, fitView, fitViewHeight, initialSelection, projectView, socketMarks, stepSelection, stickPick, viewCameraPosition } from '../../src/systems/buildView';
+import { BuildViewState, clockwiseOrder, cursorPick, fitView, fitViewHeight, fitViewPx, minPointGap, projectViewPx, initialSelection, projectView, socketMarks, stepSelection, stickPick, viewCameraPosition } from '../../src/systems/buildView';
 import { BuildingMenuState, menuHeader, menuRows } from '../../src/systems/buildingMenu';
 import { factorLabel, fixedSteps, TimeControl } from '../../src/systems/time';
 
@@ -322,7 +322,7 @@ describe('Bauansicht (B15–B19)', () => {
   it('fitView: alle Sockel im freien Bereich (Infofeld/Gürtel frei), Höhe ≥ 36, Neigung bleibt', () => {
     const V = TUNING.build.view;
     const pts = TUNING.build.sockets.map((s) => ({ x: s.x, y: 0.5, z: s.z }));
-    for (const yaw of [0, 0.7, 2, 4]) for (const [aspect, safe] of [[16 / 9, V.safeDesktop], [4 / 3, V.safeDesktop], [16 / 9, V.safeTouch], [9 / 16, V.safeDesktop]] as const) {
+    for (const yaw of [0, 0.7, 2, 4]) for (const [aspect, safe] of [[16 / 9, V.safeDesktop], [4 / 3, V.safeDesktop], [9 / 16, V.safeDesktop]] as const) {
       const f = fitView({ x: 3, y: 0.5, z: -2 }, yaw, aspect, pts, safe);
       expect(f.height).toBeGreaterThanOrEqual(V.height);
       expect(f.focus.y).toBe(0.5);
@@ -332,6 +332,34 @@ describe('Bauansicht (B15–B19)', () => {
         expect(q.y).toBeLessThanOrEqual(safe.top);
         expect(q.y).toBeGreaterThanOrEqual(safe.bottom);
         expect(Math.abs(q.x)).toBeLessThanOrEqual(safe.side);
+      }
+    }
+  });
+  it('B13 Touch: fitViewPx – Marker berühren keine Bedienfläche, Höhe ≤ 50 m bei 640×360 und 844×390', () => {
+    const V = TUNING.build.view;
+    const pts = TUNING.build.sockets.map((s) => ({ x: s.x, y: 0.5, z: s.z }));
+    // Bedienflächen wie im Touch-Layout der Bauansicht (gemessen, CSS-px): oben Pause/Zeit/Energie/Infofeld/✕, unten Ablegen/Gürtel/Bauen ✓
+    const layout = (W: number, H: number) => [
+      { x: 14, y: 12, w: 44, h: 44 }, { x: 66, y: 12, w: 136, h: 48 }, { x: W / 2 - 104, y: 8, w: 208, h: 22 },
+      { x: 210, y: 34, w: W - 286, h: 38 }, { x: W - 70, y: 58, w: 52, h: 52 },
+      { x: 22, y: H - 92, w: 70, h: 70 }, { x: W / 2 - 140, y: H - 58, w: 280, h: 54 }, { x: W - 106, y: H - 106, w: 84, h: 84 },
+    ];
+    for (const [W, H] of [[640, 360], [844, 390]] as const) {
+      const rects = layout(W, H);
+      for (const yaw of [0, 0.7, 2, 4]) {
+        const f = fitViewPx({ x: 0, y: 0.5, z: 1.5 }, yaw, W, H, pts, rects);
+        expect(f.height).toBeLessThanOrEqual(50);
+        const cam = viewCameraPosition(f.focus, yaw, f.height);
+        const px = pts.map((p) => projectViewPx(p, cam, yaw, W, H)!);
+        for (const q of px) {
+          expect(q.x).toBeGreaterThanOrEqual(V.touchMarkerPx);
+          expect(q.y).toBeLessThanOrEqual(H - V.touchMarkerPx);
+          for (const r of rects) {
+            const dx = Math.max(r.x - q.x, 0, q.x - r.x - r.w), dy = Math.max(r.y - q.y, 0, q.y - r.y - r.h);
+            expect(Math.hypot(dx, dy)).toBeGreaterThanOrEqual(V.touchMarkerPx);
+          }
+        }
+        expect(minPointGap(px)).toBeGreaterThanOrEqual(V.touchHitPx);
       }
     }
   });
@@ -478,7 +506,7 @@ describe('Zeitreserve (6.6)', () => {
     expect(t.toggleSlow()).toBe(true);
     expect(t.step).toBe('slow');
   });
-  it('nach 1,5 s Verzögerung lädt 0,2 s/s; Gebäudemenü (drain = false) verbraucht nichts', () => {
+  it('nach 1,5 s Verzögerung lädt 0,2 s/s; drain = false (Figur tot) verbraucht nichts', () => {
     const t = new TimeControl();
     t.set('slow');
     for (let i = 0; i < 120; i++) t.updateReserve(H);

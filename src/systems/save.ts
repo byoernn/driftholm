@@ -70,14 +70,15 @@ export function migrateV1(raw: Record<string, unknown>, groundAt: (x: number, z:
   let slot = 0;
   for (const [k, v] of Object.entries(inv as Record<string, unknown>)) {
     if (!parseRelicKey(k) || !num(v)) return null;
-    let n = Math.floor(v);
+    // unplausible Mengen kappen (QA F1): v1 kannte kein Stapellimit, deshalb erst bei save.maxDropped
+    let n = Math.min(TUNING.save.maxDropped, Math.floor(v));
     if (n <= 0) continue;
     if (slot < B.slotsStart) {
       const take = Math.min(n, B.stackStart);
       belt[slot++] = { key: k, n: take };
       n -= take;
     }
-    for (let i = 0; i < n; i++) extra.push(k);
+    for (let i = 0; i < n && extra.length < TUNING.save.maxDropped; i++) extra.push(k);
   }
   const P = TUNING.player, R = TUNING.save.migrateDropRadius;
   const dropped = extra.map((key, i) => {
@@ -123,18 +124,38 @@ export function applySave(sim: BaseSim, raw: unknown): boolean {
     s.waiting = false;
   }
   const spill = fresh.belt.load(d.belt, d.beltSelected, d.beltSlots, d.beltStack);
-  fresh.dropped = (Array.isArray(d.dropped) ? d.dropped : [])
-    .filter((r) => r && parseRelicKey(r.key) && num(r.x) && num(r.y) && num(r.z))
-    .map((r) => ({ key: r.key as RelicKey, x: r.x, y: r.y, z: r.z, age: TUNING.belt.dropPickupDelay, left: true }));
+  // Abgelegte Relikte: höchstens save.maxDropped insgesamt (QA F1); Überlauf aus dem Gürtel nur bis dahin
+  const maxDropped = TUNING.save.maxDropped;
+  fresh.dropped = [];
+  if (Array.isArray(d.dropped)) {
+    for (const r of d.dropped) {
+      if (fresh.dropped.length >= maxDropped) break;
+      if (r && typeof r === 'object' && parseRelicKey(r.key) && num(r.x) && num(r.y) && num(r.z)) {
+        fresh.dropped.push({ key: r.key as RelicKey, x: r.x, y: r.y, z: r.z, age: TUNING.belt.dropPickupDelay, left: true });
+      }
+    }
+  }
   // Was nicht mehr in den Gürtel passt, liegt nahe dem Spawn (nie verloren)
-  fresh.dropAround(spill, TUNING.player.spawnX, TUNING.player.spawnZ, TUNING.save.migrateDropRadius);
-  const tr = d.timeReserve;
-  if (tr && num(tr.max) && tr.max > 0 && num(tr.regenPerSec) && tr.regenPerSec >= 0) { fresh.reserveMax = tr.max; fresh.reserveRegen = tr.regenPerSec; }
+  fresh.dropAround(spill.slice(0, Math.max(0, maxDropped - fresh.dropped.length)), TUNING.player.spawnX, TUNING.player.spawnZ, TUNING.save.migrateDropRadius);
+  // Zeitreserve-Fortschritt nur in erlaubten Grenzen (Review R2)
+  const tr = d.timeReserve as { max?: unknown; regenPerSec?: unknown } | undefined;
+  const R = TUNING.time.reserve;
+  if (tr && typeof tr === 'object' && num(tr.max) && tr.max > 0 && num(tr.regenPerSec) && tr.regenPerSec >= 0) {
+    fresh.reserveMax = Math.max(R.minToActivate, Math.min(R.maxCap, tr.max));
+    fresh.reserveRegen = Math.min(R.regenCap, tr.regenPerSec);
+  }
   const ids = new Set<string>(TUNING.relics.spawns.map((r) => r.id));
   fresh.collected = new Set(d.collected.filter((c): c is string => typeof c === 'string' && ids.has(c)));
-  fresh.crystalReturns = (Array.isArray(d.crystalReturns) ? d.crystalReturns : [])
-    .filter((r) => r && parseRelicKey(r.key) && num(r.remaining))
-    .map((r) => ({ key: r.key, remaining: r.remaining, socket: num(r.socket) && fresh.sockets[r.socket] ? r.socket : 0 }));
+  // Rückkehr zerstörter Kristall-Gebäude: Restzeit in [0, crystalReturnTime], ungültiger Sockel → verworfen (Review R2)
+  fresh.crystalReturns = [];
+  if (Array.isArray(d.crystalReturns)) {
+    for (const r of d.crystalReturns) {
+      if (fresh.crystalReturns.length >= maxDropped) break;
+      if (!r || typeof r !== 'object' || !parseRelicKey(r.key) || !num(r.remaining)) continue;
+      if (!num(r.socket) || !Number.isInteger(r.socket) || !fresh.sockets[r.socket]) continue;
+      fresh.crystalReturns.push({ key: r.key, remaining: Math.max(0, Math.min(TUNING.build.crystalReturnTime, r.remaining)), socket: r.socket });
+    }
+  }
   fresh.time = Math.max(0, d.time);
   fresh.stored = Math.max(0, Math.min(fresh.capacity, d.energy));
   // Abriss im Gange wird beim Laden sofort abgeschlossen

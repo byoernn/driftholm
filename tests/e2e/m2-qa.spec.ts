@@ -237,7 +237,7 @@ test.describe('M2 QA-Nachprüfung', () => {
     expect(e2.stored).toBeLessThanOrEqual(100);
   });
 
-  test('B39: Bau bei leerem Speicher 2,5 %/s; mit Pylon (Bilanz ≤ 0) steht der Bau, starved', async ({ page }) => {
+  test('B39: Bau bei leerem Speicher 2,5 %/s; eingeschalteter Pylon schaltet sich bei 0 ab (Toast), Bau läuft weiter', async ({ page }) => {
     await boot(page);
     await placeSafe(page);
     await call(page, 'setWind', 0);
@@ -263,8 +263,9 @@ test.describe('M2 QA-Nachprüfung', () => {
     const q1 = (await sockets(page))[5].progress;
     const s2 = await st(page);
     mess('B39 mit Pylon: Fortschritt %/s, starved, Verlauf', [+(((q1 - q0) / 4) * 100).toFixed(3), s2.energy.starved, samples]);
-    expect(s2.energy.starved).toBe(true);
-    expect(q1 - q0).toBeLessThan(0.001);
+    // Entscheidung Producer (F2): Pylon schaltet sich ab, zieht nichts mehr → keine Sackgasse
+    expect(samples.every((x) => x.on === false && x.pw === false)).toBe(true);
+    expect(Math.abs(((q1 - q0) / 4) * 100 - 2.5)).toBeLessThanOrEqual(0.1);
   });
 
   test('B42: 0 ≤ stored ≤ capacity in jedem Frame (10 min Zufalls-Skript, wechselnde Zeitfaktoren)', async ({ page }) => {
@@ -392,9 +393,8 @@ test.describe('M2 QA-Nachprüfung', () => {
     await call(page, 'clearSave');
   });
 
-  test('Explorativ: manipulierter Stand mit riesigem Stapel (n = 200000) → Start in < 30 s', async ({ page }) => {
-    // Bekannter Fehler F1 (docs/qa/M2.md): Start hängt. test.fail → Suite bleibt grün und meldet, sobald behoben.
-    test.fail(true, 'F1: riesiger Stapel im Speicherstand blockiert den Start');
+  test('F1: manipulierter Stand mit riesigem Stapel (n = 200000) → Start in < 30 s, Stapel gekappt', async ({ page }) => {
+    // F1 (docs/qa/M2.md) behoben: Stapel auf max(stackSteps) gekappt, abgelegte Relikte ≤ save.maxDropped
     test.setTimeout(180_000);
     await boot(page);
     await page.evaluate((k) => localStorage.setItem(k, JSON.stringify({
@@ -415,7 +415,8 @@ test.describe('M2 QA-Nachprüfung', () => {
     mess('Riesiger Stapel: Start ok, Startzeit ms, abgelegte Relikte, ms/Frame', [ok, bootMs, dropped, +frameMs.toFixed(1)]);
     if (ok) { await page.evaluate(() => (window as any).__driftholm.clearSave()); }
     expect(ok).toBe(true);
-    expect(dropped).toBeLessThan(1000);
+    expect(dropped).toBeLessThanOrEqual(TUNING.save.maxDropped);
+    expect(errors).toEqual([]);
   });
 
   test('Explorativ: Zeitreserve-Grenzfälle (Pause, Zeitlupe→Schnell, Bauansicht, autoSlow mit leerer Reserve)', async ({ page }) => {
@@ -517,6 +518,11 @@ test.describe('M2 QA-Nachprüfung', () => {
     mess('Zeitreserve-Grenzfälle', log);
     expect(at1).toBe('slow');
     expect(at099).toBe('normal');
+    // R4/H4: Zeitlupe verweigert → autoSlowed bleibt false, Ansicht offen in 1×
+    expect(log.autoSlowLeer).toMatchObject({ offen: true, stufe: 'normal', autoSlowed: false, stufeNachSchliessen: 'normal' });
+    // H2: Tod während Zeitlupe → Normal, Respawn-Warten verbraucht keine Reserve
+    expect(log.tod.stufe).toBe('normal');
+    expect(log.tod.nachRespawn.reserve).toBeGreaterThan(5);
     expect(log.grenze.touchLeer).toBe('normal');
     expect(errors).toEqual([]);
   });

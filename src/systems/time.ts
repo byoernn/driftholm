@@ -72,7 +72,7 @@ export class TimeControl {
   }
 
   /**
-   * Zeitreserve fortschreiben (Echtzeit). drain = false: Verbrauch ruht (Gebäudemenü). Pause: nicht aufrufen.
+   * Zeitreserve fortschreiben (Echtzeit). drain = false: Verbrauch ruht (Figur tot). Pause: nicht aufrufen.
    * Zeitlupe verbraucht 1 s/s, auch während der Rampe; Aufladen nur außerhalb der Zeitlupe nach regenDelay, nicht bei Schnell.
    * Leer → automatisch Normal, `emptied` = true.
    */

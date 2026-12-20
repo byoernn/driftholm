@@ -3,6 +3,7 @@
  * Überlappungen und Lage im Bild für alle sichtbaren Bedienelemente je Zustand. Screenshots nach tests/e2e/screenshots/qa-*.
  */
 import { test, expect, devices, type Page } from '@playwright/test';
+import { TUNING } from '../../src/config/tuning';
 
 const phone = devices['Pixel 7 landscape'] ?? { ...devices['Pixel 7'], viewport: { width: 863, height: 360 } };
 test.use({ ...phone, browserName: 'chromium' });
@@ -70,16 +71,30 @@ for (const [W, H] of [[640, 360], [844, 390]] as const) {
     let minGap = 1e9;
     for (let i = 0; i < pts.length; i++) for (let j = i + 1; j < pts.length; j++) minGap = Math.min(minGap, Math.hypot(pts[i].x - pts[j].x, pts[i].y - pts[j].y));
     console.log(`[MESS] Touch ${W}x${H} Bauansicht: Kamerahöhe ${s.buildView.height} m, kleinster Sockelabstand ${minGap.toFixed(0)} px`);
+    // B13 (Touch): Höhe ≤ 50 m, Sockel gut treffbar
+    expect(s.buildView.height).toBeLessThanOrEqual(50);
+    expect(minGap).toBeGreaterThanOrEqual(TUNING.build.view.touchHitPx);
     await checkLayout('Bauansicht');
-    // alle Sockel im Bild und nicht unter Bedienelementen
+    // alle Sockel-Marker (Radius 17 px) im Bild und nicht unter Bedienelementen
+    const MARK = 17;
+    const under = (p: { x: number; y: number }, q: Rect) => !!q && q.visible && p.x > q.x - MARK && p.x < q.x + q.w + MARK && p.y > q.y - MARK && p.y < q.y + q.h + MARK
+      && Math.hypot(Math.max(q.x - p.x, 0, p.x - q.x - q.w), Math.max(q.y - p.y, 0, p.y - q.y - q.h)) < MARK;
     const r = (await d('hudRects')) as Record<string, Rect>;
     for (const [i, p] of s.buildView.points.entries()) {
-      expect(p.x > 0 && p.x < W && p.y > 0 && p.y < H, `Sockel ${i} im Bild`).toBe(true);
+      expect(p.x > MARK && p.x < W - MARK && p.y > MARK && p.y < H - MARK, `Sockel ${i} im Bild`).toBe(true);
       for (const k of ['belt', 'confirm', 'cancel', 'drop', 'viewInfo', 'timeSwitch', 'pause', 'energy']) {
-        const q = r[k];
-        if (q && q.visible && p.x > q.x && p.x < q.x + q.w && p.y > q.y && p.y < q.y + q.h) findings.push(`Bauansicht: Sockel ${i} liegt unter ${k}`);
+        if (under(p, r[k])) findings.push(`Bauansicht: Sockel ${i} liegt unter ${k}`);
       }
     }
+    // H7: Toast in der Bauansicht verdeckt keinen Sockel
+    await d('setReserve', 0.3);
+    await tapEl('.time-switch .tseg[data-step="slow"]');
+    await adv(2);
+    expect((await st()).hud.toast).toContain('Zeitreserve');
+    const toast = await page.evaluate(() => { const b = document.getElementById('toast')!.getBoundingClientRect(); return { x: b.x, y: b.y, w: b.width, h: b.height, visible: true }; });
+    for (const [i, p] of s.buildView.points.entries()) if (under(p, toast)) findings.push(`Bauansicht: Sockel ${i} liegt unter dem Toast`);
+    await page.screenshot({ path: `${SHOTS}/qa-touch-${W}x${H}-bauansicht-toast.png` });
+    await d('setReserve', 6);
     const target = s.buildView.marks.findIndex((m: string, i: number) => m === 'free' && i !== s.buildView.socket);
     expect(target).toBeGreaterThanOrEqual(0);
     const p = s.buildView.points[target];
@@ -127,11 +142,14 @@ for (const [W, H] of [[640, 360], [844, 390]] as const) {
       expect(b.height).toBeGreaterThanOrEqual(48);
       expect(b.y + b.height).toBeLessThanOrEqual(H + 0.5);
     }
-    // Zeitlupe im Menü: kein Verbrauch
+    // R3: Tipp auf den Menükopf schließt nicht
+    await tapEl('#bmenu .bm-title'); await adv(2);
+    expect((await st()).buildingMenu.open).toBe(true);
+    // Zeitlupe im Menü: verbraucht Reserve (Entscheidung Producer, Spezifikation 6.6)
     await tapEl('.time-switch .tseg[data-step="slow"]'); await adv(2);
     const r0 = (await st()).reserve.value;
     await adv(60);
-    expect((await st()).reserve.value).toBeCloseTo(r0, 6);
+    expect((await st()).reserve.value).toBeCloseTo(r0 - 1, 1);
     await page.screenshot({ path: `${SHOTS}/qa-touch-${W}x${H}-gebaeudemenue.png` });
     await tapEl('#bmenu .bm-row[data-id="close"]'); await adv(2);
     expect((await st()).buildingMenu.open).toBe(false);
@@ -157,10 +175,8 @@ for (const [W, H] of [[640, 360], [844, 390]] as const) {
     expect(after.state).toBe('empty');
     await page.screenshot({ path: `${SHOTS}/qa-touch-${W}x${H}-zufuss.png` });
     console.log(`[MESS] Touch ${W}x${H} Layout-Befunde: ${JSON.stringify(findings)}`);
-    // Bekannte Befunde F3 (docs/qa/M2.md): Gebäudemenü verdeckt Gürtel und ✕. Neue Überlappungen lassen den Test scheitern.
-    const KNOWN = ['Gebäudemenü: belt überlappt menu', 'Gebäudemenü: cancel überlappt menu'];
-    if (findings.some((f) => KNOWN.includes(f))) test.info().annotations.push({ type: 'bekannter Befund', description: 'F3: Gebäudemenü überdeckt Gürtel und ✕ (Touch)' });
-    expect(findings.filter((f) => !KNOWN.includes(f))).toEqual([]);
+    // F3 behoben: Gebäudemenü überdeckt weder Gürtel noch ✕; keine Überlappung erlaubt
+    expect(findings).toEqual([]);
     expect(errors).toEqual([]);
   });
 }

@@ -48,7 +48,9 @@ export type SimEvent =
   | { kind: 'collected'; id: string; key: RelicKey }
   | { kind: 'pickedUp'; key: RelicKey }
   | { kind: 'beltFull'; key: RelicKey; spawn: string | null; reason: 'stack' | 'slots' }
-  | { kind: 'dropped'; key: RelicKey };
+  | { kind: 'dropped'; key: RelicKey }
+  /** Schildpylon bei leerem Speicher automatisch abgeschaltet (Spezifikation 3.3) */
+  | { kind: 'pylonAutoOff'; socket: number };
 
 export interface CrystalReturn { key: RelicKey; remaining: number; socket: number }
 
@@ -214,20 +216,23 @@ export class BaseSim {
     this.stored = Math.min(this.stored + h * inc, cap);
     this.stepProduced = Math.max(0, this.stored - before);
 
-    // Pylone: Hysterese – wieder an ab pylonRestartAt; eingeschaltete Pylone ziehen immer
+    // Pylone (Entscheidung Producer, QA F2): eingeschaltete Pylone ziehen; reicht der Speicher nicht, schalten sie sich
+    // automatisch ab (on = false) und ziehen nichts mehr – keine Sackgasse. Wiedereinschalten nur von Hand.
     let n = 0;
-    for (const s of this.sockets) {
-      if (s.state !== 'ready' || s.type !== 'pylon' || !s.on) continue;
-      n++;
-      if (!s.powered && this.stored >= TUNING.energy.pylonRestartAt) s.powered = true;
-    }
+    for (const s of this.sockets) if (s.state === 'ready' && s.type === 'pylon' && s.on) n++;
     if (n > 0) {
       const need = n * TUNING.build.buildings.pylon.drain * h;
-      if (this.stored >= need) { this.stored -= need; this.stepConsumed += need; }
-      else {
+      if (this.stored >= need) {
+        this.stored -= need; this.stepConsumed += need;
+        for (const s of this.sockets) if (s.state === 'ready' && s.type === 'pylon' && s.on) s.powered = true;
+      } else {
         this.stepConsumed += this.stored;
         this.stored = 0;
-        for (const s of this.sockets) if (s.state === 'ready' && s.type === 'pylon' && s.on) s.powered = false;
+        for (const s of this.sockets) {
+          if (s.state !== 'ready' || s.type !== 'pylon' || !s.on) continue;
+          s.on = false; s.powered = false;
+          this.events.push({ kind: 'pylonAutoOff', socket: s.id });
+        }
       }
     }
   }
@@ -397,7 +402,7 @@ export class BaseSim {
     const s = this.sockets[id];
     if (!s || s.state !== 'ready' || s.type !== 'pylon') return false;
     s.on = !s.on;
-    // Einschalten: Kuppel an, sofern Energie da ist; sonst greift die Hysterese
+    // Einschalten: Kuppel an, sofern Energie da ist; sonst schaltet er sich im nächsten Schritt wieder ab
     if (s.on) s.powered = this.stored > TUNING.energy.emptyEpsilon;
     else s.powered = false;
     return true;

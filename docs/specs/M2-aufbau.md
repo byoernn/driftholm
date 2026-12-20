@@ -121,7 +121,7 @@ Wind weht aus 250°; alle Windradköpfe drehen sich mit 30°/s dorthin. Debug: `
 
 ### 3.3 Ablauf je Physikschritt (h = 1/60 s Simulationszeit), in dieser Reihenfolge
 1. **Erzeugung:** `stored += h · (baseIncome + Σ Windrad·wind + Σ Generator)`; dann `stored = min(stored, capacity)`.
-2. **Schildpylone** (eingeschaltet): je `drain · h` abziehen. Reicht der Speicher nicht, wird `stored = 0` und **alle** Pylone gehen auf `powered = false` (Kuppel erlischt). Sie gehen automatisch wieder an, sobald `stored ≥ 10` (Hysterese `pylonRestartAt`) – nur wenn der Spieler sie nicht ausgeschaltet hat.
+2. **Schildpylone** (eingeschaltet): je `drain · h` abziehen. Reicht der Speicher nicht, wird `stored = 0` und **alle** eingeschalteten Pylone **schalten sich ab** (`on = false`, `powered = false`, Kuppel erlischt, Toast „Schild abgeschaltet – keine Energie“). Abgeschaltete Pylone ziehen nichts mehr; **Wiedereinschalten nur von Hand** (E-Tippen / Menüzeile „Schild an“). **Entscheidung Producer (QA F2, ersetzt die Hysterese `pylonRestartAt`):** Ein Pylon, der bei leerem Speicher weiter jede Einnahme frisst, wäre eine Sackgasse (Grundstrom 0,5 E/s < Verbrauch 1 E/s, Bau steht für immer). So bleibt 3.1 „keine Sackgasse möglich“ wahr; der Spieler entscheidet bewusst, wann er das Schild wieder einschaltet.
 3. **Turmschüsse:** Pro Schuss `0,25 E`. Ist `stored < 0,25`, schießt der Turm im **Notbetrieb**: Schussabstand × 3 (0,33 s ≈ 3 Schuss/s), keine Energie, Hitze pro Schuss unverändert. Der Turm wird also nie ganz nutzlos.
 4. **Bau und Reparatur** (alle Sockel im Zustand `building` bzw. `repairing`, gleichrangig): Wunsch je Bau = `cost / buildTime · h`; je Reparatur = `costFraction · cost / maxHp · hpPerSec · h`. Verfügbar ist der Speicher; reicht er nicht für alle, wird anteilig verteilt. Fortschritt += `gezogen / cost` (Bau) bzw. HP += `gezogen / (costFraction · cost / maxHp)` (Reparatur). Ist nichts verfügbar, steht der Vorgang (**„pausiert“**). Folge: bei leerem Speicher läuft der Bau genau so schnell, wie Energie hereinkommt.
 5. Abriss kostet keine Energie.
@@ -233,6 +233,9 @@ Kontexte: **Fuß** (zu Fuß, kein Menü), **Bauansicht**, **Gebäudemenü**, **T
 - Ziel = Heimatinselmitte, um 25 % der Strecke zur Figur hin verschoben (`focusTowardPlayer`), damit die eigene Figur sichtbar bleibt. Höhe 36 m über dem Ziel, Neigung 68° nach unten, FOV 50°. Gierwinkel = der der Fußkamera beim Öffnen (Orientierung bleibt erhalten, „oben“ auf dem Bildschirm = vorher „vorne“).
 - Übergang hin und zurück **0,6 s ease-in-out in Echtzeit** (Position, Blickrichtung und FOV gemeinsam interpoliert). Während des Übergangs ist Auswahl schon möglich, Bestätigen erst nach Ende.
 - Alle 8 Sockel müssen bei 16:9 und 4:3 sowie im Hochformat-Fallback vollständig im Bild sein (sonst Höhe automatisch erhöhen).
+- **Einpassen (Nachtrag nach QA B13):** Grundhöhe 36 m; die Kamera wird automatisch angehoben (und ihr Ziel verschoben), bis jeder Sockel im **freien** Bildbereich liegt.
+  - **Desktop/Gamepad:** freier Bereich ohne Energieleiste oben und Infofeld/Gürtel unten (`safeDesktop`) → bei 16:9 und 4:3 **42 m** (+6 m). Akzeptiert: die Insel bleibt gut lesbar, kein Sockel liegt unter Infofeld oder Gürtel.
+  - **Touch:** Die Kamera passt sich an die **tatsächlichen Bedienflächen** an (`fitViewPx`): kein Sockel-Marker (Radius `touchMarkerPx` = 20 px) darf ein Bedienelement berühren; Gürtel und Infofeld dürfen dagegen den Inselrand überdecken. Dazu liegt in der Touch-Bauansicht der **Gürtel unten Mitte** (zwischen „Ablegen“ und „Bauen ✓“, gut mit den Daumen erreichbar) und das **Infofeld oben** unter der Energieleiste (zweizeilig, kompakt). Erreicht: **49 m bei 640×360** (kleinster Sockelabstand 58 px ≈ 1,3 × Trefferradius) und **44 m bei 844×390** (67 px ≈ 1,5 ×). Ziel ≤ 50 m erfüllt; 1,5 × `touchHitPx` (66 px) wird bei 640×360 nicht ganz erreicht, weil die 360 px Höhe abzüglich Bedienleisten oben (≈ 80 px) und Gürtel unten (≈ 60 px) begrenzt – Treffer bleiben eindeutig (nächster Sockel gewinnt, Radius 44 px < halber Abstand + Marker).
 
 **Welt und Figur:** Die Welt läuft weiter im aktuellen Zeitfaktor (6.2: automatische Zeitlupe nur im Kampf, ab M3). Die Figur bremst normal ab und steht; keine Bewegung, kein Springen, kein Schießen, keine Kameradrehung. Touch-Stick, Blick-Wischen und Kampfknöpfe sind ausgeblendet.
 
@@ -281,6 +284,7 @@ Kontexte: **Fuß** (zu Fuß, kein Menü), **Bauansicht**, **Gebäudemenü**, **T
 Kontext-Hinweis an Turm/Pylon: `[E] Turm besetzen · [E halten] Gebäude` (Gamepad `[Y]`). Ein Halte-Ring um das Tastensymbol füllt sich in 0,35 s. Begründung: Einsteigen ist die häufigste Handlung und muss ein Tipp bleiben (M1-Gefühl); Abriss/Reparatur sind selten und vertragen ein Halten – das schützt zugleich vor versehentlichem Abriss. Touch bekommt einen eigenen Knopf, weil Halten auf Glas schlecht entdeckbar ist.
 
 **Form:** kompaktes Holztafel-Panel mit Messingrand, rechts neben der Bildschirmmitte, oben ein **Infokopf**, darunter Zeilen (40 px, Touch 48 px). Öffnen/Schließen 0,12 s (Echtzeit). Welt läuft weiter; Figur steht, Kamera steht.
+**Touch (Nachtrag QA F3/Review R3):** Das Panel liegt rechtsbündig unter Gürtel und ✕-Knopf (überdeckt keines von beiden, auch nicht bei 640×360), die Zeilen stehen zweispaltig (je 48 px hoch, Zusatztext unter der Beschriftung). Das Panel fängt Tipps selbst ab: Tippen auf Infokopf oder Rand schließt **nicht**; nur Tippen außerhalb, „✕“ oder die Zeile „Schließen“ schließen.
 
 **Infokopf:** Gebäudename, Variante (Kristall/Glut), Sockel-Nr., HP-Leiste „HP 180 / 250“, Erzeugung/Verbrauch (live), bei Baustelle Fortschritt in % und „pausiert“, bei Pylon „an/aus · mit/ohne Strom“.
 
@@ -330,10 +334,12 @@ Zeitlupe ist ein **strategisches Mittel für Echtzeitkämpfe**, kein Dauerzustan
 - **Aufladen** nur außerhalb der Zeitlupe, nach `reserve.regenDelay` = 1,5 s, mit `reserve.regenPerSec` = 0,2 s/s (leer → voll in 30 s). Bei Schnell **kein** Aufladen (sonst lädt man per Vorspulen auf).
 - **Aktivieren** nur mit mindestens `reserve.minToActivate` = 1 s; sonst Doppelklopfen + Anzeige wackelt.
 - **Leer** → automatisch zurück auf Normal, kurzer Klang („Uhr läuft ab“).
-- **Pause** und Gebäudemenü verbrauchen nichts. Automatische Zeitlupe (M3, `autoSlow: 'combat'`) verbraucht ebenfalls Reserve.
+- **Nur die Pause** verbraucht nichts. **Entscheidung Producer:** Auch bei offenem Gebäudemenü (und in der Bauansicht) läuft die Reserve ab – das Menü ist kein Versteck, um die Zeitlupe gratis zu halten. Automatische Zeitlupe (M3, `autoSlow: 'combat'`) verbraucht ebenfalls Reserve und wird nur gesetzt, wenn die Aktivierung gelingt (`autoSlowed` bleibt sonst `false`).
+- **Tod:** Stirbt die Figur, springt die Zeit sofort auf Normal; solange sie tot ist bzw. auf den Respawn wartet, wird keine Reserve verbraucht und Zeitlupe ist gesperrt (Doppelklopfen). Begründung (QA H2): Sonst dauert das Respawn-Warten in Zeitlupe real bis zu 10 s und leert die Reserve.
 - **Anzeige:** Ring/Leiste an der Zeit-Anzeige; blinkt unter 1 s. Touch: Füllstand im Zeitlupe-Feld des Drei-Feld-Schalters.
 - **Später (M4+):** Kapazität und Aufladung als Fortschritt (Relikte/Gebäude) – im Speicherstand bereits als Laufzeitwerte führen.
-- **Abnahme:** 6 s Zeitlupe → automatisch Normal (± 1 Frame); Aktivieren mit 0,5 s Reserve verweigert; nach 1,5 s Verzögerung lädt 0,2 s/s; bei 3× kein Aufladen.
+- **Grenzen im Speicherstand:** Kapazität höchstens `reserve.maxCap` = 30 s (mindestens `minToActivate`), Aufladerate höchstens `reserve.regenCap` = 2 s/s.
+- **Abnahme:** 6 s Zeitlupe → automatisch Normal (± 1 Frame); Aktivieren mit 0,5 s Reserve verweigert; nach 1,5 s Verzögerung lädt 0,2 s/s; bei 3× kein Aufladen; im Gebäudemenü 2 s Zeitlupe → Reserve −2 s ± 0,1; Tod in Zeitlupe → Normal, Reserve unverändert bis zum Respawn.
 
 ### 6.3 Anzeige
 - **Maus/Tastatur & Gamepad:** rechts neben der Energieleiste ein kleines Zeit-Symbol (stilisierte Sanduhr aus Messing) mit Text „0,3×“ / „1×“ / „3×“. Bei 1× nach 2 s auf 40 % Deckkraft gedimmt; bei Zeitlupe/Schnell voll sichtbar mit Farbton (Zeitlupe kühles Blau, Schnell Bernstein). Darunter für 2 s der Tastenhinweis „[T] Zeitlupe · [G] Schnell“ (Gamepad „[↑] / [↓]“) nach jedem Wechsel und beim ersten Spielstart.
@@ -359,13 +365,13 @@ Zeitlupe ist ein **strategisches Mittel für Echtzeitkämpfe**, kein Dauerzustan
 | **Energieleiste** | oben Mitte, 220 px breit | Messing-Füllung (`#c9a24a`) im dunklen Holzrahmen; Text „84 / 200“; Bilanz „+1,6/s“ in Grasgrün (`#a9c35a`) bzw. „−0,8/s“ in Signalrot (`#c8452f`), geglättet (1 s), **pro Sekunde Simulationszeit**. Bei `starved`: Rahmen pulsiert rot (1 Hz Echtzeit). Immer sichtbar (zu Fuß und im Turm). |
 | **Wind-Wimpel** | links neben der Leiste | kleiner Stoffwimpel, flattert schneller und steht steiler bei mehr Wind |
 | **Zeit-Anzeige** | rechts neben der Leiste (Touch: Schalter oben links) | 6.3 |
-| **Relikt-Gürtel** | Maus/Tastatur & Gamepad: **unten Mitte**, 5 × 60 px; Touch: **oben Mitte unter der Energieleiste**, 5 × 48 px (kollidiert nicht mit Stick-Zone links und Knöpfen rechts) | Gestaltung: Lederriemen mit fünf Messing-Fassungen, gewählter Platz hebt sich 4 px und bekommt eine helle Kante. Zu Fuß nach 4 s ohne Änderung auf 50 % Deckkraft gedimmt; in Bauansicht voll. Im Turm ausgeblendet. Gamepad-Hinweis „[←][→] · [X] Bauen“ unter der Leiste, wenn ein Gamepad aktiv ist. |
+| **Relikt-Gürtel** | Maus/Tastatur & Gamepad: **unten Mitte**, 5 × 60 px; Touch: **oben Mitte unter der Energieleiste**, 5 × 48 px (kollidiert nicht mit Stick-Zone links und Knöpfen rechts); **Touch-Bauansicht: unten Mitte** zwischen „Ablegen“ und „Bauen ✓“ (5.3) | Gestaltung: Lederriemen mit fünf Messing-Fassungen, gewählter Platz hebt sich 4 px und bekommt eine helle Kante. Zu Fuß nach 4 s ohne Änderung auf 50 % Deckkraft gedimmt; in Bauansicht voll. Im Turm ausgeblendet. Gamepad-Hinweis „[←][→] · [X] Bauen“ unter der Leiste, wenn ein Gamepad aktiv ist. |
 | **Sockel in der Welt** | Welt | Sockelscheibe immer sichtbar. Leere Sockel: schwach glimmende Rillen + schwebende Messing-Raute bis **25 m** Entfernung. In Reichweite: Ring leuchtet, Raute hebt sich. |
 | **Baufortschritt** | über der Baustelle | Ring 0–100 %, immer sichtbar bis 40 m; bei „pausiert“ blinkt ein kleines Sanduhr-Symbol |
 | **Gebäudezustand** | über dem Gebäude | HP-Leiste nur wenn beschädigt, in Reparatur oder Spieler ≤ 8 m. Pylon ohne Strom: Kuppel aus, Blitz-Symbol durchgestrichen. Turm im Notbetrieb: Hitzeleiste bekommt gestrichelten Rand + Text „Notbetrieb“. |
-| **Bauansicht-Infofeld** | unten Mitte (über dem Gürtel) | 5.3 |
-| **Gebäudemenü** | rechts der Bildschirmmitte | 5.5 |
-| **Toast** | unten Mitte über dem Kontext-Hinweis (Desktop über dem Gürtel) | Relikt gefunden, „Bau fertig: Windrad“, „Gürtel voll“, 2,5 s Echtzeit |
+| **Bauansicht-Infofeld** | unten Mitte (über dem Gürtel); Touch: oben unter der Energieleiste, zwischen Zeitschalter und ✕ | 5.3 |
+| **Gebäudemenü** | rechts der Bildschirmmitte; Touch: rechtsbündig **unter Gürtel und ✕**, Zeilen zweispaltig (je 48 px) | 5.5 |
+| **Toast** | unten Mitte über dem Kontext-Hinweis (Desktop über dem Gürtel); Touch: unter dem Gürtel, bei offenem Gebäudemenü am unteren Rand, in der Bauansicht **über dem Infofeld** (verdeckt keine Sockel, QA H7) | Relikt gefunden, „Bau fertig: Windrad“, „Gürtel voll“, 2,5 s Echtzeit |
 
 Touch-Knöpfe: „Bauen“/„⚙“ sitzen direkt unter dem Kontextknopf (oben rechts). In der Bauansicht: „Bauen ✓“ unten rechts (≥ 64 px), „Ablegen“ unten links, „✕“ oben rechts; Stick, Sprung, Feuer, Zielen ausgeblendet.
 
@@ -382,6 +388,9 @@ Grundidee: **„Werkstatt der Inselbewohner“** – alles wirkt zusammengezimme
 - **Schildpylon:** drei schräg gestellte, mit Tauen gebundene Holzstangen, die einen Messingreif tragen; darin schwebt langsam kreisend ein Kristall. Kuppel: halbtransparent, warm-weiß, mit feinen **„Nahtlinien“ wie genähte Stoffbahnen** (Meridiane), leichtes Atmen der Deckkraft. Kein Waben-/Hex-Muster.
 - **Gerüst:** Holzstangen + Querlatten + ein Seil mit Eimer. Wächst in **4 Stufen** (bei 25/50/75/100 % springt jeweils ein Teil des Gebäudes mit kurzem Überschwingen 1,0 → 1,08 → 1,0 in 0,15 s heraus), Gerüst verschwindet bei 100 % mit Staubring.
 - **Bauansicht:** Von oben wirkt die Insel wie ein **Bauplan auf Pergament**: Wasser/Himmel unter der Insel um 30 % abgedunkelt, Sockelmarkierungen als feine Messing-Linien. Geister-Vorschau in Variantenfarbe mit Bleistift-Schraffur-Kante.
+
+### 8.1a Fußkamera und Baumkronen (Nachtrag Producer)
+Befund: Baumkronen schoben sich direkt vor die Kamera und verdeckten die halbe Sicht – die Kamera-Kollision kennt nur die Stämme. **Lösung: Kronen ausblenden statt die Kamera zu verkürzen.** Kronen in die Kollision aufzunehmen ließe die Kamera beim Laufen durch den Wald ständig vor- und zurückspringen (große Kugeln auf Kopfhöhe, dicht beieinander); das widerspricht „Kamera nie springen“. Stattdessen gilt jede Krone als Kugel: Liegt sie auf der Sichtlinie Kamera → Figur (Abstand < Radius + 0,35 m) oder näher als Radius + 1,2 m an der Kamera, wird sie in 0,18 s (Echtzeit) auf 22 % Deckkraft ausgeblendet (`TUNING.camera.crownFade`), danach ebenso wieder eingeblendet. Umgesetzt mit wenigen vorab erzeugten durchsichtigen Material-Stufen je Laubfarbe (kein Shader-Neubau je Baum, mobilgerät-tauglich). Nur zu Fuß; im Turm und in der Bauansicht bleiben alle Kronen sichtbar.
 
 ### 8.2 Sound (prozedural, WebAudio, keine Dateien – wie M1)
 - **Hammerschlag** alle 0,45 ± 0,12 s Simulationszeit an jeder Baustelle (räumlich, bis 30 m hörbar): kurzer Rausch-Burst, Bandpass 900–1400 Hz, + Sinus-„Tock“ 180 Hz, Abklingzeit 60 ms, Tonhöhe ± 12 %. Nie zweimal gleich. Bei Schnell höchstens alle 0,15 s Echtzeit je Baustelle.
@@ -429,6 +438,7 @@ Grundidee: **„Werkstatt der Inselbewohner“** – alles wirkt zusammengezimme
 - **Laden** beim Start. Abriss im Gange wird beim Laden sofort abgeschlossen. Spielerposition und Zeitfaktor werden nicht gespeichert (Start am Spawn, Normal).
 - `?fresh` ignoriert und überschreibt den Stand. **`?test` startet immer frisch und speichert nicht**, außer zusätzlich `?save`.
 - Unlesbarer Stand → frischer Start, kein Absturz, Warnung in der Konsole.
+- **Härtung gegen manipulierte/fremde Stände (QA F1, Review R1/R2):** Stapel werden auf die größte Stapelstufe (`max(belt.stackSteps)` = 9) gekappt, Migration v1 je Art auf `save.maxDropped`; abgelegte Relikte (gespeicherte + Überlauf) insgesamt höchstens `save.maxDropped` = 72 (= 8 Plätze × 9), der Rest verfällt. Stapellimit nur aus `belt.stackSteps`, Platzzahl ganzzahlig 1…`slotsMax`, sonst Startwerte. `crystalReturns`: Restzeit auf [0, `crystalReturnTime`] geklemmt, Einträge mit ungültigem Sockel werden verworfen. Zeitreserve-Fortschritt auf `reserve.maxCap`/`regenCap` begrenzt.
 
 ---
 
@@ -444,6 +454,8 @@ Grundidee: **„Werkstatt der Inselbewohner“** – alles wirkt zusammengezimme
 | `state().buildingMenu` | `{ open, socket, rows: [id…], hovered, openedByHold, glutArmed }` |
 | `state().timeScale` | `{ step: 'slow'\|'normal'\|'fast', target, current }` |
 | `state().turret.starved` | Turm im Notbetrieb |
+| `state().shotsFired` | abgegebene Turmschüsse gesamt (`shots` = aktive Geschosse) |
+| `state().camera.crownsOccluding` / `crownsFaded` | Baumkronen, die gerade die Sicht der Fußkamera verdecken bzw. ausgeblendet sind |
 | `sockets()` | `[{ id, x, y, z, state, type, variant, progress, hp, on, powered, repairing }]` |
 | `relics()` | `[{ id, island, x, y, z, building, variant, collected }]` |
 | `dropped()` | `[{ key, x, y, z, pickable }]` |
@@ -541,7 +553,7 @@ Alle Werte über `?test&webgl`, deterministisch mit `advance()`, sofern nicht �
 
 | ID | Kriterium | Sollwert |
 |---|---|---|
-| B7 | Gleiche Art stapelt auf demselben Platz bis 9; die 10. Aufnahme dieser Art schlägt fehl | ja |
+| B7 | Gleiche Art stapelt auf demselben Platz bis zum Stapellimit (Start **3**, 5.2); die 4. Aufnahme dieser Art schlägt fehl („Stapel voll“). Nach `setBelt(8, 9)` stapelt sie bis 9, die 10. schlägt fehl | ja |
 | B8 | 5 verschiedene Arten im Gürtel: 6. Art beim Drüberlaufen → nicht aufgenommen, `collected` bleibt `false`, Toast „Gürtel voll“ höchstens 1× je 3 s Echtzeit | ja |
 | B9 | Leert sich Platz 2, bleiben Plätze 3–5 an ihrer Stelle; nächste neue Art belegt Platz 2 | ja |
 | B10 | Ablegen: `dropped()` +1 im Abstand 1,2 ± 0,1 m vor der Figur, Gürtel −1; im Flug (`grounded = false`) verweigert; `pickable` erst nach Verlassen des Radius **und** ≥ 1,5 s | ja |
@@ -552,7 +564,7 @@ Alle Werte über `?test&webgl`, deterministisch mit `advance()`, sofern nicht �
 | ID | Kriterium | Sollwert |
 |---|---|---|
 | B12 | Taste 1 zu Fuß auf der Heimatinsel → `buildView.open`, `relicSlot` = 0 im selben Frame; Kamera erreicht die Bauansicht-Pose nach 0,6 s **Echtzeit** ± 1 Frame – gleich bei Zeitfaktor 0,3, 1 und 3 | ja |
-| B13 | Bauansicht-Pose: Kamerahöhe über Ziel 36 ± 0,5 m, Neigung 68 ± 1°, FOV 50; alle 8 Sockel im Bild bei 1280×720, 1024×768 und 640×360 | ja |
+| B13 | Bauansicht-Pose: Neigung 68 ± 1°, FOV 50; alle 8 Sockel im Bild bei 1280×720, 1024×768 und 640×360. Kamerahöhe: Grundhöhe 36 m, automatisch angehoben bis alle Sockel im freien Bereich liegen (5.3): Desktop ≤ 48 m (gemessen 42 m); Touch ≤ 50 m bei 640×360 und 844×390 (gemessen 49 / 44 m), kein Sockel-Marker unter einem Bedienelement oder dem Toast, kleinster Sockelabstand ≥ `touchHitPx` | ja |
 | B14 | Auf Mooszahn oder im Turm: 1–5/B/X öffnen nicht, Hinweis „Nur auf deiner Insel“ bzw. keine Reaktion im Turm | ja |
 | B15 | Markierungen mit Kristall-Pylon gewählt (frischer Stand): Sockel 0/1 `occupied`, 3 und 6 `free`, 2/4/5/7 `unsuitable`; mit Windrad: 2–7 `free` | ja |
 | B16 | Figur per `teleport` 1,5 m neben Sockelmitte 2 → Sockel 2 `blocked`, nicht wählbar, `build(2, …)` → `false`; bei 2,5 m → `free` | ja |
@@ -593,9 +605,9 @@ Alle Werte über `?test&webgl`, deterministisch mit `advance()`, sofern nicht �
 | B36 | Windrad: `setWind(1)` → +1,5 E/s ± 0,01; `setWind(0.4)` → +0,6; Rotor 2,4 · wind rad/s ± 5 %; `wind(t)` stets in [0,4; 1,0] | ja |
 | B37 | Generator: +1,2 E/s konstant, `capacity` +100; Abriss senkt Kapazität und kappt `stored` | ja |
 | B38 | Bau Windrad bei ausreichendem Speicher: Dauer 6,0 s ± 1 Frame; Abzug 20,0 ± 0,1 E; nach 3,0 s Fortschritt 0,50 ± 0,02 | ja |
-| B39 | Bau bei leerem Speicher: nur Grundstrom → Fortschritt 2,5 %/s ± 0,1; mit eingeschaltetem Pylon (Bilanz ≤ 0) steht der Fortschritt, `starved = true` | ja |
-| B40 | Turmschuss 0,25 E: 38 Schuss → `stored` −9,5 ± 0,3 E (Einnahme herausgerechnet); Notbetrieb bei `stored < 0,25`: Schussabstand 0,33 ± 0,02 s, `stored` ≥ 0 | ja |
-| B41 | Pylon: 1,0 E/s wenn an; E-Tippen schaltet; nur auf Sockel 3/6 baubar (`build(2,'pylon')` → `false`); leer → `powered = false`, wieder an bei `stored ≥ 10` | ja |
+| B39 | Bau bei leerem Speicher: nur Grundstrom → Fortschritt 2,5 %/s ± 0,1, `starved = true`; mit eingeschaltetem Pylon (Bedarf > Einnahme) schaltet sich der Pylon bei `stored = 0` ab (`on = false`, Toast „Schild abgeschaltet – keine Energie“), danach läuft der Bau wieder mit 2,5 %/s ± 0,1 (keine Sackgasse, 3.3) | ja |
+| B40 | Turmschuss 0,25 E: 38 Schuss (gezählt über `state().shotsFired`) → `stored` −9,5 ± 0,3 E (Einnahme herausgerechnet); Notbetrieb bei `stored < 0,25`: Schussabstand 0,33 ± 0,02 s, `stored` ≥ 0 | ja |
+| B41 | Pylon: 1,0 E/s wenn an; E-Tippen schaltet; nur auf Sockel 3/6 baubar (`build(2,'pylon')` → `false`); leer → schaltet sich ab (`on = false`, `powered = false`, Toast), geht **nicht** von selbst wieder an; Einschalten von Hand bei Energie → `powered = true` | ja |
 | B42 | `0 ≤ stored ≤ capacity` in jedem Frame (10 min Zufalls-Bau/Abriss/Reparatur/Feuer-Skript bei wechselnden Zeitfaktoren) | ja |
 
 **Zeitsteuerung**
@@ -625,6 +637,8 @@ Alle Werte über `?test&webgl`, deterministisch mit `advance()`, sofern nicht �
 | B58 | Bau-Feedback: Gerüst ab Baustart, 4 Wachstumsstufen, Fortschrittsring, Hammer ≥ 1 Schlag je 0,6 s (1×), Glocke bei Fertigstellung; Kamerafahrt in die Draufsicht ruckelfrei | Playtest + Screenshot |
 | B59 | Performance: alle 8 Sockel bebaut + Kuppel sichtbar, bei 3×: 60 FPS bei 1280×720 WebGL2 (Referenzrechner); Smartphone ≥ 45 FPS bei 1× und ≥ 30 FPS bei 3× | Playtest |
 | B60 | Bestehende M1-Kriterien A1–A16 weiter bestanden (A10 mit E-Loslassen) | ja |
+| B61 | Fußkamera (8.1a): Baumkrone zwischen Kamera und Figur → `camera.crownsOccluding > 0` und ausgeblendet (`crownsFaded > 0`), horizontaler Kameraabstand zur Figur bleibt > `camera.distance` − 1 m; Kamera umgedreht → nach `fadeTime` wieder alle eingeblendet | ja |
+| B62 | Speicherstand-Härtung (9): Stand mit Stapel n = 200 000 startet in < 30 s ohne Fehler, Stapel ≤ 9, `dropped()` ≤ 72; absurde Werte für Stapellimit/Plätze/Zeitreserve/`crystalReturns` werden begrenzt bzw. verworfen | ja |
 
 ---
 

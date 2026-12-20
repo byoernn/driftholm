@@ -1,7 +1,7 @@
 import * as THREE from 'three/webgpu';
 import RAPIER from '@dimforge/rapier3d-compat';
 import { TUNING } from './config/tuning';
-import { isTouchDevice, TOUCH_CODES } from './input/touch';
+import { isTouchDevice, TOUCH_CODES, type TouchContext } from './input/touch';
 import { BELT_ACTIONS, Input, requestPointerLockSafe, type Action } from './input/input';
 import { createIsland, decorateIsland, type IslandData } from './world/island';
 import { createSky } from './world/sky';
@@ -12,15 +12,16 @@ import { CameraRig } from './camera/cameraRig';
 import { DEG } from './core/math';
 import { Targets } from './world/targets';
 import { Projectiles } from './world/projectiles';
-import { Hud, newWorldLabel, type WorldLabel } from './ui/hud';
+import { Hud, newWorldLabel, type HudState, type WorldLabel } from './ui/hud';
 import { Sfx } from './audio/audio';
 import { BaseSim, type SimEvent, type SpawnPoint } from './systems/base';
 import { BaseView } from './world/baseView';
 import { RelicsView } from './world/relicsView';
+import { CrownFade } from './world/crownFade';
 import { TimeControl, fixedSteps, type TimeStep } from './systems/time';
 import {
-  BuildViewState, clockwiseOrder, cursorPick, fitView, initialSelection, markReason, nearestPoint,
-  projectView, socketMarks, stepSelection, viewCameraPosition, type Mark, type P2, type V3,
+  BuildViewState, clockwiseOrder, cursorPick, fitView, fitViewPx, initialSelection, markReason, marksSignature, nearestPoint,
+  projectView, socketMarks, stepSelection, viewCameraPosition, type Mark, type P2, type PxRect, type V3,
 } from './systems/buildView';
 import { BuildingMenuState, menuHeader, menuRows, rateText, type MenuRow } from './systems/buildingMenu';
 import { InteractHold, interactKind } from './systems/interact';
@@ -90,14 +91,17 @@ async function boot() {
 
   const P = TUNING.player;
   const spawn = new THREE.Vector3(P.spawnX, island.heightAt(P.spawnX, P.spawnZ) + P.spawnLift, P.spawnZ);
+  const crowns: THREE.Mesh[] = [];
   const homeDecor = decorateIsland(island, 11, [
     ...TUNING.build.sockets.map((s) => ({ x: s.x, z: s.z, r: 4.5 })),
     ...spawnPoints.filter((s) => TUNING.relics.spawns.find((r) => r.id === s.id)!.island === 'home').map((s) => ({ x: s.x, z: s.z, r: 2 })),
     { x: spawn.x, z: spawn.z, r: 4 },
-  ]);
+  ], { crowns });
   const nbDecor = decorateIsland(nb, NI.seed + 5, TUNING.relics.spawns.filter((r) => r.island === 'neighbor').map((r) => ({
     x: Math.cos(r.angleDeg * DEG) * r.r, z: Math.sin(r.angleDeg * DEG) * r.r, r: 2,
-  })), { count: 9, roots: 12 });
+  })), { count: 9, roots: 12, crowns });
+  const crownFade = new CrownFade();
+  crownFade.add(crowns);
   // Bäume/Felsen bekommen einfache Collider
   const decorColliders = (data: IslandData, off: THREE.Vector3) => {
     data.group.children.forEach((c, i) => {
@@ -282,9 +286,23 @@ async function boot() {
   };
   /** Kamera-Ziel vor dem Einpassen (Inselmitte, zur Figur hin verschoben) */
   const viewBaseFocus = { x: 0, y: 0, z: 0 };
+  /** Touch-Bedienflächen der Bauansicht (CSS-px), die keinen Sockel-Marker verdecken dürfen (B13). */
+  const TOUCH_BLOCKERS = ['#belt', '#energy', '.time-switch', '.tbtn-pause', '.tbtn-cancel', '.tbtn-confirm', '.tbtn-drop', '#view-info'];
+  const touchBlockers = (): PxRect[] => {
+    const out: PxRect[] = [];
+    for (const sel of TOUCH_BLOCKERS) {
+      const el = document.querySelector(sel) as HTMLElement | null;
+      if (!el) continue;
+      const b = el.getBoundingClientRect();
+      if (b.width > 0 && b.height > 0 && getComputedStyle(el).display !== 'none') out.push({ x: b.x, y: b.y, w: b.width, h: b.height });
+    }
+    return out;
+  };
   const computeViewPoints = () => {
     const aspect = innerWidth / innerHeight;
-    const fit = fitView(viewBaseFocus, viewYaw, aspect, socketTops, input.usingTouch ? V.safeTouch : V.safeDesktop);
+    const fit = input.usingTouch
+      ? fitViewPx(viewBaseFocus, viewYaw, innerWidth, innerHeight, socketTops, touchBlockers())
+      : fitView(viewBaseFocus, viewYaw, aspect, socketTops, V.safeDesktop);
     viewHeight = fit.height;
     viewFocus.x = fit.focus.x; viewFocus.y = fit.focus.y; viewFocus.z = fit.focus.z;
     viewCam = viewCameraPosition(viewFocus, viewYaw, viewHeight);
@@ -292,9 +310,15 @@ async function boot() {
     toPx(projectView({ x: 0, y: viewBaseFocus.y, z: 0 }, viewCam, viewYaw, V.pitchDeg, V.fov, aspect), center);
   };
   const viewKey = () => sim.belt.slots[view.relicSlot]?.key ?? null;
-  const refreshMarks = () => {
+  /** Signatur der Markierungen (Relikt-Art + Zustand je Sockel) – Neuberechnung nur bei Zustandswechsel (Review R7). */
+  let marksSig = -1, marksKey: string | null = null;
+  const refreshMarks = (force = false) => {
     const p = player.position;
-    marks = socketMarks(sim, viewKey(), { x: p.x, z: p.z });
+    const key = viewKey();
+    const sig = marksSignature(sim, key, p.x, p.z);
+    if (!force && sig === marksSig && key === marksKey) return;
+    marksSig = sig; marksKey = key;
+    marks = socketMarks(sim, key, { x: p.x, z: p.z });
     selectable = marks.map((m) => m === 'free');
     order = clockwiseOrder(points, center, selectable);
     if (view.socket >= 0 && !selectable[view.socket]) view.socket = -1;
@@ -313,19 +337,23 @@ async function boot() {
     const k = V.focusTowardPlayer;
     viewBaseFocus.x = p.x * k; viewBaseFocus.z = p.z * k;
     viewBaseFocus.y = socketTops.reduce((a, s) => a + s.y, 0) / socketTops.length;
-    computeViewPoints();
     view.openWith(slot, -1, { x: innerWidth / 2, y: innerHeight / 2 });
+    // Touch: Bedienflächen der Bauansicht sofort einblenden, damit die Kamera sich an ihre tatsächliche Lage anpasst
+    if (input.usingTouch) updateHud(0, null);
+    computeViewPoints();
     const pk = viewKey();
     marks = socketMarks(sim, pk, { x: p.x, z: p.z });
     view.socket = initialSelection(sim, marks, { x: p.x, z: p.z }, preferred);
-    refreshMarks();
+    refreshMarks(true);
     if (view.socket >= 0) view.cursor = { x: points[view.socket].x, y: points[view.socket].y };
     rig.startTransition(V.transitionTime);
     const auto = V.autoSlow as string;
     if ((auto === 'always' || (auto === 'combat' && enemiesActive())) && timeCtl.step !== 'slow') {
-      timeCtl.set('slow');
-      sfx.setTimeStep('slow');
-      view.autoSlowed = true;
+      // nur, wenn die Zeitlupe tatsächlich angeht (Zeitreserve, 6.6)
+      if (timeCtl.set('slow')) {
+        sfx.setTimeStep('slow');
+        view.autoSlowed = true;
+      }
     }
     sfx.woodClick();
     return true;
@@ -370,17 +398,30 @@ async function boot() {
     if (!sim.belt.slots[slot]) { viewDeny(); return; }
     if (!player.state.grounded || !onHome()) { hint('Nur stehend auf deiner Insel ablegen'); viewDeny(); return; }
     const p = player.position, f = player.facingYaw, d = TUNING.belt.dropForward;
-    sim.drop(slot, p.x - Math.sin(f) * d, p.y + 0.3, p.z - Math.cos(f) * d);
+    sim.drop(slot, p.x - Math.sin(f) * d, p.y + TUNING.belt.dropHeight, p.z - Math.cos(f) * d);
     refreshMarks();
   };
 
   // ---------- Gebäudemenü ----------
   let menuRowsCache: MenuRow[] = [];
+  /** Zeilen nur bei Zustandswechsel neu bauen (Review R7): Sockel, Zustand, an/aus, Reparatur, gerundete HP/Kosten. */
+  const menuSigParts: (string | number | boolean | null)[] = [];
+  const refreshMenuRows = (s: (typeof sim.sockets)[number], force = false) => {
+    const P = menuSigParts;
+    P.length = 0;
+    P.push(s.id, s.state, s.type, s.variant, s.on, s.repairing, Math.round(s.hp), Math.round(s.drawn));
+    let same = !force && P.length === menuLast.length;
+    for (let i = 0; same && i < P.length; i++) if (P[i] !== menuLast[i]) same = false;
+    if (same) return;
+    menuLast.length = 0; menuLast.push(...P);
+    menuRowsCache = menuRows(s, sim, false);
+  };
+  const menuLast: (string | number | boolean | null)[] = [];
   const openMenu = (socket: number, byHold: boolean) => {
     const s = sim.sockets[socket];
     if (!s || s.state === 'empty' || s.state === 'demolishing') return;
     menu.openAt(socket, byHold);
-    menuRowsCache = menuRows(s, sim, false);
+    refreshMenuRows(s, true);
     sfx.paper();
   };
   const closeMenu = () => { if (menu.open) { menu.close(); sfx.woodClick(); } };
@@ -416,6 +457,8 @@ async function boot() {
   let timeDenied = false;
   const setTime = (step: TimeStep) => {
     if (step === timeCtl.step) return;
+    // tot / Respawn: keine Zeitlupe (sie würde nur Reserve verbrauchen)
+    if (step === 'slow' && player.dead) { sfx.deny(); timeDenied = true; return; }
     if (!timeCtl.set(step, { enemiesActive: enemiesActive() })) {
       // zu wenig Zeitreserve (6.6) bzw. Schnell im Kampf (M3): Doppelklopfen, Anzeige wackelt
       sfx.deny(); timeDenied = true;
@@ -489,6 +532,7 @@ async function boot() {
         hint(e.reason === 'stack' ? 'Stapel voll – Relikt verbauen oder ablegen' : 'Gürtel voll – Relikt verbauen oder ablegen', TUNING.belt.fullToastCooldown);
         break;
       case 'dropped': sfx.plop(); saveDirty = true; break;
+      case 'pylonAutoOff': sfx.deny(); hint('Schild abgeschaltet – keine Energie', 0); saveDirty = true; break;
       default: saveDirty = true;
     }
   };
@@ -500,6 +544,8 @@ async function boot() {
   let last = performance.now();
   let jumpEdge = false;
   let lastSteps = 0;
+  /** abgegebene Schüsse gesamt (Debug-API, B40) */
+  let shotsFired = 0;
   let creakTimer = 0;
   const repairTimers = new Map<number, number>();
   const barrelDir = new THREE.Vector3();
@@ -531,6 +577,7 @@ async function boot() {
       if (active) sim.turretStarved = starved;
       if (shot) {
         if (!starved) sim.payShot();
+        shotsFired++;
         shots.fire(shot.origin, shot.dir);
         rig.addKick(TUNING.turret.recoilKickDeg * DEG);
         rig.addShake(TUNING.camera.shakePerShot);
@@ -584,7 +631,7 @@ async function boot() {
         }
         selectViewSocket(view.stick(input.stick.x, input.stick.y, points, selectable));
         for (const t of input.touch.takeTaps()) {
-          const i = nearestPoint(t, points, Math.max(V.touchHitPx, 44));
+          const i = nearestPoint(t, points, V.touchHitPx);
           if (i < 0) continue;
           if (selectable[i]) selectViewSocket(i); else { view.touched = i; sfx.deny(); }
         }
@@ -597,7 +644,7 @@ async function boot() {
         const s = sim.sockets[menu.socket];
         if (!s || s.state === 'empty' || s.state === 'demolishing') closeMenu();
         else {
-          menuRowsCache = menuRows(s, sim, false);
+          refreshMenuRows(s);
           const n = menuRowsCache.length;
           if (anyPressed('menuUp', false)) { menu.move(-1, n); sfx.tick(); }
           if (anyPressed('menuDown', false)) { menu.move(1, n); sfx.tick(); }
@@ -669,8 +716,14 @@ async function boot() {
       // ----- Simulation (Zeitfaktor) -----
       const footControl = mode === 'foot' && !view.open && !menu.open && !contextChanged;
       if (footControl) { if (input.pressed('jump')) jumpEdge = true; } else jumpEdge = false;
-      // Zeitreserve (Echtzeit; Gebäudemenü verbraucht nichts, Pause ruft dies nicht auf)
-      timeCtl.updateReserve(dt, !menu.open);
+      // Tod: Zeit springt auf Normal (Respawn-Warten soll keine Reserve fressen)
+      if (player.dead && timeCtl.step === 'slow') {
+        timeCtl.set('normal');
+        sfx.setTimeStep('normal');
+        sfx.timeChange('normal');
+      }
+      // Zeitreserve (Echtzeit; auch im Gebäudemenü, nicht in der Pause – dann wird dies nicht aufgerufen – und nicht im Tod)
+      timeCtl.updateReserve(dt, !player.dead);
       if (timeCtl.emptied) {
         timeCtl.emptied = false;
         sfx.setTimeStep('normal');
@@ -762,6 +815,8 @@ async function boot() {
       barrel = { x: tmpV.x * innerWidth / 2, y: -tmpV.y * innerHeight / 2 };
     }
     camera.updateMatrixWorld();
+    // Baumkronen vor der Fußkamera ausblenden (statt die Kamera zu verkürzen)
+    crownFade.update(camera.position, player.renderPosition, dt, mode === 'foot' && !view.open);
 
     const focus = view.open ? tmpV.set(viewFocus.x, viewFocus.y, viewFocus.z) : mode === 'foot' || !activeTurretObj ? player.renderPosition : activeTurretObj.group.position;
     sky.sun.target.position.copy(focus);
@@ -782,7 +837,7 @@ async function boot() {
       if (s.state !== 'ready') continue;
       const b = baseView.socketBottom(s.id);
       const d = Math.hypot(b.x - player.position.x, b.z - player.position.z);
-      if (s.type === 'generator') hum = Math.max(hum, 1 - d / 30);
+      if (s.type === 'generator') hum = Math.max(hum, 1 - d / TUNING.audio.humRange);
       if (s.type === 'windmill' && d < nearestMill) { nearestMill = d; millPos = b; }
       if (s.repairing) {
         const t = (repairTimers.get(s.id) ?? 0) - simDt;
@@ -794,13 +849,21 @@ async function boot() {
       }
     }
     sfx.setHum(Math.max(0, hum));
-    creakTimer += simDt * Math.max(0.1, 2.4 * sim.wind);
+    creakTimer += simDt * Math.max(TUNING.audio.creakMinSpeed, TUNING.build.buildings.windmill.rotorSpeed * sim.wind);
     if (creakTimer >= TUNING.audio.creakInterval) {
       creakTimer = 0;
       if (millPos && nearestMill <= TUNING.audio.creakRange) { const sp = spatial(millPos.x, millPos.y, millPos.z); sfx.creak(sp.dist, sp.pan); }
     }
   };
 
+  const touchCtx: TouchContext = { mode: 'foot', paused: false, interactLabel: '', gear: false, timeStep: 'normal', reserve: 1, reserveLow: false, timeDenied: false, canConfirm: false };
+  const hudCtx: HudState = {
+    mode: 'foot', fuel: 1, heat: 0, overheated: false, turretStarved: false, score: 0, barrel: null, gamepad: false, touch: false,
+    energy: { stored: 0, capacity: 0, netSmoothed: 0, starved: false, wind: 0 },
+    time: { step: 'normal', display: 1, sinceChange: 0, reserve: 0, reserveMax: 0, denied: false },
+    belt: { slots: [], selected: 0, stackLimit: 0 },
+    viewOpen: false, menuOpen: false,
+  };
   const keyHint = (k: string, p: string) => `<kbd>${input.usingGamepad ? p : k}</kbd>`;
   const viewInfoHtml = (): { html: string; amber: boolean } => {
     const slot = sim.belt.slots[view.relicSlot];
@@ -833,11 +896,13 @@ async function boot() {
       else if (ns.state === 'ready') touchLabel = ns.type === 'turret' ? 'Turm besetzen' : ns.type === 'pylon' ? 'Schild an/aus' : '⚙ Gebäude';
     }
     const gear = !!ns && mode === 'foot' && !view.open && !menu.open && ns.state === 'ready' && (ns.type === 'turret' || ns.type === 'pylon');
-    input.touch.update({
-      mode: view.open ? 'view' : menu.open ? 'menu' : mode, paused, interactLabel: touchLabel, gear,
-      timeStep: timeCtl.step, reserve: timeCtl.reserveMax > 0 ? timeCtl.reserve / timeCtl.reserveMax : 0,
-      reserveLow: timeCtl.reserve < TUNING.time.reserve.lowWarn, timeDenied, canConfirm: view.canConfirm && view.socket >= 0 && !!sim.belt.slots[view.relicSlot],
-    });
+    // Kontextobjekte werden wiederverwendet (keine Speicheranlage je Bild, Review R7)
+    const tc = touchCtx;
+    tc.mode = view.open ? 'view' : menu.open ? 'menu' : mode; tc.paused = paused; tc.interactLabel = touchLabel; tc.gear = gear;
+    tc.timeStep = timeCtl.step; tc.reserve = timeCtl.reserveMax > 0 ? timeCtl.reserve / timeCtl.reserveMax : 0;
+    tc.reserveLow = timeCtl.reserve < TUNING.time.reserve.lowWarn; tc.timeDenied = timeDenied;
+    tc.canConfirm = view.canConfirm && view.socket >= 0 && !!sim.belt.slots[view.relicSlot];
+    input.touch.update(tc);
     const lockHint = !testMode && !paused && !pad && !input.usingTouch && !input.pointerLocked && !view.open && !menu.open ? `<kbd>Klick</kbd> Klicken für Mausblick<br>` : '';
     const E = keyHint('E', 'Y');
     if (input.usingTouch || view.open) hud.setHint('');
@@ -859,15 +924,16 @@ async function boot() {
 
     const t = activeTurretObj;
     const e = sim.energySnapshot();
-    hud.update(dt, {
-      mode, fuel: player.state.fuel, heat: t ? t.heatRatio : 0, overheated: t ? t.isOverheated : false,
-      turretStarved: mode === 'turret' && sim.turretStarved,
-      score: targets.score, barrel, gamepad: pad, touch: input.usingTouch,
-      energy: { stored: e.stored, capacity: e.capacity, netSmoothed: e.netSmoothed, starved: e.starved, wind: e.wind },
-      time: { step: timeCtl.step, display: timeCtl.displayFactor, sinceChange: timeCtl.sinceChange, reserve: timeCtl.reserve, reserveMax: timeCtl.reserveMax, denied: timeDenied },
-      belt: { slots: sim.belt.slots, selected: view.open ? view.relicSlot : sim.belt.selected, stackLimit: sim.belt.stackLimit },
-      viewOpen: view.open, menuOpen: menu.open,
-    });
+    const hs = hudCtx;
+    hs.mode = mode; hs.fuel = player.state.fuel; hs.heat = t ? t.heatRatio : 0; hs.overheated = t ? t.isOverheated : false;
+    hs.turretStarved = mode === 'turret' && sim.turretStarved;
+    hs.score = targets.score; hs.barrel = barrel; hs.gamepad = pad; hs.touch = input.usingTouch;
+    hs.energy.stored = e.stored; hs.energy.capacity = e.capacity; hs.energy.netSmoothed = e.netSmoothed; hs.energy.starved = e.starved; hs.energy.wind = e.wind;
+    const ht = hs.time;
+    ht.step = timeCtl.step; ht.display = timeCtl.displayFactor; ht.sinceChange = timeCtl.sinceChange; ht.reserve = timeCtl.reserve; ht.reserveMax = timeCtl.reserveMax; ht.denied = timeDenied;
+    hs.belt.slots = sim.belt.slots; hs.belt.selected = view.open ? view.relicSlot : sim.belt.selected; hs.belt.stackLimit = sim.belt.stackLimit;
+    hs.viewOpen = view.open; hs.menuOpen = menu.open;
+    hud.update(dt, hs);
     if (view.open) {
       const info = viewInfoHtml();
       hud.setViewInfo(info.html, view.denyTimer > 0, info.amber);
@@ -911,7 +977,7 @@ async function boot() {
     camera.aspect = innerWidth / innerHeight;
     camera.updateProjectionMatrix();
     renderer.setSize(innerWidth, innerHeight);
-    if (view.open) computeViewPoints();
+    if (view.open) { computeViewPoints(); refreshMarks(true); }
   });
 
   // ---------- Debug-API für QA (Playwright) ----------
@@ -935,11 +1001,11 @@ async function boot() {
           ? { index: ti, yaw: t.state.yaw, pitch: t.state.pitch, aimYaw: t.state.aimYaw, aimPitch: t.state.aimPitch, heat: t.state.heat, overheated: t.state.overheated, starved: mode === 'turret' && sim.turretStarved }
           : { index: -1, yaw: 0, pitch: 0, aimYaw: 0, aimPitch: 0, heat: 0, overheated: false, starved: false },
         camera: {
-          fov: camera.fov, transitioning: rig.transitioning, progress: rig.progress, yaw: rig.yaw, pitch: rig.pitch,
+          fov: camera.fov, transitioning: rig.transitioning, crownsOccluding: crownFade.occluding, crownsFaded: crownFade.faded, progress: rig.progress, yaw: rig.yaw, pitch: rig.pitch,
           position: { x: camera.position.x, y: camera.position.y, z: camera.position.z },
           quaternion: { x: camera.quaternion.x, y: camera.quaternion.y, z: camera.quaternion.z, w: camera.quaternion.w },
         },
-        score: targets.score, shots: shots.count,
+        score: targets.score, shots: shots.count, shotsFired,
         nearTurret: near >= 0 && isReadyTurret(near) ? near : -1,
         nearSocket: near,
         energy: { stored: e.stored, capacity: e.capacity, income: e.income, drain: e.drain, net: e.net, netSmoothed: e.netSmoothed, wind: e.wind, starved: e.starved },
@@ -996,7 +1062,9 @@ async function boot() {
     damage: (socket: number, hp: number) => sim.damage(socket, hp),
     togglePylon: (socket: number) => sim.togglePylon(socket),
     setTimeScale: (step: TimeStep | number, opts: { instant?: boolean } = {}) => {
-      const s: TimeStep = typeof step === 'number' ? (step < 0.65 ? 'slow' : step > 2 ? 'fast' : 'normal') : step;
+      const T = TUNING.time;
+      // Zahl → nächste Stufe (Grenzen in der Mitte zwischen den Faktoren)
+      const s: TimeStep = typeof step === 'number' ? (step < (T.slow + T.normal) / 2 ? 'slow' : step > (T.normal + T.fast) / 2 ? 'fast' : 'normal') : step;
       const ok = timeCtl.set(s, { instant: !!opts.instant });
       if (ok) sfx.setTimeStep(timeCtl.step);
       if (ok && view.open) view.userChangedTime = true;

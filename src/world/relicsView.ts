@@ -118,8 +118,8 @@ export class RelicsView {
     } else if (e.kind === 'relicReturned') {
       // Kristall kehrt als Funke vom Sockel zurück
       const p = socketPos(e.socket);
-      this.tmp.set(p.x, p.y + 1.5, p.z);
-      this.fly(e.key, this.tmp, 0.8);
+      this.tmp.set(p.x, p.y + TUNING.relics.returnFlyHeight, p.z);
+      this.fly(e.key, this.tmp, TUNING.relics.returnFlyTime);
     }
   }
 

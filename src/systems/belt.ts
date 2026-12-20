@@ -54,8 +54,8 @@ export class Belt {
    * Stapel über dem Limit), wird als Liste von Relikt-Schlüsseln zurückgegeben (Aufrufer legt sie ab).
    */
   setCapacity(slots: number, stackLimit: number): RelicKey[] {
-    const n = Math.max(1, Math.min(TUNING.belt.slotsMax, Math.floor(slots)));
-    this.stackLimit = Math.max(1, Math.floor(stackLimit));
+    const n = Math.max(1, Math.min(TUNING.belt.slotsMax, Math.floor(slots) || 1));
+    this.stackLimit = Math.max(1, Math.min(Math.max(...TUNING.belt.stackSteps), Math.floor(stackLimit) || 1));
     const spill: RelicKey[] = [];
     const old = this.slots;
     this.slots = new Array(n).fill(null);
@@ -132,22 +132,27 @@ export class Belt {
    */
   load(slots: unknown[], selected: unknown, slotCount?: unknown, stackLimit?: unknown): RelicKey[] {
     const B = TUNING.belt;
-    const okInt = (v: unknown, lo: number, hi: number) => typeof v === 'number' && Number.isFinite(v) && v >= lo && v <= hi;
-    const count = okInt(slotCount, 1, B.slotsMax) ? Math.floor(slotCount as number) : B.slotsStart;
-    this.stackLimit = okInt(stackLimit, 1, 99) ? Math.floor(stackLimit as number) : B.stackStart;
+    const maxStack = Math.max(...B.stackSteps);
+    const maxSpill = TUNING.save.maxDropped;
+    const count = typeof slotCount === 'number' && Number.isInteger(slotCount) && slotCount >= 1 && slotCount <= B.slotsMax ? slotCount : B.slotsStart;
+    // Stapellimit nur aus den erlaubten Stufen (Review R2)
+    this.stackLimit = typeof stackLimit === 'number' && B.stackSteps.includes(stackLimit) ? stackLimit : B.stackStart;
     this.slots = new Array(count).fill(null);
     const spill: RelicKey[] = [];
+    const pushSpill = (key: RelicKey, n: number) => { for (let k = 0; k < n && spill.length < maxSpill; k++) spill.push(key); };
     for (let i = 0; i < slots.length; i++) {
+      if (i >= count && spill.length >= maxSpill) break;
       const s = slots[i] as { key?: unknown; n?: unknown } | null;
-      if (!s || typeof s.key !== 'string' || !parseRelicKey(s.key) || typeof s.n !== 'number' || !(s.n >= 1)) continue;
+      if (!s || typeof s !== 'object' || typeof s.key !== 'string' || !parseRelicKey(s.key) || typeof s.n !== 'number' || !(s.n >= 1)) continue;
       const key = s.key as RelicKey;
-      const n = Math.floor(s.n);
-      if (i >= count || this.slotOf(key) >= 0) { for (let k = 0; k < n; k++) spill.push(key); continue; }
+      // unplausible Stapel kappen (QA F1): mehr als die größte Stapelstufe gibt es nie
+      const n = Math.min(maxStack, Math.floor(s.n));
+      if (i >= count || this.slotOf(key) >= 0) { pushSpill(key, n); continue; }
       const keep = Math.min(this.stackLimit, n);
       this.slots[i] = { key, n: keep };
-      for (let k = keep; k < n; k++) spill.push(key);
+      pushSpill(key, n - keep);
     }
-    this.selected = typeof selected === 'number' && selected >= 0 && selected < this.slots.length ? Math.floor(selected) : 0;
+    this.selected = typeof selected === 'number' && Number.isInteger(selected) && selected >= 0 && selected < this.slots.length ? selected : 0;
     return spill;
   }
 

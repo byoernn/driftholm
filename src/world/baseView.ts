@@ -465,11 +465,11 @@ export class BaseView {
     let geo: THREE.BufferGeometry, edges: THREE.BufferGeometry;
     if (type === 'turret') {
       if (!this.turretGhostGeo) {
+        // aus der echten Turm-Geometrie abgeleitet (Review R6): Turm mit Fuß auf Höhe −socketHeight, also Oberkante Sockel = 0
         const p = new PartList();
-        p.add(new THREE.CylinderGeometry(1.2, 1.38, 0.8, 8), '#fff', [0, 0.4, 0]);
-        p.add(new THREE.CylinderGeometry(0.85, 0.95, 0.7, 10), '#fff', [0, 1.25, 0]);
-        p.add(new THREE.BoxGeometry(0.8, 0.45, 0.8), '#fff', [0, 1.9, 0]);
-        for (const x of [-0.22, 0.22]) p.add(new THREE.CylinderGeometry(0.09, 0.12, 1.8, 8), '#fff', [x, 1.95, -1.1], [Math.PI / 2, 0, 0]);
+        const t = new Turret(new THREE.Vector3(0, -TUNING.build.socketHeight, 0), 0);
+        t.group.updateMatrixWorld(true);
+        t.group.traverse((o) => { if ((o as THREE.Mesh).isMesh) p.addMesh(o as THREE.Mesh, '#fff'); });
         this.turretGhostGeo = p.merge();
       }
       geo = this.turretGhostGeo;

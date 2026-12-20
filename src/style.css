@@ -178,8 +178,24 @@ body.touch-mode #view-info > div { overflow: hidden; text-overflow: ellipsis; }
 body.touch-mode #toast { bottom: auto; top: calc(124px + env(safe-area-inset-top)); }
 body.touch-mode #wind-pennant { display: none; }
 body.touch-mode #energy-net { min-width: 46px; font-size: 12px; }
-body.touch-mode #bmenu { left: auto; right: calc(16px + env(safe-area-inset-right)); top: 50%; }
-body.touch-mode #bmenu .bm-row { pointer-events: auto; }
+/* Touch-Gebäudemenü (QA F3): unter dem Gürtel und dem ✕-Knopf, rechtsbündig, Zeilen zweispaltig (je 48 px hoch);
+   das Panel fängt Tipps selbst ab (R3) */
+body.touch-mode #bmenu { left: auto; right: calc(16px + env(safe-area-inset-right)); top: calc(126px + env(safe-area-inset-top)); transform: scale(calc(.9 + .1 * var(--anim, 0)));
+  transform-origin: top right; width: min(420px, calc(100vw - 210px)); padding: 6px 8px; box-sizing: border-box; pointer-events: auto; }
+body.touch-mode #bmenu .bm-title { font-size: 15px; margin-bottom: 2px; }
+body.touch-mode #bmenu .bm-rows { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; margin-top: 5px; }
+body.touch-mode #bmenu .bm-row { pointer-events: auto; margin-top: 0; flex-direction: column; align-items: flex-start; justify-content: center; padding: 0 8px; line-height: 1.15; }
+body.touch-mode #bmenu .bm-row small { margin-left: 0; text-align: left; font-size: 10px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+body.touch-mode #bmenu .bm-row.armed small { white-space: normal; }
+/* Toast bei offenem Gebäudemenü unten, damit er das Menü nicht verdeckt */
+body.touch-mode #hud.menu #toast { top: auto; bottom: calc(10px + env(safe-area-inset-bottom)); }
+/* Touch-Bauansicht (B13/H7): Gürtel unten zwischen „Ablegen“ und „Bauen ✓“, Infofeld oben unter der Energieleiste;
+   der Toast liegt über dem Infofeld und verdeckt so keine Sockel. Die Kamera passt sich an die tatsächlichen Flächen an. */
+body.touch-mode.build-view #belt { top: auto; bottom: calc(2px + env(safe-area-inset-bottom)); padding: 3px 7px; }
+body.touch-mode.build-view #view-info { bottom: auto; top: calc(34px + env(safe-area-inset-top)); left: calc(210px + env(safe-area-inset-left)); right: calc(76px + env(safe-area-inset-right));
+  transform: none; max-width: none; text-align: center; padding: 2px 8px; line-height: 1.25; }
+body.touch-mode #hud.view #toast { bottom: auto; top: calc(34px + env(safe-area-inset-top)); left: calc(210px + env(safe-area-inset-left)); right: calc(76px + env(safe-area-inset-right));
+  transform: none; text-align: center; z-index: 2; background: #2b1d12; padding: 6px 8px; border-radius: 10px; overflow: hidden; text-overflow: ellipsis; }
 body.touch-mode #hold-ring { display: none; }
 .tbtn-gear { width: 48px; height: 48px; right: calc(18px + env(safe-area-inset-right)); top: calc(114px + env(safe-area-inset-top)); font-size: 24px; }
 .tbtn-confirm { width: 84px; height: 84px; right: calc(22px + env(safe-area-inset-right)); bottom: calc(22px + env(safe-area-inset-bottom)); background: #5f8f3acc; }

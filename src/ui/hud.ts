@@ -81,7 +81,7 @@ export class Hud {
   private holdRing = $('hold-ring');
   private labelsEl = $('labels');
   private slotEls: HTMLElement[] = [];
-  private labelEls: { root: HTMLElement; mark: HTMLElement; ring: SVGCircleElement; ringBox: HTMLElement; hp: HTMLElement; hpFill: HTMLElement; icon: HTMLElement; last: string }[] = [];
+  private labelEls: { root: HTMLElement; mark: HTMLElement; ring: SVGCircleElement; ringBox: HTMLElement; hp: HTMLElement; hpFill: HTMLElement; icon: HTMLElement; last: string; shown: boolean; lx: number; ly: number; lprog: number; lhp: number }[] = [];
   private lastHint = '';
   private hitTimer = 0;
   private toastTimer = 0;
@@ -115,14 +115,14 @@ export class Hud {
       this.labelEls.push({
         root, mark: root.querySelector('.mark')!, icon: root.querySelector('.mark i')!,
         ringBox: root.querySelector('.ring')!, ring: root.querySelector('.fg')!,
-        hp: root.querySelector('.hp')!, hpFill: root.querySelector('.hp div')!, last: '',
+        hp: root.querySelector('.hp')!, hpFill: root.querySelector('.hp div')!, last: '', shown: true, lx: NaN, ly: NaN, lprog: -1, lhp: -1,
       });
     }
-    this.menuRowsEl.addEventListener('pointerdown', (e) => {
-      const row = (e.target as HTMLElement).closest('.bm-row') as HTMLElement | null;
-      if (!row) return;
+    // Das Panel fängt Tipps selbst ab (Review R3): Tippen auf den Infokopf schließt nicht, nur Tippen außerhalb.
+    this.menu.addEventListener('pointerdown', (e) => {
       e.preventDefault(); e.stopPropagation();
-      this.onMenuRow?.(Number(row.dataset.i));
+      const row = (e.target as HTMLElement).closest('.bm-row') as HTMLElement | null;
+      if (row) this.onMenuRow?.(Number(row.dataset.i));
     });
   }
 
@@ -238,6 +238,7 @@ export class Hud {
 
     if (this.toastTimer > 0) { this.toastTimer -= dt; if (this.toastTimer <= 0) this.toastEl.classList.remove('show'); }
     this.menu.classList.toggle('open', s.menuOpen);
+    this.root.classList.toggle('menu', s.menuOpen);
     if (!s.viewOpen) { this.viewInfo.classList.remove('open'); this.viewCursor.style.opacity = '0'; }
   }
 
@@ -280,9 +281,11 @@ export class Hud {
     labels.forEach((l, i) => {
       const el = this.labelEls[i];
       if (!el) return;
-      el.root.style.display = l.visible ? '' : 'none';
+      // nur bei Änderung ins DOM schreiben (Review R7)
+      if (el.shown !== l.visible) { el.shown = l.visible; el.root.style.display = l.visible ? '' : 'none'; }
       if (!l.visible) return;
-      el.root.style.transform = `translate(${l.x.toFixed(1)}px, ${l.y.toFixed(1)}px)`;
+      const x = Math.round(l.x * 2) / 2, y = Math.round(l.y * 2) / 2;
+      if (x !== el.lx || y !== el.ly) { el.lx = x; el.ly = y; el.root.style.transform = `translate(${x}px, ${y}px)`; }
       const sig = `${l.mark}|${l.selected}|${l.touched}|${l.occupiedType}|${l.progress >= 0}|${l.paused}|${l.hp >= 0}|${l.repairing}|${l.noPower}`;
       if (sig !== el.last) {
         el.last = sig;
@@ -295,8 +298,8 @@ export class Hud {
         el.hp.classList.toggle('repairing', l.repairing);
         (el.root.querySelector('.nopower') as HTMLElement).style.display = l.noPower ? '' : 'none';
       }
-      if (l.progress >= 0) el.ring.style.strokeDasharray = `${(l.progress * 100).toFixed(1)} 100`;
-      if (l.hp >= 0) el.hpFill.style.transform = `scaleX(${l.hp.toFixed(3)})`;
+      if (l.progress >= 0) { const v = Math.round(l.progress * 1000); if (v !== el.lprog) { el.lprog = v; el.ring.style.strokeDasharray = `${(v / 10).toFixed(1)} 100`; } }
+      if (l.hp >= 0) { const v = Math.round(l.hp * 1000); if (v !== el.lhp) { el.lhp = v; el.hpFill.style.transform = `scaleX(${(v / 1000).toFixed(3)})`; } }
     });
   }
 

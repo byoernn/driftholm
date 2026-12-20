@@ -126,6 +126,21 @@ test('Bauen per Touch: Gürtel antippen, Sockel antippen, „Bauen ✓“, ✕, 
   await adv(12); // Öffnen-Animation 0,12 s
   s = await st(page);
   expect(s.buildingMenu.open).toBe(true);
+  // R3: Tipp auf den Menükopf schließt nicht; Tippen außerhalb schließt
+  const head = (await page.locator('#bmenu .bm-title').boundingBox())!;
+  await page.touchscreen.tap(head.x + head.width / 2, head.y + head.height / 2);
+  await adv(2);
+  expect((await st(page)).buildingMenu.open).toBe(true);
+  const mb = (await page.locator('#bmenu').boundingBox())!;
+  await page.touchscreen.tap(mb.x + mb.width - 6, mb.y + mb.height - 3); // Panelrand unten rechts
+  await adv(2);
+  expect((await st(page)).buildingMenu.open).toBe(true);
+  await page.touchscreen.tap(60, 240); // außerhalb
+  await adv(2);
+  expect((await st(page)).buildingMenu.open).toBe(false);
+  await page.touchscreen.tap(gb.x + gb.width / 2, gb.y + gb.height / 2);
+  await adv(12);
+  expect((await st(page)).buildingMenu.open).toBe(true);
   // Zeile antippen = ausführen (Schließen)
   const close = page.locator('#bmenu .bm-row[data-id="close"]');
   const clb = (await close.boundingBox())!;
