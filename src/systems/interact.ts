@@ -2,11 +2,21 @@ import { TUNING } from '../config/tuning';
 import type { SocketSim } from './base';
 
 /**
- * E/Y am Sockel (Spezifikation 5.2): Turm und Pylon unterscheiden Tippen (Benutzen beim Loslassen)
- * und Halten ≥ menuHoldTime (Menü öffnet noch während des Haltens). Alle anderen Sockel öffnen sofort.
+ * E/Y am Sockel (Spezifikation 5.5): Turm und Pylon unterscheiden Tippen (Benutzen beim Loslassen)
+ * und Halten ≥ menuHoldTime (Gebäudemenü öffnet noch während des Haltens). Windrad, Generator und Baustelle
+ * öffnen das Gebäudemenü beim Drücken; ein leerer Sockel öffnet die Bauansicht mit diesem Sockel.
  */
 export function usesHold(s: SocketSim): boolean {
   return s.state === 'ready' && (s.type === 'turret' || s.type === 'pylon');
+}
+
+export type InteractKind = 'buildView' | 'hold' | 'menu' | 'demolishing';
+
+/** Was E/Y (Drücken) an diesem Sockel bewirkt. */
+export function interactKind(s: SocketSim): InteractKind {
+  if (s.state === 'empty') return 'buildView';
+  if (s.state === 'demolishing') return 'demolishing';
+  return usesHold(s) ? 'hold' : 'menu';
 }
 
 export type HoldResult = 'none' | 'use' | 'openMenu';

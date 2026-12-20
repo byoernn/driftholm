@@ -1,11 +1,13 @@
 import { TUNING } from '../config/tuning';
 import { windAt } from './wind';
-import { buildingStats, relicKey, type BuildingType, type RelicKey, type Variant } from './types';
+import { Belt } from './belt';
+import { socketBlocked } from './geometry';
+import { allowedOnSocket, buildingStats, relicKey, type BuildingType, type RelicKey, type Variant } from './types';
 
 /**
- * Aufbau-Simulation (M2): Sockel, Bauzustände, Energie, Inventar, Relikt-Rückkehr.
- * Rein logisch, ohne Three.js/DOM – läuft im festen Physikschritt und ist unit-testbar.
- * Ablauf je Schritt nach Spezifikation 3.3: beginStep (Erzeugung, Pylone) → payShot (Türme) → endStep (Bau, Abriss, Timer).
+ * Aufbau-Simulation (M2): Sockel, Bauzustände, Energie, Gürtel, abgelegte Relikte, Reparatur, Relikt-Rückkehr.
+ * Rein logisch, ohne Three.js/DOM – läuft im festen Physikschritt (Simulationszeit) und ist unit-testbar.
+ * Ablauf je Schritt nach Spezifikation 3.3: beginStep (Erzeugung, Pylone) → payShot (Türme) → endStep (Bau/Reparatur, Abriss, Timer).
  */
 
 export type SocketState = 'empty' | 'building' | 'ready' | 'demolishing';
@@ -20,15 +22,15 @@ export interface SocketSim {
   /** bereits in den Bau geflossene Energie */
   drawn: number;
   hp: number;
+  /** Reparatur läuft */
+  repairing: boolean;
   /** Pylon vom Spieler eingeschaltet */
   on: boolean;
   /** Pylon hat Strom (Kuppel sichtbar) */
   powered: boolean;
   /** ohne Relikt/Energie gebaut (Debug) */
   free: boolean;
-  /** Umbau: nach dem Abriss automatisch zu bauen (Relikt bereits gebunden) */
-  next: { type: BuildingType; variant: Variant; free: boolean } | null;
-  /** Bau bekam im letzten Schritt weniger Energie als gewünscht (pausiert/verlangsamt) */
+  /** Bau/Reparatur bekam im letzten Schritt weniger Energie als gewünscht (pausiert/verlangsamt) */
   waiting: boolean;
 }
 
@@ -39,24 +41,54 @@ export type SimEvent =
   | { kind: 'demolishDone'; socket: number; type: BuildingType; variant: Variant; refund: number; relicBack: boolean }
   | { kind: 'cancel'; socket: number; type: BuildingType; variant: Variant; refund: number }
   | { kind: 'destroyed'; socket: number; type: BuildingType; variant: Variant }
-  | { kind: 'relicReturned'; key: RelicKey }
-  | { kind: 'collected'; id: string; key: RelicKey };
+  | { kind: 'repairStart'; socket: number }
+  | { kind: 'repairDone'; socket: number }
+  | { kind: 'relicReturned'; key: RelicKey; socket: number }
+  | { kind: 'relicOverflow'; key: RelicKey; socket: number }
+  | { kind: 'collected'; id: string; key: RelicKey }
+  | { kind: 'pickedUp'; key: RelicKey }
+  | { kind: 'beltFull'; key: RelicKey; spawn: string | null }
+  | { kind: 'dropped'; key: RelicKey };
 
-export interface CrystalReturn { key: RelicKey; remaining: number }
+export interface CrystalReturn { key: RelicKey; remaining: number; socket: number }
+
+/** Abgelegtes Relikt (Spezifikation 5.2). */
+export interface DroppedRelic {
+  key: RelicKey; x: number; y: number; z: number;
+  /** Simulationszeit seit dem Ablegen */
+  age: number;
+  /** Figur hat den Aufsammelradius seit dem Ablegen verlassen */
+  left: boolean;
+}
+
+/** Fundort mit Weltposition (vom Aufrufer gesetzt, da abhängig von der Inselgeometrie). */
+export interface SpawnPoint { id: string; x: number; y: number; z: number; type: BuildingType; variant: Variant }
 
 export interface EnergySnapshot {
   stored: number; capacity: number; income: number; drain: number; net: number; netSmoothed: number; wind: number; starved: boolean;
 }
 
-export interface BuildOptions { instant?: boolean; free?: boolean }
+export interface BuildOptions {
+  instant?: boolean;
+  free?: boolean;
+  /** Position der Figur (horizontal) – blockiert Sockel in ihrer Nähe */
+  player?: { x: number; z: number } | null;
+}
+
+export type BuildRefusal = 'none' | 'occupied' | 'unsuitable' | 'blocked' | 'noRelic' | 'invalid';
 
 const EPS = 1e-9;
 
 export class BaseSim {
   sockets: SocketSim[] = [];
-  inventory: Partial<Record<RelicKey, number>> = {};
+  readonly belt = new Belt();
+  dropped: DroppedRelic[] = [];
   collected = new Set<string>();
   crystalReturns: CrystalReturn[] = [];
+  /** Fundorte mit Weltposition (für pickup) */
+  spawns: SpawnPoint[] = [];
+  /** Bodenhöhe der Heimatinsel (für abgelegte Relikte); Standard 0 für Tests */
+  groundAt: (x: number, z: number) => number = () => 0;
   stored = 0;
   /** Spielzeit der Simulation (s) – Grundlage für wind(t) */
   time = 0;
@@ -81,12 +113,13 @@ export class BaseSim {
   reset() {
     this.sockets = TUNING.build.sockets.map((s) => ({
       id: s.id, x: s.x, z: s.z, state: 'empty' as SocketState, type: null, variant: null,
-      progress: 0, drawn: 0, hp: 0, on: false, powered: false, free: false, next: null, waiting: false,
+      progress: 0, drawn: 0, hp: 0, repairing: false, on: false, powered: false, free: false, waiting: false,
     }));
     for (const s of TUNING.build.sockets) {
       if (s.prebuilt) this.finishBuild(this.sockets[s.id], s.prebuilt as BuildingType, 'crystal', false, false);
     }
-    this.inventory = { ...TUNING.relics.startInventory } as Partial<Record<RelicKey, number>>;
+    this.belt.reset();
+    this.dropped = [];
     this.collected.clear();
     this.crystalReturns = [];
     this.stored = TUNING.energy.startStored;
@@ -108,11 +141,27 @@ export class BaseSim {
     return c;
   }
 
-  count(key: RelicKey): number { return this.inventory[key] ?? 0; }
+  count(key: RelicKey): number { return this.belt.count(key); }
 
-  addRelic(key: RelicKey, n = 1) {
-    const v = Math.max(0, this.count(key) + n);
-    if (v > 0) this.inventory[key] = v; else delete this.inventory[key];
+  /** Gürtel ändern (Debug giveRelic): n > 0 nimmt auf (soweit Platz), n < 0 entfernt. Gibt die tatsächliche Änderung zurück. */
+  addRelic(key: RelicKey, n = 1): number {
+    if (n >= 0) return this.belt.add(key, n);
+    return -this.belt.remove(key, -n);
+  }
+
+  /**
+   * Relikt kehrt zurück (Abriss, Abbruch, Kristall-Rückkehr). Passt es nicht in den Gürtel, wird es
+   * schwebend am Sockelrand (zur Inselmitte hin) abgelegt – nie verloren (Spezifikation 2.2).
+   */
+  giveBack(key: RelicKey, socket: number) {
+    if (this.belt.add(key, 1) === 1) return;
+    const s = this.sockets[socket];
+    const len = Math.hypot(s.x, s.z) || 1;
+    const off = TUNING.build.socketRadius + TUNING.relics.pickupRadius + 0.3;
+    const x = s.x - (s.x / len) * off, z = s.z - (s.z / len) * off;
+    // Abgelegte Relikte vom Sockel sind sofort wieder aufsammelbar, sobald man herangeht
+    this.dropped.push({ key, x, y: this.groundAt(x, z) + TUNING.relics.floatHeight, z, age: TUNING.belt.dropPickupDelay, left: true });
+    this.events.push({ kind: 'relicOverflow', key, socket });
   }
 
   /** Momentane Erzeugung in E/s (ohne Kappung). */
@@ -125,6 +174,13 @@ export class BaseSim {
       else if (s.type === 'generator') inc += buildingStats('generator', s.variant!).output;
     }
     return inc;
+  }
+
+  /** Momentaner Dauerverbrauch (eingeschaltete, versorgte Pylone) in E/s. */
+  pylonDrainRate(): number {
+    let d = 0;
+    for (const s of this.sockets) if (s.state === 'ready' && s.type === 'pylon' && s.on) d += TUNING.build.buildings.pylon.drain;
+    return d;
   }
 
   /** Schritt 1 + 2: Erzeugung, Schildpylone. */
@@ -165,33 +221,65 @@ export class BaseSim {
   /** Reicht der Speicher für einen bezahlten Schuss? */
   canPayShot(): boolean { return this.stored >= TUNING.build.buildings.turret.energyPerShot; }
 
-  /** Schritt 4 + 5: Bau (anteilig), Abriss, Relikt-Rückkehr, Zeit, Bilanz. */
+  /** Energie je HP bei der Reparatur. */
+  private repairCostPerHp(s: SocketSim): number {
+    const st = buildingStats(s.type!, s.variant!);
+    return (TUNING.build.repair.costFraction * st.cost) / st.hp;
+  }
+
+  /** Gesamtkosten einer Reparatur von jetzt bis voll (für Menütexte). */
+  repairCost(id: number): number {
+    const s = this.sockets[id];
+    if (!s || s.state !== 'ready') return 0;
+    return this.repairCostPerHp(s) * (buildingStats(s.type!, s.variant!).hp - s.hp);
+  }
+
+  /** Schritt 4 + 5: Bau und Reparatur (anteilig), Abriss, Relikt-Rückkehr, Zeit, Bilanz. */
   endStep(h: number) {
-    // Bau: Wunsch je Baustelle, bei Mangel anteilig
+    const hpRate = TUNING.build.repair.hpPerSec;
+    // Wunsch je Baustelle/Reparatur, bei Mangel anteilig (gleichrangig)
     let want = 0;
     for (const s of this.sockets) {
-      if (s.state !== 'building' || s.free) continue;
-      const st = buildingStats(s.type!, s.variant!);
-      want += Math.min((st.cost / st.buildTime) * h, Math.max(0, st.cost - s.drawn));
+      if (s.state === 'building' && !s.free) {
+        const st = buildingStats(s.type!, s.variant!);
+        want += Math.min((st.cost / st.buildTime) * h, Math.max(0, st.cost - s.drawn));
+      } else if (s.state === 'ready' && s.repairing) {
+        const st = buildingStats(s.type!, s.variant!);
+        want += Math.min(hpRate * h, st.hp - s.hp) * this.repairCostPerHp(s);
+      }
     }
     const ratio = want > 0 ? Math.min(1, this.stored / want) : 0;
     for (const s of this.sockets) {
-      if (s.state !== 'building') continue;
-      const st = buildingStats(s.type!, s.variant!);
-      if (s.free) {
-        s.progress = Math.min(1, s.progress + h / st.buildTime);
-        s.waiting = false;
-        if (s.progress >= 1 - EPS) this.finishBuild(s, s.type!, s.variant!, true, true);
-        continue;
+      if (s.state === 'building') {
+        const st = buildingStats(s.type!, s.variant!);
+        if (s.free) {
+          s.progress = Math.min(1, s.progress + h / st.buildTime);
+          s.waiting = false;
+          if (s.progress >= 1 - EPS) this.finishBuild(s, s.type!, s.variant!, true, true);
+          continue;
+        }
+        const w = Math.min((st.cost / st.buildTime) * h, Math.max(0, st.cost - s.drawn));
+        const got = w * ratio;
+        s.drawn += got;
+        this.stored -= got;
+        this.stepConsumed += got;
+        s.waiting = got < w - EPS;
+        s.progress = Math.min(1, s.drawn / st.cost);
+        if (st.cost - s.drawn <= 1e-7) this.finishBuild(s, s.type!, s.variant!, false, true);
+      } else if (s.state === 'ready' && s.repairing) {
+        const st = buildingStats(s.type!, s.variant!);
+        const cph = this.repairCostPerHp(s);
+        const w = Math.min(hpRate * h, st.hp - s.hp) * cph;
+        const got = w * ratio;
+        this.stored -= got;
+        this.stepConsumed += got;
+        s.waiting = got < w - EPS;
+        s.hp = Math.min(st.hp, s.hp + got / cph);
+        if (st.hp - s.hp <= 1e-7) {
+          s.hp = st.hp; s.repairing = false; s.waiting = false;
+          this.events.push({ kind: 'repairDone', socket: s.id });
+        }
       }
-      const w = Math.min((st.cost / st.buildTime) * h, Math.max(0, st.cost - s.drawn));
-      const got = w * ratio;
-      s.drawn += got;
-      this.stored -= got;
-      this.stepConsumed += got;
-      s.waiting = got < w - EPS;
-      s.progress = Math.min(1, s.drawn / st.cost);
-      if (st.cost - s.drawn <= 1e-7) this.finishBuild(s, s.type!, s.variant!, false, true);
     }
     if (this.stored < 0) this.stored = 0;
 
@@ -207,11 +295,13 @@ export class BaseSim {
       const r = this.crystalReturns[i];
       r.remaining -= h;
       if (r.remaining <= EPS) {
-        this.addRelic(r.key, 1);
         this.crystalReturns.splice(i, 1);
-        this.events.push({ kind: 'relicReturned', key: r.key });
+        this.giveBack(r.key, r.socket);
+        this.events.push({ kind: 'relicReturned', key: r.key, socket: r.socket });
       }
     }
+
+    for (const d of this.dropped) d.age += h;
 
     this.time += h;
     this.drain = this.stepConsumed / h;
@@ -219,7 +309,7 @@ export class BaseSim {
     this.netSmoothed += (this.net - this.netSmoothed) * (1 - Math.exp(-h / TUNING.energy.balanceSmoothing));
     let waiting = false, pylonOff = false;
     for (const s of this.sockets) {
-      if (s.state === 'building' && s.waiting) waiting = true;
+      if ((s.state === 'building' || (s.state === 'ready' && s.repairing)) && s.waiting) waiting = true;
       if (s.state === 'ready' && s.type === 'pylon' && s.on && !s.powered) pylonOff = true;
     }
     this.starved = this.stored < TUNING.energy.emptyEpsilon && (waiting || pylonOff || this.turretStarved);
@@ -230,28 +320,27 @@ export class BaseSim {
 
   setEnergy(n: number) { this.stored = Math.max(0, Math.min(this.capacity, n)); }
 
-  /** Kann auf dem Sockel dieses Gebäude gebaut werden (inkl. Umbau)? */
-  canBuild(id: number, type: BuildingType, variant: Variant, free = false): boolean {
+  /** Grund, warum auf dem Sockel nicht gebaut werden kann ('none' = erlaubt). */
+  buildRefusal(id: number, type: BuildingType, variant: Variant, opts: BuildOptions = {}): BuildRefusal {
     const s = this.sockets[id];
-    if (!s) return false;
-    if (s.state === 'building' || s.state === 'demolishing') return false;
-    if (s.state === 'ready' && s.type === type && s.variant === variant) return false;
-    if (!free && this.count(relicKey(type, variant)) <= 0) return false;
-    return true;
+    if (!s) return 'invalid';
+    if (s.state !== 'empty') return 'occupied';
+    if (!allowedOnSocket(type, id)) return 'unsuitable';
+    if (opts.player && socketBlocked(opts.player.x, opts.player.z, s.x, s.z)) return 'blocked';
+    if (!opts.free && this.count(relicKey(type, variant)) <= 0) return 'noRelic';
+    return 'none';
   }
 
-  /** Bau starten (leerer Sockel) bzw. Umbau (bebauter Sockel: erst Abriss, dann Bau). */
+  canBuild(id: number, type: BuildingType, variant: Variant, opts: BuildOptions = {}): boolean {
+    return this.buildRefusal(id, type, variant, opts) === 'none';
+  }
+
+  /** Bau auf einem leeren Sockel starten; bindet ein Relikt aus dem Gürtel (außer `free`). */
   build(id: number, type: BuildingType, variant: Variant, opts: BuildOptions = {}): boolean {
     const free = !!opts.free;
-    if (!this.canBuild(id, type, variant, free)) return false;
+    if (!this.canBuild(id, type, variant, opts)) return false;
     const s = this.sockets[id];
-    if (!free) this.addRelic(relicKey(type, variant), -1);
-    if (s.state === 'ready') {
-      s.next = { type, variant, free };
-      this.startDemolish(s);
-      if (opts.instant) { this.finishDemolish(s); this.finishBuild(s, type, variant, free, true); }
-      return true;
-    }
+    if (!free) this.belt.remove(relicKey(type, variant), 1);
     this.startBuild(s, type, variant, free);
     if (opts.instant) this.finishBuild(s, type, variant, free, true);
     return true;
@@ -263,9 +352,18 @@ export class BaseSim {
     if (!s) return false;
     if (s.state === 'building') return this.cancelBuild(s);
     if (s.state !== 'ready') return false;
-    s.next = null;
     this.startDemolish(s);
     if (opts.instant) this.finishDemolish(s);
+    return true;
+  }
+
+  /** Reparatur starten (nur fertiges, beschädigtes Gebäude ohne laufende Reparatur). */
+  repair(id: number): boolean {
+    const s = this.sockets[id];
+    if (!s || s.state !== 'ready' || s.repairing) return false;
+    if (s.hp >= buildingStats(s.type!, s.variant!).hp - 1e-9) return false;
+    s.repairing = true;
+    this.events.push({ kind: 'repairStart', socket: id });
     return true;
   }
 
@@ -291,19 +389,58 @@ export class BaseSim {
     s.hp = Math.max(0, s.hp - hp);
     if (s.hp > 0) return true;
     const type = s.type!, variant = s.variant!;
-    if (variant === 'crystal') this.crystalReturns.push({ key: relicKey(type, variant), remaining: TUNING.build.crystalReturnTime });
+    if (variant === 'crystal') this.crystalReturns.push({ key: relicKey(type, variant), remaining: TUNING.build.crystalReturnTime, socket: s.id });
     this.clear(s);
     this.events.push({ kind: 'destroyed', socket: s.id, type, variant });
     return true;
   }
 
-  /** Relikt aufsammeln (einmalig je Fundort). */
-  collect(id: string, type: BuildingType, variant: Variant): boolean {
-    if (this.collected.has(id)) return false;
-    this.collected.add(id);
+  /** Fundort-Relikt aufsammeln (einmalig). 'full' = kein Platz im Gürtel, Relikt bleibt liegen. */
+  collect(id: string, type: BuildingType, variant: Variant): 'ok' | 'full' | 'already' {
+    if (this.collected.has(id)) return 'already';
     const key = relicKey(type, variant);
-    this.addRelic(key, 1);
+    if (!this.belt.canAdd(key)) { this.events.push({ kind: 'beltFull', key, spawn: id }); return 'full'; }
+    this.collected.add(id);
+    this.belt.add(key, 1);
     this.events.push({ kind: 'collected', id, key });
+    return 'ok';
+  }
+
+  /** Aufsammeln für Fundorte und abgelegte Relikte an der Spielerposition (Spielermitte). Gibt die Zahl der Aufnahmen zurück. */
+  pickupAt(px: number, py: number, pz: number): number {
+    const R = TUNING.relics;
+    const near = (x: number, y: number, z: number) => Math.hypot(px - x, pz - z) <= R.pickupRadius && Math.abs(py - y) <= R.pickupHeight;
+    let n = 0;
+    for (const sp of this.spawns) {
+      if (this.collected.has(sp.id) || !near(sp.x, sp.y, sp.z)) continue;
+      if (this.collect(sp.id, sp.type, sp.variant) === 'ok') n++;
+    }
+    for (let i = this.dropped.length - 1; i >= 0; i--) {
+      const d = this.dropped[i];
+      const inside = near(d.x, d.y, d.z);
+      if (!inside) { d.left = true; continue; }
+      if (!this.droppedPickable(d)) continue;
+      if (!this.belt.canAdd(d.key)) { this.events.push({ kind: 'beltFull', key: d.key, spawn: null }); continue; }
+      this.belt.add(d.key, 1);
+      this.dropped.splice(i, 1);
+      this.events.push({ kind: 'pickedUp', key: d.key });
+      n++;
+    }
+    return n;
+  }
+
+  droppedPickable(d: DroppedRelic): boolean {
+    return d.left && d.age >= TUNING.belt.dropPickupDelay - 1e-9;
+  }
+
+  /** Relikt des Gürtelplatzes an (x, y, z) ablegen (Prüfung „steht auf der Heimatinsel“ macht der Aufrufer). */
+  drop(slot: number, x: number, y: number, z: number): boolean {
+    const s = this.belt.slots[slot];
+    if (!s) return false;
+    const key = s.key;
+    this.belt.removeAt(slot, 1);
+    this.dropped.push({ key, x, y, z, age: 0, left: false });
+    this.events.push({ kind: 'dropped', key });
     return true;
   }
 
@@ -318,49 +455,48 @@ export class BaseSim {
 
   private startBuild(s: SocketSim, type: BuildingType, variant: Variant, free: boolean) {
     s.state = 'building'; s.type = type; s.variant = variant;
-    s.progress = 0; s.drawn = 0; s.hp = 0; s.on = false; s.powered = false; s.free = free; s.next = null; s.waiting = false;
+    s.progress = 0; s.drawn = 0; s.hp = 0; s.repairing = false; s.on = false; s.powered = false; s.free = free; s.waiting = false;
     this.events.push({ kind: 'buildStart', socket: s.id, type, variant });
   }
 
   private finishBuild(s: SocketSim, type: BuildingType, variant: Variant, free: boolean, emit: boolean) {
     const st = buildingStats(type, variant);
     s.state = 'ready'; s.type = type; s.variant = variant;
-    s.progress = 1; s.drawn = free ? 0 : st.cost; s.hp = st.hp; s.free = free; s.next = null; s.waiting = false;
+    s.progress = 1; s.drawn = free ? 0 : st.cost; s.hp = st.hp; s.repairing = false; s.free = free; s.waiting = false;
     s.on = type === 'pylon'; s.powered = type === 'pylon';
     if (emit) this.events.push({ kind: 'buildDone', socket: s.id, type, variant });
   }
 
   private startDemolish(s: SocketSim) {
-    s.state = 'demolishing'; s.progress = 0; s.waiting = false;
+    s.state = 'demolishing'; s.progress = 0; s.waiting = false; s.repairing = false;
     this.events.push({ kind: 'demolishStart', socket: s.id, type: s.type!, variant: s.variant! });
   }
 
   private finishDemolish(s: SocketSim) {
     const type = s.type!, variant = s.variant!;
     const refund = this.demolishRefund(type, variant);
-    const next = s.next;
     this.clear(s);
     // Kapazität ist jetzt ggf. kleiner; Überschuss verfällt
     this.stored = Math.min(this.stored + refund, this.capacity);
     const relicBack = variant === 'crystal';
-    if (relicBack) this.addRelic(relicKey(type, variant), 1);
     this.events.push({ kind: 'demolishDone', socket: s.id, type, variant, refund, relicBack });
-    if (next) this.startBuild(s, next.type, next.variant, next.free);
+    if (relicBack) this.giveBack(relicKey(type, variant), s.id);
   }
 
   private cancelBuild(s: SocketSim): boolean {
     const type = s.type!, variant = s.variant!;
     const refund = s.drawn * TUNING.build.cancelRefund;
-    if (!s.free) this.addRelic(relicKey(type, variant), 1);
+    const free = s.free;
     this.clear(s);
     this.stored = Math.min(this.stored + refund, this.capacity);
     this.events.push({ kind: 'cancel', socket: s.id, type, variant, refund });
+    if (!free) this.giveBack(relicKey(type, variant), s.id);
     return true;
   }
 
   private clear(s: SocketSim) {
     s.state = 'empty'; s.type = null; s.variant = null; s.progress = 0; s.drawn = 0; s.hp = 0;
-    s.on = false; s.powered = false; s.free = false; s.next = null; s.waiting = false;
+    s.repairing = false; s.on = false; s.powered = false; s.free = false; s.waiting = false;
   }
 
   /** Abriss im Gange sofort abschließen (beim Laden). */

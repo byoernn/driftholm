@@ -39,13 +39,18 @@ export interface BuildingStats {
   /** Hitze-Multiplikator pro Schuss (Turm) */
   heatMul: number;
   collider: { radius: number; height: number };
+  /** nur auf diesen Sockeln baubar; null = überall */
+  onlySockets: readonly number[] | null;
 }
 
 /** Werte eines Gebäudes inkl. Glut-Multiplikatoren. */
 export function buildingStats(type: BuildingType, variant: Variant): BuildingStats {
   const B = TUNING.build.buildings, G = TUNING.build.glut;
   const glut = variant === 'glut';
-  const base = { cost: B[type].cost, buildTime: B[type].buildTime, collider: B[type].collider };
+  const base = {
+    cost: B[type].cost, buildTime: B[type].buildTime, collider: B[type].collider,
+    onlySockets: type === 'pylon' ? B.pylon.onlySockets : null,
+  };
   switch (type) {
     case 'windmill':
       return { ...base, hp: B.windmill.hp, output: B.windmill.output * (glut ? G.outputMul : 1), capacity: 0, drain: 0, domeRadius: 0, heatMul: 1 };
@@ -56,6 +61,12 @@ export function buildingStats(type: BuildingType, variant: Variant): BuildingSta
     case 'pylon':
       return { ...base, hp: B.pylon.hp, output: 0, capacity: 0, drain: B.pylon.drain, domeRadius: B.pylon.radius * (glut ? G.pylonRadiusMul : 1), heatMul: 1 };
   }
+}
+
+/** Darf dieser Gebäudetyp auf dem Sockel stehen (Kraftlinien-Sockel)? */
+export function allowedOnSocket(type: BuildingType, socket: number): boolean {
+  const only = type === 'pylon' ? TUNING.build.buildings.pylon.onlySockets : null;
+  return !only || only.includes(socket);
 }
 
 /** Zahl mit deutschem Dezimalkomma. */

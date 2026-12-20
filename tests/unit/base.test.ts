@@ -20,11 +20,11 @@ describe('BaseSim – Startzustand (B1, B3)', () => {
     }
     for (let i = 2; i < 8; i++) expect(sim.sockets[i].state).toBe('empty');
   });
-  it('Energie 60/100, Inventar 1 Kristall-Windrad, nichts gesammelt', () => {
+  it('Energie 60/100, Gürtel Platz 1 = 1 Kristall-Windrad, nichts gesammelt', () => {
     const sim = new BaseSim();
     expect(sim.stored).toBe(60);
     expect(sim.capacity).toBe(100);
-    expect(sim.inventory).toEqual({ 'windmill:crystal': 1 });
+    expect(sim.belt.snapshot()).toEqual({ slots: [{ key: 'windmill:crystal', n: 1 }, null, null, null, null], selected: 0 });
     expect(sim.collected.size).toBe(0);
   });
   it('Sockelmitten paarweise ≥ 8 m (B2)', () => {
@@ -83,17 +83,17 @@ describe('Energie (B4–B6, B8, B11)', () => {
   });
   it('B11: Pylon verbraucht 1,0 E/s, schaltbar, Hysterese bei 10 E', () => {
     const sim = new BaseSim();
-    sim.build(4, 'pylon', 'crystal', { instant: true, free: true });
-    const p = sim.sockets[4];
+    sim.build(3, 'pylon', 'crystal', { instant: true, free: true });
+    const p = sim.sockets[3];
     expect(p.on && p.powered).toBe(true);
     sim.setEnergy(50);
     steps(sim, 2);
     expect(sim.stored).toBeCloseTo(50 + 2 * (TUNING.energy.baseIncome - 1), 3);
-    sim.togglePylon(4);
+    sim.togglePylon(3);
     expect(p.on).toBe(false);
     const s0 = sim.stored; steps(sim, 2);
     expect(sim.stored).toBeCloseTo(s0 + 2 * TUNING.energy.baseIncome, 3);
-    sim.togglePylon(4);
+    sim.togglePylon(3);
     sim.setEnergy(0);
     sim.step(H);
     expect(p.powered).toBe(false);
@@ -109,11 +109,11 @@ describe('Energie (B4–B6, B8, B11)', () => {
   });
   it('vom Spieler ausgeschalteter Pylon geht nicht automatisch an', () => {
     const sim = new BaseSim();
-    sim.build(4, 'pylon', 'crystal', { instant: true, free: true });
-    sim.togglePylon(4);
+    sim.build(3, 'pylon', 'crystal', { instant: true, free: true });
+    sim.togglePylon(3);
     sim.setEnergy(90);
     steps(sim, 1);
-    expect(sim.sockets[4].powered).toBe(false);
+    expect(sim.sockets[3].powered).toBe(false);
   });
 });
 
@@ -140,7 +140,7 @@ describe('Bau (B7, B8, B26)', () => {
     steps(sim, 4);
     expect(sim.sockets[2].progress / 4).toBeCloseTo(0.025, 3);
     expect(sim.starved).toBe(true);
-    sim.build(4, 'pylon', 'crystal', { instant: true, free: true });
+    sim.build(3, 'pylon', 'crystal', { instant: true, free: true });
     const p0 = sim.sockets[2].progress;
     steps(sim, 4);
     expect(sim.sockets[2].progress).toBeCloseTo(p0, 6);
@@ -156,10 +156,29 @@ describe('Bau (B7, B8, B26)', () => {
     expect(sim.sockets[2].progress).toBeCloseTo(sim.sockets[3].progress, 9);
     expect(sim.sockets[2].progress + sim.sockets[3].progress).toBeCloseTo(4 * 0.5 / 20, 3);
   });
-  it('ohne Relikt kein Bau; gleiche Variante nicht erneut', () => {
+  it('ohne Relikt kein Bau; belegter Sockel nie (kein Umbau mehr)', () => {
     const sim = new BaseSim();
     expect(sim.build(2, 'generator', 'crystal')).toBe(false);
+    expect(sim.buildRefusal(2, 'generator', 'crystal')).toBe('noRelic');
     expect(sim.build(0, 'turret', 'crystal', { free: true })).toBe(false);
+    expect(sim.build(0, 'windmill', 'crystal')).toBe(false);
+    expect(sim.buildRefusal(0, 'windmill', 'crystal')).toBe('occupied');
+    expect(sim.count('windmill:crystal')).toBe(1);
+  });
+  it('B41: Pylon nur auf Kraftlinien-Sockeln 3/6', () => {
+    const sim = new BaseSim();
+    sim.addRelic('pylon:crystal', 2);
+    expect(sim.buildRefusal(2, 'pylon', 'crystal')).toBe('unsuitable');
+    expect(sim.build(2, 'pylon', 'crystal')).toBe(false);
+    expect(sim.build(3, 'pylon', 'crystal')).toBe(true);
+    expect(sim.build(6, 'pylon', 'crystal', { instant: true })).toBe(true);
+  });
+  it('B16: Figur < 2,15 m an der Sockelmitte blockiert den Bau', () => {
+    const sim = new BaseSim();
+    const s = sim.sockets[2];
+    expect(sim.buildRefusal(2, 'windmill', 'crystal', { player: { x: s.x + 1.5, z: s.z } })).toBe('blocked');
+    expect(sim.buildRefusal(2, 'windmill', 'crystal', { player: { x: s.x + 2.1, z: s.z } })).toBe('blocked');
+    expect(sim.build(2, 'windmill', 'crystal', { player: { x: s.x + 2.5, z: s.z } })).toBe(true);
   });
   it('B26: Bauabbruch bei 50 % → Relikt zurück, +5 E (Windrad)', () => {
     for (const variant of ['crystal', 'glut'] as const) {
@@ -178,7 +197,7 @@ describe('Bau (B7, B8, B26)', () => {
   });
 });
 
-describe('Abriss, Umbau, Zerstörung (B24, B25, B27, B28)', () => {
+describe('Abriss, Zerstörung (B29, B30, B33)', () => {
   it('B24: Abriss Kristall-Windrad 2,0 s, +10 E, Relikt zurück', () => {
     const sim = new BaseSim();
     sim.build(2, 'windmill', 'crystal', { instant: true });
@@ -211,19 +230,6 @@ describe('Abriss, Umbau, Zerstörung (B24, B25, B27, B28)', () => {
     const n = until(sim, () => sim.count('windmill:crystal') > 0, 30);
     expect(Math.abs(n - TUNING.build.crystalReturnTime / H)).toBeLessThanOrEqual(1);
     expect(sim.count('windmill:glut')).toBe(0);
-  });
-  it('B28: Umbau Turm → Windrad: 2 s Abriss, dann 6 s Bau, Turm-Relikt zurück', () => {
-    const sim = new BaseSim();
-    sim.windOverride = 0.5;
-    expect(sim.build(0, 'windmill', 'crystal')).toBe(true);
-    expect(sim.sockets[0].state).toBe('demolishing');
-    const a = until(sim, () => sim.sockets[0].state !== 'demolishing', 10);
-    expect(Math.abs(a - 2 / H)).toBeLessThanOrEqual(1);
-    expect(sim.sockets[0]).toMatchObject({ state: 'building', type: 'windmill' });
-    expect(sim.count('turret:crystal')).toBe(1);
-    const b = until(sim, () => sim.sockets[0].state === 'ready', 20);
-    expect(Math.abs(b - 6 / H)).toBeLessThanOrEqual(1);
-    expect(sim.sockets[0].type).toBe('windmill');
   });
 });
 
@@ -269,6 +275,7 @@ describe('B12: 0 ≤ stored ≤ capacity (10 min Zufallsskript)', () => {
       else if (x < 0.007) sim.damage(Math.floor(r() * 8), r() * 400);
       else if (x < 0.008) sim.togglePylon(Math.floor(r() * 8));
       else if (x < 0.009) sim.setEnergy(r() * 300);
+      else if (x < 0.010) sim.repair(Math.floor(r() * 8));
       sim.beginStep(H);
       if (r() < 0.3) sim.payShot();
       sim.endStep(H);
@@ -281,8 +288,8 @@ describe('B12: 0 ≤ stored ≤ capacity (10 min Zufallsskript)', () => {
 describe('Relikte (B13 Logik)', () => {
   it('collect einmalig, Inventar +1, Ereignis', () => {
     const sim = new BaseSim();
-    expect(sim.collect('H1', 'generator', 'crystal')).toBe(true);
-    expect(sim.collect('H1', 'generator', 'crystal')).toBe(false);
+    expect(sim.collect('H1', 'generator', 'crystal')).toBe('ok');
+    expect(sim.collect('H1', 'generator', 'crystal')).toBe('already');
     expect(sim.count('generator:crystal')).toBe(1);
     expect(sim.events.some((e) => e.kind === 'collected')).toBe(true);
   });

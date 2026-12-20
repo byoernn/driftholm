@@ -24,6 +24,10 @@ export const TUNING = {
     turnSpeedDeg: 720,
     respawnDelay: 3,
     killY: -80,
+    /** Startpunkt auf der Heimatinsel (x/z) und Höhe über dem Boden beim Erscheinen */
+    spawnX: 0,
+    spawnZ: 6,
+    spawnLift: 2,
     /** Kleine Abwärtsgeschwindigkeit am Boden, damit der Charakter-Controller Bodenkontakt/Rutschen erkennt (m/s) */
     groundStick: 0.6,
     /** Rapier-Charakter-Controller */
@@ -233,31 +237,20 @@ export const TUNING = {
     hpBarRange: 8,
     /** Gerüst wächst in so vielen Stufen */
     scaffoldStages: 4,
+    /** Überschwingen beim Erscheinen einer Baustufe: Skalierung 1 → popScale → 1 in popTime (s, Simulationszeit) */
+    popScale: 1.08,
+    popTime: 0.15,
+    /** Staubring bei Fertigstellung: Dauer (s) und Endradius (m) */
+    dustTime: 0.8,
+    dustRadius: 3.2,
+    /** Fortschrittsring über Baustellen bis zu dieser Entfernung (m) */
+    progressRange: 40,
+    /** Bretter-Partikel bei Zerstörung */
+    debrisCount: 14,
+    debrisLife: 1.4,
     /** Hammerschlag-Intervall beim Bau (± Zufall) */
     hammerInterval: 0.45,
     hammerJitter: 0.12,
-    /**
-     * @deprecated Radialmenü entfällt (Spezifikation 5 / „Auswirkung auf bestehenden Code“).
-     * Wird noch von src/systems/radialMenu.ts gelesen; mit dem Entfernen der Datei löschen.
-     */
-    menu: {
-      /** Außenradius = clamp(outerFrac · min(Breite, Höhe), outerMin, outerMax) px */
-      outerFrac: 0.3,
-      outerMin: 110,
-      outerMax: 170,
-      /** Innenradius als Anteil des Außenradius */
-      innerFrac: 0.4,
-      /** Segmente im Uhrzeigersinn ab oben (60° je Segment) */
-      slots: ['turret', 'windmill', 'generator', 'demolish', 'pylon', null],
-      /** Maus: virtueller Cursor in px, Auswahl ab dieser Auslenkung */
-      mouseDeadzonePx: 30,
-      /** Gamepad: Auswahl ab dieser Stick-Auslenkung */
-      stickDeadzone: 0.5,
-      /** Touch: Mindestgröße eines Segments (kürzeste Kante, px) */
-      minTouchTargetPx: 64,
-      /** Öffnen/Schließen-Animation */
-      openTime: 0.12,
-    },
     /** Draufsicht-Bauansicht (Spezifikation 5.3). Kamera-/UI-Zeiten laufen in Echtzeit (nicht mit timeScale). */
     view: {
       /** Kamera-Ziel = Heimatinselmitte; Kamera so hoch darüber (m) */
@@ -282,6 +275,21 @@ export const TUNING = {
       touchHitPx: 44,
       /** Deckkraft der Geister-Vorschau auf dem gewählten Sockel */
       ghostOpacity: 0.45,
+      /** Alle Sockel müssen innerhalb dieses Anteils des Bildes liegen (NDC), sonst wird die Kamera angehoben; Schrittweite und Obergrenze (m) */
+      fitMargin: 0.9,
+      fitStep: 1,
+      fitMaxHeight: 140,
+      /** Sockel-Radius (m), der beim Einpassen ins Bild zusätzlich berücksichtigt wird */
+      fitSocketPad: 1.8,
+      /** Abdunklung von Wasser/Himmel am Bildrand in der Bauansicht (0..1) */
+      planDarken: 0.3,
+      /** Pulsieren freier Sockelringe (Hz, Echtzeit) und Höhe/Frequenz des schwebenden Pfeils */
+      pulseHz: 1,
+      arrowHeight: 4.2,
+      arrowBobAmp: 0.3,
+      arrowBobHz: 1.2,
+      /** Ablehnung (Sockel/Relikt) – Wackeln des Infofelds (s, Echtzeit) */
+      denyShakeTime: 0.2,
       /**
        * Zeit beim Öffnen: 'combat' = automatisch Zeitlupe nur, wenn Gegner aktiv (ab M3; in M2 nie),
        * 'always' = immer Zeitlupe, 'never' = Tempo bleibt. Beim Schließen wird ein automatisch gesetztes Tempo zurückgenommen.
@@ -298,6 +306,8 @@ export const TUNING = {
       /** Menü schließt, wenn die Figur weiter als interactRange + Wert vom Sockel entfernt ist (m) */
       closeExtraRange: 1.0,
       openTime: 0.12,
+      /** Ausgegraute Zeile wackelt so lange (s, Echtzeit) */
+      denyShakeTime: 0.2,
     },
     /** Reparieren (Spezifikation 5.5) – in M2 nur nach debug damage() relevant */
     repair: {
@@ -322,6 +332,8 @@ export const TUNING = {
         rotorSpeed: 2.4,
         /** Kopf dreht sich zum Wind (°/s) */
         yawFollowDegPerSec: 30,
+        /** Flattern der Stoff-Windfahne: Grundfrequenz (Hz) bei Wind 1 */
+        bannerFlutterHz: 2.2,
         collider: { radius: 0.9, height: 6.5 },
       },
       generator: {
@@ -329,6 +341,9 @@ export const TUNING = {
         output: 1.2,
         /** zusätzliche Speicherkapazität */
         capacity: 100,
+        /** Schwungrad (rad/s, ≈ 1 U/s) und Dampfwölkchen-Intervall (s) */
+        flywheelSpeed: 6.28,
+        steamInterval: 0.7,
         collider: { radius: 1.3, height: 2.6 },
       },
       turret: {
@@ -345,6 +360,11 @@ export const TUNING = {
         radius: 12,
         /** Schaden, den die Kuppel in M3 abfängt (Anteil) – nur vorgemerkt */
         absorb: 0.6,
+        /** Kuppel: Grund-Deckkraft, Atmen (Amplitude, Hz), Kristall-Drehung (°/s) */
+        domeOpacity: 0.16,
+        domeBreathAmp: 0.05,
+        domeBreathHz: 0.25,
+        crystalSpinDegPerSec: 50,
         /** Nur auf diesen Sockeln baubar (Kraftlinien-Sockel); null = überall */
         onlySockets: [3, 6] as readonly number[] | null,
         collider: { radius: 0.8, height: 4.2 },
@@ -366,6 +386,41 @@ export const TUNING = {
     dropPickupDelay: 1.5,
     /** Abgelegtes Relikt schwebt so weit vor der Figur (m) */
     dropForward: 1.2,
+    /** Zu Fuß nach so vielen Sekunden ohne Änderung gedimmt (Echtzeit) auf diese Deckkraft */
+    dimAfter: 4,
+    dimOpacity: 0.5,
+    /** Gewählter Platz hebt sich (px) */
+    selectedLiftPx: 4,
+  },
+  /** HUD (Spezifikation 7) – alle Zeiten in Echtzeit */
+  ui: {
+    toastTime: 2.5,
+    /** Energieleiste: Breite (px) */
+    energyBarPx: 220,
+    /** Zeit-Anzeige: bei 1× nach dimAfter s auf dimOpacity gedimmt; Tastenhinweis so lange nach jedem Wechsel */
+    timeDimAfter: 2,
+    timeDimOpacity: 0.4,
+    timeHintTime: 2,
+    /** Anzeige des tatsächlichen Faktors, wenn die Schritt-Begrenzung greift (Glättung, Anteil je Frame) */
+    actualFactorSmoothing: 0.2,
+    /** Hinweis „Nur auf deiner Insel“ / „Platz leer“ usw. höchstens so oft (s) */
+    hintCooldown: 1,
+  },
+  /** Prozeduraler Klang (Spezifikation 8.2/6.5) */
+  audio: {
+    /** Hörweite räumlicher Bau-Sounds (m) */
+    hammerRange: 30,
+    /** Wind-Ambiente: Gain bei Wind 0,4 … 1,0 */
+    windGainMin: 0.12,
+    windGainMax: 0.2,
+    /** Wind-Ambiente in Zeitlupe (dB) */
+    slowWindDb: -3,
+    /** Glocke bei Fertigstellung: Grundton (Hz) und Ausklang (s) */
+    bellHz: 880,
+    bellDecay: 1.2,
+    /** Windrad-Knarzen: Intervall bei Drehzahl 1 rad/s (s), nur bis zu dieser Entfernung (m) */
+    creakInterval: 2.4,
+    creakRange: 14,
   },
   /** Zeitsteuerung (Spezifikation 6) */
   time: {
@@ -400,6 +455,10 @@ export const TUNING = {
     /** Lichtsäule über nicht gefundenen Relikten sichtbar bis */
     beamRange: 60,
     beamHeight: 14,
+    /** Aufsammeln: Relikt fliegt so lange zur Figur; Gürtel voll: Relikt federt so lange weg */
+    pickupFlyTime: 0.3,
+    bounceTime: 0.3,
+    bounceDistance: 0.6,
     /** Gürtel bei frischem Spielstand (Platz 1): Schlüssel = "<gebäude>:<variante>" */
     startInventory: { 'windmill:crystal': 1 },
     /** Fundorte; island 'home' relativ zur Heimatinselmitte, 'neighbor' relativ zur Nachbarinselmitte */
@@ -425,9 +484,11 @@ export const TUNING = {
     yOffset: -4,
   },
   save: {
-    /** Spezifikation 8: Gürtel und abgelegte Relikte → Format-Version 2 mit Migration von 1. Umstellung durch Engineer zusammen mit save.ts. */
+    /** Spezifikation 9: Schlüssel bleibt, Format-Version 2 (Gürtel, abgelegte Relikte, Reparatur); Version 1 wird migriert */
     key: 'driftholm.save.v1',
-    version: 1,
+    version: 2,
+    /** Migration v1: überzählige Relikt-Arten werden im Kreis mit diesem Radius um den Spawnpunkt abgelegt (m) */
+    migrateDropRadius: 3,
     /** zusätzlich zu ereignisbasiertem Speichern */
     autosaveInterval: 10,
   },

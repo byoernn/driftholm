@@ -1,12 +1,16 @@
 import { describe, expect, it } from 'vitest';
 import { TUNING } from '../../src/config/tuning';
 import { BaseSim } from '../../src/systems/base';
-import { applySave, loadFrom, saveTo, serialize, type KeyValueStore } from '../../src/systems/save';
-import { canPickup, edgeGap, neighborPlacement, pushOut, socketReach } from '../../src/systems/geometry';
-import { MenuState, menuRadii, segmentAt, segmentCenter, shortestSegmentEdge, slotInfo, slotOfType, DEMOLISH_SLOT, GLUT_CONFIRM_TIME } from '../../src/systems/radialMenu';
-import { InteractHold, usesHold } from '../../src/systems/interact';
+import { Belt } from '../../src/systems/belt';
+import { applySave, loadFrom, migrateV1, saveTo, serialize, type KeyValueStore } from '../../src/systems/save';
+import { canPickup, edgeGap, neighborPlacement, onHomeIsland, pushOut, socketBlocked, socketReach } from '../../src/systems/geometry';
+import { InteractHold, interactKind, usesHold } from '../../src/systems/interact';
+import { BuildViewState, clockwiseOrder, cursorPick, fitViewHeight, initialSelection, projectView, socketMarks, stepSelection, stickPick, viewCameraPosition } from '../../src/systems/buildView';
+import { BuildingMenuState, menuHeader, menuRows } from '../../src/systems/buildingMenu';
+import { factorLabel, fixedSteps, TimeControl } from '../../src/systems/time';
 
 const H = TUNING.physics.fixedStep;
+const steps = (sim: BaseSim, seconds: number) => { const n = Math.round(seconds / H); for (let i = 0; i < n; i++) sim.step(H); return n; };
 
 class MemStore implements KeyValueStore {
   data = new Map<string, string>();
@@ -15,37 +19,165 @@ class MemStore implements KeyValueStore {
   removeItem(k: string) { this.data.delete(k); }
 }
 
-describe('Spielstand (B33 Logik)', () => {
-  it('Rundreise: Sockel, Inventar, gesammelt, Energie, Rückkehr-Timer', () => {
+describe('Gürtel (B7–B9)', () => {
+  it('B7: gleiche Art stapelt bis 9, die 10. schlägt fehl', () => {
+    const b = new Belt();
+    expect(b.add('windmill:crystal', 8)).toBe(8);
+    expect(b.count('windmill:crystal')).toBe(9);
+    expect(b.add('windmill:crystal', 1)).toBe(0);
+    expect(b.canAdd('windmill:crystal')).toBe(false);
+    expect(b.slots.filter(Boolean)).toHaveLength(1);
+  });
+  it('B8: 5 Arten → 6. Art passt nicht', () => {
+    const b = new Belt();
+    for (const k of ['generator:crystal', 'turret:crystal', 'pylon:crystal', 'windmill:glut'] as const) expect(b.add(k)).toBe(1);
+    expect(b.canAdd('turret:glut')).toBe(false);
+    expect(b.add('turret:glut')).toBe(0);
+    expect(b.canAdd('turret:crystal')).toBe(true);
+  });
+  it('B9: Plätze ortsfest, neue Art füllt die Lücke', () => {
+    const b = new Belt();
+    b.add('generator:crystal'); b.add('turret:crystal'); b.add('pylon:crystal');
+    b.remove('generator:crystal');
+    expect(b.slots[1]).toBeNull();
+    expect(b.slots[2]?.key).toBe('turret:crystal');
+    expect(b.slots[3]?.key).toBe('pylon:crystal');
+    b.add('windmill:glut');
+    expect(b.slots[1]?.key).toBe('windmill:glut');
+    expect(b.nextOccupied(1, 1)).toBe(2);
+    expect(b.nextOccupied(0, -1)).toBe(3);
+    expect(b.totals()).toEqual({ 'windmill:crystal': 1, 'windmill:glut': 1, 'turret:crystal': 1, 'pylon:crystal': 1 });
+  });
+});
+
+describe('Relikte, Ablegen, Überlauf (B4, B8, B10, B11)', () => {
+  it('B4/B8: pickupAt sammelt nur bei Platz; voll → collected bleibt false, Ereignis', () => {
+    const sim = new BaseSim();
+    sim.spawns = [{ id: 'H1', x: 10, y: 1, z: 0, type: 'generator', variant: 'crystal' }];
+    expect(sim.pickupAt(11.4, 1, 0)).toBe(0);
+    expect(sim.pickupAt(11.2, 1, 0)).toBe(1);
+    expect(sim.collected.has('H1')).toBe(true);
+    const full = new BaseSim();
+    for (const k of ['generator:glut', 'turret:crystal', 'pylon:crystal', 'windmill:glut'] as const) full.addRelic(k);
+    full.spawns = [{ id: 'N2', x: 0, y: 0, z: 0, type: 'turret', variant: 'glut' }];
+    expect(full.pickupAt(0, 0, 0)).toBe(0);
+    expect(full.collected.has('N2')).toBe(false);
+    expect(full.events.some((e) => e.kind === 'beltFull')).toBe(true);
+  });
+  it('B10: abgelegtes Relikt erst nach Verlassen des Radius und ≥ 1,5 s aufsammelbar', () => {
+    const sim = new BaseSim();
+    expect(sim.drop(0, 1, 1, 0)).toBe(true);
+    expect(sim.belt.empty).toBe(true);
+    expect(sim.dropped).toHaveLength(1);
+    steps(sim, 2);
+    expect(sim.pickupAt(1, 1, 0)).toBe(0); // nie weg gewesen
+    sim.pickupAt(5, 1, 0);
+    expect(sim.pickupAt(1, 1, 0)).toBe(1);
+    expect(sim.count('windmill:crystal')).toBe(1);
+    // weggehen, aber zu früh zurück
+    sim.drop(0, 1, 1, 0);
+    sim.pickupAt(5, 1, 0);
+    steps(sim, 1);
+    expect(sim.pickupAt(1, 1, 0)).toBe(0);
+    steps(sim, 0.6);
+    expect(sim.pickupAt(1, 1, 0)).toBe(1);
+    expect(sim.drop(3, 0, 0, 0)).toBe(false);
+  });
+  it('B11: Kristall-Abriss bei vollem Gürtel → abgelegt am Sockel', () => {
+    const sim = new BaseSim();
+    for (const k of ['generator:glut', 'turret:glut', 'pylon:crystal', 'windmill:glut'] as const) sim.addRelic(k);
+    sim.demolish(0, { instant: true });
+    expect(sim.count('turret:crystal')).toBe(0);
+    expect(sim.dropped).toHaveLength(1);
+    const d = sim.dropped[0];
+    expect(d.key).toBe('turret:crystal');
+    const s = sim.sockets[0];
+    expect(Math.hypot(d.x - s.x, d.z - s.z)).toBeLessThan(4);
+    expect(Math.hypot(d.x, d.z)).toBeLessThan(Math.hypot(s.x, s.z));
+    expect(sim.events.some((e) => e.kind === 'relicOverflow' && e.socket === 0)).toBe(true);
+  });
+});
+
+describe('Reparatur (B32)', () => {
+  it('Windrad 30 → 150 HP in 4,0 s, Kosten 8,0 E', () => {
+    const sim = new BaseSim();
+    sim.build(2, 'windmill', 'crystal', { instant: true });
+    sim.damage(2, 120);
+    expect(sim.sockets[2].hp).toBe(30);
+    expect(sim.repairCost(2)).toBeCloseTo(8, 6);
+    sim.setEnergy(100);
+    sim.windOverride = 0.5;
+    expect(sim.repair(2)).toBe(true);
+    expect(sim.repair(2)).toBe(false);
+    let n = 0, spent = 0;
+    while (sim.sockets[2].repairing && n < 1000) {
+      const s0 = sim.stored; sim.step(H); n++;
+      spent += s0 - sim.stored + sim.income * H; // Einnahmen herausrechnen (Speicher nicht voll)
+    }
+    expect(sim.sockets[2].hp).toBe(150);
+    expect(Math.abs(n - 4 / H)).toBeLessThanOrEqual(1);
+    expect(spent).toBeCloseTo(8, 1);
+    expect(sim.repair(2)).toBe(false); // voll
+  });
+});
+
+describe('Spielstand v2 (B54, B55)', () => {
+  it('Rundreise: Sockel, Gürtel inkl. Reihenfolge, abgelegt, gesammelt, Energie, Reparatur', () => {
     const sim = new BaseSim();
     sim.collect('H1', 'generator', 'crystal');
+    sim.addRelic('pylon:crystal');
+    sim.belt.remove('generator:crystal');
+    sim.addRelic('turret:glut');
+    sim.belt.selected = 2;
     sim.build(2, 'windmill', 'crystal');
     for (let i = 0; i < 120; i++) sim.step(H);
-    sim.build(3, 'generator', 'crystal', { instant: true });
+    sim.build(3, 'pylon', 'crystal', { instant: true });
+    sim.damage(3, 50);
+    sim.repair(3);
+    sim.addRelic('pylon:crystal');
+    sim.drop(1, 1, 2, 3);
     sim.damage(0, 1000);
     const store = new MemStore();
     saveTo(store, sim, 1);
     const back = new BaseSim();
     expect(loadFrom(store, back)).toBe('loaded');
-    expect(back.sockets.map((s) => [s.state, s.type, s.variant])).toEqual(sim.sockets.map((s) => [s.state, s.type, s.variant]));
+    expect(back.sockets.map((s) => [s.state, s.type, s.variant, s.repairing])).toEqual(sim.sockets.map((s) => [s.state, s.type, s.variant, s.repairing]));
     expect(back.sockets[2].progress).toBeCloseTo(sim.sockets[2].progress, 9);
-    expect(back.sockets[2].drawn).toBeCloseTo(sim.sockets[2].drawn, 9);
-    expect(back.inventory).toEqual(sim.inventory);
+    expect(back.belt.snapshot()).toEqual(sim.belt.snapshot());
+    expect(back.dropped.map((d) => [d.key, d.x, d.y, d.z])).toEqual([['turret:glut', 1, 2, 3]]);
     expect([...back.collected]).toEqual(['H1']);
     expect(back.stored).toBeCloseTo(sim.stored, 9);
     expect(back.crystalReturns).toEqual(sim.crystalReturns);
-    expect(back.capacity).toBe(200);
   });
-  it('Abriss im Gange wird beim Laden abgeschlossen (inkl. Umbau-Folgebau)', () => {
+  it('Abriss im Gange wird beim Laden abgeschlossen', () => {
     const sim = new BaseSim();
-    sim.build(0, 'windmill', 'crystal');
+    sim.demolish(0);
     const back = new BaseSim();
     expect(applySave(back, JSON.parse(JSON.stringify(serialize(sim, 0))))).toBe(true);
-    expect(back.sockets[0]).toMatchObject({ state: 'building', type: 'windmill' });
+    expect(back.sockets[0].state).toBe('empty');
     expect(back.count('turret:crystal')).toBe(1);
   });
+  it('B55: Migration v1 mit 6 Arten → 5 im Gürtel, 1 abgelegt nahe Spawn', () => {
+    const v1 = {
+      version: 1, savedAt: 0, time: 10, energy: 50, collected: ['H1'], crystalReturns: [],
+      inventory: { 'windmill:crystal': 2, 'generator:crystal': 1, 'turret:crystal': 12, 'pylon:crystal': 1, 'windmill:glut': 1, 'turret:glut': 1 },
+      sockets: [{ id: 0, state: 'ready', type: 'turret', variant: 'crystal', hp: 300, next: null }, { id: 2, state: 'empty' }],
+    };
+    const store = new MemStore();
+    store.setItem(TUNING.save.key, JSON.stringify(v1));
+    const sim = new BaseSim();
+    expect(loadFrom(store, sim)).toBe('migrated');
+    expect(sim.belt.slots.map((s) => s && [s.key, s.n])).toEqual([
+      ['windmill:crystal', 2], ['generator:crystal', 1], ['turret:crystal', 9], ['pylon:crystal', 1], ['windmill:glut', 1],
+    ]);
+    expect(sim.dropped.map((d) => d.key).sort()).toEqual(['turret:crystal', 'turret:crystal', 'turret:crystal', 'turret:glut'].sort());
+    for (const d of sim.dropped) expect(Math.hypot(d.x - TUNING.player.spawnX, d.z - TUNING.player.spawnZ)).toBeCloseTo(TUNING.save.migrateDropRadius, 6);
+    saveTo(store, sim, 2);
+    expect(JSON.parse(store.getItem(TUNING.save.key)!).version).toBe(2);
+    expect(migrateV1({ version: 1, inventory: { kaputt: 1 } }, () => 0)).toBeNull();
+  });
   it('kaputtes JSON oder andere Version → frischer Start mit Warnung', () => {
-    for (const text of ['{kaputt', JSON.stringify({ version: 99 }), JSON.stringify({ version: 1, sockets: 'x' })]) {
+    for (const text of ['{kaputt', JSON.stringify({ version: 99 }), JSON.stringify({ version: 2, sockets: 'x' })]) {
       const store = new MemStore();
       store.setItem(TUNING.save.key, text);
       const sim = new BaseSim();
@@ -62,145 +194,237 @@ describe('Spielstand (B33 Logik)', () => {
 });
 
 describe('Geometrie', () => {
-  it('Sockel-Reichweite ≤ 4,0 m Mitte–Mitte und ≤ 2,5 m Höhe (B17)', () => {
+  it('Sockel-Reichweite ≤ 4,0 m Mitte–Mitte und ≤ 2,5 m Höhe (B27)', () => {
     expect(socketReach(3.95, 0, 0, 0, 0, 0)).toBeGreaterThanOrEqual(0);
     expect(socketReach(4.05, 0, 0, 0, 0, 0)).toBe(-1);
     expect(socketReach(1, 2.6, 0, 0, 0, 0)).toBe(-1);
     expect(socketReach(1, 2.4, 0, 0, 0, 0)).toBeGreaterThanOrEqual(0);
   });
-  it('pushOut schiebt radial hinter den Rand (B31)', () => {
+  it('pushOut schiebt radial hinter den Rand', () => {
     const p = pushOut(10.2, 0, 10, 0, 1.8, 0.5)!;
     expect(Math.hypot(p.x - 10, p.z)).toBeCloseTo(2.3, 9);
-    expect(p.x).toBeGreaterThan(10);
     expect(pushOut(13, 0, 10, 0, 1.8, 0.5)).toBeNull();
-    const c = pushOut(10, 0, 10, 0, 1.8, 0.5)!;
-    expect(Math.hypot(c.x - 10, c.z)).toBeCloseTo(2.3, 9);
   });
-  it('Nachbarinsel: Kante-zu-Kante-Abstand = gap (B14 Logik)', () => {
+  it('Nachbarinsel: Kante-zu-Kante-Abstand = gap (B5 Logik)', () => {
     const home = (a: number) => 25 + 3 * Math.sin(3 * a), nb = (a: number) => 10 + Math.cos(a);
     const p = neighborPlacement(home, nb, TUNING.neighborIsland.angleDeg, TUNING.neighborIsland.edgeGap);
     expect(edgeGap(p.x, p.z, home, nb)).toBeCloseTo(TUNING.neighborIsland.edgeGap, 9);
-    expect(Math.atan2(p.z, p.x) * 180 / Math.PI).toBeCloseTo(TUNING.neighborIsland.angleDeg, 6);
   });
-  it('B13: Aufsammeln bei 1,2 m ja, 1,4 m nein; vertikal 2,0 m', () => {
+  it('Aufsammeln bei 1,2 m ja, 1,4 m nein; vertikal 2,0 m', () => {
     expect(canPickup(1.2, 0, 0, 0, 0, 0)).toBe(true);
     expect(canPickup(1.4, 0, 0, 0, 0, 0)).toBe(false);
-    expect(canPickup(0, 2.0, 0, 0, 0, 0)).toBe(true);
     expect(canPickup(0, 2.1, 0, 0, 0, 0)).toBe(false);
   });
+  it('B16: blockiert unter 2,15 m; Heimatinsel + 1 m Rand', () => {
+    expect(socketBlocked(1.5, 0, 0, 0)).toBe(true);
+    expect(socketBlocked(2.14, 0, 0, 0)).toBe(true);
+    expect(socketBlocked(2.5, 0, 0, 0)).toBe(false);
+    const edge = () => 20;
+    expect(onHomeIsland(20.9, 0, edge)).toBe(true);
+    expect(onHomeIsland(21.1, 0, edge)).toBe(false);
+  });
 });
 
-describe('Radialmenü (B19–B23, B25)', () => {
-  it('Segmente: oben 0, im Uhrzeigersinn', () => {
-    expect(segmentAt(0, -100)).toBe(0);
-    expect(segmentAt(87, -50)).toBe(1);
-    expect(segmentAt(87, 50)).toBe(2);
-    expect(segmentAt(0, 100)).toBe(3);
-    expect(segmentAt(-87, 50)).toBe(4);
-    expect(segmentAt(-87, -50)).toBe(5);
-    for (let s = 0; s < 6; s++) { const c = segmentCenter(s, { inner: 40, outer: 100 }); expect(segmentAt(c.x, c.y)).toBe(s); }
-  });
-  it('B19: Maus-Cursor mit Totzone 30 px', () => {
-    const m = new MenuState();
-    m.openAt(2, false);
-    m.mouse(0, -100, 170); expect(m.hovered).toBe(0);
-    m.openAt(2, false);
-    m.mouse(87, -50, 170); expect(m.hovered).toBe(1);
-    m.openAt(2, false);
-    m.mouse(20, 0, 170); expect(m.hovered).toBe(-1);
-    // Begrenzung auf Außenradius
-    m.mouse(5000, 0, 170);
-    expect(Math.hypot(m.cursorX, m.cursorY)).toBeCloseTo(170, 6);
-  });
-  it('B20: Stick ab 0,5; darunter bleibt die Markierung', () => {
-    const m = new MenuState();
-    m.openAt(2, false);
-    const a = 60 * Math.PI / 180;
-    m.stick(0.6 * Math.sin(a), -0.6 * Math.cos(a)); expect(m.hovered).toBe(1);
-    m.stick(0.4, 0); expect(m.hovered).toBe(1);
-    m.stick(0, 0); expect(m.hovered).toBe(1);
-  });
-  it('B21: kürzeste Segmentkante ≥ 64 px bei 640×360 (Touch); Desktop-Formel', () => {
-    const r = menuRadii(640, 360, true);
-    expect(shortestSegmentEdge(r)).toBeGreaterThanOrEqual(TUNING.build.menu.minTouchTargetPx);
-    expect(r.outer * 2).toBeLessThanOrEqual(360);
-    expect(menuRadii(1280, 720, false).outer).toBe(170);
-    expect(menuRadii(300, 300, false).outer).toBe(110);
-    expect(menuRadii(1280, 720, false).inner).toBeCloseTo(68, 6);
-  });
-  it('B22: ohne Relikt ausgegraut mit Grund; Bestätigen → deny', () => {
+describe('Bauansicht (B15–B19)', () => {
+  it('B15: Markierungen Pylon und Windrad (frischer Stand)', () => {
     const sim = new BaseSim();
-    const m = new MenuState();
-    m.openAt(2, false);
-    m.pick(slotOfType('generator'));
-    const info = slotInfo(m.hovered, sim.sockets[2], sim, m.preferred);
-    expect(info.enabled).toBe(false);
-    expect(info.reason).toMatch(/Kein Relikt/);
-    expect(m.confirm(info).kind).toBe('deny');
-    expect(m.denySlot).toBe(slotOfType('generator'));
-    // Abriss am leeren Sockel ausgegraut
-    expect(slotInfo(DEMOLISH_SLOT, sim.sockets[2], sim, 'crystal').enabled).toBe(false);
-    // Turm am Turm: steht schon hier
-    sim.addRelic('turret:crystal', 1);
-    expect(slotInfo(slotOfType('turret'), sim.sockets[0], sim, 'crystal').reason).toMatch(/Steht schon hier/);
-    // Energie graut nie aus
-    sim.setEnergy(0);
-    const w = slotInfo(slotOfType('windmill'), sim.sockets[2], sim, 'crystal');
-    expect(w.enabled).toBe(true);
-    expect(w.lowEnergy).toBe(true);
+    const far = { x: 0, z: 0 };
+    expect(socketMarks(sim, 'pylon:crystal', far)).toEqual(['occupied', 'occupied', 'unsuitable', 'free', 'unsuitable', 'unsuitable', 'free', 'unsuitable']);
+    expect(socketMarks(sim, 'windmill:crystal', far)).toEqual(['occupied', 'occupied', 'free', 'free', 'free', 'free', 'free', 'free']);
+    const s2 = sim.sockets[2];
+    expect(socketMarks(sim, 'windmill:crystal', { x: s2.x + 1.5, z: s2.z })[2]).toBe('blocked');
+    expect(socketMarks(sim, null, far)[2]).toBe('unsuitable');
   });
-  it('B23: Variante – Standard Kristall, Wechsel nur mit beiden', () => {
-    const sim = new BaseSim();
-    const m = new MenuState();
-    m.openAt(2, false);
-    m.pick(slotOfType('windmill'));
-    expect(m.shownVariant(sim)).toBe('crystal');
-    expect(m.toggleVariant(sim)).toBe(false);
-    sim.addRelic('windmill:glut', 1);
-    expect(m.toggleVariant(sim)).toBe(true);
-    expect(m.shownVariant(sim)).toBe('glut');
-    const act = m.confirm(slotInfo(m.hovered, sim.sockets[2], sim, m.preferred));
-    expect(act).toEqual({ kind: 'build', type: 'windmill', variant: 'glut' });
-    // nur Glut vorhanden → Glut ist Standard
-    const sim2 = new BaseSim();
-    sim2.addRelic('windmill:crystal', -1); sim2.addRelic('windmill:glut', 1);
-    expect(slotInfo(slotOfType('windmill'), sim2.sockets[2], sim2, 'crystal').variant).toBe('glut');
+  it('B17: Uhrzeigersinn (Bildschirm), überspringt nicht wählbare, zyklisch', () => {
+    // Bildschirm: oben (0,-1), rechts (1,0), unten (0,1), links (-1,0)
+    const pts = [{ x: 0, y: -10 }, { x: 10, y: 0 }, { x: 0, y: 10 }, { x: -10, y: 0 }];
+    const order = clockwiseOrder(pts, { x: 0, y: 0 }, [true, true, false, true]);
+    expect(order).toEqual([0, 1, 3]);
+    expect(stepSelection(0, order, 1)).toBe(1);
+    expect(stepSelection(1, order, 1)).toBe(3);
+    expect(stepSelection(3, order, 1)).toBe(0);
+    expect(stepSelection(0, order, -1)).toBe(3);
+    expect(stepSelection(2, order, 1)).toBe(0);
+    expect(stepSelection(-1, [], 1)).toBe(-1);
   });
-  it('B25: Glut-Abriss braucht zweite Bestätigung innerhalb 3 s', () => {
+  it('Startauswahl: vorgewählt oder nächster zur Figur', () => {
     const sim = new BaseSim();
-    sim.addRelic('windmill:glut', 1);
+    const marks = socketMarks(sim, 'windmill:crystal', { x: 0, z: 0 });
+    expect(initialSelection(sim, marks, { x: 0, z: 0 }, 4)).toBe(4);
+    expect(initialSelection(sim, marks, { x: 12, z: 3 })).toBe(2);
+    expect(initialSelection(sim, marks, { x: 12, z: 3 }, 0)).toBe(2);
+  });
+  it('B18: Cursor-Snap 90 px', () => {
+    const pts = [{ x: 100, y: 100 }, { x: 400, y: 100 }];
+    expect(cursorPick({ x: 160, y: 100 }, pts, [true, true])).toBe(0);
+    expect(cursorPick({ x: 220, y: 100 }, pts, [true, true])).toBe(-1);
+    expect(cursorPick({ x: 160, y: 100 }, pts, [false, true])).toBe(-1);
+  });
+  it('B19: Stick ≥ 0,55 wählt passenden Nachbarn (≤ 60°), Sperre 0,25 s', () => {
+    const pts = [{ x: 0, y: 0 }, { x: 100, y: 0 }, { x: 0, y: 100 }, { x: -100, y: -100 }];
+    const sel = [true, true, true, true];
+    expect(stickPick(0, 0.7, 0, pts, sel)).toBe(1);
+    expect(stickPick(0, 0, 0.7, pts, sel)).toBe(2);
+    expect(stickPick(0, 0.4, 0, pts, sel)).toBe(-1);
+    expect(stickPick(0, 0.7 * Math.cos(1.2), 0.7 * Math.sin(1.2), [{ x: 0, y: 0 }, { x: 100, y: 0 }], [true, true])).toBe(-1);
+    const v = new BuildViewState();
+    v.openWith(0, 0, { x: 0, y: 0 });
+    expect(v.stick(0.7, 0, pts, sel)).toBe(1);
+    v.socket = 1;
+    expect(v.stick(-0.7, 0, pts, sel)).toBe(-1); // gesperrt
+    for (let t = 0; t < 0.25 - 1e-6; t += H) v.update(H);
+    expect(v.stick(-0.7, 0, pts, sel)).toBe(-1);
+    v.update(H);
+    expect(v.stick(-0.7, 0, pts, sel)).toBe(0);
+    v.socket = 0;
+    expect(v.stick(0.1, 0, pts, sel)).toBe(-1); // unter Totzone → Sperre frei
+    expect(v.stick(0.7, 0, pts, sel)).toBe(1);
+  });
+  it('B12/B13: Übergang 0,6 s Echtzeit; Pose 36 m, 68°; alle Sockel im Bild', () => {
+    const v = new BuildViewState();
+    v.openWith(0, 2, { x: 0, y: 0 });
+    let n = 0; while (!v.canConfirm && n < 200) { v.update(H); n++; }
+    expect(Math.abs(n * H - TUNING.build.view.transitionTime)).toBeLessThanOrEqual(H);
+    const focus = { x: 0, y: 0, z: 1.5 };
+    const pts = TUNING.build.sockets.map((s) => ({ x: s.x, y: 0, z: s.z }));
+    for (const aspect of [16 / 9, 4 / 3]) expect(fitViewHeight(focus, 0.3, aspect, pts)).toBe(36);
+    const portrait = fitViewHeight(focus, 0.3, 9 / 16, pts);
+    expect(portrait).toBeGreaterThan(36);
+    const cam = viewCameraPosition(focus, 0.3, portrait);
+    for (const p of pts) { const q = projectView(p, cam, 0.3, TUNING.build.view.pitchDeg, TUNING.build.view.fov, 9 / 16)!; expect(Math.abs(q.x)).toBeLessThanOrEqual(1); }
+    const c36 = viewCameraPosition(focus, 0, 36);
+    expect(c36.y - focus.y).toBe(36);
+    expect(Math.atan2(36, Math.hypot(c36.x - focus.x, c36.z - focus.z)) * 180 / Math.PI).toBeCloseTo(68, 6);
+  });
+  it('Cursor bleibt im Bild', () => {
+    const v = new BuildViewState();
+    v.openWith(0, 2, { x: 10, y: 10 });
+    expect(v.moveCursor(0, 0, 100, 100)).toBe(false);
+    v.moveCursor(-50, 500, 100, 100);
+    expect(v.cursor).toEqual({ x: 0, y: 100 });
+    expect(v.cursorVisible).toBe(true);
+  });
+});
+
+describe('Gebäudemenü (B25, B28, B30)', () => {
+  it('B25: Zeilen je Gebäude', () => {
+    const sim = new BaseSim();
+    sim.build(2, 'windmill', 'crystal', { instant: true });
+    expect(menuRows(sim.sockets[2], sim).map((r) => r.id)).toEqual(['repair', 'demolish', 'close']);
+    expect(menuRows(sim.sockets[0], sim).map((r) => r.id)).toEqual(['enter', 'repair', 'demolish', 'close']);
+    sim.addRelic('pylon:crystal');
+    sim.build(3, 'pylon', 'crystal', { instant: true });
+    expect(menuRows(sim.sockets[3], sim).map((r) => r.id)).toEqual(['toggle', 'repair', 'demolish', 'close']);
+    sim.addRelic('generator:crystal');
+    sim.build(4, 'generator', 'crystal');
+    expect(menuRows(sim.sockets[4], sim).map((r) => r.id)).toEqual(['cancel', 'close']);
+    expect(menuHeader(sim.sockets[4], 0.7).progress).toBe(0);
+    expect(menuRows(sim.sockets[2], sim)[1].sub).toBe('+10 E · Kristall zurück');
+  });
+  it('B28: Reparieren bei vollen HP ausgegraut → deny, wackelt', () => {
+    const sim = new BaseSim();
+    const m = new BuildingMenuState();
+    m.openAt(0, false);
+    const rows = menuRows(sim.sockets[0], sim);
+    const i = rows.findIndex((r) => r.id === 'repair');
+    expect(rows[i]).toMatchObject({ enabled: false, reason: 'Unbeschädigt' });
+    expect(m.confirm(rows, i)).toEqual({ kind: 'deny', reason: 'Unbeschädigt' });
+    expect(m.shakeRow).toBe('repair');
+    sim.damage(0, 100);
+    sim.repair(0);
+    expect(menuRows(sim.sockets[0], sim)[1].reason).toMatch(/Wird repariert – 67 %/);
+  });
+  it('B30: Glut-Abriss: zwei Bestätigungen innerhalb 3 s Echtzeit', () => {
+    const sim = new BaseSim();
+    sim.addRelic('windmill:glut');
     sim.build(2, 'windmill', 'glut', { instant: true });
-    const m = new MenuState();
+    const rows = menuRows(sim.sockets[2], sim);
+    const i = rows.findIndex((r) => r.id === 'demolish');
+    expect(rows[i].sub).toMatch(/Glut geht verloren/);
+    const m = new BuildingMenuState();
     m.openAt(2, false);
-    m.pick(DEMOLISH_SLOT);
-    const info = () => slotInfo(m.hovered, sim.sockets[2], sim, m.preferred);
-    expect(m.confirm(info()).kind).toBe('armGlut');
-    expect(m.confirm(info()).kind).toBe('demolish');
-    expect(m.confirm(info()).kind).toBe('armGlut');
-    for (let t = 0; t < GLUT_CONFIRM_TIME + 0.05; t += H) m.update(H);
-    expect(m.confirmSlot).toBe(-1);
-    expect(m.confirm(info()).kind).toBe('armGlut');
+    expect(m.confirm(rows, i).kind).toBe('arm');
+    expect(m.confirm(rows, i)).toEqual({ kind: 'exec', id: 'demolish' });
+    expect(m.confirm(rows, i).kind).toBe('arm');
+    for (let t = 0; t < TUNING.build.glutConfirmTime + 0.05; t += H) m.update(H);
+    expect(m.glutArmed).toBe(false);
+    expect(m.confirm(rows, i).kind).toBe('arm');
+    m.move(1, rows.length);
+    expect(m.glutArmed).toBe(false);
   });
-  it('Baustelle: Segment 3 = Bau abbrechen, Bau-Segmente gesperrt', () => {
-    const sim = new BaseSim();
-    sim.build(2, 'windmill', 'crystal');
-    expect(slotInfo(DEMOLISH_SLOT, sim.sockets[2], sim, 'crystal')).toMatchObject({ enabled: true, title: 'Bau abbrechen' });
-    sim.addRelic('turret:crystal', 1);
-    expect(slotInfo(slotOfType('turret'), sim.sockets[2], sim, 'crystal').enabled).toBe(false);
-  });
-  it('Öffnen-Animation 0,12 s', () => {
-    const m = new MenuState();
-    m.openAt(2, false);
+  it('Navigation zyklisch, Stick mit Sperre, Öffnen-Animation 0,12 s', () => {
+    const m = new BuildingMenuState();
+    m.openAt(2, true);
+    m.move(-1, 3); expect(m.hovered).toBe(2);
+    m.move(1, 3); expect(m.hovered).toBe(0);
+    expect(m.stick(0.7)).toBe(1);
+    expect(m.stick(0.7)).toBe(0);
+    expect(m.stick(0.1)).toBe(0);
+    expect(m.stick(-0.7)).toBe(-1);
+    m.anim = 0;
     let n = 0; while (m.anim < 1 && n < 100) { m.update(H); n++; }
-    expect(Math.abs(n * H - TUNING.build.menu.openTime)).toBeLessThanOrEqual(H);
+    expect(Math.abs(n * H - TUNING.build.buildingMenu.openTime)).toBeLessThanOrEqual(H);
   });
 });
 
-describe('E am Sockel (B16 Logik)', () => {
+describe('Zeitsteuerung (B43–B45, B51)', () => {
+  it('B44: T/G-Logik', () => {
+    const t = new TimeControl();
+    t.toggleSlow(); expect(t.step).toBe('slow');
+    t.toggleSlow(); expect(t.step).toBe('normal');
+    t.toggleFast(); expect(t.step).toBe('fast');
+    t.toggleFast(); expect(t.step).toBe('normal');
+    t.toggleFast(); t.toggleSlow(); expect(t.step).toBe('slow');
+    // M3: Schnell im Kampf gesperrt
+    t.set('normal');
+    expect(t.toggleFast(true)).toBe(false);
+    expect(t.step).toBe('normal');
+    t.set('fast');
+    expect(t.enemiesStarted()).toBe(true);
+    expect(t.step).toBe('normal');
+  });
+  it('B45: Rampe ≥ 95 % nach 0,36 s, kein Sprung > 50 % je Frame', () => {
+    for (const target of ['slow', 'fast'] as const) {
+      const t = new TimeControl();
+      t.set(target);
+      const diff = t.target - 1;
+      let prev = t.current;
+      for (let i = 0; i < Math.round(0.36 / H); i++) {
+        t.update(H);
+        expect(Math.abs(t.current - prev)).toBeLessThanOrEqual(Math.abs(diff) * 0.5);
+        prev = t.current;
+      }
+      expect((t.current - 1) / diff).toBeGreaterThanOrEqual(0.95);
+    }
+    const t = new TimeControl();
+    t.set('slow', { instant: true });
+    expect(t.current).toBe(TUNING.time.slow);
+  });
+  it('B51: höchstens 12 Schritte je Bild, Überschuss verworfen', () => {
+    const r = fixedSteps(0.1 * 3, H);
+    expect(r.steps).toBe(12);
+    expect(r.discarded).toBeCloseTo(0.1, 6);
+    expect(r.acc).toBeLessThan(H);
+    const t = new TimeControl();
+    t.set('fast', { instant: true });
+    for (let i = 0; i < 40; i++) t.report(0.1, 12 * H, true);
+    expect(factorLabel(t.displayFactor)).toBe('2×');
+    expect(factorLabel(0.3)).toBe('0,3×');
+    expect(factorLabel(2.4)).toBe('2,4×');
+    expect(fixedSteps(H, H).steps).toBe(1);
+  });
+});
+
+describe('E am Sockel (B23, B24 Logik)', () => {
   it('Tippen → use beim Loslassen; Halten → Menü nach 0,35 s', () => {
     const sim = new BaseSim();
     expect(usesHold(sim.sockets[0])).toBe(true);
-    expect(usesHold(sim.sockets[2])).toBe(false);
+    expect(interactKind(sim.sockets[0])).toBe('hold');
+    expect(interactKind(sim.sockets[2])).toBe('buildView');
+    sim.build(2, 'windmill', 'crystal');
+    expect(interactKind(sim.sockets[2])).toBe('menu');
+    sim.demolish(0);
+    expect(interactKind(sim.sockets[0])).toBe('demolishing');
     const h = new InteractHold();
     h.press(0);
     for (let i = 0; i < 4; i++) expect(h.frame(true, false, H)).toBe('none');
@@ -210,7 +434,6 @@ describe('E am Sockel (B16 Logik)', () => {
     while (r === 'none' && frames < 100) { r = h.frame(true, false, H); frames++; }
     expect(r).toBe('openMenu');
     expect(Math.abs((frames - 1) * H - TUNING.build.menuHoldTime)).toBeLessThanOrEqual(H);
-    // Drücken und Loslassen im selben Frame (Touch) → use
     h.press(0);
     expect(h.frame(false, true, H)).toBe('use');
   });

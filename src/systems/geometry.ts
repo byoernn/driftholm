@@ -52,3 +52,18 @@ export function canPickup(px: number, py: number, pz: number, rx: number, ry: nu
   const R = TUNING.relics;
   return Math.hypot(px - rx, pz - rz) <= R.pickupRadius && Math.abs(py - ry) <= R.pickupHeight;
 }
+
+/** Mindestabstand Figur ↔ Sockelmitte, unter dem ein Sockel blockiert ist (Spezifikation 5.3: 1,6 + 0,35 + 0,2 = 2,15 m). */
+export function socketBlockDistance(): number {
+  return TUNING.build.socketRadius + TUNING.player.radius + TUNING.build.view.playerBlockMargin;
+}
+
+/** Steht die Figur (horizontal) so nah an der Sockelmitte, dass nicht gebaut werden darf? */
+export function socketBlocked(px: number, pz: number, sx: number, sz: number): boolean {
+  return Math.hypot(px - sx, pz - sz) < socketBlockDistance();
+}
+
+/** Ist die Figur horizontal innerhalb des Heimatinsel-Rands + islandMargin? edge(a) = Randradius bei Winkel a. */
+export function onHomeIsland(px: number, pz: number, edge: (a: number) => number): boolean {
+  return Math.hypot(px, pz) <= edge(Math.atan2(pz, px)) + TUNING.build.view.islandMargin;
+}

@@ -27,8 +27,11 @@ export function aimTurret(s: TurretState, dYaw: number, dPitch: number) {
   s.aimPitch = clamp(s.aimPitch - dPitch, T.minPitchDeg * DEG, T.maxPitchDeg * DEG);
 }
 
-/** Dreht das Geschütz Richtung Ziel; gibt true zurück, wenn in diesem Schritt geschossen wird. */
-export function stepTurret(s: TurretState, dt: number, wantFire: boolean): boolean {
+/**
+ * Dreht das Geschütz Richtung Ziel (Trägheit + Maximalrate). Läuft in Echtzeit (Spezifikation 6.4:
+ * Turm-Ausrichtung wird nicht mit dem Zeitfaktor skaliert).
+ */
+export function rotateTurret(s: TurretState, dt: number) {
   const T = TUNING.turret;
   const maxYaw = T.maxYawSpeedDeg * DEG, maxPitch = T.maxPitchSpeedDeg * DEG;
   const minP = T.minPitchDeg * DEG, maxP = T.maxPitchDeg * DEG;
@@ -43,23 +46,40 @@ export function stepTurret(s: TurretState, dt: number, wantFire: boolean): boole
   s.yaw += s.yawVel * dt;
   s.pitch += s.pitchVel * dt;
   if (s.pitch < minP || s.pitch > maxP) { s.pitch = clamp(s.pitch, minP, maxP); s.pitchVel = 0; }
+}
 
+export interface FireOptions {
+  /** Schussabstand × Faktor (Notbetrieb ohne Energie: 3) */
+  intervalMul?: number;
+  /** Hitze pro Schuss × Faktor (Glut-Turm: 0,7) */
+  heatMul?: number;
+}
+
+/** Hitze, Abkühlung, Feuerrate (Simulationszeit). Gibt true zurück, wenn in diesem Schritt geschossen wird. */
+export function fireTurret(s: TurretState, dt: number, wantFire: boolean, opts: FireOptions = {}): boolean {
+  const T = TUNING.turret;
   // Hitze: Abkühlung erst nach coolDelay ohne Schuss
   s.timeSinceShot += dt;
   if (s.timeSinceShot >= T.coolDelay) s.heat = Math.max(0, s.heat - T.coolPerSec * dt);
   if (s.overheated && s.heat <= T.overheatRecover) s.overheated = false;
   s.cooldown -= dt;
   if (wantFire && !s.overheated && s.cooldown <= 0) {
-    s.cooldown += T.fireInterval;
+    s.cooldown += T.fireInterval * (opts.intervalMul ?? 1);
     if (s.cooldown < 0) s.cooldown = 0;
     s.timeSinceShot = 0;
-    s.heat += T.heatPerShot;
-    if (s.heat >= 1) { s.heat = 1; s.overheated = true; }
+    s.heat += T.heatPerShot * (opts.heatMul ?? 1);
+    if (s.heat >= 1 - 1e-9) { s.heat = 1; s.overheated = true; }
     return true;
   }
   // ohne Feuern keinen "Vorrat" an Schüssen ansammeln
   if (s.cooldown < 0) s.cooldown = 0;
   return false;
+}
+
+/** Drehen + Feuern in einem Schritt (gleiches dt). */
+export function stepTurret(s: TurretState, dt: number, wantFire: boolean, opts: FireOptions = {}): boolean {
+  rotateTurret(s, dt);
+  return fireTurret(s, dt, wantFire, opts);
 }
 
 /** Richtungsvektor aus Yaw/Pitch (Yaw 0 = Blick nach -Z). */
