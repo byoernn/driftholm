@@ -618,6 +618,8 @@ export const TUNING = {
     colorLow: '#c8452f',
     /** weißer Lichtblitz bei Treffer (s) */
     hitFlash: 0.1,
+    /** Blitz des Herz-Medaillons im HUD (s, Echtzeit) */
+    medalFlash: 0.2,
   },
   /** Himmelsräuber (Spezifikation 3). Winkel in Grad, Zeiten in s (Simulationszeit). */
   enemies: {

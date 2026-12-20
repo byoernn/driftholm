@@ -558,12 +558,15 @@ async function boot() {
   const tmpV = new THREE.Vector3();
   const camRight = new THREE.Vector3();
   /** Entfernung und Stereo-Lage einer Weltposition relativ zur Kamera. */
+  /** Ergebnis wird wiederverwendet (keine Allokation je Aufruf) – sofort auslesen. */
+  const spatialOut = { dist: 0, pan: 0 };
   const spatial = (x: number, y: number, z: number) => {
     tmpV.set(x - camera.position.x, y - camera.position.y, z - camera.position.z);
     const dist = tmpV.length();
     camRight.set(1, 0, 0).applyQuaternion(camera.quaternion);
-    const pan = dist > 1e-3 ? Math.max(-1, Math.min(1, tmpV.dot(camRight) / dist)) : 0;
-    return { dist: Math.max(0, Math.hypot(x - player.position.x, z - player.position.z)), pan };
+    spatialOut.pan = dist > 1e-3 ? Math.max(-1, Math.min(1, tmpV.dot(camRight) / dist)) : 0;
+    spatialOut.dist = Math.max(0, Math.hypot(x - player.position.x, z - player.position.z));
+    return spatialOut;
   };
   const socketPos = (id: number) => baseView.socketBottom(id);
   const handleEvent = (e: SimEvent) => {
@@ -700,9 +703,12 @@ async function boot() {
   };
 
   const burstAt = (kind: BurstKind, x: number, y: number, z: number, n: number, speed?: number) => combatView.burst(kind, x, y, z, n, speed);
+  /** Treffer je Quelle und Gegnertyp (Debug-API, Balance-Messung) */
+  const hitStats = { auto: { swarmer: 0, bomber: 0 }, manned: { swarmer: 0, bomber: 0 }, glider: { swarmer: 0, bomber: 0 } };
   const handleCombatEvent = (e: CombatEvent) => {
     switch (e.kind) {
       case 'enemyHit':
+        if (e.source === 'auto' || e.source === 'manned' || e.source === 'glider') hitStats[e.source][e.type]++;
         if (!e.kill && (e.source === 'manned' || e.source === 'glider')) { hud.showHit(); sfx.hit(); }
         burstAt('spark', e.x, e.y, e.z, 4, 6);
         break;
@@ -741,7 +747,7 @@ async function boot() {
       }
       case 'boltImpact': burstAt('spark', e.x, e.y, e.z, 3, 5); break;
       case 'damage': {
-        if (e.target.kind === 'heart') { heartFlash = TUNING.heart.hitFlash; heartView.hit(); sfx.heartHit(); }
+        if (e.target.kind === 'heart') { heartFlash = TUNING.heart.medalFlash; heartView.hit(); sfx.heartHit(); }
         else if (e.target.kind === 'socket') hpShow[e.target.id] = C.hpBarAfterHit;
         if (e.absorbed > 0) { const sp = spatial(e.x, e.y, e.z); sfx.shieldPlop(sp.dist, sp.pan); baseView.domeFlash = 1; }
         break;
@@ -889,6 +895,8 @@ async function boot() {
   const enemyBars: EnemyBar[] = Array.from({ length: C.maxEnemies }, () => ({ visible: false, x: 0, y: 0, ratio: 1 }));
   const markerCand: { d: number; x: number; y: number; z: number; kind: EdgeMarker['kind'] }[] = Array.from({ length: C.maxEnemies + 8 }, () => ({ d: 0, x: 0, y: 0, z: 0, kind: 'swarm' as const }));
   const markerOrder: number[] = [];
+  /** Gruppen-Pfeile zuerst, sonst nach Entfernung (Vergleich ohne Allokation je Bild) */
+  const byMarkerDistance = (a: number, b: number) => (markerCand[a].kind === 'group' ? -1 : markerCand[a].d) - (markerCand[b].kind === 'group' ? -1 : markerCand[b].d);
   const camSpace = new THREE.Vector3();
   let blockerRects: PxRect[] = [];
   let blockerTimer = 0;
@@ -942,7 +950,7 @@ async function boot() {
     }
     markerOrder.length = 0;
     for (let i = 0; i < n; i++) markerOrder.push(i);
-    markerOrder.sort((a, b) => (markerCand[a].kind === 'group' ? -1 : markerCand[a].d) - (markerCand[b].kind === 'group' ? -1 : markerCand[b].d));
+    markerOrder.sort(byMarkerDistance);
     const W = innerWidth, H = innerHeight, cx = W / 2, cy = H / 2;
     const mg = C.markerMargin;
     let m = 0;
@@ -1624,7 +1632,7 @@ async function boot() {
         })),
         combat: {
           enemyShots: combat.boltCount, bombs: combat.bombCount, playerShots: combat.shotCount, particles: combatView.particleCount,
-          hitStop, absorbed: combat.absorbedEnergy, lastDamage: combat.lastDamage, defeatTimer, aiEnabled: combat.aiEnabled,
+          hitStop, absorbed: combat.absorbedEnergy, hits: hitStats, shotsTotal: combat.shotsFired, lastDamage: combat.lastDamage, defeatTimer, aiEnabled: combat.aiEnabled,
         },
         turrets: sim.sockets.filter((q) => q.state === 'ready' && q.type === 'turret').map((q) => {
           const tt = baseView.turret(q.id);
@@ -1737,7 +1745,11 @@ async function boot() {
     setHeartHp: (n: number) => { sim.heartHp = Math.max(0, Math.min(HT.hp, n)); mission.checkLoss(); },
     damageHeart: (n: number) => { const r = combat.applyDamage({ kind: 'heart' }, n); mission.checkLoss(); return r; },
     setEnemyAI: (on: boolean) => { combat.aiEnabled = on; },
-    setSeed: (n: number) => { combat.rng.seed(n); spreadRng.seed(n + 101); },
+    /** RNG der Mission + Streuung; Zielwahl-Takt der Türme neu versetzt (reproduzierbare Läufe nach Seiten-Neuladen) */
+    setSeed: (n: number) => {
+      combat.rng.seed(n); spreadRng.seed(n + 101);
+      autoRuns.forEach((r, i) => { r.target = -1; r.timer = (i / autoRuns.length) * C.autoTurret.retarget; });
+    },
     setTurretAuto: (socket: number, on: boolean) => sim.setTurretAuto(socket, on),
     checkpointSave: () => { sim.checkpoint = snapshot(sim, Date.now()) as unknown as Record<string, unknown>; return true; },
     checkpointLoad: () => loadCheckpoint(),
