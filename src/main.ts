@@ -184,6 +184,8 @@ async function boot() {
     input.poll(dt, mode === 'turret' ? TUNING.turret.aimSensitivity : TUNING.camera.mouseSensitivity);
     // im Umschalt-Frame keine Spieleingaben auswerten (A zum Starten soll nicht springen)
     const toggled = handlePause();
+    // gepufferte Sprungflanke darf keine Pause überleben
+    if (paused || toggled) jumpEdge = false;
     if (!paused && !toggled) {
       time += dt;
       // Moduswechsel

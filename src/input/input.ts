@@ -81,11 +81,12 @@ export class Input {
     window.addEventListener('keyup', (e) => this.down.delete(e.code));
     window.addEventListener('blur', () => this.down.clear());
     canvas.addEventListener('mousedown', (e) => {
+      this.usingGamepad = false;
+      // Ein Klick, der nur den Mausblick holt, soll nicht zugleich schießen
+      if (!this.pointerLocked && this.lockOnClick) { void requestPointerLockSafe(canvas); return; }
       const c = 'Mouse' + e.button;
       if (!this.down.has(c)) this.pressedThisFrame.add(c);
       this.down.add(c);
-      if (!this.pointerLocked && this.lockOnClick) void requestPointerLockSafe(canvas);
-      this.usingGamepad = false;
     });
     window.addEventListener('mouseup', (e) => this.down.delete('Mouse' + e.button));
     canvas.addEventListener('contextmenu', (e) => e.preventDefault());

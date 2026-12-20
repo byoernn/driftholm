@@ -99,7 +99,7 @@ export function stepMovement(s: MoveState, inp: MoveInput, dt: number, grounded:
     s.timeSinceJetpack += dt;
     if (!grounded) s.vy += g * dt;
     // am Boden leicht hineindrücken, damit der Controller Bodenkontakt und Rutschen erkennt
-    else if (!jumped) s.vy = -P.groundStick;
+    else if (!jumped && s.vy <= 0) s.vy = -P.groundStick;
     if (grounded && s.timeSinceJetpack >= J.regenDelay) {
       s.fuel = Math.min(J.fuelMax, s.fuel + J.regenPerSec * dt);
     }
