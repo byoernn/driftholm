@@ -2,7 +2,7 @@ import * as THREE from 'three/webgpu';
 import type RAPIER_T from '@dimforge/rapier3d-compat';
 import { TUNING } from '../config/tuning';
 import { angleDelta, DEG } from '../core/math';
-import { createMoveState, stepMovement, type MoveInput } from './movement';
+import { createMoveState, resetMoveState, stepMovement, type MoveInput } from './movement';
 
 type R = typeof RAPIER_T;
 
@@ -20,17 +20,25 @@ export class Player {
   private spawn = new THREE.Vector3();
   dead = false;
   private deadTimer = 0;
+  /** Physik-Position vor/nach dem letzten world.step (für Interpolation) */
+  private prevPos = new THREE.Vector3();
+  private currPos = new THREE.Vector3();
+  /** interpolierte Darstellungsposition (Mesh, Kameraziel) */
+  readonly renderPosition = new THREE.Vector3();
+  private inp: MoveInput = { dirX: 0, dirZ: 0, sprint: false, jumpPressed: false, jumpHeld: false };
 
   constructor(R: R, private world: RAPIER_T.World, spawn: THREE.Vector3) {
     const P = TUNING.player;
     this.spawn.copy(spawn);
+    this.prevPos.copy(spawn); this.currPos.copy(spawn); this.renderPosition.copy(spawn);
     this.body = world.createRigidBody(R.RigidBodyDesc.kinematicPositionBased().setTranslation(spawn.x, spawn.y, spawn.z));
     this.collider = world.createCollider(R.ColliderDesc.capsule(P.halfHeight, P.radius), this.body);
-    this.controller = world.createCharacterController(0.02);
-    this.controller.enableAutostep(0.45, 0.25, true);
-    this.controller.enableSnapToGround(0.35);
-    this.controller.setMaxSlopeClimbAngle(50 * DEG);
-    this.controller.setMinSlopeSlideAngle(55 * DEG);
+    const C = P.controller;
+    this.controller = world.createCharacterController(C.offset);
+    this.controller.enableAutostep(C.autostepMaxHeight, C.autostepMinWidth, true);
+    this.controller.enableSnapToGround(C.snapToGround);
+    this.controller.setMaxSlopeClimbAngle(C.maxSlopeClimbDeg * DEG);
+    this.controller.setMinSlopeSlideAngle(C.minSlopeSlideDeg * DEG);
     this.controller.setApplyImpulsesToDynamicBodies(true);
 
     // Modell: Abenteurer:in mit Fliegerjacke, Schal und Rückentriebwerk
@@ -61,61 +69,85 @@ export class Player {
     this.mesh.add(this.bodyMesh);
   }
 
-  get position(): THREE.Vector3 {
-    const t = this.body.translation();
-    return new THREE.Vector3(t.x, t.y, t.z);
-  }
+  /** Physik-Position nach dem letzten Schritt (gecacht, nicht verändern). */
+  get position(): THREE.Vector3 { return this.currPos; }
 
-  setPosition(p: THREE.Vector3) {
+  getPosition(out: THREE.Vector3): THREE.Vector3 { return out.copy(this.currPos); }
+
+  setPosition(p: { x: number; y: number; z: number }) {
     this.body.setTranslation({ x: p.x, y: p.y, z: p.z }, true);
     this.body.setNextKinematicTranslation({ x: p.x, y: p.y, z: p.z });
     this.state.vx = this.state.vy = this.state.vz = 0;
+    // kein Interpolations-Schlieren über den Teleport
+    this.prevPos.set(p.x, p.y, p.z); this.currPos.copy(this.prevPos); this.renderPosition.copy(this.prevPos);
+  }
+
+  /** Vor world.step aufrufen. */
+  beforePhysics() { this.prevPos.copy(this.currPos); }
+
+  /** Nach world.step aufrufen. */
+  afterPhysics() {
+    const t = this.body.translation();
+    this.currPos.set(t.x, t.y, t.z);
+  }
+
+  private respawn() {
+    this.dead = false;
+    resetMoveState(this.state);
+    this.setPosition(this.spawn);
   }
 
   /** Ein fester Physikschritt. camYaw bestimmt, was "vorne" ist. */
   fixedStep(dt: number, move: { x: number; y: number }, camYaw: number, sprint: boolean, jumpPressed: boolean, jumpHeld: boolean) {
     if (this.dead) {
       this.deadTimer -= dt;
-      if (this.deadTimer <= 0) { this.dead = false; this.setPosition(this.spawn); }
+      if (this.deadTimer <= 0) this.respawn();
       return;
     }
     const fx = -Math.sin(camYaw), fz = -Math.cos(camYaw);
     const rx = Math.cos(camYaw), rz = -Math.sin(camYaw);
-    const inp: MoveInput = {
-      dirX: rx * move.x + fx * move.y,
-      dirZ: rz * move.x + fz * move.y,
-      sprint, jumpPressed, jumpHeld,
-    };
+    const inp = this.inp;
+    inp.dirX = rx * move.x + fx * move.y;
+    inp.dirZ = rz * move.x + fz * move.y;
+    inp.sprint = sprint; inp.jumpPressed = jumpPressed; inp.jumpHeld = jumpHeld;
     const res = stepMovement(this.state, inp, dt, this.controller.computedGrounded());
     this.controller.computeColliderMovement(this.collider, { x: res.dx, y: res.dy, z: res.dz });
     const m = this.controller.computedMovement();
     // Decke getroffen -> vertikale Geschwindigkeit kappen
-    if (res.dy > 0 && m.y < res.dy * 0.5) this.state.vy = Math.min(this.state.vy, 0);
+    if (res.dy > 0 && m.y < res.dy * TUNING.player.controller.ceilingHitRatio) this.state.vy = Math.min(this.state.vy, 0);
     const t = this.body.translation();
     this.body.setNextKinematicTranslation({ x: t.x + m.x, y: t.y + m.y, z: t.z + m.z });
 
-    if (t.y < TUNING.player.killY) { this.dead = true; this.deadTimer = TUNING.player.respawnDelay; }
+    if (t.y < TUNING.player.killY) {
+      this.dead = true;
+      this.deadTimer = TUNING.player.respawnDelay;
+      // Bewegungszustand zurücksetzen: kein Jetpack/Sound/Flamme während der Wartezeit
+      this.state.vx = this.state.vy = this.state.vz = 0;
+      this.state.jetpackActive = false;
+      this.state.jetLatched = false;
+      this.body.setNextKinematicTranslation(t);
+    }
   }
 
   /** Visuelles Update pro Frame (Interpolation, Animation). */
   update(dt: number, alpha: number) {
-    const t = this.body.translation();
-    this.mesh.position.set(t.x, t.y, t.z);
-    void alpha;
+    this.renderPosition.lerpVectors(this.prevPos, this.currPos, alpha);
+    this.mesh.position.copy(this.renderPosition);
     const s = this.state;
+    const P = TUNING.player;
     const speed = Math.hypot(s.vx, s.vz);
     if (speed > 0.3) {
       const target = Math.atan2(-s.vx, -s.vz);
       const d = angleDelta(this.facing, target);
-      const maxTurn = TUNING.player.turnSpeedDeg * DEG * dt;
+      const maxTurn = P.turnSpeedDeg * DEG * dt;
       this.facing += Math.max(-maxTurn, Math.min(maxTurn, d));
     }
     this.bodyMesh.rotation.y = this.facing;
     // Lauf-Wippen und Neigung
-    this.walkPhase += dt * speed * 2.2;
-    const bob = s.grounded ? Math.abs(Math.sin(this.walkPhase)) * 0.06 * Math.min(1, speed / 3) : 0;
-    this.bodyMesh.position.y = -(TUNING.player.halfHeight + TUNING.player.radius) + bob;
-    this.bodyMesh.rotation.x = s.grounded ? -Math.min(0.15, speed * 0.015) : 0;
+    this.walkPhase += dt * speed * P.walkBobFreq;
+    const bob = s.grounded ? Math.abs(Math.sin(this.walkPhase)) * P.walkBobHeight * Math.min(1, speed / P.walkBobFullSpeed) : 0;
+    this.bodyMesh.position.y = -(P.halfHeight + P.radius) + bob;
+    this.bodyMesh.rotation.x = s.grounded ? -Math.min(P.leanMax, speed * P.leanPerSpeed) : 0;
     this.flame.visible = s.jetpackActive;
     if (s.jetpackActive) this.flame.scale.set(1, 0.8 + Math.random() * 0.5, 1);
   }

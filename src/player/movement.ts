@@ -11,6 +11,8 @@ export interface MoveState {
   fuel: number;
   timeSinceJetpack: number;
   jetpackActive: boolean;
+  /** Jetpack eingerastet: bleibt aktiv, solange Sprung gehalten wird und Treibstoff da ist */
+  jetLatched: boolean;
   jumpedThisAirtime: boolean;
 }
 
@@ -26,8 +28,13 @@ export function createMoveState(): MoveState {
   return {
     vx: 0, vy: 0, vz: 0, grounded: false, timeSinceGrounded: 0,
     jumpBufferTimer: 0, jumpHeldTime: 0, fuel: TUNING.jetpack.fuelMax,
-    timeSinceJetpack: 99, jetpackActive: false, jumpedThisAirtime: false,
+    timeSinceJetpack: 99, jetpackActive: false, jetLatched: false, jumpedThisAirtime: false,
   };
+}
+
+/** Setzt den Zustand vollständig zurück (Tod/Respawn): keine Geschwindigkeit, Jetpack aus, Treibstoff voll. */
+export function resetMoveState(s: MoveState): MoveState {
+  return Object.assign(s, createMoveState());
 }
 
 /**
@@ -41,7 +48,6 @@ export function stepMovement(s: MoveState, inp: MoveInput, dt: number, grounded:
   if (grounded) {
     s.timeSinceGrounded = 0;
     s.jumpedThisAirtime = false;
-    if (s.vy < 0) s.vy = 0;
   } else {
     s.timeSinceGrounded += dt;
   }
@@ -74,12 +80,15 @@ export function stepMovement(s: MoveState, inp: MoveInput, dt: number, grounded:
     jumped = true;
   }
 
-  // Jetpack: Sprung in der Luft halten
-  s.jumpHeldTime = inp.jumpHeld ? s.jumpHeldTime + dt : 0;
+  // Jetpack: eingerastet durch (a) Druck in der Luft nach Coyote Time oder
+  // (b) in der Luft gezählte Haltezeit ≥ holdThreshold. Loslassen oder Landen löst.
   const inAir = !grounded || jumped;
-  const wantsJet = inp.jumpHeld && inAir && !jumped &&
-    (s.jumpHeldTime >= J.holdThreshold || (inp.jumpPressed && s.jumpedThisAirtime === true && s.timeSinceGrounded > P.coyoteTime));
-  s.jetpackActive = wantsJet && s.fuel > 0;
+  s.jumpHeldTime = inp.jumpHeld && inAir ? s.jumpHeldTime + dt : 0;
+  if (!inp.jumpHeld || !inAir) s.jetLatched = false;
+  else if (!jumped && (
+    (inp.jumpPressed && s.timeSinceGrounded > P.coyoteTime) ||
+    s.jumpHeldTime >= J.holdThreshold)) s.jetLatched = true;
+  s.jetpackActive = s.jetLatched && inp.jumpHeld && s.fuel > 0;
 
   if (s.jetpackActive) {
     s.fuel = Math.max(0, s.fuel - J.burnPerSec * dt);
@@ -89,6 +98,8 @@ export function stepMovement(s: MoveState, inp: MoveInput, dt: number, grounded:
   } else {
     s.timeSinceJetpack += dt;
     if (!grounded) s.vy += g * dt;
+    // am Boden leicht hineindrücken, damit der Controller Bodenkontakt und Rutschen erkennt
+    else if (!jumped) s.vy = -P.groundStick;
     if (grounded && s.timeSinceJetpack >= J.regenDelay) {
       s.fuel = Math.min(J.fuelMax, s.fuel + J.regenPerSec * dt);
     }

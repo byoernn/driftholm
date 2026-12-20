@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { createMoveState, stepMovement, type MoveInput, type MoveState } from '../../src/player/movement';
+import { createMoveState, resetMoveState, stepMovement, type MoveInput, type MoveState } from '../../src/player/movement';
 import { TUNING } from '../../src/config/tuning';
 
 const DT = 1 / 60;
@@ -184,5 +184,77 @@ describe('player/movement', () => {
     s.vx = 3;
     const r = stepMovement(s, { ...none, dirX: 3 / P.walkSpeed }, 1 / 30, true);
     expect(r.dx).toBeCloseTo(3 / 30, 9);
+  });
+  it('R2: Druck in der Luft nach Coyote Time (von Kante gelaufen) zündet das Jetpack sofort', () => {
+    const sim = new Sim(); settle(sim);
+    const frames = Math.ceil(P.coyoteTime / DT) + 2;
+    for (let i = 0; i < frames; i++) sim.step(none, false);
+    const r = sim.step({ ...none, jumpPressed: true, jumpHeld: true }, false);
+    expect(r.jumped).toBe(false);
+    expect(sim.s.jetpackActive).toBe(true);
+  });
+
+  it('R2: Halten nach Sprung zündet erst, wenn die in der Luft gezählte Haltezeit ≥ holdThreshold', () => {
+    const sim = new Sim(); settle(sim);
+    sim.step({ ...none, jumpPressed: true, jumpHeld: true });
+    let frames = 0;
+    while (!sim.s.jetpackActive && frames < 60) { sim.step({ ...none, jumpHeld: true }); frames++; }
+    expect(sim.s.jetpackActive).toBe(true);
+    // Absprung-Frame zählt mit: (frames + 1) · dt ≥ holdThreshold
+    expect((frames + 1) * DT).toBeGreaterThanOrEqual(J.holdThreshold - 1e-9);
+    expect(frames * DT).toBeLessThan(J.holdThreshold);
+    expect(sim.s.jetLatched).toBe(true);
+  });
+
+  it('R2: Von der Kante laufen mit gehaltener Taste zündet nicht sofort (Haltezeit am Boden zählt nicht)', () => {
+    const sim = new Sim(); settle(sim);
+    // Taste lange am Boden gehalten (kein Sprung, z. B. nach Aussteigen) – dann Kante
+    for (let i = 0; i < 60; i++) sim.step({ ...none, jumpHeld: true }, true);
+    expect(sim.s.jumpHeldTime).toBe(0);
+    sim.step({ ...none, jumpHeld: true }, false);
+    expect(sim.s.jetpackActive).toBe(false);
+    const need = Math.ceil(J.holdThreshold / DT - 1e-9);
+    for (let i = 1; i < need - 1; i++) { sim.step({ ...none, jumpHeld: true }, false); expect(sim.s.jetpackActive).toBe(false); }
+    for (let i = 0; i < 3; i++) sim.step({ ...none, jumpHeld: true }, false);
+    expect(sim.s.jetpackActive).toBe(true);
+  });
+
+  it('R2: Loslassen löst die Einrastung; Landen ebenfalls', () => {
+    const sim = new Sim(); settle(sim);
+    sim.step({ ...none, jumpPressed: true, jumpHeld: true });
+    sim.run({ ...none, jumpHeld: true }, 20);
+    expect(sim.s.jetLatched).toBe(true);
+    sim.step(none, false);
+    expect(sim.s.jetLatched).toBe(false);
+    expect(sim.s.jetpackActive).toBe(false);
+    // erneut halten (ohne Druck) → erst nach holdThreshold wieder
+    sim.step({ ...none, jumpHeld: true }, false);
+    expect(sim.s.jetpackActive).toBe(false);
+    sim.s.jetLatched = true;
+    sim.step({ ...none, jumpHeld: true }, true);
+    expect(sim.s.jetLatched).toBe(false);
+    expect(sim.s.jetpackActive).toBe(false);
+  });
+
+  it('R12: Am Boden kleine Abwärtsgeschwindigkeit (groundStick), beim Sprung nicht', () => {
+    const sim = new Sim(); settle(sim);
+    expect(sim.s.vy).toBeCloseTo(-P.groundStick, 9);
+    sim.run(fwd, 10);
+    expect(sim.s.vy).toBeCloseTo(-P.groundStick, 9);
+    sim.step({ ...fwd, jumpPressed: true, jumpHeld: true });
+    expect(sim.s.vy).toBeGreaterThan(0);
+  });
+
+  it('R11: resetMoveState – Jetpack aus, keine Geschwindigkeit, Treibstoff voll', () => {
+    const sim = new Sim(); settle(sim);
+    sim.step({ ...none, jumpPressed: true, jumpHeld: true });
+    sim.run({ ...fwd, jumpHeld: true }, 40);
+    expect(sim.s.jetpackActive).toBe(true);
+    const ref = sim.s;
+    resetMoveState(sim.s);
+    expect(sim.s).toBe(ref);
+    expect(sim.s).toEqual(createMoveState());
+    expect(sim.s.jetpackActive).toBe(false);
+    expect(sim.s.fuel).toBe(J.fuelMax);
   });
 });
