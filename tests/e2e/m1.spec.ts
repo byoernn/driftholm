@@ -222,7 +222,8 @@ test.describe('M1 Abnahme (E2E)', () => {
     record('A10 Abstand Mitte (nah) m', +near.d.toFixed(2));
     record('A10 Abstand Mitte (fern) m', +far.d.toFixed(2));
     expect(near.s.nearTurret).toBe(0);
-    await tap(page, 'KeyE');
+    // M2: Einsteigen beim Loslassen von E (Tippen < 0,35 s) → ein Bild nach dem Loslassen
+    await tap(page, 'KeyE'); await adv(page, 1);
     expect((await st(page)).mode).toBe('turret');
     // Grenze ermitteln (Mitte–Mitte)
     let edge = -1;
