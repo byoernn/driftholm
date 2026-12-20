@@ -180,7 +180,7 @@ async function boot() {
     tick(Math.min(0.1, raw));
   };
 
-  const tick = (dt: number) => {
+  const tick = (dt: number, draw = true) => {
     input.poll(dt, mode === 'turret' ? TUNING.turret.aimSensitivity : TUNING.camera.mouseSensitivity);
     // im Umschalt-Frame keine Spieleingaben auswerten (A zum Starten soll nicht springen)
     const toggled = handlePause();
@@ -273,7 +273,7 @@ async function boot() {
     const t = turrets[activeTurret];
     hud.update(dt, { mode, fuel: player.state.fuel, heat: t.heatRatio, overheated: t.isOverheated, score: targets.score, barrel, gamepad: pad });
 
-    renderer.render(scene, camera);
+    if (draw) renderer.render(scene, camera);
     input.endFrame();
   };
 
@@ -307,7 +307,8 @@ async function boot() {
     release: (code: string) => input.simulate(code, false),
     look: (dx: number, dy: number) => input.simulateLook(dx, dy),
     /** Simuliert n Frames mit festem dt (unabhängig von der echten Bildrate). */
-    advance: (frames: number, dt = 1 / 60) => { for (let i = 0; i < frames; i++) tick(dt); },
+    /** Rendert nur den letzten Frame – Simulation bleibt identisch, Tests laufen ohne GPU schnell. */
+    advance: (frames: number, dt = 1 / 60) => { for (let i = 0; i < frames; i++) tick(dt, i === frames - 1); },
     stopLoop: () => renderer.setAnimationLoop(null),
     startLoop: () => { last = performance.now(); renderer.setAnimationLoop(frame); },
     teleport: (x: number, y: number, z: number) => player.setPosition(new THREE.Vector3(x, y, z)),

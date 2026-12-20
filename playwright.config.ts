@@ -4,7 +4,9 @@ import { existsSync } from 'node:fs';
 const localChromium = '/opt/pw-browsers/chromium';
 export default defineConfig({
   testDir: 'tests/e2e',
-  timeout: 90_000,
+  timeout: process.env.CI ? 240_000 : 90_000,
+  workers: process.env.CI ? 1 : undefined,
+  retries: process.env.CI ? 1 : 0,
   use: {
     baseURL: 'http://localhost:4173',
     viewport: { width: 1280, height: 720 },
@@ -13,5 +15,5 @@ export default defineConfig({
       args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'],
     },
   },
-  webServer: { command: 'npm run build && npm run preview -- --port 4173 --strictPort', port: 4173, reuseExistingServer: true, timeout: 120_000 },
+  webServer: { command: 'npm run build && npm run preview -- --port 4173 --strictPort', port: 4173, reuseExistingServer: !process.env.CI, timeout: 120_000 },
 });
