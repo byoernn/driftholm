@@ -31,6 +31,9 @@ export interface Enemy {
   /** Schwärmer: Bahnradius, Höhe über Ziel, Drehsinn, Kursschwenk */
   orbitR: number; orbitUp: number; orbitDir: number;
   jink: number; jinkTimer: number;
+  /** Ausweichen (M3 3.2): Anflug-Weben (Phase rad, Kreisfrequenz rad/s), Bedrohung (s, von Geschossen in der Nähe gesetzt), Sperre bis zum nächsten Ausweichschwenk (s) */
+  weavePhase: number; weaveRate: number;
+  threat: number; evadeCooldown: number;
   fireTimer: number;
   aggroTimer: number;
   /** Bodenstrahl (4 Hz, versetzt): zuletzt ermittelte Mindesthöhe; null = über dem Nichts */
@@ -47,7 +50,7 @@ export function newEnemy(id: number): Enemy {
   return {
     id, alive: false, type: 'swarmer', x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, yaw: 0, facingYaw: 0, facingPitch: 0,
     hp: 0, maxHp: 0, state: 'approach', target: 'heart', wave: 0, countedOut: false, lateral: 0,
-    orbitR: 18, orbitUp: 6, orbitDir: 1, jink: 0, jinkTimer: 0, fireTimer: 0, aggroTimer: 0, groundTimer: 0, groundMin: -Infinity,
+    orbitR: 18, orbitUp: 6, orbitDir: 1, jink: 0, jinkTimer: 0, weavePhase: 0, weaveRate: 0, threat: 0, evadeCooldown: 0, fireTimer: 0, aggroTimer: 0, groundTimer: 0, groundMin: -Infinity,
     bombsLeft: 0, passBombs: 0, bombTimer: 0, overshoot: 0, flash: 0, bayGlow: 0, age: 0,
   };
 }
@@ -126,6 +129,21 @@ function stepLeave(e: Enemy, h: number, ctx: EnemyCtx, speed: number, turn: numb
   if (Math.hypot(e.x - ctx.heartX, e.z - ctx.heartZ) >= TUNING.enemies.bomber.escapeRange) ctx.escaped(e);
 }
 
+/**
+ * Ausweichschwenk unter Feuer (M3 3.2): Ein Geschoss in der Nähe setzt `threat`; ist die Sperre abgelaufen, reagiert der Schwärmer
+ * sofort – im Anflug kehrt er die Webrichtung um, beim Kreisen schlägt er einen neuen Kursschwenk und eine neue Bahnhöhe ein.
+ * Gibt true zurück, wenn ausgewichen wurde.
+ */
+function evade(e: Enemy, h: number, ctx: EnemyCtx): boolean {
+  const S = TUNING.enemies.swarmer;
+  e.evadeCooldown = Math.max(0, e.evadeCooldown - h);
+  e.threat = Math.max(0, e.threat - h);
+  if (e.threat <= 0 || e.evadeCooldown > 0) return false;
+  e.threat = 0;
+  e.evadeCooldown = S.evadeInterval + ctx.rng.range(-S.evadeJitter, S.evadeJitter);
+  return true;
+}
+
 /** Ein Simulationsschritt eines Schwärmers. */
 export function stepSwarmer(e: Enemy, h: number, ctx: EnemyCtx) {
   const S = TUNING.enemies.swarmer;
@@ -153,11 +171,16 @@ export function stepSwarmer(e: Enemy, h: number, ctx: EnemyCtx) {
   const dx = e.x - tg.x, dz = e.z - tg.z;
   const r = Math.hypot(dx, dz);
 
+  const evading = evade(e, h, ctx);
   if (e.state === 'approach') {
-    // Anflug in Formation: seitlicher Versatz quer zur Anflugrichtung
+    // Anflug in Formation: seitlicher Versatz quer zur Anflugrichtung; Weben (Kurs pendelt um den Formationskurs),
+    // unter Feuer Webrichtung umkehren
     const ux = r > 1e-6 ? dx / r : 1, uz = r > 1e-6 ? dz / r : 0;
     const px = tg.x + ux * 0 - uz * e.lateral, pz = tg.z + uz * 0 + ux * e.lateral;
-    e.yaw = turnTo(e.yaw, Math.atan2(pz - e.z, px - e.x), turn * h);
+    if (evading) e.weavePhase = -e.weavePhase;
+    e.weavePhase += e.weaveRate * h;
+    const weave = Math.sin(e.weavePhase) * S.weaveDeg * DEG;
+    e.yaw = turnTo(e.yaw, Math.atan2(pz - e.z, px - e.x) + weave, turn * h);
     climbTo(e, top + e.orbitUp, h);
     integrate(e, S.speed, h);
     e.facingYaw = e.yaw;
@@ -177,7 +200,12 @@ export function stepSwarmer(e: Enemy, h: number, ctx: EnemyCtx) {
     const tangent = Math.atan2(ux * e.orbitDir, -uz * e.orbitDir);
     const inward = Math.atan(S.circleGain * err) * e.orbitDir;
     e.jinkTimer -= h;
-    if (e.jinkTimer <= 0) {
+    if (evading) {
+      // Ausweichschwenk: sofort neuer Schwenk (zur anderen Seite) und neue Bahnhöhe
+      e.jinkTimer = S.jinkInterval + ctx.rng.range(-S.jinkJitter, S.jinkJitter);
+      e.jink = (e.jink > 0 ? -1 : 1) * ctx.rng.range(S.jinkDeg * 0.5, S.jinkDeg) * DEG;
+      e.orbitUp = ctx.rng.range(S.circleUpMin, S.circleUpMax);
+    } else if (e.jinkTimer <= 0) {
       e.jinkTimer += S.jinkInterval + ctx.rng.range(-S.jinkJitter, S.jinkJitter);
       e.jink = ctx.rng.range(-S.jinkDeg, S.jinkDeg) * DEG;
     }

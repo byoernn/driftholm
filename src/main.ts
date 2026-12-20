@@ -7,7 +7,7 @@ import { createIsland, decorateIsland, type IslandData } from './world/island';
 import { createSky } from './world/sky';
 import { Player } from './player/player';
 import type { Turret } from './turret/turret';
-import { aimError, autoTarget, dirFromAngles, rotateTurret, setAimAngles, anglesFromDir, spreadDir } from './turret/turretLogic';
+import { aimError, autoTarget, autoTrack, dirFromAngles, rotateTurret, anglesFromDir, spreadDir } from './turret/turretLogic';
 import { CameraRig } from './camera/cameraRig';
 import { DEG, Rng } from './core/math';
 import { Targets } from './world/targets';
@@ -683,11 +683,11 @@ async function boot() {
         // Fallausgleich der Geschosse
         const dx = leadTmp.x - o.x, dy = leadTmp.y - o.y + 0.5 * T.projectileGravity * leadTmp.t * leadTmp.t, dz = leadTmp.z - o.z;
         const ang = anglesFromDir(dx, dy, dz);
-        setAimAngles(t.state, ang.yaw, ang.pitch);
+        autoTrack(t.state, h, e.id, ang.yaw, ang.pitch);
         want = aimError(t.state, dx, dy, dz) < A.fireErrorDeg * DEG && sim.canPayShot();
-      }
-    } else { run.target = -1; run.timer = 0; }
-    rotateTurret(t.state, h);
+      } else autoTrack(t.state, h, -1);
+    } else { run.target = -1; run.timer = 0; autoTrack(t.state, h, -1); }
+    rotateTurret(t.state, h, true);
     run.firing = want;
     const shot = t.step(h, want, { intervalMul: A.intervalMul, heatMul: buildingStats('turret', variant).heatMul });
     if (shot) {

@@ -624,7 +624,8 @@ export const TUNING = {
   /** Himmelsräuber (Spezifikation 3). Winkel in Grad, Zeiten in s (Simulationszeit). */
   enemies: {
     swarmer: {
-      hp: 30, speed: 16, turnDeg: 140, hitRadius: 1.4,
+      /** Trefferkugel 1,1 m = Rumpf + Flügelansatz (Spezifikation 9.5) */
+      hp: 30, speed: 16, turnDeg: 140, hitRadius: 1.1,
       boltInterval: 1.5, boltDamage: 6, fireRange: 30, fireConeDeg: 20,
       /** Formation: Abstand (m); Kreisen beginnt so weit vor dem Ziel (m, horizontal) */
       formation: 4, circleStart: 60,
@@ -638,13 +639,19 @@ export const TUNING = {
       jinkInterval: 1.2, jinkJitter: 0.4, jinkDeg: 25,
       /** Schwenks nur, solange die Bahnabweichung kleiner ist (m) */
       jinkBand: 2,
+      /** Anflug-Weben: Kurs pendelt sinusförmig um den Formationskurs (± Grad), Periode je Schwärmer zufällig (s) */
+      weaveDeg: 25, weavePeriodMin: 1.6, weavePeriodMax: 2.6,
+      /** Ausweichen unter Feuer: Spielergeschoss näher als threatRadius (m) → Bedrohung threatMemory s; Reaktion sofort,
+       *  danach Sperre evadeInterval ± evadeJitter s (Anflug: Webrichtung umkehren; Kreisen: neuer Schwenk + neue Bahnhöhe) */
+      threatRadius: 6, threatMemory: 0.5, evadeInterval: 0.9, evadeJitter: 0.3,
       /** Gleiter-Aggro: Reichweite (m), Wahrscheinlichkeit je Prüfung, Prüfabstand (s) */
       gliderAggroRange: 40, gliderAggroChance: 0.3, gliderAggroCheck: 3,
       loot: 2,
       length: 2.2,
     },
     bomber: {
-      hp: 300, speed: 6, turnDeg: 25, hitRadius: 3.0,
+      /** HP 480 und Bombe 50 aus der Balance-Messung (Spezifikation 9.5): passiv mit 2 Türmen ≈ ein Überflug je Bomber */
+      hp: 480, speed: 6, turnDeg: 25, hitRadius: 2.5,
       /** Flughöhe über Herzstein-Oberkante (m) */
       altitude: 28,
       /** Abwurf, wenn der vorhergesagte Aufschlagpunkt so nah am Herzstein liegt (m, horizontal) */
@@ -660,7 +667,7 @@ export const TUNING = {
       length: 7,
     },
     bomb: {
-      radius: 0.6, damage: 40,
+      radius: 0.6, damage: 50,
       /** voller Schaden bis fullRadius Abstand zur Collider-Oberfläche, linear auf falloffMin bei falloffRadius, darüber 0 */
       fullRadius: 1.5, falloffRadius: 4.0, falloffMin: 0.3,
       gravity: 24,
@@ -740,6 +747,8 @@ export const TUNING = {
       spreadDeg: 1.2,
       /** Feuerfreigabe bei Zielfehler unter (Grad) */
       fireErrorDeg: 3,
+      /** Vorsteuerung: Anteil der geschätzten Winkelrate des Zielpunkts, der der Drehung aufgeschaltet wird (0 = aus, 1 = voll) */
+      feedForward: 1,
       /** Schussabstand = turret.fireInterval × intervalMul */
       intervalMul: 2,
       energyPerShot: 0.25,
