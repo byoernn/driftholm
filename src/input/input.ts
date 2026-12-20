@@ -1,18 +1,19 @@
 import { TUNING } from '../config/tuning';
+import { TOUCH_CODES, TouchControls, isTouchDevice } from './touch';
 
 /** Aktionen statt Tasten: Maus/Tastatur und Gamepad werden gleichwertig abgebildet. */
 export type Action =
   | 'jump' | 'sprint' | 'fire' | 'aim' | 'interact' | 'nextTurret' | 'pause';
 
 export const DEFAULT_KEYS: Record<Action, string[]> = {
-  jump: ['Space'],
-  sprint: ['ShiftLeft', 'ShiftRight'],
-  fire: ['Mouse0'],
-  aim: ['Mouse2'],
-  interact: ['KeyE'],
-  nextTurret: ['KeyQ', 'Tab'],
+  jump: ['Space', TOUCH_CODES.jump],
+  sprint: ['ShiftLeft', 'ShiftRight', TOUCH_CODES.sprint],
+  fire: ['Mouse0', TOUCH_CODES.fire],
+  aim: ['Mouse2', TOUCH_CODES.aim],
+  interact: ['KeyE', TOUCH_CODES.interact],
+  nextTurret: ['KeyQ', 'Tab', TOUCH_CODES.nextTurret],
   // Esc gibt im Browser den Pointer-Lock frei (→ Pause über pointerlockchange); P pausiert/setzt fort
-  pause: ['KeyP'],
+  pause: ['KeyP', TOUCH_CODES.pause],
 };
 
 // Standard-Gamepad-Mapping (W3C)
@@ -67,13 +68,23 @@ export class Input {
   private mouseDX = 0;
   private mouseDY = 0;
   usingGamepad = false;
+  /** Letzte Eingabe kam per Touch (steuert Hinweise und Touch-Overlay) */
+  usingTouch = false;
+  readonly touch: TouchControls;
   pointerLocked = false;
   /** Klick ins Spielfeld fordert Pointer-Lock an (aus, solange pausiert) */
   lockOnClick = true;
 
   constructor(private canvas: HTMLElement) {
+    this.touch = new TouchControls((code, isDown) => this.simulate(code, isDown));
+    if (isTouchDevice()) this.setTouch(true);
+    window.addEventListener('pointerdown', (e) => {
+      if (e.pointerType === 'touch') { if (!this.usingTouch) this.setTouch(true); }
+      else if (e.pointerType === 'mouse' && this.usingTouch) this.setTouch(false);
+    }, { capture: true });
     window.addEventListener('keydown', (e) => {
       if (e.code === 'Tab') e.preventDefault();
+      if (this.usingTouch) this.setTouch(false);
       if (!this.down.has(e.code)) this.pressedThisFrame.add(e.code);
       this.down.add(e.code);
       this.usingGamepad = false;
@@ -101,8 +112,14 @@ export class Input {
     });
   }
 
+  private setTouch(on: boolean) {
+    this.usingTouch = on;
+    this.touch.setActive(on);
+    if (on) this.usingGamepad = false;
+  }
+
   /** Einmal pro gerendertem Frame aufrufen, bevor die Spiellogik liest. */
-  poll(dt: number, mouseSens: number) {
+  poll(dt: number, mouseSens: number, touchSens: number = TUNING.touch.lookSensitivity) {
     this.padPrev = this.padNow;
     this.padNow = new Set();
     let mx = 0, my = 0, lx = 0, ly = 0;
@@ -118,15 +135,18 @@ export class Input {
     const k = (c: string) => (this.down.has(c) ? 1 : 0);
     const kx = k('KeyD') + k('ArrowRight') - k('KeyA') - k('ArrowLeft');
     const ky = k('KeyW') + k('ArrowUp') - k('KeyS') - k('ArrowDown');
-    let x = kx || mx, y = ky || my;
+    const t = this.touch;
+    let x = kx || mx || t.move.x, y = ky || my || t.move.y;
+    this.simulate(TOUCH_CODES.sprint, t.sprint);
     const len = Math.hypot(x, y);
     if (len > 1) { x /= len; y /= len; }
     this.move.x = x; this.move.y = y;
 
     const inv = TUNING.camera.invertY ? -1 : 1;
     const ps = TUNING.camera.gamepadSensitivity * dt;
-    this.look.x = this.mouseDX * mouseSens + lx * ps;
-    this.look.y = (this.mouseDY * mouseSens + ly * ps) * inv;
+    const tl = t.takeLook();
+    this.look.x = this.mouseDX * mouseSens + lx * ps + tl.x * touchSens;
+    this.look.y = (this.mouseDY * mouseSens + ly * ps + tl.y * touchSens) * inv;
     this.mouseDX = 0; this.mouseDY = 0;
   }
 

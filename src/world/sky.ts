@@ -3,7 +3,7 @@ import { rng } from '../core/math';
 import { createIsland } from './island';
 
 /** Warmer Spätnachmittagshimmel: Farbverlauf, Sonnenscheibe, Wolkenbänke, ferne Inseln. */
-export function createSky(scene: THREE.Scene) {
+export function createSky(scene: THREE.Scene, shadowMapSize = 2048) {
   const zenith = new THREE.Color('#3f7fc4');
   const mid = new THREE.Color('#8fc2e8');
   const horizon = new THREE.Color('#f6d6a8');
@@ -34,7 +34,7 @@ export function createSky(scene: THREE.Scene) {
   const sun = new THREE.DirectionalLight('#fff0d6', 2.6);
   sun.position.copy(sunDir).multiplyScalar(120);
   sun.castShadow = true;
-  sun.shadow.mapSize.set(2048, 2048);
+  sun.shadow.mapSize.set(shadowMapSize, shadowMapSize);
   const sc = sun.shadow.camera as THREE.OrthographicCamera;
   sc.left = -40; sc.right = 40; sc.top = 40; sc.bottom = -40; sc.near = 10; sc.far = 300;
   sun.shadow.bias = -0.0005;

@@ -1,6 +1,7 @@
 import * as THREE from 'three/webgpu';
 import RAPIER from '@dimforge/rapier3d-compat';
 import { TUNING } from './config/tuning';
+import { isTouchDevice } from './input/touch';
 import { Input, requestPointerLockSafe } from './input/input';
 import { createIsland, decorateIsland } from './world/island';
 import { createSky } from './world/sky';
@@ -22,7 +23,8 @@ async function boot() {
   await RAPIER.init();
 
   const renderer = new THREE.WebGPURenderer({ antialias: true, forceWebGL: params.has('webgl') });
-  renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+  const touchDevice = isTouchDevice();
+  renderer.setPixelRatio(Math.min(devicePixelRatio, touchDevice ? TUNING.render.maxPixelRatioTouch : TUNING.render.maxPixelRatio));
   renderer.setSize(innerWidth, innerHeight);
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFShadowMap;
@@ -34,7 +36,7 @@ async function boot() {
 
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(TUNING.camera.fovFoot, innerWidth / innerHeight, 0.1, 4000);
-  const sky = createSky(scene);
+  const sky = createSky(scene, touchDevice ? TUNING.render.shadowMapSizeTouch : TUNING.render.shadowMapSize);
 
   // Physik
   const world = new RAPIER.World({ x: 0, y: TUNING.physics.gravity, z: 0 });
@@ -96,13 +98,14 @@ async function boot() {
   const resume = () => {
     paused = false;
     mouseStartPending = false;
-    input.lockOnClick = true;
+    input.lockOnClick = !input.usingTouch;
     overlay.classList.add('hidden');
     sfx.start();
   };
   overlay.addEventListener('click', () => {
     if (!paused || mouseStartPending) return;
     sfx.start(); // Audio braucht die Nutzergeste
+    if (input.usingTouch) { enterFullscreenLandscape(); resume(); return; }
     mouseStartPending = true;
     // Ohne Pointer-Lock (verweigert/Fehler) trotzdem spielbar starten – Hinweis "Klicken für Mausblick" erscheint im HUD
     void requestPointerLockSafe(canvas).then(() => { if (mouseStartPending) resume(); });
@@ -181,7 +184,8 @@ async function boot() {
   };
 
   const tick = (dt: number, draw = true) => {
-    input.poll(dt, mode === 'turret' ? TUNING.turret.aimSensitivity : TUNING.camera.mouseSensitivity);
+    input.poll(dt, mode === 'turret' ? TUNING.turret.aimSensitivity : TUNING.camera.mouseSensitivity,
+      mode === 'turret' ? TUNING.touch.aimSensitivity : TUNING.touch.lookSensitivity);
     // im Umschalt-Frame keine Spieleingaben auswerten (A zum Starten soll nicht springen)
     const toggled = handlePause();
     // gepufferte Sprungflanke darf keine Pause überleben
@@ -260,10 +264,17 @@ async function boot() {
 
     // Kontexthinweise
     const pad = input.usingGamepad;
+    const nearForTouch = mode === 'foot' ? nearestTurret() : -1;
+    input.touch.update({
+      mode, paused,
+      interactLabel: player.dead ? '' : mode === 'turret' ? 'Aussteigen' : nearForTouch >= 0 ? 'Turm besetzen' : '',
+    });
     const key = (k: string, p: string) => `<kbd>${pad ? p : k}</kbd>`;
-    const lockHint = !testMode && !paused && !pad && !input.pointerLocked ? `<kbd>Klick</kbd> Klicken für Mausblick<br>` : '';
-    if (mode === 'foot') {
-      const near = nearestTurret();
+    const lockHint = !testMode && !paused && !pad && !input.usingTouch && !input.pointerLocked ? `<kbd>Klick</kbd> Klicken für Mausblick<br>` : '';
+    if (input.usingTouch) {
+      hud.setHint('');
+    } else if (mode === 'foot') {
+      const near = nearForTouch;
       hud.setHint(lockHint + (near >= 0
         ? `${key('E', 'Y')} Geschützturm besetzen`
         : `${key('WASD', 'L')} Laufen · ${key('Leertaste', 'A')} Springen (halten: Jetpack) · ${key('Shift', 'L3')} Sprinten`));
@@ -317,6 +328,16 @@ async function boot() {
     turretPositions: () => turrets.map((t) => ({ x: t.group.position.x, y: t.group.position.y, z: t.group.position.z })),
     tuning: TUNING,
   };
+}
+
+/** Auf dem Smartphone: Vollbild und Querformat (wo der Browser es erlaubt). */
+function enterFullscreenLandscape() {
+  const el = document.documentElement;
+  const req = el.requestFullscreen?.bind(el);
+  if (!req || document.fullscreenElement) return;
+  req({ navigationUI: 'hide' })
+    .then(() => (screen.orientation as ScreenOrientation & { lock?: (o: string) => Promise<void> }).lock?.('landscape'))
+    .catch(() => { /* iOS/Desktop: kein Vollbild/Lock – egal */ });
 }
 
 boot().catch((e) => {

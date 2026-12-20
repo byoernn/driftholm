@@ -21,3 +21,42 @@ kbd { display: inline-block; padding: 1px 7px; margin: 0 2px; border-radius: 5px
 #start button { margin-top: 18px; font: inherit; font-size: 20px; padding: 12px 28px; border-radius: 30px; border: 2px solid #fff8ec; background: #c8452fcc; color: #fff8ec; cursor: pointer; }
 #start .small { font-size: 13px; opacity: .8; }
 #error { display: none; position: fixed; left: 20px; top: 20px; padding: 12px; background: #a00d; color: #fff; }
+
+/* ---------- Touch-Steuerung ---------- */
+html, body { touch-action: none; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; overscroll-behavior: none; }
+.mob { display: none; }
+body.touch-mode .mob { display: block; }
+body.touch-mode span.mob { display: inline; }
+body.touch-mode .desk { display: none; }
+#start .rotate { margin-top: 14px; font-size: 13px; opacity: .9; }
+@media (orientation: landscape) { #start .rotate { display: none !important; } }
+#start { z-index: 20; }
+#start h1 { font-size: clamp(36px, 9vw, 64px); }
+
+#touch { position: fixed; inset: 0; z-index: 10; display: none; touch-action: none; }
+#touch.active { display: block; }
+#touch.paused { pointer-events: none; opacity: 0; }
+
+.stick-base { position: absolute; left: 0; top: 0; width: 124px; height: 124px; margin: -62px 0 0 -62px; border-radius: 50%;
+  background: radial-gradient(circle, #fff2 0%, #fff1 60%, #fff0 70%); border: 2px solid #fff6; opacity: 0; transition: opacity .12s; pointer-events: none; }
+.stick-base.visible { opacity: 1; }
+.stick-base.sprint { border-color: #ffcf70; box-shadow: 0 0 14px #ff8a3c88; }
+.stick-knob { position: absolute; left: 50%; top: 50%; width: 54px; height: 54px; margin: -27px 0 0 -27px; border-radius: 50%;
+  background: #fff8ecdd; box-shadow: 0 2px 8px #0005; }
+
+.tbtn { position: absolute; border-radius: 50%; border: 2px solid #fff8ec99; background: #2a3b4a66; color: #fff8ec; font: inherit;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; line-height: 1; padding: 0;
+  backdrop-filter: blur(3px); -webkit-backdrop-filter: blur(3px); text-shadow: 0 1px 3px #0008; touch-action: none; }
+.tbtn span { font-size: 26px; }
+.tbtn small { font-size: 10px; margin-top: 3px; letter-spacing: .5px; opacity: .85; }
+.tbtn.on { background: #c8452fcc; border-color: #fff8ec; transform: scale(.94); }
+.tbtn-jump, .tbtn-fire { width: 88px; height: 88px; right: calc(22px + env(safe-area-inset-right)); bottom: calc(26px + env(safe-area-inset-bottom)); }
+.tbtn-aim { width: 62px; height: 62px; right: calc(126px + env(safe-area-inset-right)); bottom: calc(22px + env(safe-area-inset-bottom)); }
+.tbtn-next { width: 62px; height: 62px; right: calc(40px + env(safe-area-inset-right)); bottom: calc(128px + env(safe-area-inset-bottom)); }
+.tbtn-interact { right: calc(18px + env(safe-area-inset-right)); top: calc(58px + env(safe-area-inset-top)); border-radius: 24px; width: auto; height: 48px;
+  padding: 0 18px; font-size: 15px; background: #c8452fb0; }
+.tbtn-interact.on { transform: scale(.95); }
+.tbtn-pause { width: 44px; height: 44px; left: calc(14px + env(safe-area-inset-left)); top: calc(12px + env(safe-area-inset-top)); font-size: 14px; }
+body.touch-mode #score-box { right: calc(18px + env(safe-area-inset-right)); top: calc(14px + env(safe-area-inset-top)); }
+body.touch-mode #backend { left: calc(66px + env(safe-area-inset-left)); bottom: auto; top: calc(26px + env(safe-area-inset-top)); }
+body.touch-mode #fuel { left: calc(50% + 56px); }

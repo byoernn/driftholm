@@ -146,3 +146,15 @@ Jeder Wechsel: Kamera fliegt in **0,35 s** mit Ease-in-out zur neuen Position, F
 3. **M3 – Kampf:** Feindwellen, Herzstein, Gleiter fliegbar.
 4. **M4 – Reisen & Mission 1–3**, Menüs, Tastenbelegung.
 5. **M5 – Polish:** Sound, Effekte, Gamepad-Feinschliff, restliche Missionen.
+
+### 3.6 Touch (Smartphone/Tablet, Querformat)
+| Aktion | Touch |
+|---|---|
+| Laufen | Schwebender Stick links (erscheint unter dem Daumen); ganz ausgelenkt = Sprint |
+| Kamera / Zielen | Rechts wischen (im Turm feinere Empfindlichkeit) |
+| Springen / Jetpack | Knopf „Sprung“ tippen / halten |
+| Feuer / Zoom / Nächster Turm | Knöpfe im Turm-Modus (Zoom schaltet um) |
+| Einsteigen / Aussteigen | Kontextknopf oben rechts, erscheint nur wenn möglich |
+| Pause | Knopf oben links |
+
+Start per Tippen schaltet Vollbild und, wo der Browser es erlaubt, Querformat ein. Auf Touch-Geräten laufen Auflösung (max. 1,5×) und Schattenkarte (1024²) reduziert.

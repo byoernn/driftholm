@@ -144,6 +144,27 @@ export const TUNING = {
     /** Trefferradius = radius · hitRadiusFactor (etwas großzügiger als das Modell) */
     hitRadiusFactor: 1.25,
   },
+  touch: {
+    /** Radius des virtuellen Sticks in px; Auslenkung darüber hinaus wird gekappt */
+    stickRadius: 62,
+    /** Tote Zone des Sticks (Anteil 0..1) */
+    stickDeadzone: 0.12,
+    /** Ab dieser Auslenkung (0..1) wird automatisch gesprintet */
+    sprintThreshold: 0.92,
+    /** Blickdrehung pro Pixel Wischen (Radiant) – zu Fuß */
+    lookSensitivity: 0.0058,
+    /** Zielen pro Pixel Wischen (Radiant) – im Turm, feiner */
+    aimSensitivity: 0.0034,
+    /** Anteil der Bildschirmbreite links, der den Stick startet */
+    stickZone: 0.45,
+  },
+  render: {
+    maxPixelRatio: 2,
+    /** Smartphones: niedrigere Auflösung und Schattenkarte für flüssige Bildrate */
+    maxPixelRatioTouch: 1.5,
+    shadowMapSize: 2048,
+    shadowMapSizeTouch: 1024,
+  },
   debug: {
     /** Glättung der FPS-Anzeige (Anteil pro Frame) */
     fpsSmoothing: 0.05,
