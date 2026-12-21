@@ -706,6 +706,8 @@ async function boot() {
   /** M4 2.4: „Werkbank: n Kniffe bereit“ in dieser Ruhe schon gezeigt bzw. ausgelassen (erste Ruhe nach „Kniff gelernt“) */
   let benchToasted = false;
   let benchSkipCalm = false;
+  /** Echtzeit des letzten „Gürtel voll – Relikt zur Truhe“ (Fund-Toast im selben Schritt entfällt) */
+  let vaultHintAt = -1;
   /** Werkbank-Feilen (Echtzeit-Takt, Simulationszeit) */
   let benchFileTimer = 0;
   const prioKey = () => (input.usingTouch ? '' : input.usingGamepad ? ' [View]' : ' [V]');
@@ -1021,7 +1023,8 @@ async function boot() {
       case 'collected': {
         const k = parseRelicKey(e.key)!;
         sfx.relic(k.variant === 'glut');
-        hud.toast(`Relikt gefunden: ${relicName(k.type, k.variant)}`);
+        // Überlauf zur Truhe: der Hinweis „Gürtel voll – Relikt zur Truhe“ aus demselben Schritt bleibt stehen
+        if (vaultHintAt !== realClock) hud.toast(`Relikt gefunden: ${relicName(k.type, k.variant)}`);
         hud.pulseBeltSlot(sim.belt.slotOf(e.key));
         saveDirty = true; break;
       }
@@ -1042,7 +1045,8 @@ async function boot() {
       case 'circleWarn': break;
       // ----- M4 -----
       case 'kniffLearned':
-        if (e.source === 'find') { sfx.kniffFound(); hud.toast(`Kniff gefunden: ${kniffName(e.id)}`, TUNING.progress.learnToastTime); }
+        // Fund: eigener Toast; der Werkbank-Hinweis dieser Ruhe entfällt (wie nach „Kniff gelernt“)
+        if (e.source === 'find') { sfx.kniffFound(); toastNow({ text: `Kniff gefunden: ${kniffName(e.id)}`, time: TUNING.progress.learnToastTime, calm: true }); if (!benchToasted) benchSkipCalm = true; }
         else if (e.source === 'wave') benchSkipCalm = true; // Toast kommt mit dem Wellenende
         else if (e.source === 'debug') queueToast(`Kniff gelernt: ${kniffName(e.id)} – an der Werkbank ausbauen`, TUNING.progress.learnToastTime, true);
         saveDirty = true; break;
@@ -1055,7 +1059,7 @@ async function boot() {
       }
       case 'jobStart': saveDirty = true; break;
       case 'jobCancel': hint(`Ausbau abgebrochen · +${Math.round(e.refund)} E`, 0); saveDirty = true; break;
-      case 'toVault': hint('Gürtel voll – Relikt zur Truhe', TUNING.belt.fullToastCooldown); burstAt('spark', e.x, e.y, e.z, 6, 2); saveDirty = true; break;
+      case 'toVault': vaultHintAt = realClock; hud.toast('Gürtel voll – Relikt zur Truhe'); burstAt('spark', e.x, e.y, e.z, 6, 2); saveDirty = true; break;
       case 'vaultLanded': if (e.ok) { const b = socketPos(sim.vaultSocket() >= 0 ? sim.vaultSocket() : 0); const sp = spatial(b.x, b.y, b.z); if (sp.dist <= TUNING.audio.hammerRange) sfx.plop(); } saveDirty = true; break;
       case 'vaultSpilled': hud.toast(`Truhe ausgeschüttet – ${e.n} Relikte liegen am Sockel ${e.socket + 1}`); saveDirty = true; break;
       case 'stored': case 'unstored': saveDirty = true; break;

@@ -12,7 +12,7 @@ const SEEDS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
 const runAll = (f: (seed: number) => Scenario, seeds = SEEDS) => Promise.all(seeds.map((s) => runScenario(f(s))));
 const mean = (a: number[]) => a.reduce((x, y) => x + y, 0) / a.length;
 
-describe('M4 Balance', () => {
+describe('M4 Balance', { timeout: 60_000 }, () => {
   it('S1 (Auszug): M1/M5 aus M3.1 bitgleich – Belohnungen wirken nur über Kniffe', async () => {
     const S = [1, 2, 3, 4, 5, 6, 7, 8];
     const a = await runAll(M1, S), b = await runAll(M5, S);

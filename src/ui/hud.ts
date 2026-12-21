@@ -640,9 +640,9 @@ export class Hud {
       this.layoutSig = lsig;
       let two = false;
       if (s.touch) {
-        const pr = document.getElementById('prio');
-        const b = pr ? pr.getBoundingClientRect() : null;
-        const prioRight = b && b.width > 0 ? b.right : 66 + 3 * TUNING.energy.priority.touchTargetPx + 12;
+        // feste Rechnung statt DOM-Messung: beim Umschalten auf Touch steht die Weiche noch im Desktop-Layout,
+        // und die Entscheidung soll je Gerät fest sein (rechte Kante der zugeklappten Weiche, M4 3.4)
+        const prioRight = TUNING.belt.touchLayout.prioRightPx;
         const L = beltTouchLayout(innerWidth, prioRight);
         this.beltLayout = { rows: L.rows, cols: L.cols };
         two = L.rows === 2 && !s.viewOpen;

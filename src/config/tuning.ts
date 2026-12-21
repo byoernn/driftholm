@@ -590,7 +590,7 @@ export const TUNING = {
     lockedOpacity: 0.45,
     lockedHintCooldown: 3,
     /** M4 3.4: Touch-Layout ein-/zweireihig (px) */
-    touchLayout: { gapPx: 3, padPx: 5, ctxReservePx: 160, sideMarginPx: 12, cols2Row: 4, toastGapPx: 6, storeTabPx: 40, topPx: 50, toastMinTopPx: 124, rightPx: 18 },
+    touchLayout: { gapPx: 3, padPx: 5, ctxReservePx: 160, sideMarginPx: 12, cols2Row: 4, toastGapPx: 6, storeTabPx: 40, topPx: 50, toastMinTopPx: 124, rightPx: 18, prioRightPx: 198 },
   },
   /** HUD (Spezifikation 7) – alle Zeiten in Echtzeit */
   ui: {
