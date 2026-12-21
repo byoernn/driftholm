@@ -348,6 +348,13 @@ test.describe('M3.1 Energie-Vorrang (Desktop/Gamepad)', () => {
     expect(await call(page, 'gliderDestroy')).toBe(true); // Nachbau wartet: Auftrag des Kreises Wartung
     await adv(page, 30);
     const check = async (want: Record<string, number>) => {
+      // CSS-Übergang der Kerben läuft in Echtzeit – auf langsamen CI-Runnern warten, bis die Kerben stehen
+      await expect.poll(async () => {
+        const q = (await st(page)).hud.priority;
+        const g: Record<string, number> = {};
+        for (const n of q.notches) g[n.circle] = n.x;
+        return Object.entries(want).every(([c, f]) => g[c] !== undefined && Math.abs(g[c] - (q.bar.x + q.bar.w * f)) <= 2);
+      }, { timeout: 5000 }).toBe(true);
       const p = (await st(page)).hud.priority;
       const got: Record<string, number> = {};
       for (const n of p.notches) got[n.circle] = n.x;
