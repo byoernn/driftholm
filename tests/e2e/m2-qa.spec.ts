@@ -240,7 +240,7 @@ test.describe('M2 QA-Nachprüfung', () => {
     expect(e2.stored).toBeLessThanOrEqual(100);
   });
 
-  test('B39: Bau bei leerem Speicher 2,5 %/s; eingeschalteter Pylon bleibt bei 0 an (M3.1 Teilversorgung), Bau läuft weiter', async ({ page }) => {
+  test('B39: Bau bei leerem Speicher 2,5 %/s; eingeschalteter Pylon bleibt bei 0 an (M3.1 Teilversorgung), Bau läuft mit dem Wartungsanteil 0,83 %/s weiter', async ({ page }) => {
     await boot(page);
     await placeSafe(page);
     await call(page, 'setWind', 0);
@@ -266,9 +266,11 @@ test.describe('M2 QA-Nachprüfung', () => {
     const q1 = (await sockets(page))[5].progress;
     const s2 = await st(page);
     mess('B39 mit Pylon: Fortschritt %/s, starved, Verlauf', [+(((q1 - q0) / 4) * 100).toFixed(3), s2.energy.starved, samples]);
-    // M3.1 (ersetzt F2): Pylon bleibt an und teilt sich die Einnahme mit dem Bau → keine Sackgasse, Bau läuft weiter
+    // M3.1 (ersetzt F2): Pylon bleibt an und teilt sich die Einnahme mit dem Bau → keine Sackgasse, Bau läuft weiter.
+    // Einnahme-Teilung in Ruhe (Abwehr vor: Schild Gewicht 2, Wartung 1): Bau bekommt ⅓ von 0,5 E/s = 0,167 E/s → 0,833 %/s
     expect(samples.every((x) => x.on === true && x.pw === true)).toBe(true);
-    expect(((q1 - q0) / 4) * 100).toBeGreaterThan(0.5);
+    const shareMaint = TUNING.energy.baseIncome * TUNING.energy.priority.weights[2] / (TUNING.energy.priority.weights[1] + TUNING.energy.priority.weights[2]);
+    expect(Math.abs(((q1 - q0) / 4) * 100 - (shareMaint / TUNING.build.buildings.windmill.cost) * 100)).toBeLessThanOrEqual(0.05);
   });
 
   test('B42: 0 ≤ stored ≤ capacity in jedem Frame (10 min Zufalls-Skript, wechselnde Zeitfaktoren)', async ({ page }) => {

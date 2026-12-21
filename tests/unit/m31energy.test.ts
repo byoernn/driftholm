@@ -170,24 +170,38 @@ describe('M3.1 Verteilung (E3–E9)', () => {
     expect(hp0 - sim.heartHp).toBeLessThan(72);
   });
   it('kein Aussetzer bei 0 E: Kuppel teilversorgt ab dem ersten Moment; Dämpfung vorgestreckt und aus dem Schild-Anteil getilgt', () => {
-    const { sim, combat } = setup();
-    sim.build(3, 'pylon', 'crystal', { instant: true, free: true });
-    longBuild(sim);
-    sim.setEnergy(0);
+    const mk = () => {
+      const { sim, combat } = setup();
+      sim.build(3, 'pylon', 'crystal', { instant: true, free: true });
+      longBuild(sim);
+      sim.setEnergy(0);
+      return { sim, combat };
+    };
+    const { sim, combat } = mk(), twin = mk().sim;
+    // ab dem ersten Schritt: Versorgung fällt nur geglättet auf den Einnahme-Anteil, nie auf 0 (kein Aussetzer)
     let minSup = 1;
-    for (let i = 0; i < Math.round(6 / H); i++) { sim.step(H); if (i > 60) minSup = Math.min(minSup, sim.sockets[3].supply); }
-    expect(minSup).toBeGreaterThan(0.2);
+    for (let i = 0; i < Math.round(6 / H); i++) { sim.step(H); twin.step(H); minSup = Math.min(minSup, sim.sockets[3].supply); }
+    const P = TUNING.build.buildings.pylon;
+    // Schild-Anteil der Einnahme: Gewicht 2 von 3 (Schild Rang 2, Wartung Rang 3) → 0,333 E/s bei 1 E/s Bedarf
+    const share = TUNING.energy.baseIncome * PR.weights[1] / (PR.weights[1] + PR.weights[2]);
+    expect(minSup).toBeGreaterThan(share / P.drain - 0.05);
     combat.applyDamage({ kind: 'heart' }, 100);
     const sh = sim.circle('shield');
-    expect(sh.credit).toBeLessThan(0);
-    expect(sh.credit).toBeGreaterThanOrEqual(-PR.creditCap);
-    const sup0 = sim.sockets[3].supply;
-    let n = 0;
-    while (sh.credit < 0 && n < 60 / H) { sim.step(H); n++; expect(sim.stored).toBeGreaterThanOrEqual(0); }
-    // Tilgung mit dem Schild-Anteil (0,167 E/s) – währenddessen ist die Kuppel schwächer
-    expect(n * H).toBeGreaterThan(1);
-    expect(n * H).toBeLessThan(20);
-    expect(sup0).toBeGreaterThan(0.3);
+    const debt = -sh.credit;
+    expect(debt).toBeGreaterThan(0);
+    expect(debt).toBeLessThanOrEqual(PR.creditCap);
+    let n = 0, weaker = false;
+    while (sh.credit < 0 && n < 60 / H) {
+      sim.step(H); twin.step(H); n++;
+      expect(sim.stored).toBeGreaterThanOrEqual(0);
+      if (sim.sockets[3].supply < twin.sockets[3].supply - 0.05) weaker = true;
+    }
+    // Tilgung aus dem Schild-Anteil: Dauer ≈ Schuld / Anteil; währenddessen ist die Kuppel schwächer als ohne Schuld
+    expect(n * H).toBeGreaterThan(0.8 * debt / share);
+    expect(n * H).toBeLessThan(1.2 * debt / share + 0.2);
+    expect(weaker).toBe(true);
+    for (let i = 0; i < Math.round(5 / H); i++) { sim.step(H); twin.step(H); }
+    expect(Math.abs(sim.sockets[3].supply - twin.sockets[3].supply)).toBeLessThan(0.02);
   });
   it('E8: keine Sackgasse – Kuppel an, Speicher 0, nur Grundstrom, Windrad wird fertig (≤ 20 E / 0,083 E/s + 5 %)', () => {
     const { sim } = setup();

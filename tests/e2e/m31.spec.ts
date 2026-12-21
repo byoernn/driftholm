@@ -398,6 +398,98 @@ test.describe('M3.1 Energie-Vorrang (Desktop/Gamepad)', () => {
   });
 });
 
+test.describe('M3.1 Nachbesserung', () => {
+  test('Finding 2: Kuppel im Ruhebetrieb zeigt kein „kein Strom“ (setCalmRules); nach dem Hochfahren mit Versorgung auch nicht', async ({ page }) => {
+    const errors = await boot(page);
+    await call(page, 'setCalmRules', true);
+    await call(page, 'build', 3, 'pylon', 'crystal', { instant: true, free: true });
+    await call(page, 'setEnergy', 50);
+    await adv(page, 30);
+    let so = (await call(page, 'sockets'))[3];
+    log('F2 Ruhe: spin / powered / noPower', [so.spin, so.powered, so.label.noPower]);
+    expect((await st(page)).mission.phase).toBe('calm');
+    expect(so.on).toBe(true);
+    expect(so.spin).toBe(0);
+    expect(so.label.noPower).toBe(false);
+    await call(page, 'setMissionPhase', 'warning', 15);
+    await call(page, 'pauseMission');
+    await adv(page, 150);
+    so = (await call(page, 'sockets'))[3];
+    expect(so.spin).toBe(1);
+    expect(so.label.noPower).toBe(false);
+    // zurück in Ruhe: wieder Ruhebetrieb, wieder kein Hinweis
+    await call(page, 'setMissionPhase', 'calm', 60);
+    await adv(page, 10);
+    so = (await call(page, 'sockets'))[3];
+    expect(so.spin).toBe(0);
+    expect(so.label.noPower).toBe(false);
+    expect(errors).toEqual([]);
+  });
+
+  test('Finding 3: Erst-Hinweis „hoch = Nase runter“ beim ersten Gleiterstart, je Gerät nur einmal', async ({ page }) => {
+    test.setTimeout(120_000);
+    const errors = await boot(page);
+    await page.evaluate(() => localStorage.removeItem('driftholm.hint.gliderPitch'));
+    expect(await call(page, 'gliderBoard')).toBe(true);
+    await adv(page, 1);
+    const t0 = (await st(page)).hud.toast as string;
+    log('F3 Hinweis', t0);
+    expect(t0).toBe('Maus hoch = Nase runter · umstellbar im Pausemenü');
+    // ≈ 4 s sichtbar (Echtzeit)
+    const n = await advUntil(page, "!s.hud.toast.includes('Nase runter')", 600);
+    expect(Math.abs(n / 60 - TUNING.glider.pitchHintTime)).toBeLessThan(0.2);
+    await reload(page, '?test&webgl');
+    expect(await call(page, 'gliderBoard')).toBe(true);
+    const seen: string[] = [];
+    for (let i = 0; i < 300; i += 10) { await adv(page, 10); seen.push((await st(page)).hud.toast); }
+    expect(seen.some((t) => t.includes('Nase'))).toBe(false);
+    expect(errors).toEqual([]);
+  });
+
+  test('Finding 4 + Lead C: mehrere Schritte je Bild – „Wartung läuft“ und „Energie war knapp“ gehen am Wellenende nicht verloren', async ({ page }) => {
+    test.setTimeout(150_000);
+    const errors = await boot(page);
+    await call(page, 'setAutoMaintenance', true);
+    await call(page, 'build', 3, 'pylon', 'crystal', { instant: true, free: true });
+    await call(page, 'setWind', 0);
+    await call(page, 'setEnergy', 100);
+    await combatCalm(page);
+    await call(page, 'damage', 0, 150);
+    // leerer Speicher im Kampf: Kreis Schild (Rang 2) gedrosselt
+    await call(page, 'setEnergy', 0);
+    await adv(page, 30);
+    expect((await st(page)).energy.circles.shield.active).toBe(true);
+    await call(page, 'resumeMission');
+    // grobe Bilder (3 feste Schritte je Bild): Wellenende und Ruhebeginn fallen oft in dasselbe Bild
+    const toasts: string[] = [];
+    for (let i = 0; i < 400; i++) {
+      if ((await st(page)).mission.phase === 'attack') await call(page, 'killAllEnemies');
+      await adv(page, 1, 0.05);
+      const t = (await st(page)).hud.toast as string;
+      if (t && !toasts.includes(t)) toasts.push(t);
+      if (toasts.some((x) => x.startsWith('Energie war knapp')) && toasts.some((x) => x.startsWith('Wartung läuft'))) break;
+    }
+    log('F4/C Toasts am Wellenende', toasts);
+    const i0 = toasts.findIndex((t) => t.startsWith('Welle 1 überstanden'));
+    expect(i0).toBeGreaterThanOrEqual(0);
+    expect(toasts[i0 + 1]).toMatch(/^Belohnung/);
+    // wartende Kampf-Hinweise (Drosselung, Zeitlupe) veralten mit dem Wellenende
+    expect(toasts.slice(i0).some((t) => t.includes('gedrosselt') || t.includes('Zeitlupe'))).toBe(false);
+    expect(toasts.filter((t) => t.startsWith('Wartung läuft')).length).toBe(1);
+    expect(toasts.filter((t) => t === 'Energie war knapp – mehr Erzeuger bauen').length).toBe(1);
+    // nur einmal je Ruhephase
+    let prev = (await st(page)).hud.toast as string, again = 0;
+    for (let i = 0; i < 40; i++) {
+      await advQ(page, 15);
+      const t = (await st(page)).hud.toast as string;
+      if (t !== prev && t.startsWith('Energie war knapp')) again++;
+      prev = t;
+    }
+    expect(again).toBe(0);
+    expect(errors).toEqual([]);
+  });
+});
+
 /** Bedienelemente, die die Touch-Weiche nicht überlappen darf */
 const OTHERS = ['.tbtn', '.time-switch', '#belt', '#heart-medal', '#energy', '#wave-line', '#glider-hud', '#time-display', '#view-info', '#score-box'];
 async function prioRects(page: Page) {
