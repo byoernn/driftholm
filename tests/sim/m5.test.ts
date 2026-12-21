@@ -1,9 +1,12 @@
 import { it } from 'vitest';
-import { runTrip, type TripResult } from './harness';
+import { M1_END_ISLAND, runScenario, runTrip, type Result, type TripResult } from './harness';
 import { TUNING, type LegId } from '../../src/config/tuning';
+import { planStats, planValid, voyagePlan } from '../../src/systems/voyage';
+import { traderOffer } from '../../src/systems/travelEvents';
+import { M1_KNIFFE, S3, STANDARD } from './m4scenarios';
 
 /**
- * M5 Messplan Etappe 1 (Spezifikation M5-reisen.md 13.2): V2, V3 – `npm run balance -- tests/sim/m5.test.ts`.
+ * M5 Messplan (Spezifikation M5-reisen.md 13.2): Etappe 1 V2, V3; Etappe 2 V4–V7, V14 – `npm run balance -- tests/sim/m5.test.ts`.
  * V1 (Regression M1/M2) = tests/sim/m31.test.ts und m4.test.ts unverändert (Ausgabe vorher/nachher verglichen).
  * Kein Abnahmetest – misst und protokolliert; Regressionen stehen in tests/unit/m5balance.test.ts.
  */
@@ -28,4 +31,106 @@ it('M5 V2/V3: Teilstücke bei „Fahrt“', () => {
     rows.push(`${leg} | ${TUNING.travel.legs.find((l) => l.id === leg)!.length} m | V2: Zeit ${f(mean(v2.map((r) => r.time)), 1)} s (× ${f(Math.max(...ratio2), 3)}), gezogen ${f(mean(v2.map((r) => r.drawn)), 1)} E, Einnahme ${f(mean(v2.map((r) => r.income)), 0)} E, Anteil max ${f(Math.max(...share) * 100, 1)} %, Speicher min ${f(Math.min(...v2.map((r) => r.minStored)), 0)} E ${ok2 ? '✓' : '✗'} | V3: Zeit ${f(mean(ratio3.map((x, i) => v3[i].time)), 1)} s (× ${f(Math.max(...ratio3), 2)} nominal), v min ${f(Math.min(...v3.map((r) => r.minSpeed)), 2)} m/s, Versorgung Ø ${f(mean(v3.map((r) => r.avgSupply)), 2)} ${ok3 ? '✓' : '✗'}`);
   }
   console.log(['[M5] Teilstück | Länge | V2 (M1-Ende-Insel, Speicher 50 %) | V3 (Speicher 0, nur Grundstrom)', ...rows, `[M5] V2 ${v2ok ? 'erfüllt' : 'VERFEHLT'} · V3 ${v3ok ? 'erfüllt' : 'VERFEHLT'}`].join('\n'));
+});
+
+// ---------------------------------------------------------------- Etappe 2 (13.2 V4–V7, V14) ----------------------------------------------------------------
+const pct = (n: number) => `${f(n * 100, 1)} %`;
+const HP = TUNING.heart.hp;
+
+it('M5 V4/V5: Hinterhalt aktiv (Turm 0 bemannt, Regel active, Speicher 60 %) und passiv (nur Automatik, Vorrang fest Abwehr)', async () => {
+  const cap0 = (await import('../../src/systems/base')).BaseSim;
+  const base = new cap0();
+  for (let i = 0; i < base.sockets.length; i++) base.demolish(i, { instant: true });
+  for (const b of M1_END_ISLAND) base.build(b.socket, b.type, b.variant, { instant: true, free: true });
+  const cap = base.capacity;
+  const remove = [0, 1, 2, 3, 4, 5, 6, 7];
+  const act = await Promise.all(SEEDS.map((seed) => runScenario({ wave: 1, seed, ambush: true, calmRules: true, remove, builds: M1_END_ISLAND, manned: 0, priorityRule: 'active', energy: cap * 0.6 })));
+  const pas = await Promise.all(SEEDS.map((seed) => runScenario({ wave: 1, seed, ambush: true, calmRules: true, remove, builds: M1_END_ISLAND, priority: 'defense', energy: cap * 0.6 })));
+  const line = (r: Result) => `${r.ambush?.outcome ?? '?'} ${f(r.ambush?.time ?? 0)} s Herz −${pct(r.heartDmg / HP)} E-Ende ${f(r.energyEnd)}`;
+  const wins = act.filter((r) => r.ambush?.outcome === 'won').length;
+  const loss = act.map((r) => r.heartDmg / HP);
+  const dur = act.map((r) => r.ambush?.time ?? 0);
+  const eEnd = act.map((r) => r.energyEnd / cap);
+  const v4 = wins === act.length && mean(loss) >= 0.05 && mean(loss) <= 0.2 && mean(dur) <= 90 && Math.min(...eEnd) >= 0.25;
+  const pl = pas.filter((r) => r.ambush?.outcome === 'plundered').length;
+  const v5 = pl >= 2 && pl <= 6 && pas.every((r) => r.heartEnd >= HP * TUNING.travel.ambush.plunderAt - 1);
+  console.log([
+    `[M5] V4 aktiv: Sieg ${wins}/${act.length}, Herzverlust Ø ${pct(mean(loss))} (max ${pct(Math.max(...loss))}), Dauer Ø ${f(mean(dur), 1)} s, Speicher-Ende min ${pct(Math.min(...eEnd))} Ø ${pct(mean(eEnd))} → ${v4 ? 'erfüllt' : 'VERFEHLT'}`,
+    ...act.map((r, i) => `  S${SEEDS[i]}: ${line(r)}`),
+    `[M5] V5 passiv: Plünderung ${pl}/${pas.length}, Herz min ${pct(Math.min(...pas.map((r) => r.heartEnd)) / HP)} → ${v5 ? 'erfüllt' : 'VERFEHLT'}`,
+    ...pas.map((r, i) => `  S${SEEDS[i]}: ${line(r)}`),
+  ].join('\n'));
+});
+
+it('M5 V6: Händler – alle Angebots-Kombinationen', () => {
+  const T = TUNING.travel.trader;
+  const rows: string[] = [];
+  let ok = true;
+  for (const v of ['crystal', 'glut'] as const) {
+    const sell = v === 'glut' ? T.sellGlut : T.sellCrystal;
+    const buy = v === 'glut' ? T.buyGlut : Infinity;
+    const r = buy / sell;
+    if (v === 'glut' && r < T.noLoopFactor) ok = false;
+    rows.push(`  ${v}: Verkauf ${sell} E, Kauf ${Number.isFinite(buy) ? `${buy} E (× ${f(r, 2)})` : '— (nur Glut im Angebot)'}`);
+  }
+  // Energiegewinn je Besuch: höchstens sellMax Verkäufe (teuerste Art), Kauf mindert; Bestand nie negativ (Verkauf nur aus Gürtel/Truhe)
+  let maxGain = -Infinity;
+  const offers = new Set<string>();
+  for (let seed = 1; seed <= 1000; seed++) offers.add(traderOffer(seed));
+  for (let g = 0; g <= T.sellMax; g++) for (let buyN = 0; buyN <= 1; buyN++) {
+    const gain = g * T.sellGlut + (T.sellMax - g) * T.sellCrystal - buyN * T.buyGlut;
+    maxGain = Math.max(maxGain, gain);
+  }
+  ok &&= maxGain <= 105;
+  // Kreislauf: Kaufen und sofort Zurückverkaufen bringt nie Gewinn
+  const loop = T.sellGlut - T.buyGlut;
+  ok &&= loop < 0;
+  console.log([`[M5] V6 Händler: Angebote ${[...offers].join(', ')}`, ...rows, `  Gewinn je Besuch max ${maxGain} E (≤ 105), Kauf→Verkauf ${loop} E → ${ok ? 'erfüllt' : 'VERFEHLT'}`].join('\n'));
+});
+
+it('M5 V7: Reisebeute gegen Mission 2 (M4 S3, Regel active) – a) keine Beute, b) maximale Beute', async () => {
+  const a = await Promise.all(SEEDS.map((s) => runScenario(S3(s))));
+  const b = await Promise.all(SEEDS.map((s) => runScenario({
+    ...S3(s), remove: [0, 1],
+    builds: [{ socket: 0, type: 'turret', variant: 'glut' }, { socket: 1, type: 'turret', variant: 'glut' }, ...STANDARD],
+    kniffe: { ...M1_KNIFFE, sail: 1 }, energyAdd: 105,
+  })));
+  const won = (r: Result[]) => r.filter((q) => q.phase === 'won' || (q.lostWave === 0 && q.waves.length >= 6)).length;
+  const heart = (r: Result[]) => mean(r.map((q) => q.heartEnd / HP));
+  const ha = heart(a), hb = heart(b);
+  const okA = won(a) === a.length && Math.abs(ha - 0.73) <= 0.02;
+  const okB = won(b) === b.length && hb <= 0.82;
+  console.log([
+    `[M5] V7a keine Beute: gewonnen ${won(a)}/${a.length}, Herz Ø ${pct(ha)} → ${okA ? 'erfüllt' : 'VERFEHLT'}`,
+    `[M5] V7b maximale Beute: gewonnen ${won(b)}/${b.length}, Herz Ø ${pct(hb)} (+${f((hb - ha) * 100, 1)} Pp) → ${okB ? 'erfüllt' : 'VERFEHLT'}`,
+  ].join('\n'));
+});
+
+it('M5 V14: Fahrplan, Seeds 1–1000', () => {
+  const N = 1000;
+  const cnt: Record<string, Record<string, number>> = {};
+  let rulesOk = 0, everyKind = 0, fallback = 0;
+  for (let s = 1; s <= N; s++) {
+    const p = voyagePlan(s);
+    if (planValid(p)) rulesOk++;
+    if (planStats.fallback) fallback++;
+    const kinds = new Set(Object.values(p).map((e) => e!.kind));
+    if (['wreck', 'trader', 'ambush'].every((k) => kinds.has(k as never))) everyKind++;
+    for (const [leg, e] of Object.entries(p)) { cnt[leg] ??= {}; cnt[leg][e!.kind] = (cnt[leg][e!.kind] ?? 0) + 1; }
+  }
+  const rows: string[] = [];
+  let within = true;
+  for (const leg of LEGS) {
+    const pool = TUNING.travel.legs.find((l) => l.id === leg)!.pool ?? {};
+    const tot = Object.values(pool).reduce((a, b) => a + (b ?? 0), 0);
+    const parts = Object.keys({ ...pool, ...cnt[leg] }).map((k) => {
+      const got = (cnt[leg][k] ?? 0) / N, want = ((pool as Record<string, number>)[k] ?? 0) / tot;
+      const d = Math.abs(got - want);
+      if (d > 0.08) within = false;
+      return `${k} ${pct(got)} (Los ${pct(want)}${d > 0.08 ? ' ✗' : ''})`;
+    });
+    rows.push(`  ${leg}: ${parts.join(' · ')}`);
+  }
+  const ok = rulesOk === N && everyKind === N && fallback <= N * 0.01;
+  console.log([`[M5] V14 Fahrplan: Regeln ${rulesOk}/${N}, jede Art ${everyKind}/${N}, Rückfall ${fallback}/${N} → ${ok ? 'erfüllt' : 'VERFEHLT'}; Verteilung ± 8 Pp ${within ? 'eingehalten' : 'teils außerhalb (Info)'}`, ...rows].join('\n'));
 });
