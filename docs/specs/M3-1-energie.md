@@ -542,7 +542,8 @@ ein Fehlalarm. Jetzt zwei Stufen (`BaseSim.updateCircles`, Spiel und Harness gle
      `warnNeedPerHp` 0,15 E/TP für die ersten `warnNeedPriorHp` 200 TP).
 - **Wieder scharf:** Nach einer Drosselung tickt Stufe 2 desselben Kreises erst wieder, wenn der Speicher über Schwelle +
   `warnRearm` (5 % der Kapazität) stieg; ein Vorrang-Wechsel macht alle Kreise sofort wieder scharf. (Verhindert Dauer-Ticken
-  am Rand der Schwelle.) Beide Stufen mit Hysterese wie 6.4.2 (12 s / 1,5 s).
+  am Rand der Schwelle.) Beide Stufen mit Hysterese wie 6.4.2 (12 s / 1,5 s). **Ersetzt in 6.4.4 (F2):** nach einer Drosselung
+  bis zum Wellenende still, `warnRearm` entfällt.
 
 **Fehlalarm-Zeit** (Harness): Sekunden Vorwarnung je Welle in Einsätzen, auf die bis `falseAlarmWindow` 20 s nach ihrem Ende
 **keine Drosselung desselben Kreises** folgt; dazu Anteil der Einsätze ohne Folge. Für die Abwehr zusätzlich die Lesart
@@ -595,12 +596,74 @@ ersten Schuss; nach einer Drosselung erst ab Schwelle + `warnRearm` wieder Stufe
 Stufe 2 (Ausnahme M7 Schild s. o.).
 
 
+#### 6.4.4 Nachbesserung 2 (QA M3-1 F1–F7, Lead-Playtest L4)
+
+- **L4 – Kreise ohne Verbraucher zählen bei den Schwellen nicht.** Verbraucher: Schild = eingeschaltete Kuppel; Wartung =
+  laufender oder wartender Auftrag (Bau, Reparatur, Herzstein, Gleiter-Nachbau/-Reparatur); Abwehr = Turm; außerdem jeder Kreis,
+  der im letzten Schritt Energie angefordert hat. Rangvergabe (`BaseSim.updateRanks`, je Schritt): Vorrang-Reihenfolge wie 4.1,
+  Kreise ohne Verbraucher ans Ende – die übrigen rücken auf. „Schild vor“ ohne Kuppel → Abwehr Rang 1 (Schwelle 0), Wartung
+  Rang 2. Ein Kreis ohne Verbraucher hat sofort keinen Bedarf (keine Drossel-Meldung einer gerade ausgeschalteten Kuppel).
+  Anzeige: Kerben nur für Kreise mit Verbrauchern, Liste nach diesem Rang, Rang-1-Text für den Kreis auf Rang 1; der Messingrahmen
+  bleibt beim gewählten Vorrang. Debug: `circles.*.users`, `shown`, `etaMeasured`, `rearm`.
+- **F1 – Countdown springt nicht.** Die Zahl („Speicher leer in 0:07“, Liste „drosselt in 0:07“) kommt nur aus der gemessenen
+  Prognose `etaMeasured` (Kampf-Mittel/Dauerverbrauch) und nur, solange diese ≤ `warnEta` ist und die Stufe-2-Prognose nicht mehr
+  als `warnShowJump` (5 s) darunter liegt. Sonst Textform „Abwehr wird knapp“. Angezeigt wird `shown`: fällt höchstens 1 s je s
+  (Sim), steigt nie; weicht die Prognose um > 5 s ab (gemessen höher, z. B. Beute; Salve tiefer), bleibt es bis zum Ende dieser
+  Stufe-2-Phase bei der Textform. Folge im Spiel: Bei Salven der Abwehr steht meist „Abwehr wird knapp“, die Zahl erscheint vor
+  allem bei Dauerverbrauch (Kuppeln, Wartung).
+- **F2 – Nach einer Drosselung (mit Bedarf) tickt Stufe 2 dieses Kreises bis zum Wellenende nicht mehr**, außer der Spieler
+  wechselt den Vorrang. Stufe 1 (Kerbe gelb) zeigt weiter; der gedrosselte Zustand ist bernstein. `warnRearm` entfällt.
+- **F3 – Vorrang ist eine Spielerentscheidung:** `setPriority` schreibt die Stellung in den Checkpoint; im Kampf wird der
+  gespeicherte Stand (= Checkpoint) nachgeschrieben. „Welle wiederholen“ und Neuladen übernehmen die zuletzt gewählte Stellung.
+- **F4 –** Niederlage und „Welle wiederholen“ verwerfen wartende Kampf-Toasts. Der Hinweis „[T] Zeitlupe · [V] Vorrang“ gilt erst
+  als verbraucht, wenn er tatsächlich zu sehen war (nur im Kampf).
+- **F5 –** Der Gleiter-Erst-Hinweis erscheint sofort beim Einsteigen (ein sichtbarer Toast rückt danach), nur solange man im
+  Gleiter sitzt (beim Aussteigen ausgeblendet/verworfen); `driftholm.hint.gliderPitch` wird erst beim Anzeigen gesetzt.
+- **F6 –** „Räuber im Anflug · Vorrang: …“ steht vor allen anderen wartenden Toasts.
+- **F7 –** Einheitlich aufgerundet (Liste wie Rang-1-Text). Stufe 1 bzw. Stufe 2 ohne Zahl in der Liste: „Schild: wird knapp“.
+- **F8 –** keine Änderung.
+
+**Messung** (`npm run balance -- tests/sim/m31.test.ts`, Seeds 1–10). Vorwarnzeit Stufe 2 (min / Ø) und Stufe 1 **unverändert**
+gegenüber 6.4.3 (gemessen wird die erste Drosselung je Welle, die immer noch mit Stufe 2 kommt). Stufe 2 je Welle in s, vorher
+(6.4.3) → nachher; Fehlalarm streng (Einsätze ohne Folge / alle). Nicht aufgeführte Zeilen unverändert (M3 Festung Abwehr vor
+Abwehr 11,0 s, M5 Abwehr, M7 Abwehr, M8, knapp situativ/bomber60 Abwehr).
+
+| Szenario | Kreis | Stufe 2 Vorwarnzeit min / Ø | Stufe-2-Zeit je Welle | Fehlalarm streng | mit Notbetrieb als Folge |
+|---|---|---|---|---|---|
+| M1 passiv Kampagne | Abwehr | 11,9 / 29,0 s | 22,6 → **21,9 s** | 12,9 s (53/71) → **12,6 s** (40/57) | 0,3 s |
+| M3 Festung, Abwehr vor | Schild | 19,3 / 25,3 s | 32,6 → 32,5 s | 7,0 s (10/22) → 7,0 s (10/21) | – |
+| M4 Festung, Schild ab Vorwarnung | Abwehr | 22,9 / 23,8 s | 33,7 → **25,9 s** | 12,1 s (7/17) → **4,4 s** (3/12) | 0,2 s |
+| Festung Schild vor | Abwehr | 22,7 / 23,8 s | 35,0 → **28,1 s** | 14,7 s (6/15) → **9,1 s** (3/11) | 0,2 s |
+| Festung situativ | Schild | 13,4 / 14,1 s | 28,6 → 28,0 s | 7,0 s (20/42) → 7,0 s (20/40) | – |
+| M5 Kampagne bomber60 | Schild | 10,0 / 14,9 s | 18,2 → **14,4 s** | 4,0 s (44/119) → **1,9 s** (23/79) | – |
+| M6 Kampagne Abwehr vor | Abwehr | 10,3 / 30,4 s | 24,3 → **19,3 s** | 9,2 s (46/78) → **6,4 s** (30/52) | 2,0 s |
+| M7 W4 Gleiter zerstört | Schild | 6,2 / 7,4 s | 28,6 → **26,6 s** | 6,7 s (20/45) → **5,1 s** (14/35) | – |
+| knapp Abwehr vor | Abwehr | 16,8 / 27,2 s | 48,8 → **27,2 s** | 11,2 s (7/27) → **0** (0/10) | 0 |
+| knapp Schild ab Vorwarnung | Schild | 8,1 / 11,2 s | 19,9 → **11,2 s** | 0 (0/36) → 0 (0/10) | – |
+| knapp Schild vor | Schild | 8,3 / 10,7 s | 19,4 → **10,7 s** | 0 (0/36) → 0 (0/10) | – |
+| knapp situativ / bomber60 | Schild | 14,4 / 16,8 s | 22,6 → **20,5 s** | 0 (0/47) → 0 (0/18) | – |
+
+Stufe 2 geht jetzt je Kreis und Welle höchstens einmal mit Folge an (knapp: genau 1,0 Einsätze statt 2,7–4,7). Der verbliebene
+strenge Fehlalarm der Abwehr in der Festung (Abwehr vor 11,0 s, Schild vor 9,1 s) ist der Fall aus 6.4.3 ohne Flag-Drosselung
+(Speicher bis an 0, dann Notbetrieb) – F2 greift dort nicht, weil nie „gedrosselt“ gemeldet wird. **Balance unverändert:** M1
+verloren W5 10/10 (W1–4 10/10), M5 gewonnen 10/10 Herz Ø 67 % (min 57 %), M6 Ø 37 % (Δ 30 Pp), M7 Δ 0 E, wartend 10/10,
+knapp situativ 52 % besser als die beste statische Stellung. L4 ändert die Harness-Werte nicht (dort hat jede gewählte Stellung
+Verbraucher). Im Spiel (QA-Szenarien, E2E): QA31-1 Festung W5 Abwehr Stufe 2 42,9 → **25,8 s**, 2 → 1 Einsatz, Fehlalarm 17,1 → 0 s,
+Ticks 88 → 54; QA31-2 knapp W4 Abwehr 52,3 → **26,6 s**, Ticks 103 → 53; QA31-3 Dauerfeuer 60 s Stufe 2 38–45 → **10,2 s**.
+
+**Tests:** Unit `m31fixes2` (L4 Rangvergabe/Schwellen/kein Nachklingen, F1 Glättung/Textform/Salven-Zweig, F3 Checkpoint/Laden),
+`m31fixes` (F2), `m31energy` E1/E10 mit Verbrauchern. E2E `m31.spec` „Nachbesserung 2“ (F5, F6, L4-Anzeige), E1/E10/E15/E18/E19
+angepasst; QA31-2 (erste Drosselung je Kreis mit Vorlauf, ≤ 1 Stufe-2-Einsatz, Zahl steigt nie), QA31-1 dito, QA31-5 regulär
+(F4), QA31-6 (F3), QA31-8 („wird knapp“, Zahl = `shown`), QA31-T3 (F5/F6).
+
+
 ---
 
 ## 7. Speicherstand
 Version bleibt **3**, neue optionale Felder: `priority` (`'defense' | 'shield' | 'maintenance'`, ungültig/fehlend → `defense`),
 je Sockel `repairAuto: boolean`, `heartRepairing` wie bisher, `glider.held: boolean`. Laden in Ruhe: `held` wird aufgehoben
-(Auto-Wartung läuft). Der Checkpoint enthält die Stellung. Härtung wie M3 10.
+(Auto-Wartung läuft). Der Checkpoint enthält die Stellung – **die zuletzt gewählte** (6.4.4 F3: ein Wechsel in Vorwarnung oder
+Angriff wird in den Checkpoint und den gespeicherten Stand übernommen). Härtung wie M3 10.
 
 ---
 
