@@ -145,6 +145,8 @@ bezahlten Schüsse (0,25 E/s ÷ 1,25 E); der bemannte Turm wie bisher ⅓ Rate k
 
 ### 4.5 Vorwarnung
 - **Prognose** je Kreis mit Bedarf: `eta = (stored − Schwelle) / −netSmoothed`, nur wenn `netSmoothed < −0,1 E/s`.
+  **Nachbesserung (6.4.2):** zusätzlich aus dem erwarteten Schussbedarf der Türme; es gilt die pessimistischere Prognose.
+  Die Vorwarnung erlischt erst, wenn die Prognose 1,5 s lang über 12 s liegt (kein Flackern).
 - `eta ≤ warnEta` (**10 s**) → **Vorwarnung**: Kerbe dieses Kreises auf der Energieleiste pulsiert bernstein, leises Ticken
   (2 Hz, Holzklöppel) aus der Energieleiste; beim Rang-1-Kreis Text „Speicher leer in 0:08“.
 - Schwelle erreicht → **gedrosselt**: Symbol des Kreises bernstein, Klang „Drossel“ (zwei fallende Messingtöne, je Kreis eigene
@@ -252,6 +254,8 @@ energy: {
     creditCap: 2,
     /** Vorwarnung ab Prognose (s Sim), nur bei Bilanz unter warnNet (E/s); Erholung bei Schwelle + Hysterese */
     warnEta: 10, warnNet: -0.1, warnHysteresis: 0.02,
+    /** Nachbesserung 6.4.2: Hysterese der Vorwarnung, gehaltener Schussbedarf, Anflug-Prognose */
+    warnEtaClear: 12, warnClearHold: 1.5, warnShotFall: 15, warnMinApproachSpeed: 5,
     /** Glättung des Kuppel-Versorgungsgrads (s) */
     supplySmoothing: 0.5,
     /** Hinweis „[T] Zeitlupe · [V] Vorrang“: einmal je Mission, Dauer (s Echtzeit) */
@@ -261,8 +265,8 @@ energy: {
   },
 },
 maintenance: {
-  /** Auto-Wartung in Ruhe; Herzstein ausgenommen (3.2) */
-  autoInCalm: true, includeHeart: false,
+  /** Auto-Wartung in Ruhe; Herzstein ausgenommen (3.2) – nie automatisch, deshalb kein Schalter (Nachbesserung 6.4.2) */
+  autoInCalm: true,
   /** automatische Aufträge warten im Kampf, außer bei Vorrang „Wartung“ */
   holdAutoInCombat: true,
   /** Halten am Steg für ausdrücklichen Gleiter-Auftrag (s Echtzeit, wie Gebäudemenü) */
@@ -429,6 +433,91 @@ vor“ nur beim Energie-Rest besser; den Gebäudeschaden senkt auch dort die Üb
 - Touch: Kerben-Symbole liegen in der Energieleiste statt darüber (die Leiste sitzt am oberen Bildrand).
 - Erste-Drosselung-Hinweis lautet „[T] Zeitlupe · [V] Vorrang wechseln“ (wie 4.5).
 
+#### 6.4.2 Nachbesserung (Review dafe0ee, Lead-Playtest, Lead-Entscheidungen A–D)
+
+**Vorwarnung (Lead A, Review 9).** Die Prognose nimmt jetzt die pessimistischste von drei Abnahmen (E/s):
+1. gemessen: `−netSmoothed` (wie bisher);
+2. **gehaltener Schussbedarf:** Türme mit Ziel melden je Schritt ihren vollen Bedarf (Automatik `1,25 E / (0,11 s · 2)` je Turm,
+   bemannt beim Feuern), steigt sofort, fällt mit `warnShotFall` 15 s – Feuerpausen zwischen zwei Salven heben die Warnung nicht
+   auf; dazu Bedarf Schild und Wartung, minus Erzeugung;
+3. **Anflug:** Türme ohne Ziel schätzen im Zielwahl-Takt, wann der nächste Gegner in Reichweite ist (`approachTime`: Abstand
+   jenseits 75 m / Geschwindigkeit, mindestens `warnMinApproachSpeed` 5 m/s) → `eta = Ankunft + (Speicher − Schwelle) / Bedarf`.
+
+`eta ≤ warnEta` (10 s) → Vorwarnung; sie erlischt erst, wenn die Prognose `warnClearHold` 1,5 s lang über `warnEtaClear` 12 s
+liegt oder fehlt (vorher: sofort aus, sobald die Bilanz über −0,1 E/s stieg – Flackern). Spiel und Harness nutzen dieselbe
+Logik (`BaseSim.updateCircles`, `stepAutoTurret`, `stepMannedTurret`).
+
+**Messung Vorwarnzeit** (`npm run balance -- tests/sim/m31.test.ts`, Seeds 1–10; je Welle erste Drosselung eines Kreises,
+ohne Drosselungen ≤ 2 s nach einem Vorrang-Wechsel; gemessen ab Beginn der Vorwarnung, die unmittelbar vor der Drosselung lief –
+auch aus der Vorwarnungs-Phase der Mission; strenger als in 6.4.1, dort ab der *ersten* Vorwarnung der Welle). „Vorher“ = Stand
+d9a7faa mit derselben Messung. Einsätze = wie oft die Vorwarnung je Lauf anging (Flackern).
+
+| Szenario | Kreis | vorher min / Ø (ohne Vorwarnung) | Einsätze vorher | **nachher min / Ø** | Einsätze nachher |
+|---|---|---|---|---|---|
+| M1 passiv Kampagne | Abwehr | 0,0 / 0,9 s (11 von 16) | 35,6 | **27,9 / 43,3 s** (0) | 5,7 |
+| M3 Festung, Abwehr vor | Schild | 1,1 / 2,2 s | 5,5 | **34,3 / 48,8 s** | 1,0 |
+| M4 Festung, Schild ab Vorwarnung | Abwehr | 3,2 / 3,7 s | 6,1 | **33,3 / 34,0 s** | 1,0 |
+| M5 Kampagne bomber60 | Schild | 1,0 / 4,4 s | 13,2 | **10,6 / 20,1 s** | 5,9 |
+| M6 Kampagne Abwehr vor | Abwehr | 0,0 / 2,4 s (8 von 19) | 32,6 | **23,7 / 37,8 s** | 6,3 |
+| M6 Kampagne Abwehr vor | Schild | 0,9 / 4,6 s | 9,6 | **10,9 / 20,7 s** | 5,9 |
+| M7 W4 Gleiter zerstört | Abwehr / Schild | 3,4 / 3,7 s · 10,9 / 11,2 s | 3,5 / 5,1 | **22,9 / 24,0 s · 30,4 / 34,2 s** | 1,9 / 1,8 |
+| Festung situativ | Abwehr / Schild | 3,5 s · 0,9 / 2,3 s | 4,0 / 5,7 | **20,2 s · 37,6 / 47,2 s** | 2,0 / 1,0 |
+| Festung Schild vor | Abwehr | 3,0 / 3,5 s | 6,4 | **34,9 / 35,8 s** | 1,0 |
+| knapp Abwehr vor | Abwehr / Schild | 0,0 / 2,2 s (5 von 10) · 3,9 / 11,3 s | 8,4 / 1,3 | **23,6 / 33,9 s · 20,2 / 22,5 s** | 1,0 / 1,0 |
+| **knapp Schild vor** | Abwehr / Schild | 0,0 / 2,7 s (5 von 10) · 10,3 / 12,7 s | 1,0 / 3,4 | **12,5 / 14,8 s · 17,8 / 20,0 s** | 1,0 / 1,0 |
+| knapp Schild ab Vorwarnung | Abwehr / Schild | 0,0 / 0,0 s (10 von 10) · 13,5 / 17,8 s | 1,0 / 3,8 | **12,1 / 15,2 s · 18,2 / 21,2 s** | 1,0 / 1,0 |
+| knapp situativ | Schild | 3,9 / 11,3 s | 2,3 | **20,2 / 22,5 s** | 1,0 |
+
+Ziel **≥ 8 s überall: erfüllt** (kürzeste 10,6 s, Kampagne M5, Kreis Schild; keine Drosselung mehr ohne Vorwarnung).
+Preis: Die Vorwarnung ist länger an (z. B. Festung „Abwehr vor“ Kreis Abwehr Ø 46 s je Welle, obwohl er dort nie drosselt –
+die vier Türme *könnten* 200 E in ≈ 10 s leeren). Sie geht aber Ø nur ≈ 1× je Welle an statt 3–35×. Balance unverändert bzw.
+im Rahmen: M1 verloren W5 10/10 (W1–4 10/10), M5 gewonnen 10/10 Herz Ø 67 % (min 57 %), M6 Ø 37 % (**Δ 30 Pp**),
+knapp situativ −52 % gegenüber der besten statischen Stellung, M7 Δ 0 E. (M6 verlor 3 Pp, weil die Dämpfungsschuld jetzt
+wirklich bezahlt wird, s. u.)
+
+**Review-Findings**
+1. **Gleiter-Auftrag** erlischt beim Verlassen des Stegs (Gleiter `docked`, aber nicht am Steg) und bei Zerstörung (Zustand
+   `docked → rebuilding`); ein ausdrücklicher Nachbau-Auftrag (Gleiter schon zerstört) bleibt. Toast bei Zerstörung liest den
+   tatsächlichen Wartezustand (`glider.held`).
+2. **„Kein Strom“** nur für eine hochgefahrene Kuppel (`spin > 0`) ohne Versorgung – Ruhebetrieb ist kein Stromausfall.
+3. **Erst-Hinweis Gleiter:** beim ersten Besteigen je Gerät (`localStorage driftholm.hint.gliderPitch`) 4 s „Maus/Stick hoch =
+   Nase runter · umstellbar im Pausemenü“ (bei `invertPitch = false` „Nase hoch“), über die Toast-Warteschlange.
+4. **Toast-Warteschlange am Wellenende:** „Welle n überstanden“ und Belohnung kommen zuerst, was im selben Bild schon angestoßen
+   war (Wartung läuft, Energie war knapp) bleibt dahinter (vorher gelöscht bzw. überschrieben, wenn mehrere Schritte in ein Bild
+   fielen).
+5. **Keine Auto-Wartung nach einer Niederlage** – weder neue Aufträge noch die im Kampf angelegten wartenden.
+6. **Dämpfungsschuld** wird nie erlassen: Tilgung auch, wenn der Schild einziger Verbraucher ohne Schwelle ist (vorher blieb sie
+   dort stehen); sobald der Kreis Schild wieder über seiner Schwelle ziehen darf, direkt aus dem Speicher; beim Phasenwechsel aus
+   dem Speicher beglichen; der Speicherstand sichert `Speicher − Schuld`. **Zusammenspiel mit der Überladung:** Die Überladung
+   dämpft mehr (90 %) und streckt damit je Treffer mehr vor; die Schuld bleibt auf `creditCap` 2 E begrenzt, und weil sie jetzt
+   auch bei „Schild vor“ (Rang 1, oft einziger Verbraucher) getilgt wird, kann die Überladung keine Dämpfung mehr dauerhaft auf
+   Pump bekommen. Messbar: Festung-/Kampagnenwerte ±0–3 Pp.
+7. **Bau „pausiert“** nur ohne jede Zuteilung (`stalled`); bei Teilversorgung läuft er sichtbar langsamer ohne Hinweis.
+8. Magic Numbers: Toast-Band der Touch-Bauansicht wird gemessen (`#toast` als Hindernis, CSS hält es mindestens eine Zeile hoch),
+   Flackertiefe `pylon.domeFlickerDepth`, Herz-Erinnerung ab `maintenance.heartRemindMinDamage`; `touchTargetPx`/`touchDimOpacity`
+   als CSS-Variablen; `maintenance.includeHeart` gestrichen (Herzstein ist nie automatisch).
+9. Vorwarnung mit Hysterese (oben).
+10. Tests: B39 erwartet jetzt den Wartungsanteil 0,833 ± 0,05 %/s; „kein Aussetzer“ prüft ab dem ersten Schritt und die Tilgung
+    gegen einen Zwilling ohne Schuld (Dauer ≈ Schuld / Schild-Anteil, Kuppel währenddessen schwächer); neue Tests s. 12 (E29–E34).
+
+**Kleinigkeiten:** Kreis-Knöpfe fangen den Zeiger (`setPointerCapture`, Loslassen kommt immer an); `hud.setPriority` baut Klassen
+und Texte nur bei Zustandsänderung; V/View nutzt `sim.cyclePriority()`; bemannter Turm über gemeinsamen Helfer
+`stepMannedTurret` (Spiel und Harness); Umschalt-Toast erscheint sofort, ein gerade sichtbarer anderer Toast rückt an den
+Anfang der Warteschlange statt verloren zu gehen.
+
+**Lead-Playtest (Pixel 7 quer):** L1 kein Tipp-Rechteck (`-webkit-tap-highlight-color: transparent` für alle Elemente);
+L2 Kerben-Symbole liegen auf Touch links neben der Kerbe und unter der Zahl (`z-index`), die Zahl bleibt lesbar;
+L3 die Liste in der Zeitlupe ist nach Rang sortiert (Vorrang oben).
+
+**Lead-Entscheidungen:**
+- **B** Die Überladung wirkt weiter allgemein (auch gegen Schwärmer-Schaden an Gebäuden) – faire Abwägung Energie gegen
+  Gebäudeschaden. Keine Änderung.
+- **C** Ohne Erzeuger wird es enger – gewollt. Wurde in einer Welle ein Kreis gedrosselt, kommt zu Beginn der folgenden Ruhe
+  einmal der Toast **„Energie war knapp – mehr Erzeuger bauen“** (Ereignis `energyShort`, Warteschlange, nicht nach Niederlage
+  oder Sieg).
+- **D** M8 (Wartung wird nie gedrosselt) ist akzeptiert: Im Kampf läuft Wartung nur auf ausdrücklichen Auftrag, automatische
+  Aufträge warten – deshalb fehlt der Bedarf, der gedrosselt werden könnte.
+
 
 ---
 
@@ -493,6 +582,7 @@ https://en.wikipedia.org/wiki/Project_Nomads (auch https://wikimili.com/en/Proje
 | `gliderDestroy()` | Gleiter zerstören (Nachbau-Tests) |
 | `gliderOrder()` | wie Halten am Steg (ausdrücklicher Auftrag) |
 | Touch | `press('TouchPrioDefense' \| 'TouchPrioShield' \| 'TouchPrioMaint')` |
+| `sockets()[i].stalled`, `.label` (Nachbesserung) | Bau/Reparatur ohne jede Zuteilung; `label: { noPower, paused }` wie über dem Sockel angezeigt |
 
 ---
 
@@ -547,6 +637,12 @@ https://en.wikipedia.org/wiki/Project_Nomads (auch https://wikimili.com/en/Proje
 | E26 | Automatik (Nachtrag): mit Energie Schussabstand 0,22 s und 1,25 E je Schuss; Kreis Abwehr darf nicht zahlen → Notbetrieb mit doppeltem Abstand, 0 E Kosten, nie stumm (Unit N1, E2E C24) | ja |
 | E27 | Überladung: Vorrang Schild im Kampf → Dämpfung 90 %, Grundlast × 1,5, Rampe 0,5 s hoch / 2 s herunter; in Ruhe keine Überladung (Unit N2); Kuppel-Versorgung fällt mit 1,5 s, steigt mit 0,5 s (N3) | ja |
 | E28 | Entscheidung: knappe Festung, situativ ≤ 0,85 × beste statische Stellung (Herzschaden, Seeds 1–8, Unit `m3balance`) | ja |
+| E29 | Nachbesserung, Vorwarnung: jede erste Drosselung je Welle hat ≥ 8 s Vorwarnung (Harness, alle Szenarien 6.4.2); Unit: Salve aus 4 Automaten gegen anfliegende Bomber → Vorwarnung ≥ 8 s vor der Drosselung und vor dem ersten Schuss, genau ein Einsatz; Bedarf setzt 1 s aus → kein zweites `circleWarn` | ja |
+| E30 | Gleiter-Auftrag erlischt beim Abheben und bei Zerstörung; späterer Nachbau wartet im Kampf (Unit) | ja |
+| E31 | Ruhebetrieb zeigt kein „kein Strom“ (E2E mit `setCalmRules(true)`); Erst-Hinweis Gleiter einmal je Gerät, 4 s (E2E) | ja |
+| E32 | Keine Auto-Wartung nach Niederlage; Dämpfungsschuld wird getilgt (einziger Verbraucher, über Schwelle, Phasenwechsel) und nicht mitgespeichert (Unit) | ja |
+| E33 | Wellenende mit 3 Schritten je Bild: „überstanden“, „Belohnung“, „Wartung läuft“ und „Energie war knapp – mehr Erzeuger bauen“ erscheinen je 1× (E2E); `energyShort` nur nach Drosselung, nicht nach Niederlage (Unit) | ja |
+| E34 | Bau „pausiert“ nur ohne Zuteilung (Unit); B39 0,833 ± 0,05 %/s | ja |
 | E25 | Spielgefühl: Energie-Engpass wird vor dem Eintreten bemerkt, Vorrang ist mitten im Kampf ohne Hinsehen umschaltbar (Handy, Gamepad), Gleiter-Invertierung fühlt sich natürlich an | Playtest |
 
 ---
@@ -564,7 +660,8 @@ https://en.wikipedia.org/wiki/Project_Nomads (auch https://wikimili.com/en/Proje
    Standard: Wartung, damit eine Baustelle nicht die Türme leer saugt.
 6. **Gleiter-Invertierung für die Maus** gilt mit – oder soll die Maus „direkt“ bleiben und nur Stick/Touch invertiert sein?
    Standard: alle gleich (ein Schalter).
-7. **Nachtrag 6.4.1 – offen:** (a) Ohne Erzeuger (Einzelwellen p2/p4) ist die Automatik jetzt deutlich schwächer – gewollt als
+7. **Nachtrag 6.4.1** (entschieden in 6.4.2: (a) gewollt, Hinweis-Toast; (b) gelöst, ≥ 10,6 s; (c) akzeptiert; (e) bleibt
+   allgemein): (a) Ohne Erzeuger (Einzelwellen p2/p4) ist die Automatik jetzt deutlich schwächer – gewollt als
    Druck zum Bau von Erzeugern, oder Start-Speicher erhöhen? (b) Vorwarnzeit in der Kampagne für den Schild nur 1–2 s und in der
    knappen Festung bei „Schild vor“ für die Abwehr 4,5 s – Ziel ≥ 8 s dort verfehlt; Vorschlag: Prognose mit Schuss-Bedarf statt
    geglätteter Bilanz. (c) M8 drosselt die Wartung weiterhin nie. (d) In der reich versorgten Festung bleibt der Herzschaden in
