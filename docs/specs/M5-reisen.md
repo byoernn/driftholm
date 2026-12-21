@@ -585,6 +585,17 @@ Typen: `MissionId = 'm1' | 'm2' | 'm3'`, `KniffId` + `'sail'`, `WaveDef.at?`, `T
 Ergebnisse trägt der Engineer wie M4 11.3 als Abschnitt 13.3 ein. Regressionen in `tests/unit/m5balance.test.ts`: V1 (Auszug),
 V3, V4, V7a, V8, V14.
 
+### 13.3 Ergebnisse (Etappe 1: V1–V3)
+
+Gemessen mit `npm run balance` (Seeds 1–10) bzw. `tests/sim/m5.test.ts`; Insel „M1-Ende“ wie 13.1, Fahrt „Fahrt“ (8 m/s, 1 E/s).
+
+| # | Ergebnis | Ziel |
+|---|---|---|
+| V1 | Alle 165 Messzeilen von `tests/sim/m31.test.ts`, `m4.test.ts` und `sweep.test.ts` **zeichengleich** zur Messung vor Etappe 1 (Ausgabe sortiert verglichen); `m4balance` S1-Auszug (M1 Seeds 1–8) unverändert | bitgleich ✓ |
+| V2 | A–B 80,0 s / 80 E, A–C 90,0 s / 90 E, B–C 60,0 s / 60 E, B–D 100,0 s / 100 E, C–D 75,0 s / 75 E (je × 1,000 nominal); Kosten 16,4–16,8 % der Einnahme derselben Zeit (≈ 6,1 E/s); Speicher min 184 E (Start 50 % = 184 E, wird nie angegriffen) | ≤ 35 %, ≤ 1,1 ×, nie 0 ✓ |
+| V3 | nur Grundstrom (0,5 E/s), Türme/Pylon bleiben stehen: Versorgung Ø 0,17, v min 4,67 m/s, Ankunft × 1,71 nominal auf allen Teilstücken (10/10, beide Richtungen) | ≤ 2,2 × ✓ |
+
+
 ---
 
 ## 14. Debug-API (`window.__driftholm`, Ergänzungen)
@@ -864,3 +875,53 @@ Jede Etappe endet mit grünem `npm run typecheck`, `npm test`, `npm run test:e2e
 7. **Wrack-Treibgut nur per Gleiter** – oder sollen auch Jetpack-Wege zu einzelnen Teilen führen? Standard: Deck = Jetpack,
    Treibgut = Gleiter (beide Fähigkeiten zählen).
 8. **Gesperrter Ausblick „Sturmgürtel“** auf der Karte – Vorfreude oder Enttäuschung, solange nichts folgt? Standard: sichtbar.
+
+---
+
+## 22. Umsetzungsnotizen Etappe 1 (Gameplay-Engineer)
+
+Umgesetzt: Karte (R1–R7), Fahrt (R8–R13), R41–R47 (R48 mit), Speicher v5, Debug-API, Unit/Sim/E2E T1–T3, TT1–TT2. Abweichungen
+und Entscheidungen:
+
+1. **Offene Fragen (Kap. 21)** mit den Standards entschieden: Ankunft an D startet sofort die Ruhe (Toast „Sturmkante erreicht –
+   Räuber in 2:30“, im Infofeld angekündigt); Ereignisse nur bei Erstbefahrung; Karte nur über Herzstein-Menü und Sieg-Tafel;
+   Fahrthebel erst ab Mission 3 (in Etappe 1 kein Bedienelement); „Sturmgürtel“ sichtbar gesperrt.
+2. **Passage D–E** ist in Etappe 1 gesperrt („Passage folgt“), weil Mission 3 erst in Etappe 3 kommt (`legOpen`: ein Teilstück mit
+   `mission` außerhalb von `missions.order` ist zu). Die Stille Bucht (E) ist nur per Debug `travelTo('E', { instant: true })`
+   erreichbar. `missions.order` bleibt `['m1', 'm2']`.
+3. **Ankerinseln B–E werden beim Start vorab gebaut** und versteckt statt bei 400 m aufgebaut/entsorgt (kein Ruckeln beim
+   Anlegen, ~4 kleine Inseln Geometrie). Versteckte Inseln zeichnen nicht und haben abgeschaltete Collider.
+4. **Collider der Ankerinseln** sind elternlose statische Collider (kein kinematischer Körper): Lage = lokale Lage + Inselmitte per
+   `setTranslation`, abgeschaltet (`setEnabled(false)`) ab `colliderDrop` 40 m **echtem** Kantenabstand. Mooszahn behält exakt
+   die bisherigen Collider-Ausdrücke – am Ankerplatz bitgleich. Die Figur wird auf einer bewegten Ankerinsel mitgenommen
+   (Verschiebung zur Kinematik-Lage addiert).
+5. **Ab-/Anfahrtrichtung der Ankerinsel** folgt dem Kurs, ist aber auf ± `dock.approachMaxDeg` 75° um die radiale Richtung des
+   Ankerplatzes (135°) geklemmt – sonst würde z. B. bei Kurs 340° eine Ankerinsel quer durch die Heimatinsel ziehen. Neuer Wert
+   in `travel.dock`.
+6. **Ablegen/Anlegen:** Der Antrieb zieht nur in der Fahrt (`sailing`), nicht beim Ab-/Anlegen; die Strecke zählt nur in der
+   Fahrt. Ablegen 8 s (Rampe 6 s), Anlegen 8 s (lineares Bremsen 6 s). So erfüllt A–B genau R8 (640 m / 80 s / 80 E).
+7. **Wolken und ferne Inseln:** Umlaufkasten `cloudWrap` **1800 m** statt 1200 m: Die heutigen Wolkenbänke liegen bis 740 m weit;
+   bei 1200 m würden sie beim ersten Verschieben springen bzw. am Rand schrumpfen. Umlauf je Wolkenbank (Puffs bleiben
+   zusammen), Ausblenden über die Größe am Kastenrand (`wrapFade` 150 m), Matrizen werden nur bei geänderter Verschiebung neu
+   geschrieben. **Ferne Inseln:** statt 6 neuer Instanzen ziehen die vorhandenen 7 fernen Inseln aus `sky.ts` mit (keine neuen
+   Formen, keine Collider, keine zusätzlichen Draw Calls); `travel.visual.farIslands` entfällt.
+8. **Windlinien:** eigene kleine InstancedMesh (1 Draw Call, 40 / Touch 20), nicht der Kampf-Pool (der gehört den Gegner-Bahnen).
+   Scheinbarer Wind dreht Windradköpfe und Windsack (nur Darstellung, Erzeugung unverändert – V1).
+9. **Seed:** Ein neues Spiel außerhalb von `?test` zieht einen zufälligen Fahrplan-Seed, `?test` nutzt `plan.testSeed` 1;
+   „Mission neu beginnen“ in M1 behält Seed und Plan (R42). Plan in Etappe 1: alle Teilstücke „Stille“ mit `eventAt` aus dem Seed.
+10. **Laden:** Eine Fahrt wird nur geladen, wenn die Mission gewonnen ist (abgelegt wird nur nach einem Sieg); in Ruhe/Vorwarnung/
+    Angriff einer laufenden Mission wird sie verworfen (11.5). Ablegen → Fahrt am Anfang, Anlegen → Ankunft im nächsten Schritt,
+    die Insel beschleunigt aus dem Stand. Die Welt-Verschiebung (nur Darstellung) beginnt nach dem Laden bei 0.
+    Gespeichert wird beim Ablegen, bei der Ankunft und unterwegs alle `autosaveInterval` 10 s (bestehender Takt, Phase `won`).
+11. **Karte:** Linksklick ist kein „Ablegen“ (die Maus bedient die Knöpfe); E/Enter/Leertaste/A legen ab. Bei offener Karte
+    schaltet das Steuerkreuz ↑/↓ nicht die Zeit (es wählt), Tastatur T/G schon. Der Zeiger-Verlust bei offener Karte pausiert nicht.
+    Unterwegs zeigt die Karte das Ziel mit „Fahrt · n %“ und grauem „Ablegen“ (Grund „Unterwegs“). Infofeld-Auffrischung alle
+    0,2 s Echtzeit (keine DOM-Arbeit je Bild).
+12. **Herzstein-Zeile** „Himmelskarte“ bzw. unterwegs „Fahrt: Lichtbank · 62 %“; Wellenzeile unterwegs ebenso. Die Sieg-Tafel hat
+    bei jeder Mission drei Knöpfe; `victoryChoice('next' | 'map')` öffnet die Karte.
+13. **Leistung** (SwiftShader, `advanceQuiet`, Ø je Tick): Ruhe 0,17 ms, Fahrt 0,27 ms, Anlegen (Collider wandern) 0,30–0,48 ms;
+    zusätzliche Draw Calls der Fahrt: 1 (Windlinien) + die jeweils sichtbare Ankerinsel.
+
+Offen für Etappe 2: Ereignisse (Wrack, Händler, Hinterhalt) inkl. Beidrehen (`held` ist vorbereitet), Fahrplan mit Los-Gewichten und
+Regeln 5.2 (Etappe 1 prüft nur Struktur/`eventAt`), Kniff `sail` (`rateMul` vorbereitet), Ereignis-Symbole auf befahrenen Teilstücken (jetzt: Linie
+durchgezogen, Gegend-Zeichen bleibt).
