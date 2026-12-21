@@ -8,8 +8,8 @@ import { BUILDING_NAMES, buildingStats, fmt, VARIANT_NAMES, type BuildingType, t
  * Glut-Doppelbestätigung (Frist in Echtzeit), Navigation. Darstellung in src/ui/hud.ts.
  */
 export type RowId = 'enter' | 'auto' | 'toggle' | 'repair' | 'demolish' | 'cancel' | 'close'
-  /** M4: Herzstein → Werkbank-Tafel bzw. Mission 2 beginnen; Werkbank-Zeilen (Kniff ausbauen, Auftrag abbrechen, blättern) */
-  | 'workbench' | 'mission' | 'kniff' | 'jobCancel' | 'more';
+  /** M4: Herzstein → Werkbank-Tafel; Werkbank-Zeilen (Kniff ausbauen, Auftrag abbrechen, blättern). M5: Herzstein → Himmelskarte */
+  | 'workbench' | 'kniff' | 'jobCancel' | 'more' | 'map';
 
 export interface MenuRow {
   id: RowId;
@@ -87,11 +87,16 @@ export interface MenuHeader {
 export interface HeartMenuInput {
   heartHp: number; heartRepairing: boolean; heartRepairCost: () => number;
   progress?: Progress; inCombat?: boolean;
-  /** Missionsphase und nächste Mission (Zeile „Sturmkante beginnen“ nur in won) */
-  phase?: string; nextMission?: string | null;
+  /** Missionsphase */
+  phase?: string;
+  /**
+   * M5 3.1: Zeile `map` – „Himmelskarte“ (angelegt) bzw. „Fahrt: Lichtbank · 62 %“ (unterwegs, Karte nur ansehen); Zusatz rechts
+   * (z. B. „Ablegen nach dem Sieg“)
+   */
+  mapLabel?: string; mapSub?: string;
 }
 
-/** Gebäudemenü am Herzstein: Reparieren, Werkbank, (in won) nächste Mission, Schließen – kein Abriss. */
+/** Gebäudemenü am Herzstein (M5 3.1): Reparieren, Werkbank, Himmelskarte, Schließen – kein Abriss. */
 export function heartMenuRows(sim: HeartMenuInput): MenuRow[] {
   const H = TUNING.heart;
   const rows: MenuRow[] = [];
@@ -106,8 +111,8 @@ export function heartMenuRows(sim: HeartMenuInput): MenuRow[] {
     if (sim.inCombat && TUNING.progress.holdInCombat) row('workbench', 'Werkbank', '', false, 'Werkbank ruht im Kampf');
     else row('workbench', 'Werkbank', sub);
   }
-  // „Sturmkante beginnen“ startet Wellen → zweimal bestätigen (wie „Mission neu beginnen“)
-  if (sim.phase === 'won' && sim.nextMission) row('mission', `${sim.nextMission} beginnen`, 'Wellen kommen · nochmal bestätigen', true, '', true);
+  // M5 3.1: die Himmelskarte ersetzt „Sturmkante beginnen“ – immer ansehbar (auch im Kampf und unterwegs)
+  row('map', sim.mapLabel ?? 'Himmelskarte', sim.mapSub ?? '');
   row('close', 'Schließen');
   return rows;
 }

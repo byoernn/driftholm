@@ -2,8 +2,9 @@ import { TUNING, type KniffId } from '../config/tuning';
 import { BaseSim, freshMission, type CrystalReturn, type MissionData, type SocketSim } from './base';
 import { isMissionId, missionCalm, missionWaves } from './mission';
 import { buildingStats, isBuildingType, isVariant, parseRelicKey, type RelicKey } from './types';
+import { migrateVoyage, type VoyageSave } from './voyage';
 
-/** Spielstand (M2 Spezifikation 9, M3 10, M4 12), Format-Version 4. */
+/** Spielstand (M2 Spezifikation 9, M3 10, M4 12, M5 11), Format-Version 5. */
 export interface SaveSocket {
   id: number;
   state: SocketSim['state'];
@@ -48,6 +49,8 @@ export interface SaveData {
   missionId?: string;
   missionsWon?: string[];
   missionStart?: SaveData | null;
+  /** M5: Reise (Wegpunkt, Plan, Fahrt) */
+  voyage?: VoyageSave;
 }
 
 /** Stand ohne Checkpoint (für den Checkpoint selbst). */
@@ -102,6 +105,7 @@ function serializeBase(sim: BaseSim, savedAt: number): SaveData {
     vault: sim.vault.snapshot(),
     missionId: sim.mission.id,
     missionsWon: [...sim.missionsWon],
+    voyage: sim.voyage.snapshot(),
   };
 }
 
@@ -196,6 +200,19 @@ export function migrateV3(raw: Record<string, unknown>, groundAt: (x: number, z:
   };
 }
 
+/** Neuer Reise-Seed (32 Bit) für die Migration (11.4) */
+export const freshVoyageSeed = () => Math.floor(Math.random() * 4294967296) >>> 0;
+
+/**
+ * Migration Version 4 → 5 (M5 11.4): Reise aus der Mission (m1 → A, m2 → D), neuer Seed und Plan, Fahrthebel gesperrt, keine
+ * Fahrt. Checkpoint und Missions-Startstand werden rekursiv mit demselben Seed migriert. Mooszahn-Relikte bleiben an A (collected
+ * unverändert).
+ */
+export function migrateV4(raw: Record<string, unknown>, seed: number = freshVoyageSeed()): Record<string, unknown> {
+  const sub = (v: unknown) => (v && typeof v === 'object' && (v as Record<string, unknown>).version === 4 ? migrateV4(v as Record<string, unknown>, seed) : v);
+  return { ...raw, version: 5, voyage: migrateVoyage(raw.missionId, seed), checkpoint: sub(raw.checkpoint) ?? null, missionStart: sub(raw.missionStart) ?? null };
+}
+
 /** Missionsdaten prüfen (Härtung M3 10). allowWarning: nur im Checkpoint ist die Phase `warning` erlaubt. */
 function parseMission(raw: unknown, allowWarning: boolean, id: string = TUNING.mission.id): { mission: MissionData; heartHp: number; heartRepairing: boolean } | null {
   const fresh = freshMission();
@@ -237,6 +254,7 @@ export function applySave(sim: BaseSim, raw: unknown, inCheckpoint = false, inSt
   let d = raw as Partial<SaveData> | null;
   if (d && typeof d === 'object' && d.version === 2 && !inCheckpoint) d = migrateV2(d as Record<string, unknown>) as Partial<SaveData>;
   if (d && typeof d === 'object' && d.version === 3) d = migrateV3(d as Record<string, unknown>, sim.groundAt, inCheckpoint) as Partial<SaveData>;
+  if (d && typeof d === 'object' && d.version === 4) d = migrateV4(d as Record<string, unknown>) as Partial<SaveData>;
   if (!d || typeof d !== 'object' || d.version !== TUNING.save.version) return false;
   // M4 12: Missions-Startstand – ohne Verschachtelung, rekursiv geprüft, sonst verworfen
   let missionStart: Record<string, unknown> | null = null;
@@ -350,6 +368,9 @@ export function applySave(sim: BaseSim, raw: unknown, inCheckpoint = false, inSt
   }
   // M3.1: Vorrang (ungültig/fehlend → Standard)
   fresh.priority = d.priority === 'defense' || d.priority === 'shield' || d.priority === 'maintenance' ? d.priority : TUNING.energy.priority.default;
+  // M5 11.5: Reise geprüft; eine Fahrt während einer laufenden Mission (Ruhe/Vorwarnung/Angriff) wird verworfen – abgelegt wird
+  // nur nach einem Sieg (Passage mit Fahrt im Kampf ab Etappe 3)
+  fresh.voyage.load(d.voyage, fresh.mission.phase !== 'won');
   fresh.checkpoint = null;
   // Review R1: ein Checkpoint trägt keinen Missions-Startstand – beim Laden eines Checkpoints bleibt der vorhandene erhalten
   fresh.missionStart = inCheckpoint ? sim.missionStart : missionStart;
@@ -372,6 +393,7 @@ function copyInto(sim: BaseSim, fresh: BaseSim) {
   sim.vault.flights = [];
   sim.missionsWon = fresh.missionsWon;
   sim.missionStart = fresh.missionStart;
+  sim.voyage.copyFrom(fresh.voyage);
   sim.reserveOverride = { max: null, regen: null };
   sim.dropped = fresh.dropped;
   sim.collected = fresh.collected;
@@ -397,7 +419,7 @@ export interface KeyValueStore { getItem(k: string): string | null; setItem(k: s
 export type LoadResult = 'loaded' | 'migrated' | 'none' | 'invalid';
 
 /**
- * Lädt aus dem Speicher. 'migrated' = Version 1, 2 oder 3 übernommen (Aufrufer speichert als Version 4).
+ * Lädt aus dem Speicher. 'migrated' = Version 1–4 übernommen (Aufrufer speichert als Version 5).
  * Unlesbar/andere Version → frischer Start, Warnung.
  */
 export function loadFrom(store: KeyValueStore, sim: BaseSim, warn: (msg: string) => void = () => {}): LoadResult {
@@ -409,7 +431,7 @@ export function loadFrom(store: KeyValueStore, sim: BaseSim, warn: (msg: string)
     if (raw && typeof raw === 'object' && raw.version === 1) {
       const m = migrateV1(raw, sim.groundAt);
       if (m && applySave(sim, m)) return 'migrated';
-    } else if (raw && typeof raw === 'object' && (raw.version === 2 || raw.version === 3)) {
+    } else if (raw && typeof raw === 'object' && (raw.version === 2 || raw.version === 3 || raw.version === 4)) {
       if (applySave(sim, raw)) return 'migrated';
     } else if (applySave(sim, raw)) return 'loaded';
   } catch { /* unten */ }

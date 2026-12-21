@@ -1,6 +1,7 @@
 import * as THREE from 'three/webgpu';
 import { rng } from '../core/math';
 import { createIsland } from './island';
+import { TUNING } from '../config/tuning';
 
 /** Warmer Spätnachmittagshimmel: Farbverlauf, Sonnenscheibe, Wolkenbänke, ferne Inseln. */
 export function createSky(scene: THREE.Scene, shadowMapSize = 2048) {
@@ -59,6 +60,8 @@ export function createSky(scene: THREE.Scene, shadowMapSize = 2048) {
   const m = new THREE.Matrix4(), q = new THREE.Quaternion(), s = new THREE.Vector3(), v = new THREE.Vector3();
   let k = 0;
   const banks = 60;
+  // M5 4.3: je Puff Lage, Größe, Drehung und Mitte seiner Wolkenbank (Umlauf je Bank, damit Bänke zusammenbleiben)
+  const pp = new Float32Array(N * 3), ps = new Float32Array(N), pr = new Float32Array(N), pc = new Float32Array(N * 2);
   for (let b = 0; b < banks && k < N; b++) {
     const a = r() * Math.PI * 2;
     const d = 90 + r() * 650;
@@ -71,8 +74,10 @@ export function createSky(scene: THREE.Scene, shadowMapSize = 2048) {
       v.set(cx + (r() - 0.5) * size * 2.6, cy + (r() - 0.3) * size * 0.5, cz + (r() - 0.5) * size * 1.6);
       const sz = size * (0.35 + r() * 0.5);
       s.set(sz, sz * 0.62, sz);
-      q.setFromEuler(new THREE.Euler(0, r() * 6, 0));
+      const ry = r() * 6;
+      q.setFromEuler(new THREE.Euler(0, ry, 0));
       m.compose(v, q, s);
+      pp[k * 3] = v.x; pp[k * 3 + 1] = v.y; pp[k * 3 + 2] = v.z; ps[k] = sz; pr[k] = ry; pc[k * 2] = cx; pc[k * 2 + 1] = cz;
       clouds.setMatrixAt(k, m);
     }
   }
@@ -94,14 +99,53 @@ export function createSky(scene: THREE.Scene, shadowMapSize = 2048) {
     far.push(isl.group);
   }
 
+  const farBase = far.map((g) => ({ x: g.position.x, z: g.position.z }));
+  const V = TUNING.travel.visual;
+  /** Lage im Umlaufkasten (Mitte Ursprung) und Ausblend-Faktor am Kastenrand */
+  const wrap = (x: number) => { const W = V.cloudWrap; return ((x + W / 2) % W + W) % W - W / 2; };
+  const fade = (x: number, z: number) => Math.max(0, Math.min(1, (V.cloudWrap / 2 - Math.max(Math.abs(x), Math.abs(z))) / V.wrapFade));
+  let ox = 0, oz = 0, lastX = 0, lastZ = 0;
+  const eu = new THREE.Euler();
+
   return {
     sun,
+    /** M5 4.3: Verschiebung der vorbeiziehenden Welt (m, Weltachsen); 0,0 = Lage wie bisher */
+    setTravelOffset(x: number, z: number) { ox = x; oz = z; },
     update(t: number) {
-      for (const g of far) {
+      const rot = t * 0.002;
+      const moved = ox !== 0 || oz !== 0;
+      // nur umschreiben, wenn sich die Verschiebung geändert hat (in Ruhe und an einem Wegpunkt: nichts zu tun)
+      const changed = ox !== lastX || oz !== lastZ;
+      lastX = ox; lastZ = oz;
+      for (let i = 0; i < far.length; i++) {
+        const g = far[i];
         const b = g.userData.bob;
         g.position.y = b.baseY + Math.sin(t * 0.25 + b.phase) * b.amp;
+        if (changed) {
+          const fx = moved ? wrap(farBase[i].x + ox) : farBase[i].x, fz = moved ? wrap(farBase[i].z + oz) : farBase[i].z;
+          g.position.x = fx; g.position.z = fz;
+          g.scale.setScalar(moved ? Math.max(1e-3, fade(fx, fz)) : 1);
+        }
       }
-      clouds.rotation.y = t * 0.002;
+      clouds.rotation.y = rot;
+      // Wolken: nur umschreiben, solange eine Verschiebung besteht (in Ruhe unverändert wie bisher)
+      if (changed) {
+        // Verschiebung in den gedrehten Raum der Wolkenschicht
+        const c = Math.cos(rot), sn = Math.sin(rot);
+        const lx = moved ? c * ox - sn * oz : 0, lz = moved ? sn * ox + c * oz : 0;
+        for (let i = 0; i < k; i++) {
+          const ccx = pc[i * 2], ccz = pc[i * 2 + 1];
+          const wx = moved ? wrap(ccx + lx) : ccx, wz = moved ? wrap(ccz + lz) : ccz;
+          const f = moved ? fade(wx, wz) : 1;
+          v.set(pp[i * 3] - ccx + wx, pp[i * 3 + 1], pp[i * 3 + 2] - ccz + wz);
+          const sz = ps[i] * Math.max(1e-3, f);
+          s.set(sz, sz * 0.62, sz);
+          q.setFromEuler(eu.set(0, pr[i], 0));
+          m.compose(v, q, s);
+          clouds.setMatrixAt(i, m);
+        }
+        clouds.instanceMatrix.needsUpdate = true;
+      }
     },
   };
 }

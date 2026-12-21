@@ -124,7 +124,7 @@ const $ = (id: string) => document.getElementById(id)!;
 
 /** DOM-HUD: Fadenkreuz, Kontext-Tasten, Treibstoff, Hitze, Punkte (M1) + Energie, Wind, Zeit, Gürtel, Bauansicht, Gebäudemenü (M2). */
 export class Hud {
-  private root = $('hud');
+  readonly root = $('hud');
   private hint = $('hint');
   private fuel = $('fuel');
   private fuelFill = $('fuel-fill');
@@ -747,7 +747,7 @@ export class Hud {
     const rowsHtml = rows.map((r, i) => {
       const armed = glutArmed && r.glutLoss && i === hovered;
       const cls = ['bm-row', i === hovered ? 'hov' : '', r.enabled ? '' : 'off', armed ? 'armed' : '', shakeRow === r.id ? 'shake' : ''].join(' ');
-      const sub = armed ? (r.id === 'mission' ? 'Wellen kommen – nochmal bestätigen' : 'Glut geht verloren – nochmal bestätigen') : r.enabled ? r.sub : r.id === 'kniff' && r.sub ? `${r.reason} · ${r.sub}` : r.reason;
+      const sub = armed ? 'Glut geht verloren – nochmal bestätigen' : r.enabled ? r.sub : r.id === 'kniff' && r.sub ? `${r.reason} · ${r.sub}` : r.reason;
       return `<div class="${cls}" data-i="${i}" data-id="${r.id}"><span>${r.label}</span><small>${sub}</small></div>`;
     }).join('');
     const sig = html + rowsHtml + touch;

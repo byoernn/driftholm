@@ -2,6 +2,12 @@
  * Alle Spielwerte an einem Ort. Einheiten: Meter, Sekunden, Grad (wo angegeben).
  * Änderungen nach Playtests hier vornehmen – nie als Magic Numbers im Code.
  */
+/**
+ * Mooszahn: Seed, Radius, Plateau, Tiefe, kürzester Kante-zu-Kante-Abstand zur Heimatinsel (m), Höhe relativ zur Heimatinsel
+ * (negativ = tiefer). Gemeinsam für neighborIsland und die Ankerinsel von Wegpunkt A (M5 4.5: bitgleich).
+ */
+const MOOSZAHN = { seed: 41, radius: 12, plateau: 1.0, depth: 14, edgeGap: 12, yOffset: -4 } as const;
+
 export const TUNING = {
   physics: {
     fixedStep: 1 / 60,
@@ -688,6 +694,8 @@ export const TUNING = {
     propHzMax: 150,
     propGain: 0.07,
     gliderWindGain: 0.22,
+    /** M5 4.3: Fahrtwind – Zuschlag zum Wind-Ambiente steigt linear bis atSpeed m/s auf max */
+    travelWindGain: { min: 0, max: 0.35, atSpeed: 12 },
   },
   /** Zeitsteuerung (Spezifikation 6) */
   time: {
@@ -761,19 +769,82 @@ export const TUNING = {
       { id: 'N1', island: 'neighbor', r: 3, angleDeg: 0, building: 'pylon', variant: 'crystal' },
       { id: 'N2', island: 'neighbor', r: 6, angleDeg: 120, building: 'turret', variant: 'glut' },
       { id: 'N3', island: 'neighbor', r: 7, angleDeg: 240, building: 'windmill', variant: 'crystal' },
+      // M5 10: Rast-Relikte auf den Ankerinseln von Lichtbank (B) und Gratwacht (C) – relativ zur jeweiligen Inselmitte
+      { id: 'B1', island: 'B', r: 3, angleDeg: 40, building: 'windmill', variant: 'crystal' },
+      { id: 'C1', island: 'C', r: 4, angleDeg: 200, building: 'generator', variant: 'crystal' },
     ],
   },
+  /** Mooszahn (M2 4.1) – seit M5 die Ankerinsel von Wegpunkt A (travel.nodes[0].anchor, dieselben Werte) */
   neighborIsland: {
-    seed: 41,
-    radius: 12,
-    plateau: 1.0,
-    depth: 14,
-    /** Richtung von der Heimatinselmitte (Grad, atan2(z, x)) */
+    ...MOOSZAHN,
+    /** Richtung von der Heimatinselmitte (Grad, atan2(z, x)) – zugleich der Ankerplatz (travel.dock.angleDeg) */
     angleDeg: 135,
-    /** kürzester Kante-zu-Kante-Abstand entlang der Verbindungslinie */
-    edgeGap: 12,
-    /** Höhe relativ zur Heimatinsel (negativ = tiefer) */
-    yOffset: -4,
+  },
+  /**
+   * M5 – Reisen (docs/specs/M5-reisen.md). Himmelskarte, Fahrt, Ankerplatz. Strecken m, Zeiten s Simulationszeit, Winkel Grad
+   * (atan2(z, x)). Die Heimatinsel bleibt im Ursprung; bewegt wird die Welt (nur Darstellung) und die Ankerinsel.
+   */
+  travel: {
+    /** Karte (3.2–3.5): Tafelmaße Desktop, Kartenanteil, Nieten (px), Tippfelder, Rundung der Schätzung (E, s) */
+    map: {
+      widthMax: 960, heightMax: 560, widthShare: 0.8, mapShare: 0.7, nodePx: 18, nodePxTouch: 22, nodeHitPx: 44, minNodeGapPx: 56,
+      confirmHeightPx: 48, closePx: 40, edgePx: 8, infoMinPx: 210, gapPx: 8, roundEnergy: 5, roundTime: 5,
+      /** Kartenkoordinaten der Wegpunkte (travel.nodes[].map) laufen über 0..spanX × 0..spanY; Innenrand der Kartenfläche (px) */
+      spanX: 100, spanY: 60, padPx: 26,
+    },
+    /** Wegpunkte (Tabelle 10). anchor: Ankerinsel (Seed, Radius, Plateau, Tiefe, Kantenabstand, Höhe); A = bisherige Nachbarinsel */
+    nodes: [
+      { id: 'A', name: 'Mooszahn', kind: 'mission', mission: 'm1', map: { x: 10, y: 30 }, anchor: MOOSZAHN },
+      { id: 'B', name: 'Lichtbank', kind: 'rest', map: { x: 32, y: 14 }, anchor: { seed: 57, radius: 8, plateau: 1.0, depth: 10, edgeGap: 12, yOffset: -3 } },
+      { id: 'C', name: 'Gratwacht', kind: 'rest', map: { x: 32, y: 46 }, anchor: { seed: 63, radius: 9, plateau: 1.0, depth: 12, edgeGap: 12, yOffset: -5 } },
+      { id: 'D', name: 'Sturmkante', kind: 'mission', mission: 'm2', map: { x: 56, y: 30 }, anchor: { seed: 71, radius: 10, plateau: 1.2, depth: 24, edgeGap: 14, yOffset: -2 } },
+      { id: 'E', name: 'Stille Bucht', kind: 'rest', map: { x: 82, y: 30 }, anchor: { seed: 83, radius: 11, plateau: 0.8, depth: 14, edgeGap: 12, yOffset: -4 } },
+      { id: 'F', name: 'Sturmgürtel', kind: 'locked', map: { x: 96, y: 12 }, anchor: null },
+    ] as readonly TravelNodeDef[],
+    /** Teilstücke (5.1): Länge m, Kurs (nur Darstellung), Gegend; mission = Passage (ohne umgesetzte Mission: „folgt“) */
+    legs: [
+      { id: 'A-B', a: 'A', b: 'B', length: 640, heading: 20, region: 'cloudbank' },
+      { id: 'A-C', a: 'A', b: 'C', length: 720, heading: 340, region: 'ridge' },
+      { id: 'B-C', a: 'B', b: 'C', length: 480, heading: 270, region: 'crosswind' },
+      { id: 'B-D', a: 'B', b: 'D', length: 800, heading: 350, region: 'ridgeRaiders' },
+      { id: 'C-D', a: 'C', b: 'D', length: 600, heading: 30, region: 'cloudbankDrift' },
+      { id: 'D-E', a: 'D', b: 'E', length: 1800, heading: 0, region: 'passage', mission: 'm3' },
+      { id: 'E-F', a: 'E', b: 'F', length: 0, heading: 0, region: 'locked', locked: true },
+    ] as readonly TravelLegDef[],
+    /** Gegend-Texte (Kartenzeichen: feather = Treibgut-Feder, lantern = Laterne + Bolzen, wind, arch, lock) */
+    regions: {
+      cloudbank: { label: 'Wolkenbank', hint: 'ruhige Luft, Treibgut gesichtet', icon: 'feather' },
+      cloudbankDrift: { label: 'Wolkenbank', hint: 'Treibgut gesichtet', icon: 'feather' },
+      ridge: { label: 'Grat', hint: 'Handelsroute, Räuber gesichtet', icon: 'lantern' },
+      ridgeRaiders: { label: 'Grat', hint: 'Räuber gesichtet', icon: 'lantern' },
+      crosswind: { label: 'Querwind', hint: 'wechselhaft', icon: 'wind' },
+      passage: { label: 'Passage', hint: 'Mission 3 · Fahrt unter Beschuss', icon: 'arch' },
+      locked: { label: 'Gesperrt', hint: 'folgt', icon: 'lock' },
+    } as Record<string, { label: string; hint: string; icon: string }>,
+    /** Fahrplan (5.2). Etappe 1: nur „Stille“ (calm); eventAt gleichverteilt, Seed im Testmodus testSeed */
+    plan: { eventAtMin: 0.35, eventAtMax: 0.65, testSeed: 1 },
+    /** Antrieb (4.2): Stufen (Geschwindigkeit voll versorgt m/s, Bedarf E/s), Beschleunigen/Bremsen (s), Kreis */
+    drive: {
+      drift: { speed: 4, rate: 0 }, cruise: { speed: 8, rate: 1.0 }, full: { speed: 12, rate: 2.5 },
+      default: 'cruise' as DriveStage, accelTime: 6, decelTime: 6, unlockMission: 'm3', circle: 'maintenance' as EnergyCircle,
+    },
+    /**
+     * Ankerplatz (4.5): Ablegen/Anlegen (s), Collider ab Kantenabstand colliderDrop m, Ankerinsel sichtbar bis spawnDistance m,
+     * Richtung angleDeg. approachMaxDeg: Anfahrt/Abfahrt der Ankerinsel weicht höchstens so weit von der radialen Richtung des
+     * Ankerplatzes ab – so kreuzt keine Ankerinsel die Heimatinsel (Umsetzungsnotiz).
+     */
+    dock: { undockTime: 8, dockTime: 8, colliderDrop: 40, spawnDistance: 400, angleDeg: 135, approachMaxDeg: 75 },
+    /**
+     * Darstellung (4.3). cloudWrap: Umlaufkasten der Wolkenbänke und fernen Inseln (m; 1800 statt 1200: alle heutigen Wolkenbänke
+     * liegen ≤ 740 m weit und damit außerhalb der Randzone – beim ersten Verschieben springt und schrumpft nichts; Umsetzungsnotiz),
+     * wrapFade: Ein-/Ausblenden am Kastenrand (m, über die Größe). Ferne Inseln: die vorhandenen aus sky.ts ziehen mit (keine neuen
+     * Formen, keine Collider). streaks: Windlinien (eine InstancedMesh), sichtbar ab minSpeed m/s.
+     */
+    visual: {
+      cloudScrollMul: 1.0, cloudWrap: 1800, wrapFade: 150,
+      streaks: { count: 40, countTouch: 20, minSpeed: 6, length: 7, area: 70, height: [-6, 22] as readonly number[] },
+      apparentWindMix: 0.5,
+    },
   },
   save: {
     /**
@@ -781,7 +852,8 @@ export const TUNING = {
      * Version 2 (Gürtel, abgelegte Relikte, Reparatur) und 1 werden migriert.
      */
     key: 'driftholm.save.v1',
-    version: 4,
+    /** M5 11: Version 5 = Version 4 + Reise (voyage); v4 wird migriert */
+    version: 5,
     /** Migration v1: überzählige Relikt-Arten werden im Kreis mit diesem Radius um den Spawnpunkt abgelegt (m) */
     migrateDropRadius: 3,
     /**
@@ -1263,6 +1335,8 @@ export const TUNING = {
     maxPixelRatioTouch: 1.5,
     shadowMapSize: 2048,
     shadowMapSizeTouch: 1024,
+    /** M5 3.1: bei offener Himmelskarte zeichnet die Szene auf Touch-Geräten nur jedes n-te Bild */
+    mapFrameSkip: 2,
   },
   debug: {
     /** Glättung der FPS-Anzeige (Anteil pro Frame) */
@@ -1283,6 +1357,16 @@ export interface WaveGroupDef { t: number; dir: number; swarmers: number; bomber
 /** M4: Kniff-IDs (Spezifikation M4 2.2) */
 export type KniffId = 'beltSlot' | 'stack' | 'reserve' | 'regen' | 'windmill' | 'generator';
 export type MissionId = 'm1' | 'm2';
+/** M5: Wegpunkte, Teilstücke, Fahrtstufen, Ereignisarten */
+export type NodeId = 'A' | 'B' | 'C' | 'D' | 'E' | 'F';
+export type LegId = 'A-B' | 'A-C' | 'B-C' | 'B-D' | 'C-D' | 'D-E' | 'E-F';
+export type DriveStage = 'drift' | 'cruise' | 'full';
+export type TravelEventKind = 'wreck' | 'trader' | 'ambush' | 'calm';
+export interface AnchorDef { seed: number; radius: number; plateau: number; depth: number; edgeGap: number; yOffset: number }
+export interface TravelNodeDef { id: NodeId; name: string; kind: 'mission' | 'rest' | 'locked'; mission?: string; map: { x: number; y: number }; anchor: AnchorDef | null }
+export interface TravelLegDef { id: LegId; a: NodeId; b: NodeId; length: number; heading: number; region: string; mission?: string; locked?: boolean }
+/** Relikt-Fundort: island 'home' = Heimatinsel, 'neighbor' = Mooszahn (Ankerinsel von A), sonst Ankerinsel des Wegpunkts */
+export interface RelicSpawnDef { id: string; island: 'home' | 'neighbor' | NodeId; r: number; angleDeg: number; building: string; variant: string }
 export interface KniffFindDef {
   id: string; island: 'home' | 'neighbor';
   ledge: { deg: number; below: number; radius: number; inset: number; thickness: number; wallThickness: number; wallMargin: number; wallTopDrop: number; notchHalfDeg: number } | null;

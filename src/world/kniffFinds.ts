@@ -7,10 +7,10 @@ import { COLORS } from './buildingModels';
  * keine Lichtsäule (gefunden wird mit Augen und Ohren). Dazu die Felsnase unter dem Inselrand (K1) und ein großer Moosfels (K2).
  * Eigene Formsprache (ART-DIRECTION: warm, handgemacht), prozedural, wenige Draw-Calls.
  */
-export interface FindPoint { id: string; x: number; y: number; z: number }
+export interface FindPoint { id: string; x: number; y: number; z: number; hidden?: boolean }
 
 export class KniffFindsView {
-  private items: { id: string; group: THREE.Group; glow: THREE.Mesh; baseY: number; phase: number }[] = [];
+  private items: { p: FindPoint; id: string; group: THREE.Group; glow: THREE.Mesh; baseY: number; phase: number }[] = [];
   private glowMat: THREE.MeshBasicMaterial;
   private t = 0;
 
@@ -41,7 +41,7 @@ export class KniffFindsView {
       g.position.set(p.x, p.y, p.z);
       g.rotation.x = 0.35;
       scene.add(g);
-      this.items.push({ id: p.id, group: g, glow, baseY: p.y, phase: i * 1.7 });
+      this.items.push({ p, id: p.id, group: g, glow, baseY: p.y, phase: i * 1.7 });
     });
   }
 
@@ -92,7 +92,7 @@ export class KniffFindsView {
   }
 
   /** Großer Moosfels (Schattenspender neben K2). */
-  addMossRock(x: number, y: number, z: number, size: number) {
+  addMossRock(x: number, y: number, z: number, size: number, parent: THREE.Object3D = this.scene) {
     const geo = new THREE.DodecahedronGeometry(size, 0);
     const m = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color: '#6f6a58', flatShading: true, roughness: 0.95 }));
     m.scale.set(1.2, 0.9, 1);
@@ -103,7 +103,8 @@ export class KniffFindsView {
     moss.scale.set(1.25, 0.45, 1.05);
     moss.position.set(x, y + size * 1.05, z);
     moss.rotation.y = 0.4;
-    this.scene.add(m, moss);
+    m.userData.noCollider = moss.userData.noCollider = true;
+    parent.add(m, moss);
   }
 
   /** Wippen/Drehen (Simulationszeit), Glimmen; gefundene Rollen verschwinden. */
@@ -111,9 +112,12 @@ export class KniffFindsView {
     const S = TUNING.progress.scroll;
     this.t += simDt;
     for (const it of this.items) {
-      const vis = !found.includes(it.id);
+      const vis = !found.includes(it.id) && !it.p.hidden;
       it.group.visible = vis;
       if (!vis) continue;
+      // M5 4.5: Funde auf Ankerinseln wandern mit
+      it.baseY = it.p.y;
+      it.group.position.x = it.p.x; it.group.position.z = it.p.z;
       it.group.position.y = it.baseY + Math.sin((this.t * S.bobFreq + it.phase) * Math.PI * 2) * S.bobAmp;
       it.group.rotation.y += simDt * 0.6;
     }

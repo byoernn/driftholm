@@ -1,6 +1,6 @@
 import * as THREE from 'three/webgpu';
 import RAPIER from '@dimforge/rapier3d-compat';
-import { TUNING, type EnergyCircle, type MissionId, type WaveReward } from './config/tuning';
+import { TUNING, type EnergyCircle, type MissionId, type LegId, type NodeId, type WaveReward } from './config/tuning';
 import { isTouchDevice, TOUCH_CODES, type TouchContext } from './input/touch';
 import { BELT_ACTIONS, Input, requestPointerLockSafe, type Action } from './input/input';
 import { FOOT_QUERY_GROUPS, ROCK_GROUPS } from './core/physicsGroups';
@@ -31,6 +31,8 @@ import { BaseView } from './world/baseView';
 import { RelicsView } from './world/relicsView';
 import { CrownFade } from './world/crownFade';
 import { KniffFindsView } from './world/kniffFinds';
+import { AnchorPlace, TravelStreaks, apparentWindDeg, tripHeading } from './world/voyageView';
+import { SkyMap, type MapInfo, type MapModel } from './ui/skyMap';
 import { TimeControl, fixedSteps, type TimeStep } from './systems/time';
 import {
   BuildViewState, clockwiseOrder, cursorPick, fitView, fitViewPx, initialSelection, markReason, marksSignature, nearestPoint,
@@ -41,7 +43,8 @@ import {
 } from './systems/buildingMenu';
 import { InteractHold, interactKind } from './systems/interact';
 import { edgeGap, neighborPlacement, onHomeIsland, pushOut, socketReach } from './systems/geometry';
-import { applySave, loadFrom, saveTo, snapshot } from './systems/save';
+import { applySave, freshVoyageSeed, loadFrom, saveTo, snapshot } from './systems/save';
+import { EVENT_KINDS, departBlock, legBetween, legOpen, nodeDef, nodeName, NODE_IDS } from './systems/voyage';
 import {
   allowedOnSocket, BUILDING_NAMES, buildingStats, fmt, isBuildingType, isVariant, parseRelicKey, relicKey,
   VARIANT_NAMES, type BuildingType, type Variant,
@@ -103,19 +106,50 @@ async function boot() {
   const nbPos = new THREE.Vector3(place.x, NI.yOffset, place.z);
   nb.group.position.copy(nbPos);
   scene.add(nb.group);
-  world.createCollider(RAPIER.ColliderDesc.trimesh(nb.colliderVertices, nb.colliderIndices).setTranslation(nbPos.x, nbPos.y, nbPos.z));
-  world.createCollider(RAPIER.ColliderDesc.trimesh(nb.rockVertices, nb.rockIndices).setTranslation(nbPos.x, nbPos.y, nbPos.z).setCollisionGroups(ROCK_GROUPS));
+  // M5 4.5: Mooszahn ist die Ankerinsel von Wegpunkt A (gleiche Werte, gleiche Collider-Lagen); die übrigen Ankerinseln werden vorab
+  // gebaut und versteckt (kein Ruckeln beim Anlegen), ihre Collider wandern mit und sind abseits des Ankerplatzes abgeschaltet
+  const anchors = new AnchorPlace();
+  const anchorA = anchors.add('A', nb, nbPos, NI.edgeGap);
+  anchors.collider(anchorA, world.createCollider(RAPIER.ColliderDesc.trimesh(nb.colliderVertices, nb.colliderIndices).setTranslation(nbPos.x, nbPos.y, nbPos.z)), 0, 0, 0);
+  anchors.collider(anchorA, world.createCollider(RAPIER.ColliderDesc.trimesh(nb.rockVertices, nb.rockIndices).setTranslation(nbPos.x, nbPos.y, nbPos.z).setCollisionGroups(ROCK_GROUPS)), 0, 0, 0);
   const nbHeightAt = (x: number, z: number) => nb.heightAt(x - nbPos.x, z - nbPos.z) + nbPos.y;
+  const anchorCrowns: THREE.Mesh[] = [];
+  for (const nd of TUNING.travel.nodes) {
+    const A = nd.anchor;
+    if (!A || nd.id === 'A') continue;
+    const d = createIsland(A.seed, A.radius, { plateau: A.plateau, depth: A.depth });
+    const pl = neighborPlacement(island.edge, d.edge, TUNING.travel.dock.angleDeg, A.edgeGap);
+    const pos = new THREE.Vector3(pl.x, A.yOffset, pl.z);
+    d.group.position.copy(pos);
+    scene.add(d.group);
+    const an = anchors.add(nd.id, d, pos, A.edgeGap);
+    anchors.collider(an, world.createCollider(RAPIER.ColliderDesc.trimesh(d.colliderVertices, d.colliderIndices).setTranslation(pos.x, pos.y, pos.z)), 0, 0, 0);
+    anchors.collider(an, world.createCollider(RAPIER.ColliderDesc.trimesh(d.rockVertices, d.rockIndices).setTranslation(pos.x, pos.y, pos.z).setCollisionGroups(ROCK_GROUPS)), 0, 0, 0);
+    decorateIsland(d, A.seed + 5, TUNING.relics.spawns.filter((r) => r.island === nd.id).map((r) => ({ x: Math.cos(r.angleDeg * DEG) * r.r, z: Math.sin(r.angleDeg * DEG) * r.r, r: 2 })), { count: Math.round(A.radius * 0.7), roots: 10, crowns: anchorCrowns });
+    d.group.children.forEach((c, i) => {
+      if (i === 0 || c.position.y < -1) return;
+      anchors.collider(an, world.createCollider(RAPIER.ColliderDesc.cylinder(1.0, 0.35 * c.scale.x + 0.15).setTranslation(c.position.x + pos.x, c.position.y + pos.y + 1, c.position.z + pos.z)), c.position.x, c.position.y + 1, c.position.z);
+    });
+  }
+  /** Ankerinsel eines Fundorts ('neighbor' = Mooszahn) */
+  const anchorOf = (isl: string) => anchors.anchors.get((isl === 'neighbor' ? 'A' : isl) as NodeId)!;
 
   // Fundorte (Polar relativ zur jeweiligen Inselmitte, y = Boden + floatHeight)
   const spawnPoints: SpawnPoint[] = TUNING.relics.spawns.map((r) => {
     const a = r.angleDeg * DEG;
     const home = r.island === 'home';
     const lx = Math.cos(a) * r.r, lz = Math.sin(a) * r.r;
+    if (!home && r.island !== 'neighbor') {
+      // M5: Rastplatz-Relikte (B1, C1) auf ihrer Ankerinsel
+      const an = anchorOf(r.island);
+      const x = lx + an.dock.x, z = lz + an.dock.z;
+      return { id: r.id, x, y: an.data.heightAt(lx, lz) + an.dock.y + TUNING.relics.floatHeight, z, type: r.building as BuildingType, variant: r.variant as Variant };
+    }
     const x = home ? lx : lx + nbPos.x, z = home ? lz : lz + nbPos.z;
     const ground = home ? island.heightAt(x, z) : nbHeightAt(x, z);
     return { id: r.id, x, y: ground + TUNING.relics.floatHeight, z, type: r.building as BuildingType, variant: r.variant as Variant };
   });
+  TUNING.relics.spawns.forEach((r, i) => { if (r.island !== 'home') anchors.attach(anchorOf(r.island), spawnPoints[i]); });
 
   // M4 2.5: Kniff-Funde – K1 auf einer Felsnase unter dem Inselrand, K2 im Schatten eines Moosfelsens auf Mooszahn
   const PF = TUNING.progress;
@@ -144,6 +178,7 @@ async function boot() {
     const ground = home ? island.heightAt(x, z) : nbHeightAt(x, z);
     return { id: f.id, x, y: ground + PF.scroll.floatHeight, z, kniff: f.kniff };
   });
+  PF.finds.forEach((f, i) => { if (f.island !== 'home' && !f.ledge) anchors.attach(anchorA, findPoints[i]); });
   for (const L of findLedges) {
     world.createCollider(RAPIER.ColliderDesc.cylinder(L.thickness / 2, L.radius).setTranslation(L.x, L.top - L.thickness / 2, L.z));
     const W = L.wall;
@@ -177,18 +212,22 @@ async function boot() {
   for (const f of nbFinds) {
     // Moosfels weiter außen, die Rolle liegt in seinem Schatten (Sonne kommt von außen); Collider = Darstellung (ein Radius)
     const a = f.deg * DEG, rx = nbPos.x + Math.cos(a) * (f.r + FL.rockOffset), rz = nbPos.z + Math.sin(a) * (f.r + FL.rockOffset);
-    findsView.addMossRock(rx, nbHeightAt(rx, rz) - FL.rockSink, rz, FL.rockRadius);
-    world.createCollider(RAPIER.ColliderDesc.ball(FL.rockRadius).setTranslation(rx, nbHeightAt(rx, rz) + FL.rockColliderLift, rz));
+    // M5: Moosfels gehört zur Ankerinsel (lokal in ihrer Gruppe, Collider wandert mit)
+    findsView.addMossRock(rx - nbPos.x, nbHeightAt(rx, rz) - FL.rockSink - nbPos.y, rz - nbPos.z, FL.rockRadius, nb.group);
+    const ry = nbHeightAt(rx, rz) + FL.rockColliderLift;
+    anchors.collider(anchorA, world.createCollider(RAPIER.ColliderDesc.ball(FL.rockRadius).setTranslation(rx, ry, rz)), rx - nbPos.x, ry - nbPos.y, rz - nbPos.z);
   }
   /** Klingeln der Rollen (Echtzeit-Takt je Fund) */
   const chimeTimers = findPoints.map((_, i) => i * FL.chimeStagger);
   const crownFade = new CrownFade();
   crownFade.add(crowns);
+  crownFade.add(anchorCrowns);
   // Bäume/Felsen bekommen einfache Collider
   const decorColliders = (data: IslandData, off: THREE.Vector3) => {
     data.group.children.forEach((c, i) => {
-      if (i === 0 || c.position.y < -1) return;
-      world.createCollider(RAPIER.ColliderDesc.cylinder(1.0, 0.35 * c.scale.x + 0.15).setTranslation(c.position.x + off.x, c.position.y + off.y + 1, c.position.z + off.z));
+      if (i === 0 || c.position.y < -1 || c.userData.noCollider) return;
+      const col = world.createCollider(RAPIER.ColliderDesc.cylinder(1.0, 0.35 * c.scale.x + 0.15).setTranslation(c.position.x + off.x, c.position.y + off.y + 1, c.position.z + off.z));
+      if (data === nb) anchors.collider(anchorA, col, c.position.x, c.position.y + 1, c.position.z);
     });
   };
   decorColliders(island, new THREE.Vector3());
@@ -202,7 +241,7 @@ async function boot() {
   // ---------- Kampf (M3) ----------
   const insideEdge = (x: number, z: number, edge: (a: number) => number) => Math.hypot(x, z) <= edge(Math.atan2(z, x));
   const combat = new CombatSim(sim, {
-    groundAt: (x, z) => insideEdge(x, z, island.edge) ? island.heightAt(x, z) : insideEdge(x - nbPos.x, z - nbPos.z, nb.edge) ? nbHeightAt(x, z) : null,
+    groundAt: (x, z) => insideEdge(x, z, island.edge) ? island.heightAt(x, z) : anchors.groundAt(x, z),
     heartBase,
     socketBase: (id) => baseView.sockets[id].bottom.y,
   });
@@ -225,7 +264,7 @@ async function boot() {
       out.toi = hit.time_of_impact; out.nx = hit.normal1.x; out.ny = hit.normal1.y; out.nz = hit.normal1.z;
       return true;
     },
-    groundAt: (x, z) => insideEdge(x, z, island.edge) ? island.heightAt(x, z) : insideEdge(x - nbPos.x, z - nbPos.z, nb.edge) ? nbHeightAt(x, z) : null,
+    groundAt: (x, z) => insideEdge(x, z, island.edge) ? island.heightAt(x, z) : anchors.groundAt(x, z),
     onHome: (x, z) => onHomeIsland(x, z, island.edge),
     heartBase,
   });
@@ -282,6 +321,8 @@ async function boot() {
     if (r === 'migrated') doSave(true);
     return r;
   };
+  // M5 5.2: neues Spiel zieht einen Fahrplan-Seed (Testmodus: testSeed); ein geladener Stand bringt seinen eigenen mit
+  if (!testMode) sim.voyage.setSeed(freshVoyageSeed());
   if (saveEnabled && !params.has('fresh')) doLoad();
   else if (saveEnabled) doSave();
   glider.sync();
@@ -368,7 +409,7 @@ async function boot() {
   else input.lockOnClick = false;
   document.addEventListener('pointerlockchange', () => {
     // Tafel offen: Maus wird für die Knöpfe freigegeben, das ist keine Pause
-    if (!document.pointerLockElement && !testMode && !paused && panel === 'none' && defeatTimer < 0) showPause();
+    if (!document.pointerLockElement && !testMode && !paused && panel === 'none' && !skyMap.isOpen && defeatTimer < 0) showPause();
   });
   const handlePause = (): boolean => {
     if (paused) {
@@ -849,7 +890,6 @@ async function boot() {
   const closeMenu = () => { if (menu.open) { menu.close(); sfx.woodClick(); } };
   /** Herzstein-Menü (M3 2): Zeilen nur bei Änderung neu bauen */
   const heartRowsSig = new Sig();
-  const nextMissionName = () => { const n = sim.mission.phase === 'won' ? nextMission(mission.id) : null; return n ? missionName(n) : undefined; };
   const heartInput: HeartMenuInput = { heartHp: 0, heartRepairing: false, heartRepairCost: () => sim.heartRepairCost(), progress: sim.progress, inCombat: false };
   /** Auftrag in die Änderungsprüfung (ohne Zeichenketten – Review R4) */
   const addJobSig = (sg: Sig) => {
@@ -859,10 +899,14 @@ async function boot() {
   const refreshHeartRows = (force = false) => {
     const sg = heartRowsSig.begin().add(Math.round(sim.heartHp)).add(sim.heartRepairing).add(Math.round(sim.heartRepairCost()));
     addJobSig(sg);
-    if (!sg.add(sim.progress.readyMask()).add(sim.inCombat).add(sim.mission.phase).add(mission.id).end() && !force) return;
+    if (!sg.add(sim.progress.readyMask()).add(sim.inCombat).add(sim.mission.phase).add(mission.id).add(sim.voyage.trip ? Math.round(sim.voyage.trip.dist / sim.voyage.trip.length * 100) : -1).end() && !force) return;
     const hi = heartInput;
     hi.heartHp = sim.heartHp; hi.heartRepairing = sim.heartRepairing; hi.progress = sim.progress; hi.inCombat = sim.inCombat;
-    hi.phase = sim.mission.phase; hi.nextMission = nextMissionName();
+    hi.phase = sim.mission.phase;
+    // M5 3.1: „Himmelskarte“ bzw. unterwegs „Fahrt: Lichtbank · 62 %“
+    const tr = sim.voyage.trip;
+    hi.mapLabel = tr ? `Fahrt: ${nodeName(tr.to)} · ${Math.round(Math.max(0, Math.min(1, tr.dist / tr.length)) * 100)} %` : 'Himmelskarte';
+    hi.mapSub = tr ? 'Karte ansehen' : '';
     menuRowsCache = heartMenuRows(hi);
   };
   const openHeartMenu = () => {
@@ -911,7 +955,7 @@ async function boot() {
       }
       case 'jobCancel': sim.cancelKniff(); sfx.woodClick(); refreshBenchRows(true); break;
       case 'more': benchPage++; menu.hovered = 0; refreshBenchRows(true); sfx.paper(); break;
-      case 'mission': { const n = nextMission(mission.id); closeMenu(); if (n) startMission(n); break; }
+      case 'map': closeMenu(); openMap(); break;
       case 'enter': closeMenu(); enterTurret(id); break;
       case 'toggle': sim.togglePylon(id); sfx.woodClick(); break;
       case 'repair': if (id === HEART_MENU) sim.repairHeart(); else sim.repair(id); sfx.woodClick(); break;
@@ -984,7 +1028,7 @@ async function boot() {
   };
   const handleTime = () => {
     // Gamepad im Gebäudemenü: Steuerkreuz ↑/↓ navigiert statt Zeitwechsel
-    const skipPad = menu.open;
+    const skipPad = menu.open || skyMap.isOpen;
     if (anyPressed('timeSlow', skipPad)) setTime(timeCtl.step === 'slow' ? 'normal' : 'slow');
     if (anyPressed('timeFast', skipPad)) setTime(timeCtl.step === 'fast' ? 'normal' : 'fast');
     if (input.pressed('timeSetSlow')) setTime('slow');
@@ -1320,6 +1364,7 @@ async function boot() {
   // ----- Sieg / Niederlage (M3 4.4, 4.5) -----
   const openPanel = (p: Panel) => {
     panel = p; panelSel = 0; panelArmed = false;
+    closeMap();
     closeOverlays();
     hold.cancel();
     input.lockOnClick = false;
@@ -1432,7 +1477,10 @@ async function boot() {
     combatView.setWarning([]);
     // QA F6: Funde sind dauerhafte Erkundungsfunde – auch der frische Neubeginn behält sie (Stufe gelernt, nicht ausgebaut)
     const keptFinds = [...sim.progress.found];
+    // M5: Neubeginn behält den Fahrplan-Seed (gleiche Reise)
+    const keptSeed = sim.voyage.seed;
     sim.reset();
+    sim.voyage.setSeed(keptSeed);
     sim.keepFinds(keptFinds);
     mission.reset();
     mission.paused = false;
@@ -1453,33 +1501,180 @@ async function boot() {
     if (store && saveEnabled) saveTo(store, sim, Date.now());
     hud.toast(START_TOAST);
   };
-  /** M4 8.3: Sieg-Tafel mit „Weiter: <nächste Mission>“, falls es eine gibt */
-  const victoryNext = () => (panel === 'victory' ? nextMission(mission.id) : null);
+  /** M5 3.1: Sieg-Tafel jeder Mission: „Zur Himmelskarte“ (vorausgewählt), „Weiter bauen“, „Mission neu beginnen“ */
   const panelButtons = (): string[] => {
     // Mission 1 beginnt frisch (Bauten weg); spätere Missionen kehren zum Stand beim Missionsbeginn zurück
     const armed = mission.id === TUNING.missions.order[0] ? 'Wirklich? Bauten gehen verloren' : 'Wirklich? Zurück zum Missionsbeginn';
     const restart = panelArmed ? armed : 'Mission neu beginnen';
     if (panel === 'defeat') return [`Welle ${Math.min(mission.wavesTotal, sim.mission.wavesDone + 1)} wiederholen`, restart];
-    const n = victoryNext();
-    return n ? [`Weiter: ${missionName(n)}`, 'Weiter bauen', restart] : ['Weiter bauen', restart];
+    return ['Zur Himmelskarte', 'Weiter bauen', restart];
   };
-  const panelCount = () => (panel === 'victory' && victoryNext() ? 3 : 2);
+  const panelCount = () => (panel === 'victory' ? 3 : 2);
   /** Tafel-Knopf ausführen; Neubeginn (letzter Knopf) braucht eine Bestätigung. */
   const panelChoose = (i: number) => {
     if (panel === 'none') return;
     const last = panelCount() - 1;
     if (i === last && !panelArmed) { panelArmed = true; panelSel = last; sfx.deny(); return; }
     const was = panel;
-    const next = victoryNext();
     panel = 'none'; panelArmed = false;
     input.lockOnClick = !input.usingTouch && !testMode;
     sfx.woodClick();
     if (i === last) restartMission();
     else if (was === 'defeat') loadCheckpoint();
-    else if (next && i === 0) startMission(next);
+    else if (i === 0) openMap();
     // Sieg „Weiter bauen“: freies Spiel, Mission bleibt 'won'
   };
   hud.onPanelButton = (i) => { if (panel !== 'none') { panelSel = i; panelChoose(i); } };
+
+  // ---------- M5 Reise: Himmelskarte (3), Fahrt (4), Ankerplatz (4.5) ----------
+  const voyage = sim.voyage;
+  const streaks = new TravelStreaks(scene, isTouchDevice());
+  /** Verschiebung der vorbeiziehenden Welt (m) – nur Darstellung */
+  let travelOx = 0, travelOz = 0;
+  const carry = new THREE.Vector3();
+  let anchorsDirty = false;
+  let mapUiTimer = 0, mapFrame = 0;
+  const onHomeNow = () => mode !== 'glider' && !player.dead && onHomeIsland(player.position.x, player.position.z, island.edge);
+  const blockReason = () => departBlock({ phase: sim.mission.phase, onHome: onHomeNow(), trip: !!voyage.trip });
+  const tripFrac = () => { const tr = voyage.trip; return tr ? Math.max(0, Math.min(1, tr.dist / tr.length)) : 0; };
+  /** offene (nicht geborgene) Relikte je Wegpunkt */
+  const openRelics = (id: NodeId) => {
+    let n = 0;
+    TUNING.relics.spawns.forEach((r) => { if ((r.island === 'neighbor' ? 'A' : r.island) === id && !sim.collected.has(r.id)) n++; });
+    return n;
+  };
+  const round5 = (v: number) => Math.round(v / 5) * 5;
+  const missionWon = (m: string | undefined) => !!m && (TUNING.missions.order.indexOf(m as MissionId) < TUNING.missions.order.indexOf(mission.id as MissionId) || (m === mission.id && sim.mission.phase === 'won'));
+  const nodeKind = (id: NodeId) => {
+    const d = nodeDef(id);
+    if (d.kind === 'locked') return 'gesperrt';
+    if (d.kind === 'mission') return `Mission ${TUNING.missions.order.indexOf(d.mission as MissionId) + 1}`;
+    return 'Rast';
+  };
+  const mapLegs = TUNING.travel.legs.map((l) => ({ id: l.id, a: l.a, b: l.b, done: false, open: legOpen(l), icon: TUNING.travel.regions[l.region]?.icon ?? 'calm' }));
+  const mapModel: MapModel = { node: 'A', visited: [], reachable: [], legs: mapLegs, relics: {}, won: {}, trip: null };
+  const buildMapModel = (): MapModel => {
+    const m = mapModel;
+    m.node = voyage.node; m.visited = voyage.visited; m.reachable = voyage.reachable();
+    for (const l of mapLegs) l.done = voyage.legDone(l.id as LegId);
+    m.relics = {}; m.won = {};
+    for (const id of NODE_IDS) { const n = openRelics(id); if (n) m.relics[id] = n; if (missionWon(nodeDef(id).mission)) m.won[id] = true; }
+    const tr = voyage.trip;
+    m.trip = tr ? { from: tr.from, to: tr.to, frac: Math.round(tripFrac() * 50) / 50 } : null;
+    return m;
+  };
+  const mapInfo = (sel: NodeId | null): MapInfo | null => {
+    if (!sel) return null;
+    const d = nodeDef(sel);
+    const n = openRelics(sel);
+    const title = `${d.name} · ${nodeKind(sel)}${n ? ` · ${n === 1 ? '1 Relikt' : `${n} Relikte`}` : ''}`;
+    const tr = voyage.trip;
+    if (tr) {
+      const lines = sel === tr.to ? [`Unterwegs · ${Math.round(tripFrac() * 100)} %`, `noch ≈ ${Math.max(0, Math.round(tr.length - tr.dist))} m`] : ['Erst nach der Ankunft wählbar'];
+      return { title, lines, warn: '', button: '', blocked: 'Unterwegs', canGo: false };
+    }
+    if (sel === voyage.node) return { title, lines: ['Hier liegt die Insel'], warn: '', button: '', blocked: '', canGo: false };
+    const l = legBetween(voyage.node, sel);
+    if (d.kind === 'locked') return { title, lines: ['Sturmgürtel – folgt'], warn: '', button: '', blocked: '', canGo: false };
+    if (!l) return { title, lines: ['Nicht direkt erreichbar'], warn: '', button: '', blocked: '', canGo: false };
+    const reg = TUNING.travel.regions[l.region];
+    if (!legOpen(l)) return { title, lines: [`${reg?.label ?? ''}: ${reg?.hint ?? ''}`, 'Passage folgt'], warn: '', button: '', blocked: '', canGo: false };
+    const est = voyage.estimateTo(sel, sim.storedNet, Math.max(0, sim.income - sim.drain))!;
+    const lines = [`${l.length} m · ≈ ${mss(round5(est.time))} · ≈ ${round5(est.cost)} E`, `Speicher ${Math.floor(sim.storedNet)} E`];
+    if (reg) lines.push(`${reg.label}: ${reg.hint}`);
+    if (d.kind === 'mission' && !missionWon(d.mission) && d.mission === nextMission(mission.id)) {
+      const mc = TUNING.missions[d.mission as MissionId] as { waves?: readonly unknown[] } | undefined;
+      const waves = mc?.waves?.length;
+      lines.push(`${missionName(d.mission as MissionId)}${waves ? ` · ${waves} Wellen` : ''} · Ankunft beginnt die Ruhe (${mss(TUNING.waves.calmFirst * TUNING.mission.difficulty.calmMul)})`);
+    }
+    const warn = est.drift ? `Speicher reicht für ≈ ${Math.round(est.coverage * 100)} % – danach Grundfahrt (langsamer, ≈ ${mss(round5(est.time))})` : '';
+    const blocked = blockReason();
+    return { title, lines, warn, button: 'Ablegen', blocked, canGo: !blocked };
+  };
+  const skyMap = new SkyMap(document.body);
+  /** Wählbare Wegpunkte (Tastatur/Gamepad): erreichbare Nachbarn; unterwegs nur das Ziel */
+  const mapCycle = (): NodeId[] => voyage.trip ? [voyage.trip.to] : voyage.reachable();
+  const mapSelect = (id: NodeId) => { if (skyMap.selected !== id) { skyMap.selected = id; sfx.tick(); } mapUiTimer = 0; };
+  const openMap = () => {
+    if (menu.open) closeMenu();
+    if (view.open) closeBuildView();
+    const c = mapCycle();
+    skyMap.selected = c[0] ?? null;
+    skyMap.open();
+    hud.root.classList.add('map');
+    document.body.classList.add('map-open');
+    input.lockOnClick = false;
+    if (document.pointerLockElement) document.exitPointerLock();
+    skyMap.update(buildMapModel(), mapInfo(skyMap.selected));
+    sfx.paper();
+  };
+  const closeMap = () => {
+    if (!skyMap.isOpen) return;
+    skyMap.close();
+    hud.root.classList.remove('map');
+    document.body.classList.remove('map-open');
+    input.lockOnClick = !input.usingTouch && !testMode;
+    sfx.woodClick();
+  };
+  /** Ablegen zum gewählten Wegpunkt (Knopf, E/Enter, A) */
+  const departTo = (to: NodeId): string => {
+    const why = blockReason();
+    if (why) { sfx.deny(); hint(why); return why; }
+    if (!voyage.depart(to)) { sfx.deny(); return 'Nicht direkt erreichbar'; }
+    closeMap();
+    hud.toast(`Ablegen – Kurs ${nodeName(to)}`);
+    saveDirty = true;
+    return '';
+  };
+  const mapGo = () => { const s = skyMap.selected; if (s) departTo(s); else sfx.deny(); };
+  skyMap.onSelect = (id) => mapSelect(id);
+  skyMap.onGo = () => mapGo();
+  skyMap.onClose = () => closeMap();
+  const handleMap = () => {
+    const c = mapCycle();
+    const step = (d: number) => {
+      if (c.length === 0) return;
+      const i = skyMap.selected ? c.indexOf(skyMap.selected) : -1;
+      mapSelect(c[i < 0 ? 0 : (i + d + c.length) % c.length]);
+    };
+    if (input.pressed('viewNext') || input.pressed('menuDown')) step(1);
+    else if (input.pressed('viewPrev') || input.pressed('menuUp')) step(-1);
+    const st = menu.stick(input.stick.y);
+    if (st !== 0) step(st);
+    input.touch.takeTaps();
+    if (input.pressed('cancel')) closeMap();
+    // Linksklick gehört der Tafel (Knopf), nicht der Aktion „bestätigen“
+    else if (input.keys.confirm.some((k) => k !== 'Mouse0' && input.pressedCode(k))) mapGo();
+  };
+  /** Fester Schritt: Ankerinseln setzen, Figur mitnehmen, Welt verschieben (nach sim.endStep, vor world.step). */
+  const stepAnchors = (h: number) => {
+    const tr = voyage.trip;
+    if (tr) {
+      const a = tripHeading(voyage) * DEG, d = tr.speed * h * TUNING.travel.visual.cloudScrollMul;
+      travelOx -= Math.cos(a) * d; travelOz -= Math.sin(a) * d;
+    }
+    anchors.update(voyage, mode === 'foot' && !player.dead ? player.position : null, carry);
+    if (anchors.moved) anchorsDirty = true;
+    if (carry.x !== 0 || carry.y !== 0 || carry.z !== 0) player.shift(carry.x, carry.y, carry.z);
+  };
+  anchors.update(voyage, null, carry);
+  /** Reise-Ereignisse (Ton, Toast, Speichern, Ankunft an einem Missions-Wegpunkt) */
+  const handleVoyageEvents = () => {
+    if (voyage.events.length === 0) return;
+    for (const e of voyage.events) {
+      if (e.kind === 'undock' || e.kind === 'docking') sfx.ropeCreak();
+      else if (e.kind === 'arrived') {
+        sfx.bell();
+        saveDirty = true;
+        const d = nodeDef(e.node);
+        if (d.kind === 'mission' && d.mission && sim.mission.phase === 'won' && nextMission(mission.id) === d.mission) {
+          startMission(d.mission as MissionId);
+          hud.toast(`${d.name} erreicht – Räuber in ${mss(sim.mission.timer)}`);
+        } else hud.toast(`${d.name} erreicht`);
+      }
+    }
+    voyage.events.length = 0;
+  };
   const handlePanel = () => {
     const last = panelCount() - 1;
     if (input.pressed('menuUp') || input.pressed('timeSlow')) { panelSel = Math.max(0, panelSel - 1); panelArmed = false; sfx.tick(); }
@@ -1703,7 +1898,7 @@ async function boot() {
     const toggled = handlePause();
     if (paused || toggled) jumpEdge = false;
     // Kontext zu Beginn des Bilds: Eingaben eines frisch geöffneten Kontexts erst ab dem nächsten Bild
-    const viewWasOpen = view.open, menuWasOpen = menu.open;
+    const viewWasOpen = view.open, menuWasOpen = menu.open, mapWasOpen = skyMap.isOpen;
     let contextChanged = false;
     let simDt = 0;
     if (!paused && !toggled && panel !== 'none') {
@@ -1718,7 +1913,11 @@ async function boot() {
       nearGliderNow = live && nearSocketNow < 0 && !nearHeartNow && nearGlider();
       if (live) {
 
-      if (mode === 'turret') {
+      if (mapWasOpen) {
+        // ----- Himmelskarte (M5 3.3): Simulation läuft weiter, Eingaben gehören der Karte -----
+        handleMap();
+        if (!skyMap.isOpen) contextChanged = true;
+      } else if (mode === 'turret') {
         if (activeTurret >= 0 && !isReadyTurret(activeTurret)) { mannedLost = activeTurret; exitTurret(); }
         else if (input.pressed('interact')) { exitTurret(); contextChanged = true; }
         else if (input.pressed('nextTurret')) {
@@ -1867,12 +2066,12 @@ async function boot() {
       }
 
       // Blick / Zielen (Echtzeit)
-      if (mode === 'foot' && !view.open && !menu.open) rig.look(input.look.x, input.look.y);
+      if (mode === 'foot' && !view.open && !menu.open && !mapWasOpen) rig.look(input.look.x, input.look.y);
       else if (mode === 'turret' && activeTurretObj) activeTurretObj.aim(input.look.x, input.look.y);
       }
 
       // ----- Simulation (Zeitfaktor) -----
-      const footControl = live && mode === 'foot' && !view.open && !menu.open && !contextChanged;
+      const footControl = live && mode === 'foot' && !view.open && !menu.open && !skyMap.isOpen && !mapWasOpen && !contextChanged;
       // Gleiter-Eingabe (Aktionen bzw. Debug-Überschreibung); im Startlauf wirkungslos (glider.ts)
       const gi = glider.input;
       if (gliderOverride) Object.assign(gi, gliderOverride);
@@ -1926,10 +2125,12 @@ async function boot() {
         mission.step(h);
         mission.reportThreat();
         sim.endStep(h);
+        stepAnchors(h);
         player.beforePhysics();
         world.step();
         player.afterPhysics();
       }
+      handleVoyageEvents();
       // Turm-Ausrichtung: bemannt in Echtzeit, Automatik dreht im Simulationsschritt (M3 5.1)
       for (const s of sim.sockets) {
         if (s.state !== 'ready' || s.type !== 'turret') continue;
@@ -1991,11 +2192,25 @@ async function boot() {
     combatView.sync(combat, simDt, paused ? 0 : dt);
     gliderView.sync(glider, paused ? 0 : dt, simDt, sim.glider.state === 'rebuilding' ? 1 - sim.glider.rebuildLeft / GL.rebuildTime : -1, camera);
     launchPad.lamp.visible = glider.state !== 'launching' || Math.floor(realClock * GL.padLampToggles) % 2 === 0;
-    launchPad.sock.rotation.y = launchPad.angle - (TUNING.wind.fromDeg + 180) * DEG + Math.sin(realClock * GL.sockSwayRate) * GL.sockSwayAmp * sim.wind;
+    launchPad.sock.rotation.y = launchPad.angle - (baseView.windFromDeg + 180) * DEG + Math.sin(realClock * GL.sockSwayRate) * GL.sockSwayAmp * sim.wind;
     if (!paused) sfx.setGlider(mode === 'glider' && glider.state !== 'docked', glider.f.speed / GL.speedBoost);
     if (!paused) { sfx.update(dt); enemyAudio(); }
     for (let i = 0; i < hpShow.length; i++) hpShow[i] = Math.max(0, hpShow[i] - dt);
     sfx.setJetpack(!paused && mode === 'foot' && !player.dead && player.state.jetpackActive);
+    // M5 4.3: vorbeiziehende Welt, Fahrtwind, scheinbarer Wind (nur Darstellung)
+    {
+      const tr = voyage.trip;
+      const spd = tr ? tr.speed : 0, hd = tr ? tripHeading(voyage) : 0;
+      sky.setTravelOffset(travelOx, travelOz);
+      streaks.update(spd, hd, simDt, paused ? 0 : dt);
+      baseView.windFromDeg = apparentWindDeg(spd, hd);
+      if (!paused) sfx.setTravelWind(spd);
+      if (anchorsDirty) { anchorsDirty = false; crownFade.recenter(); }
+      if (skyMap.isOpen) {
+        mapUiTimer -= dt;
+        if (mapUiTimer <= 0) { mapUiTimer = 0.2; skyMap.update(buildMapModel(), mapInfo(skyMap.selected)); }
+      }
+    }
     sky.update(gameTime);
 
     // Darstellung von Sockeln, Gebäuden, Relikten
@@ -2069,7 +2284,9 @@ async function boot() {
 
     updateHud(dt, barrel);
 
-    if (draw) renderer.render(scene, camera);
+    // M5 3.1: offene Karte auf Touch-Geräten – 3D-Szene nur jedes mapFrameSkip-te Bild
+    mapFrame = skyMap.isOpen && input.usingTouch ? (mapFrame + 1) % TUNING.render.mapFrameSkip : 0;
+    if (draw && mapFrame === 0) renderer.render(scene, camera);
     input.endFrame();
     for (const c of releaseNext.splice(0)) input.simulate(c, false);
   };
@@ -2212,6 +2429,7 @@ async function boot() {
     if (d.phase === 'calm') { waveOut[0] = `${named}Welle ${Math.min(n, d.wavesDone + 1)}/${n} in ${mss(d.timer)}`; waveOut[1] = ''; }
     else if (d.phase === 'warning') { waveOut[0] = `Räuber im Anflug · ${mss(d.timer)}`; waveOut[1] = 'warn'; }
     else if (d.phase === 'attack') { const k = mission.enemiesLeft; waveOut[0] = `Welle ${d.wavesDone + 1}/${n} · ${k} ${k === 1 ? 'Räuber' : 'Räuber'}`; waveOut[1] = ''; }
+    else if (d.phase === 'won' && sim.voyage.trip) { const tr = sim.voyage.trip; waveOut[0] = `Fahrt: ${nodeName(tr.to)} · ${Math.round(Math.min(1, tr.dist / tr.length) * 100)} %`; waveOut[1] = ''; }
     else if (d.phase === 'won') { waveOut[0] = mission.id === TUNING.missions.order[0] ? 'Insel gehalten' : `${mission.name} gehalten`; waveOut[1] = 'won'; }
     else { waveOut[0] = 'Herzstein zerbrochen'; waveOut[1] = 'warn'; }
     return waveOut;
@@ -2239,7 +2457,7 @@ async function boot() {
     const gear = !!ns && mode === 'foot' && !view.open && !menu.open && ns.state === 'ready' && (ns.type === 'turret' || ns.type === 'pylon');
     // Kontextobjekte werden wiederverwendet (keine Speicheranlage je Bild, Review R7)
     const tc = touchCtx;
-    tc.mode = view.open ? 'view' : menu.open || panel !== 'none' ? 'menu' : mode; tc.paused = paused; tc.interactLabel = touchLabel; tc.gear = gear;
+    tc.mode = view.open ? 'view' : menu.open || panel !== 'none' || skyMap.isOpen ? 'menu' : mode; tc.paused = paused; tc.interactLabel = touchLabel; tc.gear = gear;
     tc.timeStep = timeCtl.step; tc.reserve = timeCtl.reserveMax > 0 ? timeCtl.reserve / timeCtl.reserveMax : 0;
     tc.reserveLow = timeCtl.reserve < TUNING.time.reserve.lowWarn; tc.timeDenied = timeDenied;
     tc.canConfirm = view.canConfirm && view.socket >= 0 && !!viewSlots()[view.relicSlot];
@@ -2411,8 +2629,26 @@ async function boot() {
       const t = ti >= 0 ? baseView.turret(ti) : null;
       const e = sim.energySnapshot();
       const near = nearestSocket(true);
+      const tr = voyage.trip;
+      const an = anchors.anchors.get(tr ? tr.to : voyage.node);
+      const est = skyMap.selected && !tr ? voyage.estimateTo(skyMap.selected, sim.storedNet, Math.max(0, sim.income - sim.drain)) : null;
+      const info = skyMap.isOpen ? mapInfo(skyMap.selected) : null;
+      const rc = skyMap.isOpen ? skyMap.rects() : null;
       return {
         mode, fps: Math.round(1 / avgDt), time: gameTime, paused,
+        // M5 14
+        voyage: {
+          seed: voyage.seed, node: voyage.node, visited: [...voyage.visited], legsDone: [...voyage.legsDone], plan: voyage.plan, drive: voyage.drive, driveUnlocked: voyage.driveUnlocked,
+          trip: tr ? { leg: tr.leg, dir: tr.dir, from: tr.from, to: tr.to, dist: tr.dist, length: tr.length, speed: tr.speed, supply: tr.supply, demand: tr.demand, status: tr.status, drawn: tr.drawn, event: tr.event } : null,
+          anchor: an ? { node: an.id, x: an.pos.x, z: an.pos.z, colliders: an.collidersOn, present: an.present } : null,
+        },
+        map: {
+          open: skyMap.isOpen, selected: skyMap.selected, reachable: voyage.reachable(),
+          nodes: rc ? Object.entries(rc.nodes).map(([id, r]) => ({ id, ...r })) : [],
+          confirm: rc && info ? { ...rc.go, enabled: info.canGo, reason: info.blocked, label: info.button } : null,
+          estimate: est ? { length: est.length, time: est.time, cost: est.cost, coverage: est.coverage } : null,
+          info,
+        },
         player: { x: p.x, y: p.y, z: p.z, vx: player.state.vx, vy: player.state.vy, vz: player.state.vz, grounded: player.state.grounded, fuel: player.state.fuel, jetpack: player.state.jetpackActive, dead: player.dead, facing: player.facingYaw },
         turret: t
           ? { index: ti, yaw: t.state.yaw, pitch: t.state.pitch, aimYaw: t.state.aimYaw, aimPitch: t.state.aimPitch, heat: t.state.heat, overheated: t.state.overheated, starved: mode === 'turret' && sim.turretStarved }
@@ -2528,7 +2764,7 @@ async function boot() {
           toast: hud.toastText, slowmo: document.body.classList.contains('slowmo'),
           scoreText: document.getElementById('score-box')?.textContent?.replace(/\s+/g, ' ').trim() ?? '',
           waveText: hud.waveText, heartText: hud.heartTextValue, markers: markerSnapshot(), markersShown,
-          overlay: panel === 'none' ? 'none' : panel, panelSel, panelArmed, panelButtons: panel === 'none' ? [] : panelButtons(),
+          overlay: panel === 'none' ? 'none' : panel, map: skyMap.isOpen, panelSel, panelArmed, panelButtons: panel === 'none' ? [] : panelButtons(),
           priority: {
             visible: hud.prioVisible, expanded: hud.prioExpanded, notches: hud.notchPositions(), bar: hud.energyBarRect(),
             hint: realClock < prioHintUntil ? prioHintText : '', eta: hud.prioEtaText, heartWrench: heartReminderOn(),
@@ -2689,13 +2925,64 @@ async function boot() {
       if (c === 'restart') { panelArmed = true; panelChoose(1); } else panelChoose(0);
       return true;
     },
-    victoryChoice: (c: 'continue' | 'restart' | 'next') => {
+    /** M5: 'next'/'map' = „Zur Himmelskarte“ (öffnet die Karte) */
+    victoryChoice: (c: 'continue' | 'restart' | 'next' | 'map') => {
       if (panel !== 'victory') return false;
       const n = panelCount();
-      if (c === 'next' && n < 3) return false;
-      if (c === 'restart') { panelArmed = true; panelChoose(n - 1); } else panelChoose(c === 'next' ? 0 : n - 2);
+      if (c === 'restart') { panelArmed = true; panelChoose(n - 1); } else panelChoose(c === 'next' || c === 'map' ? 0 : n - 2);
       return true;
     },
+    // ----- M5 Reise -----
+    openMap: () => { if (panel !== 'none') return false; openMap(); return skyMap.isOpen; },
+    closeMap: () => { closeMap(); return !skyMap.isOpen; },
+    mapOpen: () => { if (panel !== 'none') return false; openMap(); return skyMap.isOpen; },
+    mapClose: () => { closeMap(); return !skyMap.isOpen; },
+    mapState: () => ({
+      open: skyMap.isOpen, selected: skyMap.selected, layout: { ...skyMap.layout }, rects: skyMap.isOpen ? skyMap.rects() : null,
+      info: mapInfo(skyMap.selected), reachable: voyage.reachable(), block: blockReason(), hudHidden: hud.root.classList.contains('map'),
+    }),
+    mapTap: (id: string) => { if (!skyMap.isOpen || !NODE_IDS.includes(id as NodeId)) return false; mapSelect(id as NodeId); return true; },
+    mapNodeCenter: (id: string) => skyMap.nodeCenter(id as NodeId),
+    /** „Ablegen“ wie der Knopf; Rückgabe: Sperrgrund ('' = abgelegt) */
+    mapConfirm: () => { const s = skyMap.selected; return s ? departTo(s) : 'nichts gewählt'; },
+    /** Fahrt starten (ohne Karte). instant: sofort ankommen (auch zu nicht benachbarten Wegpunkten – Tests); force: Sperre übergehen */
+    travelTo: (id: string, opts: { instant?: boolean; force?: boolean; event?: string } = {}) => {
+      if (!NODE_IDS.includes(id as NodeId) || nodeDef(id as NodeId).kind === 'locked') return 'unbekannt';
+      const to = id as NodeId;
+      if (opts.instant) {
+        if (voyage.trip) voyage.arrive();
+        if (voyage.node !== to) {
+          const first = !voyage.visited.includes(to);
+          const l = legBetween(voyage.node, to);
+          voyage.node = to;
+          if (first) voyage.visited.push(to);
+          if (l && !voyage.legsDone.includes(l.id)) voyage.legsDone.push(l.id);
+          voyage.events.push({ kind: 'arrived', leg: (l?.id ?? 'A-B') as LegId, node: to, first });
+        }
+        anchors.update(voyage, null, carry);
+        handleVoyageEvents();
+        return '';
+      }
+      if (!opts.force) { const why = blockReason(); if (why) return why; }
+      const ev = EVENT_KINDS.find((k) => k === opts.event);
+      return voyage.depart(to, ev) ? (closeMap(), saveDirty = true, '') : 'Nicht direkt erreichbar';
+    },
+    travelState: () => {
+      const tr = voyage.trip;
+      return {
+        node: voyage.node, visited: [...voyage.visited], legsDone: [...voyage.legsDone], seed: voyage.seed, drive: voyage.drive,
+        trip: tr ? { ...tr, event: tr.event ? { ...tr.event } : null } : null, remaining: voyage.remaining(), driveActive: voyage.driveActive,
+        anchors: [...anchors.anchors.values()].map((a) => ({ id: a.id, present: a.present, colliders: a.collidersOn, x: a.pos.x, y: a.pos.y, z: a.pos.z, dockX: a.dock.x, dockZ: a.dock.z, gap: edgeGap(a.pos.x, a.pos.z, island.edge, a.data.edge) })),
+        offset: { x: travelOx, z: travelOz }, windFromDeg: baseView.windFromDeg, hidden: sim.spawns.filter((p) => p.hidden).map((p) => p.id),
+        block: blockReason(),
+      };
+    },
+    /** Laufende Fahrt sofort beenden (Ankunft) */
+    skipTravel: () => { if (!voyage.trip) return false; voyage.arrive(); anchors.update(voyage, null, carry); handleVoyageEvents(); return true; },
+    /** Strecke vorrücken (m, nur in der Fahrt) */
+    advanceTrip: (m: number) => { voyage.advance(m); return voyage.trip ? voyage.trip.dist : -1; },
+    setVoyageSeed: (seed: number) => { voyage.setSeed(seed); return voyage.seed; },
+    voyagePlan: () => JSON.parse(JSON.stringify(voyage.plan)),
     // ----- M4 -----
     learnKniff: (id: string, n = 1) => (isKniffId(id) ? sim.learnKniff(id, n, 'debug') : 0),
     completeKniff: (id: string, n = 1) => {

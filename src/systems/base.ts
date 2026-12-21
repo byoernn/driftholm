@@ -4,6 +4,7 @@ import { Belt } from './belt';
 import { socketBlocked } from './geometry';
 import { Progress, kniffCost, kniffTime, recordFindIn } from './progress';
 import { Vault } from './vault';
+import { Voyage } from './voyage';
 import { allowedOnSocket, atMaxCount, buildingStats, relicKey, typeCount, type BuildingType, type RelicKey, type Variant } from './types';
 
 /**
@@ -192,7 +193,8 @@ export interface DroppedRelic {
 }
 
 /** Fundort mit Weltposition (vom Aufrufer gesetzt, da abhängig von der Inselgeometrie). */
-export interface SpawnPoint { id: string; x: number; y: number; z: number; type: BuildingType; variant: Variant }
+/** M5: hidden = Fundort liegt auf einer Ankerinsel, die gerade nicht am Ankerplatz ist (nicht aufsammelbar) */
+export interface SpawnPoint { id: string; x: number; y: number; z: number; type: BuildingType; variant: Variant; hidden?: boolean }
 
 export interface EnergySnapshot {
   stored: number; capacity: number; income: number; drain: number; net: number; netSmoothed: number; wind: number; starved: boolean;
@@ -222,7 +224,7 @@ export class BaseSim {
   /** Fundorte mit Weltposition (für pickup) */
   spawns: SpawnPoint[] = [];
   /** M4 2.5: Kniff-Funde in der Welt (Weltposition der Rolle) – vom Spiel gesetzt, im Harness leer */
-  findPoints: { id: string; x: number; y: number; z: number; kniff: KniffId }[] = [];
+  findPoints: { id: string; x: number; y: number; z: number; kniff: KniffId; hidden?: boolean }[] = [];
   /** Bodenhöhe der Heimatinsel (für abgelegte Relikte); Standard 0 für Tests */
   groundAt: (x: number, z: number) => number = () => 0;
   stored = 0;
@@ -233,6 +235,8 @@ export class BaseSim {
   readonly progress = new Progress();
   /** M4 4: Truhenhaus-Fächer (gespeichert; nur mit fertigem Truhenhaus nutzbar) */
   readonly vault = new Vault();
+  /** M5: Reise – Wegpunkt, Fahrplan, Fahrt; der Antrieb ist ein Verbraucher im Kreis Wartung (endStep) */
+  readonly voyage = new Voyage();
   /** M4 8.3: gewonnene Missionen und Missions-Startstand (vollständiger Stand ohne missionStart/checkpoint) */
   missionsWon: string[] = [];
   missionStart: Record<string, unknown> | null = null;
@@ -330,6 +334,7 @@ export class BaseSim {
     this.belt.reset();
     this.progress.reset();
     this.vault.reset();
+    this.voyage.reset();
     this.missionsWon = [];
     this.missionStart = null;
     this.reserveOverride = { max: null, regen: null };
@@ -387,6 +392,8 @@ export class BaseSim {
     }
     const g = this.glider;
     if (this.progress.job && !this.progress.job.held) m = true;
+    // M5 4.2: Antrieb (Fahrt) im Kreis Wartung
+    if (this.voyage.driveActive) m = true;
     if (this.heartRepairing || g.state === 'rebuilding' || (g.state === 'docked' && this.gliderAtPad && g.hp < TUNING.glider.hp)) m = true;
     const cs = this.circles, r = this.lastReq;
     // wer im letzten Schritt Energie angefordert hat, hat offensichtlich einen Verbraucher (auch ohne Gebäude, z. B. Tests)
@@ -1027,8 +1034,12 @@ export class BaseSim {
         want += jobWant;
       }
     }
+    // M5 4.2: Antrieb als ausdrücklicher Verbraucher (auch im Kampf, mit dem Rang des Kreises); teilt die Einnahme mit Bau/Reparatur
+    const driveWant = this.voyage.driveWant(h);
+    want += driveWant;
     const paid = want > 0 ? this.draw('maintenance', want) : 0;
     const ratio = want > 0 ? paid / want : 0;
+    if (this.voyage.trip) { this.voyage.feed(driveWant * ratio, driveWant, h); this.voyage.step(h); }
     if (this.heartRepairing) {
       const got = heartWant * ratio;
       this.heartWaiting = got < heartWant - EPS;
@@ -1507,9 +1518,9 @@ export class BaseSim {
     const near = (x: number, y: number, z: number) => Math.hypot(px - x, pz - z) <= R.pickupRadius && Math.abs(py - y) <= R.pickupHeight;
     let n = 0;
     // M4 2.5: Kniff-Rollen – immer aufsammelbar (kein Gürtel nötig)
-    for (const f of this.findPoints) if (!this.progress.found.includes(f.id) && near(f.x, f.y, f.z)) { this.collectFind(f.id); n++; }
+    for (const f of this.findPoints) if (!f.hidden && !this.progress.found.includes(f.id) && near(f.x, f.y, f.z)) { this.collectFind(f.id); n++; }
     for (const sp of this.spawns) {
-      if (this.collected.has(sp.id) || !near(sp.x, sp.y, sp.z)) continue;
+      if (sp.hidden || this.collected.has(sp.id) || !near(sp.x, sp.y, sp.z)) continue;
       if (this.collect(sp.id, sp.type, sp.variant) === 'ok') n++;
     }
     for (let i = this.dropped.length - 1; i >= 0; i--) {

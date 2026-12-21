@@ -86,6 +86,12 @@ export class Player {
     this.prevPos.set(p.x, p.y, p.z); this.currPos.copy(this.prevPos); this.renderPosition.copy(this.prevPos);
   }
 
+  /** M5: mit einer bewegten Ankerinsel mitnehmen (verschiebt, ohne die Geschwindigkeit zu löschen). */
+  shift(dx: number, dy: number, dz: number) {
+    const n = this.body.nextTranslation();
+    this.body.setNextKinematicTranslation({ x: n.x + dx, y: n.y + dy, z: n.z + dz });
+  }
+
   /** Vor world.step aufrufen. */
   beforePhysics() { this.prevPos.copy(this.currPos); }
 
