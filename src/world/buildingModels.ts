@@ -132,6 +132,13 @@ export interface ModelGeo {
   crystalY?: number;
   porthole?: { geo: THREE.BufferGeometry; pos: [number, number, number]; rotY: number };
   steamFrom?: [number, number, number];
+  /** M4: zweiter, kleinerer Flügelkranz (Windrad, Kniff) bzw. Druckkessel (Generator, Kniff) */
+  rotor2?: THREE.BufferGeometry;
+  boiler?: { matte: THREE.BufferGeometry; metal: THREE.BufferGeometry };
+  /** M4 Truhenhaus: Lage der 8 Fächer-Glimmer im Gitterfenster */
+  glimmers?: [number, number, number][];
+  /** M4 Hagelturm: Mündung relativ zum Kopf (Funkenquelle) */
+  muzzle?: [number, number, number];
   /** alles zusammen (Geister-Vorschau + Kanten) */
   ghost: THREE.BufferGeometry;
   ghostEdges: THREE.BufferGeometry;
@@ -142,7 +149,10 @@ const cache = new Map<string, ModelGeo>();
 export function modelGeo(type: Exclude<BuildingType, 'turret'>, variant: Variant): ModelGeo {
   const k = `${type}:${variant}`;
   let m = cache.get(k);
-  if (!m) { m = type === 'windmill' ? windmill(variant) : type === 'generator' ? generator(variant) : pylon(variant); cache.set(k, m); }
+  if (!m) {
+    m = type === 'windmill' ? windmill(variant) : type === 'generator' ? generator(variant) : type === 'vault' ? vault(variant) : type === 'hailTower' ? hailTower(variant) : pylon(variant);
+    cache.set(k, m);
+  }
   return m;
 }
 
@@ -217,6 +227,20 @@ function windmill(v: Variant): ModelGeo {
     sails.add(new THREE.PlaneGeometry(0.16, 0.42), C.patch, [cx * (mid + 0.5) + px, cy * (mid + 0.5) + py, 0.03], [0, 0.18, a]);
     if (v === 'glut') sails.add(new THREE.PlaneGeometry(R - 0.6, 0.03), C.glut, [cx * mid + px * 1.9, cy * mid + py * 1.9, 0.035], [0, 0.18, a]);
   }
+  // M4 Kniff „Zweiter Flügelkranz“: kleinerer Kranz aus fünf Segeltuchflügeln (dreht gegenläufig, vor dem ersten)
+  const r2 = new PartList();
+  r2.add(new THREE.CylinderGeometry(0.13, 0.13, 0.12, 8), C.brassDark, [0, 0, 0], [Math.PI / 2, 0, 0]);
+  const R2 = 1.45;
+  for (let i = 0; i < 5; i++) {
+    const a = (i / 5) * Math.PI * 2 + Math.PI / 5;
+    const cx = Math.cos(a), cy = Math.sin(a);
+    r2.rod([cx * 0.1, cy * 0.1, 0], [cx * R2, cy * R2, 0], 0.025, C.woodLight, 5);
+    const mid = (R2 + 0.3) / 2;
+    const px = -Math.sin(a) * 0.15, py = Math.cos(a) * 0.15;
+    r2.add(new THREE.PlaneGeometry(R2 - 0.35, 0.28), C.canvas, [cx * mid + px, cy * mid + py, 0.02], [0, -0.2, a]);
+    r2.add(new THREE.PlaneGeometry(0.1, 0.28), acc, [cx * (mid + 0.35) + px, cy * (mid + 0.35) + py, 0.03], [0, -0.2, a]);
+  }
+  const rotor2 = r2.merge();
   // Stoff-Windfahne: drei Segmente, die einzeln flattern
   const banner: THREE.BufferGeometry[] = [];
   for (let i = 0; i < 3; i++) {
@@ -237,7 +261,7 @@ function windmill(v: Variant): ModelGeo {
   g.add(gh.merge(), '#fff', [0, headY, 0]);
   return {
     stages: [s0, s1, { matte: null, metal: null }, { matte: null, metal: null }],
-    head, rotor, rotorCanvas, banner, headY,
+    head, rotor, rotorCanvas, banner, headY, rotor2,
     ...finishGhost([g]),
   };
 }
@@ -270,6 +294,16 @@ function generator(v: Variant): ModelGeo {
     fw.rod([0, 0, 0], [0, Math.sin(a) * 0.6, Math.cos(a) * 0.6], 0.03, C.brassDark, 4);
   }
   fw.add(new THREE.CylinderGeometry(0.11, 0.11, 0.22, 8), acc, [0, 0, 0], [0, 0, Math.PI / 2]);
+  // M4 Kniff „Druckkessel“: kupferner Kessel mit Manometer neben der Trommel
+  const bm = new PartList(), bx = new PartList();
+  bm.add(new THREE.BoxGeometry(0.5, 0.25, 0.5), C.stoneDark, [-1.45, 0.12, 0.35]);
+  bx.add(new THREE.CylinderGeometry(0.36, 0.36, 0.95, 10), C.copper, [-1.45, 0.72, 0.35]);
+  bx.add(new THREE.SphereGeometry(0.36, 10, 5, 0, Math.PI * 2, 0, Math.PI / 2), C.copper, [-1.45, 1.2, 0.35]);
+  for (const y of [0.42, 1.0]) bx.add(new THREE.TorusGeometry(0.37, 0.03, 4, 12), C.brassDark, [-1.45, y, 0.35], [Math.PI / 2, 0, 0]);
+  bx.add(new THREE.CylinderGeometry(0.12, 0.12, 0.05, 10), C.brass, [-1.45, 0.85, 0.72], [Math.PI / 2, 0, 0]);
+  bm.add(new THREE.CircleGeometry(0.09, 10), C.canvas, [-1.45, 0.85, 0.75]);
+  bx.rod([-1.45, 1.45, 0.35], [-1.0, 1.45, 0.0], 0.05, C.copper, 6);
+  const boiler = { matte: bm.merge(), metal: bx.merge() };
   const s0 = stage(s0m, s0x), s1 = stage(s1m, s1x), s2 = stage(s2m, s2x);
   const flywheel = fw.merge();
   const porthole = new THREE.CircleGeometry(0.22, 12);
@@ -280,7 +314,7 @@ function generator(v: Variant): ModelGeo {
     stages: [s0, s1, s2, { matte: null, metal: null }],
     flywheel, flywheelY: 2.25,
     porthole: { geo: porthole, pos: [0, 0.9, 1.16], rotY: 0 },
-    steamFrom: [0.75, 2.7, -0.75],
+    steamFrom: [0.75, 2.7, -0.75], boiler,
     ...finishGhost([g]),
   };
 }
@@ -315,6 +349,92 @@ function pylon(v: Variant): ModelGeo {
     crystal, crystalY: hoopY,
     ...finishGhost([g]),
   };
+}
+
+/**
+ * M4 Truhenhaus: Bohlenhaus mit Satteldach aus Segeltuch, vorn eine große beschlagene Truhe mit Messingschloss, seitlich ein
+ * Flaschenzug mit Korb; Gitterfenster mit 8 Fächer-Glimmern (vom Spiel ein-/ausgeblendet).
+ */
+function vault(v: Variant): ModelGeo {
+  const C = COLORS, acc = variantColor(v);
+  // Stufe 0: Bohlenboden und Eckpfosten
+  const s0m = new PartList(), s0x = new PartList();
+  s0m.add(new THREE.BoxGeometry(2.3, 0.2, 1.9), C.woodDark, [0, 0.1, 0]);
+  for (const [x, z] of [[-1.05, -0.85], [1.05, -0.85], [-1.05, 0.85], [1.05, 0.85]] as const) s0m.add(new THREE.BoxGeometry(0.18, 1.8, 0.18), C.wood, [x, 1.0, z]);
+  // Stufe 1: Bohlenwände (versetzte Bretter), Gitterfenster
+  const s1m = new PartList(), s1x = new PartList();
+  for (let i = 0; i < 6; i++) {
+    const y = 0.35 + i * 0.27;
+    const col = i % 2 ? C.woodLight : C.wood;
+    s1m.add(new THREE.BoxGeometry(2.05, 0.25, 0.06), col, [0.02 * (i % 2), y, 0.86]);
+    if (i < 1 || i > 3) s1m.add(new THREE.BoxGeometry(2.05, 0.25, 0.06), col, [0, y, -0.86]);
+    s1m.add(new THREE.BoxGeometry(0.06, 0.25, 1.65), col, [-1.02, y, 0]);
+    s1m.add(new THREE.BoxGeometry(0.06, 0.25, 1.65), col, [1.02, y, 0]);
+  }
+  // Gitterfenster hinten (Glimmer dahinter)
+  for (let i = 0; i < 5; i++) s1x.add(new THREE.BoxGeometry(0.04, 0.62, 0.04), C.brassDark, [-0.6 + i * 0.3, 1.05, -0.9]);
+  for (const y of [0.78, 1.32]) s1x.add(new THREE.BoxGeometry(1.25, 0.04, 0.04), C.brassDark, [0, y, -0.9]);
+  // Stufe 2: Satteldach aus Segeltuch mit Firstbalken
+  const s2m = new PartList(), s2x = new PartList();
+  s2m.add(new THREE.BoxGeometry(0.12, 0.12, 2.3), C.woodDark, [0, 2.6, 0], [0, 0, 0]);
+  s2m.add(new THREE.BoxGeometry(1.45, 0.04, 2.35), C.canvas, [-0.58, 2.27, 0], [0, 0, 0.62]);
+  s2m.add(new THREE.BoxGeometry(1.45, 0.04, 2.35), C.canvas, [0.58, 2.27, 0], [0, 0, -0.62]);
+  s2m.add(new THREE.BoxGeometry(0.2, 0.05, 2.36), C.patch, [-0.35, 2.43, 0], [0, 0, 0.62]);
+  // Stufe 3: Truhe vorn, Flaschenzug mit Korb seitlich
+  const s3m = new PartList(), s3x = new PartList();
+  s3m.add(new THREE.BoxGeometry(1.1, 0.55, 0.6), C.wood, [0, 0.48, 1.25]);
+  s3m.add(new THREE.CylinderGeometry(0.3, 0.3, 1.1, 8, 1, false, 0, Math.PI), C.woodLight, [0, 0.75, 1.25], [0, 0, Math.PI / 2]);
+  for (const x of [-0.42, 0.42]) s3x.add(new THREE.BoxGeometry(0.06, 0.6, 0.64), C.brassDark, [x, 0.55, 1.25]);
+  s3x.add(new THREE.BoxGeometry(0.16, 0.2, 0.06), C.brass, [0, 0.66, 1.57]);
+  s3x.add(new THREE.TorusGeometry(0.05, 0.015, 4, 8), acc, [0, 0.58, 1.6]);
+  s3m.rod([1.15, 0.2, 0.6], [1.6, 2.4, 0.6], 0.05, C.wood, 5);
+  s3m.rod([1.6, 2.4, 0.6], [1.6, 1.0, 0.6], 0.015, C.rope, 3);
+  s3x.add(new THREE.TorusGeometry(0.12, 0.03, 5, 10), C.brassDark, [1.6, 2.4, 0.6]);
+  s3m.add(new THREE.CylinderGeometry(0.22, 0.16, 0.3, 8), C.rope, [1.6, 0.85, 0.6]);
+  const st = [stage(s0m, s0x), stage(s1m, s1x), stage(s2m, s2x), stage(s3m, s3x)];
+  const g = new PartList();
+  for (const x of st) { cloneParts(x.matte, g); cloneParts(x.metal, g); }
+  const glimmers: [number, number, number][] = [];
+  for (let i = 0; i < 8; i++) glimmers.push([-0.52 + (i % 4) * 0.35, 1.18 - Math.floor(i / 4) * 0.28, -0.8]);
+  return { stages: st, glimmers, ...finishGhost([g]) };
+}
+
+/**
+ * M4 Hagelturm: gedrungene Steintrommel mit Weidengeflecht-Haube, darauf ein Bündel aus fünf kurzen Messingrohren, die steil
+ * nach oben zeigen (Kopf dreht sich zur Zielrichtung, lokal −z = vorn).
+ */
+function hailTower(v: Variant): ModelGeo {
+  const C = COLORS, acc = variantColor(v);
+  const headY = 2.55;
+  const s0m = new PartList(), s0x = new PartList();
+  s0m.add(new THREE.CylinderGeometry(1.05, 1.15, 0.8, 9), C.stone, [0, 0.4, 0]);
+  s0m.add(new THREE.CylinderGeometry(0.98, 1.05, 0.7, 9), C.stoneLight, [0, 1.15, 0], [0, 0.35, 0]);
+  const s1m = new PartList(), s1x = new PartList();
+  // Weidengeflecht-Haube: schräge Ruten im Wechsel
+  for (let i = 0; i < 14; i++) {
+    const a = (i / 14) * Math.PI * 2;
+    s1m.rod([Math.cos(a) * 0.98, 1.5, Math.sin(a) * 0.98], [Math.cos(a + 0.35) * 0.72, 2.25, Math.sin(a + 0.35) * 0.72], 0.045, i % 2 ? C.woodLight : C.rope, 4);
+  }
+  s1m.add(new THREE.TorusGeometry(0.72, 0.06, 4, 14), C.woodDark, [0, 2.25, 0], [Math.PI / 2, 0, 0]);
+  s1x.add(new THREE.TorusGeometry(1.0, 0.05, 4, 18), C.brassDark, [0, 1.5, 0], [Math.PI / 2, 0, 0]);
+  const s2m = new PartList(), s2x = new PartList();
+  s2x.add(new THREE.CylinderGeometry(0.42, 0.5, 0.25, 10), C.brassDark, [0, 2.4, 0]);
+  // Kopf: Rohrbündel (5 kurze Messingrohre), um 25° nach vorn (−z) geneigt
+  const hm = new PartList(), hx = new PartList();
+  hm.add(new THREE.CylinderGeometry(0.36, 0.4, 0.3, 8), C.woodDark, [0, 0.12, 0]);
+  const tilt = -0.44;
+  const tubes: [number, number][] = [[0, 0], [0.2, 0], [-0.2, 0], [0, 0.2], [0, -0.2]];
+  for (const [x, z] of tubes) {
+    hx.add(new THREE.CylinderGeometry(0.085, 0.095, 0.95, 8), C.brass, [x, 0.7, z - 0.15], [tilt, 0, 0]);
+    hx.add(new THREE.TorusGeometry(0.09, 0.02, 4, 8), acc, [x, 1.14, z - 0.36], [Math.PI / 2 + tilt, 0, 0]);
+  }
+  hx.add(new THREE.TorusGeometry(0.34, 0.035, 4, 12), C.brassDark, [0, 0.45, -0.05], [Math.PI / 2 + tilt, 0, 0]);
+  const head = { matte: hm.merge(), metal: hx.merge() };
+  const st = [stage(s0m, s0x), stage(s1m, s1x), stage(s2m, s2x), { matte: null, metal: null }];
+  const g = new PartList();
+  for (const x of st) { cloneParts(x.matte, g); cloneParts(x.metal, g); }
+  g.add(head.matte.clone(), '#fff', [0, headY, 0]); g.add(head.metal.clone(), '#fff', [0, headY, 0]);
+  return { stages: st, head, headY, muzzle: [0, 1.2, -0.4], ...finishGhost([g]) };
 }
 
 // ---------- Gerüst, Kuppel, Sockel, Symbole ----------
@@ -436,6 +556,14 @@ export function symbolGeo(type: BuildingType): THREE.BufferGeometry {
     case 'pylon':
       p.add(new THREE.TorusGeometry(0.4, 0.06, 4, 16, Math.PI), c, [0, -0.25, 0]);
       p.add(new THREE.OctahedronGeometry(0.18, 0), c, [0, 0.05, 0]);
+      break;
+    case 'vault':
+      p.add(new THREE.BoxGeometry(0.6, 0.36, 0.1), c, [0, -0.12, 0]);
+      p.add(new THREE.ConeGeometry(0.42, 0.3, 4), c, [0, 0.24, 0], [0, Math.PI / 4, 0]);
+      break;
+    case 'hailTower':
+      p.add(new THREE.BoxGeometry(0.5, 0.26, 0.1), c, [0, -0.25, 0]);
+      for (const x of [-0.16, 0, 0.16]) p.add(new THREE.BoxGeometry(0.08, 0.5, 0.08), c, [x, 0.12, 0]);
       break;
   }
   g = p.merge();

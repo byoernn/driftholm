@@ -420,6 +420,9 @@ export const TUNING = {
       turretHeatMul: 0.7,
       turretHpMul: 1.5,
       pylonRadiusMul: 1.3,
+      /** M4: Glut-Truhenhaus (nur Daten) und Glut-Hagelturm */
+      vaultHpMul: 1.5,
+      hailHpMul: 1.5,
     },
     buildings: {
       windmill: {
@@ -433,6 +436,8 @@ export const TUNING = {
         /** Flattern der Stoff-Windfahne: Grundfrequenz (Hz) bei Wind 1 */
         bannerFlutterHz: 2.2,
         collider: { radius: 0.9, height: 6.5 },
+        /** M4 7: zweiter Flügelkranz dreht gegenläufig, um diesen Faktor schneller – nur Darstellung */
+        rotor2SpeedMul: 1.3,
       },
       generator: {
         cost: 45, buildTime: 10, hp: 250,
@@ -469,6 +474,16 @@ export const TUNING = {
          */
         boostAbsorb: 0.9,
         boostDrainMul: 1.5,
+        /**
+         * M4 Nachbesserung B1: Überladung **ermüdet**. Dauerbetrieb zählt als Last (s, gewichtet mit dem Überladungsgrad); bis
+         * fatigueHold s wirkt sie voll, danach sinkt der Überladungs-Anteil der Dämpfung in fatigueFade s auf fatigueFloor
+         * (0 = normale Kuppel). Ohne Überladung (anderer Vorrang, Ruhe) erholt sie sich mit fatigueRecover s je s. Die Grundlast
+         * × boostDrainMul läuft weiter – „immer Schild“ zahlt, ohne mehr zu schützen.
+         */
+        fatigueHold: 12,
+        fatigueFade: 6,
+        fatigueFloor: 0.5,
+        fatigueRecover: 4,
         /** Überladung hoch-/herunterfahren (s, linear); Kuppel leuchtet dabei um diesen Anteil kräftiger */
         boostUp: 0.5,
         boostDown: 2,
@@ -497,7 +512,79 @@ export const TUNING = {
         onlySockets: [3, 6] as readonly number[] | null,
         collider: { radius: 0.8, height: 4.2 },
       },
+      /** M4 4 – Truhenhaus: Lager mit 8 Fächern, höchstens eins je Insel, verbraucht keine Energie */
+      vault: {
+        cost: 30, buildTime: 8, hp: 180,
+        maxCount: 1,
+        slots: 8,
+        /** Darstellung: Glimmer je Fach dreht (rad/s) */
+        glimmerSpin: 1.5,
+        collider: { radius: 1.3, height: 3.0 },
+        onlySockets: null as readonly number[] | null,
+      },
+      /** M4 5 – Hagelturm (nur Automatik); Kampfwerte in `combat.hail` */
+      hailTower: {
+        cost: 45, buildTime: 10, hp: 220,
+        collider: { radius: 1.2, height: 3.4 },
+        /** Darstellung: Bombenwache-Glimmen am Verschluss – Deckkraft Mitte ± Hub, Pulsen (rad/s Echtzeit) */
+        watchGlow: { base: 0.35, amp: 0.25, speed: 6 },
+        onlySockets: null as readonly number[] | null,
+      },
     },
+  },
+  /** M4 4 – Truhenhaus-Verhalten: Überlauf-Funke fliegt so lange (s); Inhalt verteilt sich bei Zerstörung im Kreis (m) */
+  vault: {
+    flightTime: 2.0,
+    spillRadius: 2.5,
+    /** Funke findet keinen Platz mehr (Truhe voll/weg): abgelegt auf dem Weg Sockel → Inselmitte, bei diesem Anteil des Sockelabstands */
+    spillLandShare: 0.85,
+  },
+  /**
+   * M4 2 – Kniffe und Werkbank. Jedes Lernen gibt eine ausbaubare Stufe (learned ≤ levels), jeder Ausbau done += 1 (≤ learned).
+   * Kosten/Dauer je Stufe; Ausbau zieht Energie wie ein Bau im Kreis Wartung, ruht im Kampf (holdInCombat).
+   */
+  progress: {
+    kniffe: {
+      beltSlot: { name: 'Gürtelöse', levels: 3, cost: [20, 35, 50], time: [8, 10, 12] },
+      stack: { name: 'Fassung', levels: 2, cost: [30, 60], time: [10, 14] },
+      reserve: { name: 'Uhrfeder', levels: 2, cost: [15, 30], time: [6, 8], perLevel: 2 },
+      regen: { name: 'Schnelles Aufziehen', levels: 1, cost: [40], time: [10], perLevel: 0.1 },
+      windmill: { name: 'Zweiter Flügelkranz', levels: 1, cost: [60], time: [12], mul: 1.25 },
+      generator: { name: 'Druckkessel', levels: 1, cost: [60], time: [12], income: 0.6, capacity: 50 },
+    },
+    jobsAtOnce: 1,
+    holdInCombat: true,
+    cancelRefund: 0.5,
+    /** „Kniff gelernt …“ (s, Echtzeit) */
+    learnToastTime: 3.5,
+    workbench: {
+      maxRows: 6, closeOnStart: true,
+      /** Werkbock neben der Wiege (Welt-m relativ zur Inselmitte), Fortschrittsring über dem Herzstein (sichtbar bis ringRange m) */
+      prop: { x: 2.3, z: -1.2, yawDeg: 35 }, ringRange: 40, ringLift: 0.9, ringRadius: 1.0, ringSegments: 24,
+    },
+    /**
+     * Fundorte. K1 (QA-Nachbesserung 11.3.4): Felsnase in einer **Felskerbe** unter dem Heimatinselrand bei `deg`. Die Kerbe ist
+     * eine senkrechte Felswand (Dicke `wallThickness`, seitlich `wallMargin` breiter als die Nase, Krone `wallTopDrop` m unter
+     * der Randhöhe, damit sie von oben unter dem Gras verschwindet), deren Außenfläche genau am weitesten Punkt des Inselrands
+     * liegt – darüber ragt nichts (der Felskegel ist dort bis `notchHalfDeg` beidseits auf den Rand
+     * zurückgenommen). Die Scheibe (Radius `radius`, Oberseite `below` m unter Randhöhe) steckt `inset` m in der Wand; begehbar ist
+     * nur der Teil außerhalb. Begründung der Maße: Lauf mit gehaltenem W über die Kante landet ≈ 3,7 m hinter der Wand, Gegensteuern
+     * (S) drückt gegen die Wand und rutscht auf die Nase; „Space + W“ steigt an der Wand entlang über den Rand.
+     */
+    finds: [
+      { id: 'K1', island: 'home', ledge: { deg: 170, below: 6, radius: 3.2, inset: 0.7, thickness: 1.4, wallThickness: 0.7, wallMargin: 0.4, wallTopDrop: 0.3, notchHalfDeg: 14 }, r: 0, deg: 170, kniff: 'beltSlot' },
+      { id: 'K2', island: 'neighbor', ledge: null, r: 9, deg: 300, kniff: 'regen' },
+    ] as readonly KniffFindDef[],
+    /** Kniff-Rolle: Schwebehöhe, Wippen (m, Hz), Klingeln ab Entfernung (m) alle chimeInterval s */
+    scroll: { floatHeight: 0.6, bobAmp: 0.1, bobFreq: 0.5, chimeRange: 12, chimeInterval: 3 },
+    /** Werkbock am Herzstein: Feil-Takt (s), hörbar bis (m) */
+    fileInterval: 0.55,
+    fileRange: 30,
+    /** Feil-Klang so hoch über dem Herzstein-Fuß (m) */
+    fileSoundLift: 1,
+    /** Fund-Aufbau (Welt-m): Randhöhe K1 so weit innen gemessen; Freifläche um Rolle+Moosfels (Versatz nach außen, Radius);
+     *  Moosfels weiter außen (Versatz, Einsinken, Radius, Collider-Hub); Klingel-Takte je Fund versetzt (s) */
+    findLayout: { rimInset: 0.6, clearOffset: 1.2, clearRadius: 3.2, rockOffset: 2.4, rockSink: 0.3, rockRadius: 1.5, rockColliderLift: 0.6, chimeStagger: 0.7 },
   },
   /** Relikt-Gürtel (Spezifikation 5.2) – ersetzt das unbegrenzte Inventar */
   belt: {
@@ -514,7 +601,10 @@ export const TUNING = {
     /** Touch (Nachbesserung M3): Platz 40 px (≈ 70 % Fläche von 48 px, Tippziel ≥ 40 px), direkt unter Energie-/Wellenzeile;
      *  im Turm und im Gleiter ausgeblendet; im Angriff halbtransparent, nach Berührung so lange voll (s, Echtzeit) */
     slotPxTouch: 40,
-    attackOpacityTouch: 0.75,
+    /** M4 Nachbesserung L1: Touch in Vorwarnung/Angriff kompakt – sichtbarer Ring combatSlotPx (Tippziel bleibt slotPxTouch durch
+     *  Innenabstand), Deckkraft combatOpacityTouch, solange nicht berührt (nach Berührung touchFullTime s voll) */
+    combatSlotPx: 32,
+    combatOpacityTouch: 0.55,
     touchFullTime: 2,
     /** Hinweis „Gürtel voll“ höchstens so oft (s, Echtzeit) */
     fullToastCooldown: 3,
@@ -529,6 +619,15 @@ export const TUNING = {
     dimOpacity: 0.5,
     /** Gewählter Platz hebt sich (px) */
     selectedLiftPx: 4,
+    /** M4 3.1: gesperrte Plätze (bis slotsMax) sichtbar mit Schloss, Deckkraft; Hinweis höchstens alle lockedHintCooldown s */
+    showLocked: true,
+    lockedOpacity: 0.45,
+    lockedHintCooldown: 3,
+    /** M4 3.4: Touch-Layout ein-/zweireihig (px) */
+    touchLayout: { gapPx: 3, padPx: 5, ctxReservePx: 160, sideMarginPx: 12, cols2Row: 4, toastGapPx: 6, storeTabPx: 40, topPx: 50, toastMinTopPx: 124, rightPx: 18, prioRightPx: 198 },
+    /** M4 Nachbesserung L1: zweireihiger Touch-Gürtel ist eingeklappt (eine Reihe: Reihe des gewählten Platzes); die Lasche rechts
+     *  (Tippziel tabPx × slotPxTouch) klappt die andere Reihe für expandTime s (Echtzeit) auf; Berührung des Gürtels verlängert */
+    fold: { expandTime: 4, tabPx: 40 },
   },
   /** HUD (Spezifikation 7) – alle Zeiten in Echtzeit */
   ui: {
@@ -682,14 +781,14 @@ export const TUNING = {
      * Version 2 (Gürtel, abgelegte Relikte, Reparatur) und 1 werden migriert.
      */
     key: 'driftholm.save.v1',
-    version: 3,
+    version: 4,
     /** Migration v1: überzählige Relikt-Arten werden im Kreis mit diesem Radius um den Spawnpunkt abgelegt (m) */
     migrateDropRadius: 3,
     /**
      * Härtung gegen manipulierte/fremde Stände (QA F1, Review R1): höchstens so viele abgelegte Relikte insgesamt
      * (gespeicherte + Überlauf beim Laden/Migration). = belt.slotsMax × max(belt.stackSteps) = 8 × 9; Rest verfällt.
      */
-    maxDropped: 72,
+    maxDropped: 144,
     /** Härtung: Missionsstatistik (Abschüsse, entkommen, verloren) höchstens so groß */
     maxStat: 1e6,
     /** zusätzlich zu ereignisbasiertem Speichern */
@@ -818,16 +917,20 @@ export const TUNING = {
     /** Gruppenhöhe wird so weit innen gewählt, dass die Formation in [min, max] bleibt (m) */
     spawnHeightJitter: 2,
     list: [
-      { groups: [{ t: 0, dir: 200, swarmers: 4, bombers: 0 }], reward: { kind: 'energy', amount: 30 } },
-      { groups: [{ t: 0, dir: 60, swarmers: 6, bombers: 0 }, { t: 8, dir: 60, swarmers: 0, bombers: 1 }], reward: { kind: 'relic', key: 'generator:glut' } },
+      { groups: [{ t: 0, dir: 200, swarmers: 4, bombers: 0 }], rewards: [{ kind: 'energy', amount: 30 }, { kind: 'kniff', id: 'beltSlot' }] },
+      { groups: [{ t: 0, dir: 60, swarmers: 6, bombers: 0 }, { t: 8, dir: 60, swarmers: 0, bombers: 1 }], rewards: [{ kind: 'relic', key: 'generator:glut' }] },
       {
         groups: [{ t: 0, dir: 300, swarmers: 4, bombers: 0 }, { t: 0, dir: 120, swarmers: 4, bombers: 0 }, { t: 10, dir: 300, swarmers: 0, bombers: 1 }, { t: 10, dir: 120, swarmers: 0, bombers: 1 }],
-        reward: { kind: 'reserve', amount: 2 },
+        /** M4 8.1: statt „+2 s“ der Kniff Uhrfeder (Ausbau an der Werkbank) */
+        rewards: [{ kind: 'kniff', id: 'reserve' }],
       },
-      { groups: [{ t: 0, dir: 20, swarmers: 5, bombers: 1 }, { t: 20, dir: 200, swarmers: 5, bombers: 2 }], reward: { kind: 'relic', key: 'turret:crystal' } },
+      {
+        groups: [{ t: 0, dir: 20, swarmers: 5, bombers: 1 }, { t: 20, dir: 200, swarmers: 5, bombers: 2 }],
+        rewards: [{ kind: 'relic', key: 'turret:crystal' }, { kind: 'kniff', id: 'stack' }],
+      },
       {
         groups: [{ t: 0, dir: 90, swarmers: 6, bombers: 1 }, { t: 15, dir: 250, swarmers: 6, bombers: 2 }, { t: 35, dir: 160, swarmers: 2, bombers: 1 }],
-        reward: { kind: 'relic', key: 'pylon:glut' },
+        rewards: [{ kind: 'relic', key: 'pylon:glut' }, { kind: 'relic', key: 'vault:crystal' }],
       },
     ] as readonly WaveDef[],
   },
@@ -849,6 +952,43 @@ export const TUNING = {
     /** Totale des Herzsteins: Abstand und Höhe der Kamera (m) */
     defeatCamDistance: 20,
     defeatCamHeight: 11,
+  },
+  /**
+   * M4 8 – Missionsfolge. m1 nutzt `waves` (Ruhezeiten, Liste); m2 „Sturmkante“ eigene Liste, Vorwarnung/Timeout wie `waves`.
+   */
+  missions: {
+    order: ['m1', 'm2'] as readonly MissionId[],
+    m1: { name: 'Erste Wacht', victoryTitle: 'Die Insel hält stand' },
+    m2: {
+      name: 'Sturmkante',
+      victoryTitle: 'Die Sturmkante hält',
+      /** M4 Nachbesserung B1: einmaliger Vorrang-Hinweis zu Beginn der ersten Vorwarnung (s Anzeige, hinter dem Vorwarnungs-Toast) */
+      prioHintTime: 5,
+      calmFirst: 150,
+      calmBetween: 90,
+      list: [
+        // Nachmessung 11.3: W1–W3 gestaffelt (längere Wellen, Zeitlupe-Anteil ≤ 15 %), Kniff `generator` schon nach W3 (Erzeuger-Ausbau
+        // wirkt in W4–W6), W4–W6 bomberlastig mit Sturm-Härte hpMul 1,3 (Nachbesserung B1: vorher 1,45 – die Überladung ermüdet jetzt) – Energie wird knapp, Vorrang und Hagelturm tragen
+        { groups: [{ t: 0, dir: 100, swarmers: 6, bombers: 0 }, { t: 15, dir: 140, swarmers: 6, bombers: 0 }, { t: 30, dir: 120, swarmers: 4, bombers: 0 }], rewards: [{ kind: 'relic', key: 'hailTower:crystal' }] },
+        { groups: [{ t: 0, dir: 250, swarmers: 8, bombers: 1 }, { t: 32, dir: 290, swarmers: 8, bombers: 0 }], rewards: [{ kind: 'kniff', id: 'windmill' }] },
+        {
+          groups: [{ t: 0, dir: 30, swarmers: 10, bombers: 0 }, { t: 10, dir: 30, swarmers: 0, bombers: 2 }, { t: 40, dir: 210, swarmers: 8, bombers: 0 }],
+          rewards: [{ kind: 'kniff', id: 'generator' }],
+        },
+        {
+          groups: [{ t: 0, dir: 160, swarmers: 8, bombers: 2 }, { t: 0, dir: 340, swarmers: 8, bombers: 2 }, { t: 20, dir: 70, swarmers: 6, bombers: 2 }, { t: 40, dir: 250, swarmers: 8, bombers: 0 }],
+          rewards: [{ kind: 'kniff', id: 'reserve' }], hpMul: 1.3,
+        },
+        {
+          groups: [{ t: 0, dir: 200, swarmers: 10, bombers: 0 }, { t: 12, dir: 200, swarmers: 0, bombers: 3 }, { t: 25, dir: 20, swarmers: 8, bombers: 2 }, { t: 40, dir: 110, swarmers: 8, bombers: 0 }, { t: 55, dir: 290, swarmers: 6, bombers: 0 }],
+          rewards: [{ kind: 'kniff', id: 'beltSlot' }], hpMul: 1.3,
+        },
+        {
+          groups: [{ t: 0, dir: 90, swarmers: 6, bombers: 4 }, { t: 15, dir: 270, swarmers: 6, bombers: 4 }, { t: 35, dir: 180, swarmers: 6, bombers: 4 }, { t: 55, dir: 0, swarmers: 4, bombers: 4 }],
+          rewards: [{ kind: 'kniff', id: 'stack' }, { kind: 'relic', key: 'hailTower:glut' }], hpMul: 1.3,
+        },
+      ] as readonly WaveDef[],
+    },
   },
   /** Kampf: Grenzen, Automatik-Türme, Rückmeldung (Spezifikation 5, 8, 12) */
   combat: {
@@ -884,6 +1024,31 @@ export const TUNING = {
        * (½ Rate); gemischt mit bezahlten Schüssen ist die Rate ≈ ½ + ½ · Versorgung – nie stumm.
        */
       starvedIntervalMul: 2,
+    },
+    /**
+     * M4 5 – Hagelturm: Splittersalven mit Zeitzünder (Reichweite Drehpunkt → Zielpunkt, m). Schaden voll bis fullRadius,
+     * linear auf falloffMin bei burstRadius; Bomben im Radius werden abgefangen. Energie je Salve aus Kreis Abwehr, sonst
+     * Notbetrieb mit Abstand × starvedIntervalMul. Zielwahl retargetHz; Bombenwache, solange ein Bomber ≤ bombWatchRange
+     * (horizontal) vom Herzstein ist. Nachmessung M4 11.3: Bombenfänger – reload 1,6 → 1,4 (Glut 1,2 → 1,05), damage 14 → 12,
+     * energyPerBurst 4 → 5.
+     */
+    hail: {
+      rangeMin: 8, rangeMax: 45,
+      reload: 1.4, glutReload: 1.05,
+      shellSpeed: 55, aimTime: 0.2,
+      burstRadius: 4.5, fullRadius: 2.0, falloffMin: 0.5,
+      damage: 12, bomberMul: 0.5,
+      energyPerBurst: 5, starvedIntervalMul: 2,
+      bombThreatRadius: 6, bombWatchRange: 45,
+      groupMin: 2, retargetHz: 4,
+      /** Darstellung: höchstens so viele Geschosse gleichzeitig (Pool), Funken je Salve, Mündung über dem Sockel (m) */
+      maxShells: 16,
+      burstParticles: 10,
+      muzzleHeight: 3.2,
+      /** Richtgeschwindigkeit des Rohrbündels (rad/s) – nur Darstellung */
+      turnSpeed: 5,
+      /** Bombenwache: Bündel zielt so hoch über die Herzstein-Oberkante (m) – nur Darstellung */
+      watchAimHeight: 18,
     },
     /** Hit-Stop bei Bomber-Abschuss (s, Echtzeit) */
     hitStop: 0.04,
@@ -1115,8 +1280,18 @@ export type AutoLevel = 'normal' | 'strong' | 'off';
 
 /** Welle der Mission (Spezifikation M3 4.2): Gruppen mit Zeitversatz (s nach Angriffsbeginn), Richtung (Grad) und Inhalt. */
 export interface WaveGroupDef { t: number; dir: number; swarmers: number; bombers: number }
+/** M4: Kniff-IDs (Spezifikation M4 2.2) */
+export type KniffId = 'beltSlot' | 'stack' | 'reserve' | 'regen' | 'windmill' | 'generator';
+export type MissionId = 'm1' | 'm2';
+export interface KniffFindDef {
+  id: string; island: 'home' | 'neighbor';
+  ledge: { deg: number; below: number; radius: number; inset: number; thickness: number; wallThickness: number; wallMargin: number; wallTopDrop: number; notchHalfDeg: number } | null;
+  r: number; deg: number; kniff: KniffId;
+}
 export type WaveReward =
   | { kind: 'energy'; amount: number }
   | { kind: 'relic'; key: string }
-  | { kind: 'reserve'; amount: number };
-export interface WaveDef { groups: readonly WaveGroupDef[]; reward: WaveReward }
+  | { kind: 'reserve'; amount: number }
+  | { kind: 'kniff'; id: KniffId };
+/** hpMul (M4 Nachmessung): Trefferpunkte aller Gegner dieser Welle × hpMul (Standard 1) – „Sturm-Härte“ der Sturmkante */
+export interface WaveDef { groups: readonly WaveGroupDef[]; rewards: readonly WaveReward[]; hpMul?: number }

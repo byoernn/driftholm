@@ -94,7 +94,8 @@ test.describe('M3 Kampf (E2E)', () => {
     s = await st(page);
     expect(s.buildingMenu.open).toBe(true);
     expect(s.buildingMenu.socket).toBe(-1);
-    expect(s.buildingMenu.rows).toEqual(['repair', 'close']);
+    // M4 2.4: Herzstein-Menü hat die Zeile Werkbank
+    expect(s.buildingMenu.rows).toEqual(['repair', 'workbench', 'close']);
     await expect(page.locator('#bmenu .bm-title')).toContainText('Herzstein');
     await expect(page.locator('#bmenu .bm-title small')).toContainText('HP 400 / 800 · Welle 1/5');
     await expect(page.locator('#bmenu .bm-row').first()).toContainText('≈ 20 E');
@@ -326,15 +327,16 @@ test.describe('M3 Kampf (E2E)', () => {
     const dropped = await call(page, 'dropped');
     log('C17 Belohnung Welle 2', dropped);
     expect(dropped.some((d: S) => d.key === 'generator:glut' && Math.hypot(d.x, d.z) <= 3)).toBe(true);
-    // Welle 3 → Reserve-Kapazität +2
+    // Welle 3 → M4 8.1: Kniff „Uhrfeder“ (gelernt, Reserve wächst erst nach dem Ausbau an der Werkbank)
     const r0 = (await st(page)).reserve.max;
     await call(page, 'startWave', 3, { skipWarning: true });
     await adv(page, 2);
     await finishWave(page);
-    expect((await st(page)).reserve.max).toBeCloseTo(r0 + 2, 5);
-    // Belohnungs-Toast folgt dem Wellen-Toast
-    await advUntil(page, "s.hud.toast.startsWith('Belohnung')", 600, 10);
-    expect((await st(page)).hud.toast).toBe('Belohnung: Zeitreserve +2 s');
+    expect((await st(page)).reserve.max).toBeCloseTo(r0, 5);
+    expect((await st(page)).progress.learned.reserve).toBe(1);
+    // Kniff-Toast folgt dem Wellen-Toast
+    await advUntil(page, "s.hud.toast.startsWith('Kniff gelernt')", 600, 10);
+    expect((await st(page)).hud.toast).toBe('Kniff gelernt: Uhrfeder – an der Werkbank ausbauen');
   });
 
   test('C18, C19: Timeout nach 180 s, Sieg-Tafel und freies Spiel', async ({ page }) => {
@@ -368,12 +370,16 @@ test.describe('M3 Kampf (E2E)', () => {
     expect(s.mission.phase).toBe('won');
     expect(s.hud.overlay).toBe('victory');
     await expect(page.locator('#panel .pn-title')).toHaveText('Die Insel hält stand');
-    expect(s.hud.panelButtons).toEqual(['Weiter bauen', 'Mission neu beginnen']);
+    // M4 8.3: „Weiter: Sturmkante“ vorausgewählt, dann „Weiter bauen“, „Mission neu beginnen“
+    expect(s.hud.panelButtons).toEqual(['Weiter: Sturmkante', 'Weiter bauen', 'Mission neu beginnen']);
+    expect(s.hud.panelSel).toBe(0);
     await page.screenshot({ path: `${SHOTS}/m3-victory.png` });
-    // Tastatur: ↓ dann ↑ und Enter → „Weiter bauen“
+    // Tastatur: ↓ ↓ dann ↑ und Enter → „Weiter bauen“
     await tap(page, 'ArrowDown');
-    expect((await st(page)).hud.panelSel).toBe(1);
+    await tap(page, 'ArrowDown');
+    expect((await st(page)).hud.panelSel).toBe(2);
     await tap(page, 'ArrowUp');
+    expect((await st(page)).hud.panelSel).toBe(1);
     await tap(page, 'Enter');
     s = await st(page);
     expect(s.hud.overlay).toBe('none');

@@ -639,4 +639,60 @@ export class Sfx {
       this.noiseBurst(this.fx, t, 0.55, 'bandpass', 500 * p, 1800 * p, 1.2, 0.35);
     });
   }
+
+  // ---------- M4 ----------
+  /** Kniff-Rolle in der Nähe: zwei hohe Holzklangstäbe (logisch zählbar, auch ohne AudioContext) */
+  chimes = 0;
+  scrollChime(dist: number, pan: number) {
+    this.chimes++;
+    const ctx = this.ctx; if (!ctx) return;
+    const bus = this.spatial(dist, pan, TUNING.progress.scroll.chimeRange); if (!bus) return;
+    const t = ctx.currentTime;
+    this.tone(bus, t, 'triangle', 1568, 1560, 0.35, 0.12, 0.002);
+    this.tone(bus, t + 0.16, 'triangle', 2093, 2085, 0.4, 0.1, 0.002);
+  }
+
+  /** Kniff gefunden: Papierrascheln + kleine Glocke */
+  kniffFound() {
+    const ctx = this.ctx; if (!ctx) return;
+    const t = ctx.currentTime;
+    this.noiseBurst(this.ui, t, 0.3, 'bandpass', 2600, 5200, 1.2, 0.18);
+    this.tone(this.ui, t + 0.1, 'sine', 1320, 1320, 0.9, 0.1, 0.003);
+    this.tone(this.ui, t + 0.1, 'sine', 1320 * 2.76, 1320 * 2.76, 0.5, 0.03, 0.003);
+  }
+
+  /** Hagelturm-Salve: dumpfes „Plopp-Wumm“ (Rauschen Tiefpass 300 Hz + Sinus 70 Hz). Räumlich. */
+  hailFire(dist: number, pan: number) {
+    if (!this.ctx || !this.gate('hail')) return;
+    this.voice(0.5, () => {
+      const bus = this.spatial(dist, pan, TUNING.audio.explosionRange); if (!bus) return;
+      const t = this.ctx!.currentTime, p = this.pitch;
+      this.noiseBurst(bus, t, 0.3, 'lowpass', 300 * p, 120, 0.8, 0.6);
+      this.tone(bus, t, 'sine', 70 * p, 45 * p, 0.35, 0.55);
+      this.tone(bus, t, 'triangle', 240 * p, 120 * p, 0.06, 0.2);
+    });
+  }
+
+  /** Zerplatzen der Salve: hölzernes Prasseln wie Hagel auf Dach (Varianten über Zufall). */
+  hailBurst(dist: number, pan: number) {
+    if (!this.ctx || !this.gate('hailBurst')) return;
+    this.voice(0.6, () => {
+      const bus = this.spatial(dist, pan, TUNING.audio.explosionRange); if (!bus) return;
+      const t = this.ctx!.currentTime, p = this.pitch;
+      const n = 7 + Math.floor(Math.random() * 5);
+      for (let i = 0; i < n; i++) this.noiseBurst(bus, t + Math.random() * 0.45, 0.03, 'bandpass', (1400 + Math.random() * 900) * p, 900, 3, 0.25);
+      this.noiseBurst(bus, t, 0.18, 'lowpass', 500 * p, 200, 0.7, 0.35);
+    });
+  }
+
+  /** Bombe abgefangen: kurzer heller Metallklang. */
+  bombIntercept(dist: number, pan: number) {
+    if (!this.ctx || !this.gate('intercept')) return;
+    this.voice(0.8, () => {
+      const bus = this.spatial(dist, pan, TUNING.audio.explosionRange); if (!bus) return;
+      const t = this.ctx!.currentTime, p = this.pitch;
+      for (const k of [1, 2.32, 3.71]) this.tone(bus, t, 'sine', 1180 * k * p, 1150 * k * p, 0.5, 0.06, 0.002);
+      this.noiseBurst(bus, t, 0.12, 'highpass', 3000 * p, 2000, 0.8, 0.3);
+    });
+  }
 }

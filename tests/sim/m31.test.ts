@@ -76,13 +76,13 @@ it('M3.1 Messplan', async () => {
       console.log(`   E ${fn}: Herz Ø Abwehr ${f(hd.abwehr)} / Schild ${f(hd.schild)} / situativ ${f(hd.situativ)} → situativ ${f(100 * (1 - hd.situativ / best))} % besser als beste statische`);
     }
     // je nach Lage: reine Bomber- bzw. Schwärmer-Welle (W5 ersetzt) in der knappen Festung, statisch Abwehr vs. Schild
-    const list = TUNING.waves.list as unknown as { groups: unknown[]; reward: unknown }[];
+    const list = TUNING.waves.list as unknown as { groups: unknown[]; rewards: unknown[] }[];
     const w5 = list[4];
     for (const [n, groups] of [
       ['Bomber-Lage (3 Bomber + 4 Schwärmer)', [{ t: 0, dir: 90, swarmers: 4, bombers: 1 }, { t: 10, dir: 250, swarmers: 0, bombers: 2 }]],
       ['Schwärmer-Lage (16 Schwärmer)', [{ t: 0, dir: 90, swarmers: 8, bombers: 0 }, { t: 10, dir: 250, swarmers: 8, bombers: 0 }]],
     ] as const) {
-      list[4] = { groups: groups as unknown as unknown[], reward: w5.reward };
+      list[4] = { groups: groups as unknown as unknown[], rewards: w5.rewards };
       for (const [fn, g] of [['Festung', M3], ['knapp', KNAPP]] as const) {
         const out: string[] = [];
         for (const st of STANCES) {

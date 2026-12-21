@@ -23,6 +23,8 @@ interface BuildingVisual {
   dome?: THREE.Group;
   steam?: { mesh: THREE.Mesh; t: number }[]; steamFrom?: THREE.Vector3; steamTimer: number;
   headYaw: number;
+  /** M4: zweiter Flügelkranz, Druckkessel (Kniffe), Truhen-Glimmer, Hagelturm-Kopf */
+  rotor2?: THREE.Object3D; boiler?: THREE.Object3D; glimmers?: THREE.Mesh[]; hailHead?: THREE.Group;
 }
 
 interface SocketVisual {
@@ -67,6 +69,14 @@ export class BaseView {
   private tmpQ = new THREE.Quaternion();
   private tmpS = new THREE.Vector3();
   private realTime = 0;
+  /** M4 Hagelturm: gewünschte Kopf-Richtung je Sockel (Gierwinkel, vom Spiel gesetzt) und Bombenwache-Glimmen */
+  readonly hailYaw: number[] = TUNING.build.sockets.map(() => NaN);
+  readonly hailWatch: boolean[] = TUNING.build.sockets.map(() => false);
+  private glimmerCrystal = new THREE.MeshBasicMaterial({ color: '#9fdcff' });
+  private glimmerGlut = new THREE.MeshBasicMaterial({ color: '#ffa860' });
+  private glimmerGeo = new THREE.OctahedronGeometry(0.07, 0);
+  private hailGlow = new THREE.MeshBasicMaterial({ color: '#ffd27a', transparent: true, opacity: 0.0, depthWrite: false, blending: THREE.AdditiveBlending });
+  private hailGlowGeo = new THREE.SphereGeometry(0.32, 8, 6);
 
   constructor(scene: THREE.Scene, private RAPIER: R, private world: RAPIER_T.World, heightAt: (x: number, z: number) => number) {
     const B = TUNING.build;
@@ -177,7 +187,7 @@ export class BaseView {
     const wind = sim.wind;
     for (const sv of this.sockets) {
       const s = sim.sockets[sv.id];
-      this.syncBuilding(sv, s, simDt, wind, sim.time);
+      this.syncBuilding(sv, s, simDt, wind, sim.time, sim);
       // leere Sockel: glimmende Rillen + schwebende Raute bis markerRange
       const empty = s.state === 'empty';
       const dist = Math.hypot(player.x - sv.bottom.x, player.z - sv.bottom.z);
@@ -212,12 +222,12 @@ export class BaseView {
     let k = matte ? P.domeMatte : Math.max(P.domeMatte, level);
     if (!matte && level < TUNING.energy.priority.flickerBelow) k *= 1 - P.domeFlickerDepth + P.domeFlickerDepth * Math.abs(Math.sin(sim.time * P.domeFlickerHz * Math.PI));
     // M3.1 Nachtrag: überladen (Vorrang Schild) leuchtet die Kuppel kräftiger
-    if (!matte) k *= 1 + P.domeBoostGlow * sim.boost * level;
+    if (!matte) k *= 1 + P.domeBoostGlow * sim.boostEff * level;
     this.mats.dome.opacity = (P.domeOpacity + P.domeBreathAmp * Math.sin(sim.time * Math.PI * 2 * P.domeBreathHz)) * k + P.domeFlashOpacity * this.domeFlash;
     this.updateDebris(simDt);
   }
 
-  private syncBuilding(sv: SocketVisual, s: SocketSim, simDt: number, wind: number, simTime: number) {
+  private syncBuilding(sv: SocketVisual, s: SocketSim, simDt: number, wind: number, simTime: number, sim: BaseSim) {
     if (s.state === 'empty') {
       if (sv.building) this.removeBuilding(sv);
       return;
@@ -289,6 +299,36 @@ export class BaseView {
         const f = W.bannerFlutterHz * (0.5 + wind);
         b.banner.forEach((seg, i) => { seg.rotation.y = Math.sin(simTime * Math.PI * 2 * f + i * 0.9) * (0.15 + 0.12 * i) * (0.4 + wind); });
       }
+    }
+    // M4 7: Kniff-Ausbau sichtbar (zweiter, gegenläufiger Kranz; Druckkessel)
+    if (b.rotor2) {
+      b.rotor2.visible = sim.progress.done.windmill > 0 && b.shown >= 4;
+      if (working && b.rotor2.visible) b.rotor2.rotation.z -= TUNING.build.buildings.windmill.rotorSpeed * TUNING.build.buildings.windmill.rotor2SpeedMul * wind * simDt;
+    }
+    if (b.boiler) b.boiler.visible = sim.progress.done.generator > 0 && b.shown >= 2;
+    // M4 4.1: Fächer-Füllstand als Glimmer im Gitterfenster
+    if (b.glimmers) {
+      const on = working;
+      b.glimmers.forEach((m, i) => {
+        const v = on ? sim.vault.slots[i] : null;
+        m.visible = !!v;
+        if (v) { m.material = v.key.endsWith(':glut') ? this.glimmerGlut : this.glimmerCrystal; m.rotation.y = simTime * TUNING.build.buildings.vault.glimmerSpin + i; }
+      });
+    }
+    // M4 5.4: Hagelturm-Kopf dreht zur Zielrichtung; Bombenwache: Messing-Glimmen am Verschluss
+    if (b.hailHead) {
+      const want = this.hailYaw[sv.id];
+      if (Number.isFinite(want) && working) {
+        let d = want - b.headYaw;
+        d = Math.atan2(Math.sin(d), Math.cos(d));
+        const maxT = TUNING.combat.hail.turnSpeed * simDt;
+        b.headYaw += Math.max(-maxT, Math.min(maxT, d));
+      }
+      b.hailHead.rotation.y = b.headYaw;
+      const glow = b.hailHead.children[b.hailHead.children.length - 1] as THREE.Mesh;
+      glow.visible = working && this.hailWatch[sv.id];
+      const G = TUNING.build.buildings.hailTower.watchGlow;
+      if (glow.visible) this.hailGlow.opacity = G.base + G.amp * Math.sin(this.realTime * G.speed);
     }
     if (b.flywheel && working) b.flywheel.rotation.x += TUNING.build.buildings.generator.flywheelSpeed * simDt;
     if (b.steam && b.steamFrom) {
@@ -366,6 +406,13 @@ export class BaseView {
           parent = seg;
           banner.push(seg);
         });
+        // M4: zweiter Kranz vor dem ersten (lokal −z), anfangs unsichtbar
+        const r2 = new THREE.Mesh(g.rotor2!, this.mats.canvas);
+        r2.position.z = -0.32;
+        r2.visible = false;
+        r2.castShadow = true;
+        rotorWrap.add(r2);
+        b.rotor2 = r2;
         head.add(rotorWrap, bannerRoot);
         groups[3] = rotorWrap;
         b.head = head; b.rotor = rotor; b.banner = banner;
@@ -391,6 +438,33 @@ export class BaseView {
           b.steam.push({ mesh: p, t: -1 });
         }
         b.steamTimer = Math.random();
+        const boiler = new THREE.Group();
+        const bm = new THREE.Mesh(g.boiler!.matte, this.mats.matte), bx = new THREE.Mesh(g.boiler!.metal, this.mats.metal);
+        bm.castShadow = bx.castShadow = true;
+        boiler.add(bm, bx);
+        boiler.visible = false;
+        root.add(boiler);
+        b.boiler = boiler;
+      } else if (type === 'vault') {
+        b.glimmers = g.glimmers!.map((pos) => {
+          const m = new THREE.Mesh(this.glimmerGeo, this.glimmerCrystal);
+          m.position.set(...pos);
+          m.visible = false;
+          groups[1].add(m);
+          return m;
+        });
+      } else if (type === 'hailTower') {
+        const head = new THREE.Group();
+        head.position.y = g.headY!;
+        const hm = new THREE.Mesh(g.head!.matte, this.mats.matte), hx = new THREE.Mesh(g.head!.metal, this.mats.metal);
+        hm.castShadow = hx.castShadow = true;
+        const glow = new THREE.Mesh(this.hailGlowGeo, this.hailGlow);
+        glow.position.set(0, 0.42, -0.05);
+        glow.visible = false;
+        head.add(hm, hx, glow);
+        groups[3] = head;
+        b.hailHead = head;
+        b.headYaw = facing;
       } else {
         const cw = new THREE.Group();
         const c = new THREE.Mesh(g.crystal!, variant === 'glut' ? this.mats.glowGlut : this.mats.glowCrystal);

@@ -1,12 +1,15 @@
-import { TUNING } from '../config/tuning';
+import { TUNING, type KniffId } from '../config/tuning';
 import type { BaseSim, SocketSim } from './base';
+import { kniffCost, kniffLevels, kniffName, kniffTime, type Progress } from './progress';
 import { BUILDING_NAMES, buildingStats, fmt, VARIANT_NAMES, type BuildingType, type Variant } from './types';
 
 /**
  * Gebäudemenü an bestehenden Gebäuden (Spezifikation 5.5) – reine Logik: Zeilen je Zustand, Ausgrauen,
  * Glut-Doppelbestätigung (Frist in Echtzeit), Navigation. Darstellung in src/ui/hud.ts.
  */
-export type RowId = 'enter' | 'auto' | 'toggle' | 'repair' | 'demolish' | 'cancel' | 'close';
+export type RowId = 'enter' | 'auto' | 'toggle' | 'repair' | 'demolish' | 'cancel' | 'close'
+  /** M4: Herzstein → Werkbank-Tafel bzw. Mission 2 beginnen; Werkbank-Zeilen (Kniff ausbauen, Auftrag abbrechen, blättern) */
+  | 'workbench' | 'mission' | 'kniff' | 'jobCancel' | 'more';
 
 export interface MenuRow {
   id: RowId;
@@ -16,8 +19,10 @@ export interface MenuRow {
   enabled: boolean;
   /** Grund beim Ausgrauen (steht in der Zeile) */
   reason: string;
-  /** Bestätigung zerstört ein Glut-Relikt → zweimal bestätigen */
+  /** Bestätigung zerstört ein Glut-Relikt → zweimal bestätigen (M4: auch „Sturmkante beginnen“) */
   glutLoss: boolean;
+  /** M4 Werkbank: Kniff der Zeile */
+  kniff?: KniffId;
 }
 
 /** Erzeugung/Verbrauch eines Gebäudetyps als Text (Infofeld, Infokopf). */
@@ -28,6 +33,11 @@ export function rateText(type: BuildingType, variant: Variant, wind?: number): s
     case 'generator': return `+${fmt(st.output)} E/s · +${st.capacity} Speicher`;
     case 'turret': return `${fmt(TUNING.build.buildings.turret.energyPerShot, 2)} E pro Schuss · ${Math.round(st.hp)} HP`;
     case 'pylon': return `−${fmt(st.drain)} E/s · Kuppel ${fmt(st.domeRadius)} m`;
+    case 'vault': return `${TUNING.build.buildings.vault.slots} Fächer · ${Math.round(st.hp)} HP`;
+    case 'hailTower': {
+      const H = TUNING.combat.hail;
+      return `${H.energyPerBurst} E je Salve · ${H.rangeMin}–${H.rangeMax} m · ${Math.round(st.hp)} HP`;
+    }
   }
 }
 
@@ -42,6 +52,8 @@ export function menuRows(s: SocketSim, sim: Pick<BaseSim, 'demolishRefund' | 're
       // M3 5.1: Automatik je Turm (ausgeschaltet spart Energie)
       row('auto', s.auto ? 'Automatik an' : 'Automatik aus', s.auto ? `${fmt(TUNING.combat.autoTurret.energyPerShot, 2)} E/Schuss · ausschalten` : 'einschalten');
     }
+    // M4 5: Hagelturm nur Automatik (nicht bemannbar)
+    if (s.type === 'hailTower') row('auto', s.auto ? 'Automatik an' : 'Automatik aus', s.auto ? `${TUNING.combat.hail.energyPerBurst} E/Salve · ausschalten` : 'einschalten');
     if (s.type === 'pylon') row('toggle', s.on ? 'Schild aus' : 'Schild an');
     const full = s.hp >= st.hp - 1e-6;
     // M3.1 3.1: wartender automatischer Auftrag (im Kampf) – „Reparieren“ startet ihn jetzt (ausdrücklich)
@@ -71,16 +83,70 @@ export interface MenuHeader {
   sub?: string;
 }
 
-/** Gebäudemenü am Herzstein (M3 2): nur Reparieren und Schließen, kein Abriss. */
-export function heartMenuRows(sim: Pick<BaseSim, 'heartHp' | 'heartRepairing' | 'heartRepairCost'>): MenuRow[] {
+/** Daten des Herzstein-Menüs (M3 2, M4 2.4/8.3) */
+export interface HeartMenuInput {
+  heartHp: number; heartRepairing: boolean; heartRepairCost: () => number;
+  progress?: Progress; inCombat?: boolean;
+  /** Missionsphase und nächste Mission (Zeile „Sturmkante beginnen“ nur in won) */
+  phase?: string; nextMission?: string | null;
+}
+
+/** Gebäudemenü am Herzstein: Reparieren, Werkbank, (in won) nächste Mission, Schließen – kein Abriss. */
+export function heartMenuRows(sim: HeartMenuInput): MenuRow[] {
   const H = TUNING.heart;
   const rows: MenuRow[] = [];
-  const row = (id: RowId, label: string, sub = '', enabled = true, reason = '') => rows.push({ id, label, sub, enabled, reason, glutLoss: false });
+  const row = (id: RowId, label: string, sub = '', enabled = true, reason = '', glutLoss = false) => rows.push({ id, label, sub, enabled, reason, glutLoss });
   if (sim.heartRepairing) row('repair', 'Reparieren', '', false, `Wird repariert – ${Math.round((sim.heartHp / H.hp) * 100)} %`);
   else if (sim.heartHp >= H.hp - 1e-6) row('repair', 'Reparieren', '', false, 'Unbeschädigt');
   else row('repair', 'Reparieren', `≈ ${Math.round(sim.heartRepairCost())} E`);
+  if (sim.progress) {
+    const p = sim.progress;
+    const ready = p.ready;
+    const sub = p.job ? `${kniffName(p.job.id)} – ${Math.round(p.job.progress * 100)} %` : ready > 0 ? `${ready} bereit` : `ausgebaut ${p.doneTotal}/${p.levelsTotal}`;
+    if (sim.inCombat && TUNING.progress.holdInCombat) row('workbench', 'Werkbank', '', false, 'Werkbank ruht im Kampf');
+    else row('workbench', 'Werkbank', sub);
+  }
+  // „Sturmkante beginnen“ startet Wellen → zweimal bestätigen (wie „Mission neu beginnen“)
+  if (sim.phase === 'won' && sim.nextMission) row('mission', `${sim.nextMission} beginnen`, 'Wellen kommen · nochmal bestätigen', true, '', true);
   row('close', 'Schließen');
   return rows;
+}
+
+/** M4 2.4: Zeilen der Werkbank-Tafel (laufender Auftrag oben, je Kniff mit learned > done eine Zeile, blättern ab maxRows). */
+export function workbenchRows(p: Progress, combat: boolean, page = 0): MenuRow[] {
+  const rows: MenuRow[] = [];
+  const W = TUNING.progress.workbench;
+  const j = p.job;
+  if (j) {
+    const held = j.held ? ' · ruht' : '';
+    rows.push({ id: 'jobCancel', label: `${kniffName(j.id)} ${j.level}/${kniffLevels(j.id)} – ${Math.round(j.progress * 100)} %${held}`, sub: `Abbrechen · +${Math.round(j.drawn * TUNING.progress.cancelRefund)} E`, enabled: true, reason: '', glutLoss: false, kniff: j.id });
+  }
+  const ids = p.readyIds();
+  const per = W.maxRows;
+  const pages = Math.max(1, Math.ceil(ids.length / per));
+  const pg = ((page % pages) + pages) % pages;
+  const shown = ids.length > per ? ids.slice(pg * per, pg * per + per) : ids;
+  for (const id of shown) {
+    const level = p.done[id] + 1 + (j && j.id === id ? 1 : 0);
+    const reason = combat && TUNING.progress.holdInCombat ? 'Werkbank ruht im Kampf' : j ? 'Werkbank belegt' : '';
+    rows.push({
+      id: 'kniff', label: `${kniffName(id)} ${level}/${kniffLevels(id)}`, sub: `${p.effectText(id, level)} · ${kniffCost(id, level)} E · ${kniffTime(id, level)} s`,
+      enabled: reason === '', reason, glutLoss: false, kniff: id,
+    });
+  }
+  if (ids.length > per) rows.push({ id: 'more', label: `Weitere (${ids.length - shown.length}) …`, sub: '', enabled: true, reason: '', glutLoss: false });
+  rows.push({ id: 'close', label: 'Schließen', sub: '', enabled: true, reason: '', glutLoss: false });
+  return rows;
+}
+
+/** Infokopf der Werkbank-Tafel */
+export function workbenchHeader(p: Progress): MenuHeader {
+  const empty = p.readyIds().length === 0 && !p.job;
+  return {
+    title: 'Werkbank', variant: '', socket: -2, hp: 0, maxHp: 0,
+    rate: empty ? 'Nichts zu bauen – Kniffe gibt es für überstandene Wellen und in versteckten Winkeln' : '',
+    progress: p.job ? p.job.progress : null, paused: false, pylon: '', sub: `ausgebaut ${p.doneTotal}/${p.levelsTotal} Stufen`,
+  };
 }
 
 export function heartMenuHeader(hp: number, wave: number, wavesTotal: number): MenuHeader {
@@ -92,10 +158,12 @@ export function heartMenuHeader(hp: number, wave: number, wavesTotal: number): M
   };
 }
 
-export function menuHeader(s: SocketSim, wind: number): MenuHeader {
+export function menuHeader(s: SocketSim, wind: number, vault?: { used: number; slots: number; stack: number }): MenuHeader {
   const type = s.type!, variant = s.variant!;
   const st = buildingStats(type, variant);
   return {
+    // M4 4.2: „Truhenhaus · 5/8 Fächer · Stapel bis 5“
+    ...(type === 'vault' && vault ? { sub: `${VARIANT_NAMES[variant]} · Sockel ${s.id + 1} · ${vault.used}/${vault.slots} Fächer · Stapel bis ${vault.stack}` } : {}),
     title: BUILDING_NAMES[type], variant: VARIANT_NAMES[variant], socket: s.id,
     hp: Math.round(s.hp), maxHp: Math.round(st.hp),
     rate: rateText(type, variant, type === 'windmill' ? wind : undefined),

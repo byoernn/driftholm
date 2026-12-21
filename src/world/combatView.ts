@@ -68,7 +68,7 @@ function bombGeo() {
 }
 
 interface Particle { life: number; max: number; x: number; y: number; z: number; vx: number; vy: number; vz: number; size: number; g: number; r: number; gr: number; b: number; spin: number }
-export type BurstKind = 'fire' | 'cold' | 'wood' | 'spark' | 'warm' | 'smoke';
+export type BurstKind = 'fire' | 'cold' | 'wood' | 'spark' | 'warm' | 'smoke' | 'brass';
 
 export class CombatView {
   readonly group = new THREE.Group();
@@ -79,6 +79,8 @@ export class CombatView {
   private bolts: THREE.InstancedMesh;
   private bombs: THREE.InstancedMesh;
   private shots: THREE.InstancedMesh;
+  /** M4 5: Hagel-Geschosse (kleine Messingkugeln) */
+  private hail: THREE.InstancedMesh;
   private parts: THREE.InstancedMesh;
   private streaks: THREE.InstancedMesh;
   /** Kuppel-Durchtritte (M3 5.3): warme Ringe, gepoolt, ein Draw-Call */
@@ -130,6 +132,7 @@ export class CombatView {
     this.bolts = mk(boltGeo(), glowFlat, C.maxEnemyShots);
     this.bombs = mk(bombGeo(), new THREE.MeshBasicMaterial({ vertexColors: true }), C.maxBombs);
     this.shots = mk(new THREE.BoxGeometry(2.4, 0.12, 0.12), new THREE.MeshBasicMaterial({ color: '#ffe08a' }), C.maxPlayerShots);
+    this.hail = mk(new THREE.IcosahedronGeometry(0.28, 0), new THREE.MeshBasicMaterial({ color: '#ffc861' }), C.hail.maxShells);
     this.parts = mk(new THREE.TetrahedronGeometry(0.35, 0), new THREE.MeshBasicMaterial({ color: '#ffffff' }), this.maxParticles);
     // Farben je Instanz (Treffer-Aufblitzen, Bombenschacht, Partikel)
     for (const im of [this.swarmerGlow, this.bomberGlow, this.parts]) {
@@ -151,7 +154,7 @@ export class CombatView {
     const ringMat = new THREE.MeshBasicMaterial({ color: '#ffffff', transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide });
     this.rings = mk(new THREE.RingGeometry(0.38, 0.5, 20), ringMat, C.domeRings);
     for (let i = 0; i < C.domeRings; i++) { this.rings.setColorAt(i, this.cRing); this.ringPool.push({ life: 0, x: 0, y: 0, z: 0, nx: 0, ny: 1, nz: 0 }); }
-    this.all = [this.swarmers, this.swarmerGlow, this.bombers, this.bomberGlow, this.bolts, this.bombs, this.shots, this.parts, this.streaks, this.rings];
+    this.all = [this.swarmers, this.swarmerGlow, this.bombers, this.bomberGlow, this.bolts, this.bombs, this.shots, this.hail, this.parts, this.streaks, this.rings];
     scene.add(this.group);
   }
 
@@ -192,6 +195,8 @@ export class CombatView {
         case 'wood': p.r = 0.48; p.gr = 0.33; p.b = 0.2; p.size = 0.7; p.g = 14; break;
         case 'spark': p.r = 1; p.gr = 0.95; p.b = 0.75; p.size = 0.3; p.max = p.life = 0.25 + Math.random() * 0.2; break;
         case 'warm': p.r = 1; p.gr = 0.86; p.b = 0.55; p.size = 0.35; p.g = 0; p.max = p.life = 0.3; break;
+        // M4 5.4: warmer Funkenregen (Messing/Glut) – freundlich, nicht die kalte Gegnerfarbe
+        case 'brass': { const t = Math.random(); p.r = 1; p.gr = 0.62 + 0.3 * t; p.b = 0.22 + 0.2 * t; p.size = 0.35 + Math.random() * 0.3; p.g = 6; p.max = p.life = 0.45 + Math.random() * 0.35; break; }
         case 'smoke': p.r = 0.3; p.gr = 0.28; p.b = 0.27; p.size = 0.8 + Math.random() * 0.5; p.g = -1.5; p.max = p.life = 0.8 + Math.random() * 0.4; break;
       }
     }
@@ -246,6 +251,9 @@ export class CombatView {
     n = 0;
     for (const s of c.shots) if (s.alive) this.placeDir(this.shots, n++, s.x, s.y, s.z, s.vx, s.vy, s.vz);
     this.shots.count = n;
+    n = 0;
+    for (const h of c.hailShells) if (h.alive) this.place(this.hail, n++, h.x, h.y, h.z, 0, 0, 0);
+    this.hail.count = n;
     // Partikel
     n = 0;
     for (const p of this.particles) {

@@ -27,6 +27,13 @@ export class HeartView {
   /** Stein-Mitte (Welt) – für Kamera/Partikel */
   readonly center = new THREE.Vector3();
 
+  /** M4 2.4: Werkbock (nur während eines Auftrags) und Fortschrittsring aus Messing-Segmenten über dem Stein */
+  private bench = new THREE.Group();
+  private ring = new THREE.Group();
+  private ringSegs: THREE.Mesh[] = [];
+  private ringOn!: THREE.MeshStandardMaterial;
+  private ringOff!: THREE.MeshStandardMaterial;
+
   constructor(scene: THREE.Scene, groundY: number) {
     const H = TUNING.heart;
     const wood = new THREE.MeshStandardMaterial({ color: COLORS.wood, flatShading: true, roughness: 0.85 });
@@ -94,6 +101,71 @@ export class HeartView {
     this.group.position.set(0, groundY, 0);
     this.center.set(0, groundY + this.stone.position.y * k, 0);
     scene.add(this.group);
+    this.buildBench(scene, groundY);
+  }
+
+  private buildBench(scene: THREE.Scene, groundY: number) {
+    const W = TUNING.progress.workbench;
+    const wood = new THREE.MeshStandardMaterial({ color: COLORS.wood, flatShading: true, roughness: 0.85 });
+    const dark = new THREE.MeshStandardMaterial({ color: '#5a3b22', flatShading: true, roughness: 0.9 });
+    const iron = new THREE.MeshStandardMaterial({ color: '#4a4f55', flatShading: true, roughness: 0.6, metalness: 0.6 });
+    const paper = new THREE.MeshStandardMaterial({ color: '#eadbb8', flatShading: true, roughness: 0.95, side: THREE.DoubleSide });
+    const b = this.bench;
+    // Werkbock: Platte auf zwei gespreizten Beinpaaren
+    const top = new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.1, 0.5), wood);
+    top.position.y = 0.85; b.add(top);
+    const legGeo = new THREE.BoxGeometry(0.08, 0.9, 0.08);
+    for (const sx of [-0.55, 0.55]) for (const sz of [-1, 1]) {
+      const leg = new THREE.Mesh(legGeo, dark);
+      leg.position.set(sx, 0.42, sz * 0.18);
+      leg.rotation.x = sz * 0.22;
+      b.add(leg);
+    }
+    // Schraubstock (Eisen) und Spindel
+    const vice = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.2, 0.26), iron);
+    vice.position.set(0.48, 1.0, 0); b.add(vice);
+    const jaw = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.18, 0.26), iron);
+    jaw.position.set(0.34, 1.0, 0); b.add(jaw);
+    const spindle = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, 0.4, 5), iron);
+    spindle.rotation.z = Math.PI / 2; spindle.position.set(0.66, 0.96, 0); b.add(spindle);
+    // Pergament mit Gewicht
+    const sheet = new THREE.Mesh(new THREE.PlaneGeometry(0.5, 0.36), paper);
+    sheet.rotation.x = -Math.PI / 2; sheet.rotation.z = 0.2; sheet.position.set(-0.25, 0.905, 0.02); b.add(sheet);
+    const roll = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 0.38, 6), paper);
+    roll.rotation.x = Math.PI / 2; roll.position.set(-0.52, 0.94, 0.02); b.add(roll);
+    b.position.set(W.prop.x, groundY, W.prop.z);
+    b.rotation.y = W.prop.yawDeg * Math.PI / 180;
+    b.visible = false;
+    scene.add(b);
+    // Ring
+    this.ringOn = new THREE.MeshStandardMaterial({ color: COLORS.brass, emissive: '#ffb347', emissiveIntensity: 0.9, flatShading: true, roughness: 0.4, metalness: 0.6 });
+    this.ringOff = new THREE.MeshStandardMaterial({ color: '#3a2a1c', flatShading: true, roughness: 0.9, transparent: true, opacity: 0.55 });
+    const n = W.ringSegments;
+    const seg = new THREE.BoxGeometry(0.12, 0.05, (2 * Math.PI * W.ringRadius) / n * 0.7);
+    for (let i = 0; i < n; i++) {
+      const a = (i / n) * Math.PI * 2;
+      const m = new THREE.Mesh(seg, this.ringOff);
+      m.position.set(Math.cos(a) * W.ringRadius, 0, Math.sin(a) * W.ringRadius);
+      m.rotation.y = -a;
+      this.ring.add(m);
+      this.ringSegs.push(m);
+    }
+    this.ring.position.set(0, groundY + TUNING.heart.height + W.ringLift, 0);
+    this.ring.visible = false;
+    scene.add(this.ring);
+  }
+
+  /** Werkbank-Auftrag: progress 0..1 oder < 0 (kein Auftrag); ringVisible = Spieler nah genug (ringRange). */
+  setWorkbench(progress: number, ringVisible: boolean) {
+    const on = progress >= 0;
+    this.bench.visible = on;
+    this.ring.visible = on && ringVisible;
+    if (!this.ring.visible) return;
+    const lit = Math.round(progress * this.ringSegs.length);
+    for (let i = 0; i < this.ringSegs.length; i++) {
+      const m = i < lit ? this.ringOn : this.ringOff;
+      if (this.ringSegs[i].material !== m) this.ringSegs[i].material = m;
+    }
   }
 
   hit() { this.flash = TUNING.heart.hitFlash; }

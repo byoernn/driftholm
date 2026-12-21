@@ -322,8 +322,11 @@ describe('M3 Mission (C15–C19)', () => {
     applyReward(sim, { kind: 'relic', key: 'generator:glut' }, 2);
     const d = sim.dropped[sim.dropped.length - 1];
     expect(Math.hypot(d.x, d.z)).toBeCloseTo(TUNING.mission.rewardDistance, 6);
-    applyReward(sim, { kind: 'reserve', amount: 2 }, 3);
-    expect(sim.reserveMax).toBe(8);
+    // M4 8.1: Welle 1 lehrt zusätzlich den Kniff Gürtelöse; Welle 3 gibt statt „+2 s“ den Kniff Uhrfeder (Wirkung erst nach Ausbau)
+    expect(sim.progress.learned.beltSlot).toBe(1);
+    applyReward(sim, { kind: 'kniff', id: 'reserve' }, 3);
+    expect(sim.progress.learned.reserve).toBe(1);
+    expect(sim.reserveMax).toBe(6);
   });
   it('Niederlage friert die Statistik ein (Kills, Entkommene, Zeit)', () => {
     const { sim, m } = mk();

@@ -1,7 +1,7 @@
 import { TUNING } from '../config/tuning';
 import type { BaseSim } from './base';
 import { socketBlocked } from './geometry';
-import { allowedOnSocket, parseRelicKey, type RelicKey } from './types';
+import { allowedOnSocket, atMaxCount, parseRelicKey, type BuildingType, type RelicKey } from './types';
 
 /**
  * Draufsicht-Bauansicht (Spezifikation 5.3) – reine Logik: Sockel-Markierungen, Auswahlreihenfolge,
@@ -15,9 +15,10 @@ export interface P2 { x: number; y: number }
 /** Markierung je Sockel für das Relikt `key` (null = leerer Platz → nichts wählbar). */
 export function socketMarks(sim: Pick<BaseSim, 'sockets'>, key: RelicKey | null, player: { x: number; z: number } | null): Mark[] {
   const parsed = key ? parseRelicKey(key) : null;
+  const full = parsed ? atMaxCount(sim.sockets, parsed.type) : false;
   return sim.sockets.map((s) => {
     if (s.state !== 'empty') return 'occupied';
-    if (!parsed || !allowedOnSocket(parsed.type, s.id)) return 'unsuitable';
+    if (!parsed || !allowedOnSocket(parsed.type, s.id) || full) return 'unsuitable';
     if (player && socketBlocked(player.x, player.z, s.x, s.z)) return 'blocked';
     return 'free';
   });
@@ -29,19 +30,20 @@ export function socketMarks(sim: Pick<BaseSim, 'sockets'>, key: RelicKey | null,
  */
 export function marksSignature(sim: Pick<BaseSim, 'sockets'>, key: RelicKey | null, px: number, pz: number): number {
   const parsed = key ? parseRelicKey(key) : null;
+  const full = parsed ? atMaxCount(sim.sockets, parsed.type) : false;
   let sig = 0;
   for (const s of sim.sockets) {
-    const code = s.state !== 'empty' ? 0 : !parsed || !allowedOnSocket(parsed.type, s.id) ? 1 : socketBlocked(px, pz, s.x, s.z) ? 2 : 3;
+    const code = s.state !== 'empty' ? 0 : !parsed || !allowedOnSocket(parsed.type, s.id) || full ? 1 : socketBlocked(px, pz, s.x, s.z) ? 2 : 3;
     sig = sig * 4 + code;
   }
   return sig;
 }
 
 /** Grund-Text für einen nicht wählbaren Sockel (Infofeld). */
-export function markReason(mark: Mark, occupiedName: string): string {
+export function markReason(mark: Mark, occupiedName: string, type: BuildingType | null = null): string {
   switch (mark) {
     case 'occupied': return `Belegt: ${occupiedName}`;
-    case 'unsuitable': return 'Nur auf Kraftlinien-Sockel';
+    case 'unsuitable': return type === 'vault' ? 'Nur ein Truhenhaus' : 'Nur auf Kraftlinien-Sockel';
     case 'blocked': return 'Figur steht im Weg';
     default: return '';
   }

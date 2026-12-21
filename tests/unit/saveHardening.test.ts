@@ -54,21 +54,23 @@ describe('Speicherstand-Härtung (R1/F1, R2)', () => {
     expect(b.stackLimit).toBe(MAX_STACK);
   });
 
-  it('R2: Zeitreserve-Fortschritt auf maxCap/regenCap begrenzt, absurde Typen verworfen', () => {
+  // M4 12: Reserve-Kapazität/-Aufladen sind aus den Kniffen abgeleitet – ein gespeichertes timeReserve (v3-Feld) wird in v4 ignoriert,
+  // Kniff-Stufen sind auf levels begrenzt (Ersatz für die bisherige R2-Prüfung)
+  it('R2/M4: Zeitreserve nur aus Kniffen, absurde Stufen begrenzt, timeReserve im v4-Stand ignoriert', () => {
     const R = TUNING.time.reserve;
     const sim = new BaseSim();
     applySave(sim, base({ timeReserve: { max: 1e12, regenPerSec: 1e9 } }));
-    expect(sim.reserveMax).toBe(R.maxCap);
-    expect(sim.reserveRegen).toBe(R.regenCap);
-    for (const tr of [{ max: '6', regenPerSec: 1 }, { max: -3, regenPerSec: 1 }, { max: 6, regenPerSec: -1 }, 'x', 42, [1, 2], { max: NaN, regenPerSec: 0.2 }]) {
-      const s2 = new BaseSim();
-      expect(applySave(s2, base({ timeReserve: tr }))).toBe(true);
-      expect(s2.reserveMax).toBe(R.max);
-      expect(s2.reserveRegen).toBe(R.regenPerSec);
+    expect(sim.reserveMax).toBe(R.max);
+    expect(sim.reserveRegen).toBe(R.regenPerSec);
+    const s2 = new BaseSim();
+    expect(applySave(s2, base({ progress: { learned: { reserve: 1e9, regen: 1e9 }, done: { reserve: 1e9, regen: 1e9 }, job: null, found: [] } }))).toBe(true);
+    expect(s2.reserveMax).toBe(R.max + 2 * TUNING.progress.kniffe.reserve.perLevel);
+    expect(s2.reserveRegen).toBeCloseTo(R.regenPerSec + TUNING.progress.kniffe.regen.perLevel, 9);
+    for (const pr of ['x', 42, [1, 2], { learned: 'x', done: null }, { learned: { reserve: NaN }, done: { reserve: -3 } }]) {
+      const s3 = new BaseSim();
+      expect(applySave(s3, base({ progress: pr }))).toBe(true);
+      expect(s3.reserveMax).toBe(R.max);
     }
-    const s3 = new BaseSim();
-    applySave(s3, base({ timeReserve: { max: 0.01, regenPerSec: 0.2 } }));
-    expect(s3.reserveMax).toBe(R.minToActivate);
   });
 
   it('R2: crystalReturns: Restzeit geklemmt, ungültige Sockel verworfen', () => {
