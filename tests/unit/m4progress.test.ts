@@ -3,7 +3,7 @@ import { TUNING } from '../../src/config/tuning';
 import { BaseSim } from '../../src/systems/base';
 import { CombatSim, type CombatWorld } from '../../src/systems/combat';
 import { Mission, missionWaves } from '../../src/systems/mission';
-import { applySave, migrateV3, serialize } from '../../src/systems/save';
+import { applySave, migrateV3, serialize, snapshot } from '../../src/systems/save';
 import { heartMenuRows, workbenchRows } from '../../src/systems/buildingMenu';
 import { Progress } from '../../src/systems/progress';
 
@@ -294,6 +294,69 @@ describe('M4 Speicherstand v4 (G41–G43)', () => {
     const c = mkSim();
     expect(applySave(c, nested)).toBe(true);
     expect(c.missionStart).toBeNull();
+  });
+  it('Review R1: Checkpoint laden behält den Missions-Startstand; Speicher im Kampf trägt ihn mit', () => {
+    const a = mkSim();
+    a.mission.id = 'm2';
+    a.missionsWon = ['m1'];
+    a.build(4, 'windmill', 'crystal', { free: true, instant: true });
+    a.missionStart = JSON.parse(JSON.stringify(snapshot(a, 1)));
+    // Vorwarnung: Checkpoint (ohne eigenen Startstand), danach Fortschritt in der Welle
+    a.mission.phase = 'warning';
+    const cp = JSON.parse(JSON.stringify(snapshot(a, 2))) as Record<string, unknown>;
+    expect(cp.missionStart).toBeNull();
+    a.checkpoint = cp;
+    a.build(5, 'generator', 'crystal', { free: true, instant: true });
+    // „Welle wiederholen“: Checkpoint laden → Startstand bleibt (vorher null → Neubeginn fiel auf Mission 1 zurück)
+    expect(applySave(a, cp, true)).toBe(true);
+    expect(a.missionStart).not.toBeNull();
+    expect((a.missionStart as { missionId?: string }).missionId).toBe('m2');
+    expect(a.sockets[5].state).toBe('empty');
+    // Neuladen im Kampf: der Speicher ist der Checkpoint (main.ts saveCheckpoint) – mit Startstand
+    const stored = JSON.parse(JSON.stringify({ ...cp, checkpoint: cp, missionStart: a.missionStart }));
+    const b = mkSim();
+    expect(applySave(b, stored)).toBe(true);
+    expect(b.mission.phase).toBe('warning');
+    expect(b.mission.id).toBe('m2');
+    expect(b.missionStart).not.toBeNull();
+    // Neubeginn aus dem Startstand: Mission 2, Windrad steht, Kampf-Fortschritt verworfen
+    const c = mkSim();
+    expect(applySave(c, b.missionStart, false, true)).toBe(true);
+    expect(c.mission.id).toBe('m2');
+    expect(c.mission.phase).toBe('calm');
+    expect(c.sockets[4].type).toBe('windmill');
+    expect(c.sockets[5].state).toBe('empty');
+  });
+  it('Review R2: Relikt im Flug zur Truhe wird als eingelagert gespeichert (Fund gesammelt, Relikt nicht verloren)', () => {
+    const a = mkSim();
+    a.build(2, 'vault', 'crystal', { free: true, instant: true });
+    for (const k of ['generator:crystal', 'turret:crystal', 'pylon:crystal', 'windmill:glut'] as const) a.belt.add(k, 1);
+    expect(a.belt.canAdd('hailTower:glut')).toBe(false);
+    const sp = TUNING.relics.spawns.find((q) => q.id === 'N2')!;
+    a.spawns = [{ id: sp.id, x: 40, y: 2, z: 0, type: sp.building, variant: sp.variant }];
+    expect(a.belt.canAdd(`${sp.building}:${sp.variant}`)).toBe(false);
+    expect(a.collect(sp.id, sp.building, sp.variant)).toBe('ok');
+    expect(a.collected.has(sp.id)).toBe(true);
+    expect(a.vault.flights.length).toBe(1);
+    // im selben Schritt gespeichert (main.ts speichert nach dem Ereignis)
+    const b = mkSim();
+    expect(applySave(b, json(a))).toBe(true);
+    const key = `${sp.building}:${sp.variant}` as const;
+    expect(b.collected.has(sp.id)).toBe(true);
+    expect(b.vault.count(key)).toBe(1);
+    expect(b.vault.flights.length).toBe(0);
+    // auch auf einen bestehenden Stapel derselben Art und mit mehreren Funken
+    a.vault.add('pylon:glut', 1);
+    a.vault.launch('pylon:glut', 0, 0, 0);
+    a.vault.launch('generator:glut', 0, 0, 0);
+    const c = mkSim();
+    expect(applySave(c, json(a))).toBe(true);
+    expect(c.vault.count('pylon:glut')).toBe(2);
+    expect(c.vault.count('generator:glut')).toBe(1);
+    expect(c.vault.count(key)).toBe(1);
+    expect(c.dropped.length).toBe(0);
+    // Fächer im Speicher bleiben bei 8, solange Platz reserviert war
+    expect((json(a).vault as unknown[]).length).toBe(TUNING.build.buildings.vault.slots);
   });
   it('G42: Migration v3 – Welle 3 → Uhrfeder gelernt+ausgebaut, W1 gelernt; won → Truhenhaus-Relikt', () => {
     const a = mkSim();

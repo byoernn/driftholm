@@ -71,5 +71,20 @@ export class Vault extends SlotStore {
     return spill;
   }
 
-  snapshot() { return this.slots.map((s) => (s ? { key: s.key, n: s.n } : null)); }
+  /**
+   * Fächer für den Speicher – Funken im Flug zählen als eingelagert (Review R2: sonst wäre ein Relikt, das beim Speichern
+   * gerade fliegt, verloren, obwohl sein Fund schon gesammelt ist). `canAccept` hat ihren Platz beim Abflug reserviert;
+   * passt trotzdem etwas nicht, hängt es hinter den 8 Fächern an – `load` legt solche Einträge ab statt sie zu verlieren.
+   */
+  snapshot(): ({ key: RelicKey; n: number } | null)[] {
+    const out: ({ key: RelicKey; n: number } | null)[] = this.slots.map((s) => (s ? { key: s.key, n: s.n } : null));
+    for (const f of this.flights) {
+      const same = out.find((s) => s && s.key === f.key);
+      if (same && same.n < this.stackLimit) { same.n++; continue; }
+      const free = out.indexOf(null);
+      if (!same && free >= 0) out[free] = { key: f.key, n: 1 };
+      else out.push({ key: f.key, n: 1 });
+    }
+    return out;
+  }
 }

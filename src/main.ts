@@ -258,7 +258,8 @@ async function boot() {
   const saveCheckpoint = () => {
     const cp = sim.checkpoint;
     if (!store || !cp) return false;
-    try { store.setItem(TUNING.save.key, JSON.stringify({ ...cp, checkpoint: cp })); return true; } catch { return false; }
+    // Review R1: Missions-Startstand mitschreiben (sonst setzt „Mission neu beginnen“ nach Neuladen im Kampf auf Mission 1 zurück)
+    try { store.setItem(TUNING.save.key, JSON.stringify({ ...cp, checkpoint: cp, missionStart: sim.missionStart ?? null })); return true; } catch { return false; }
   };
   const doLoad = () => {
     if (!store) return 'none';
@@ -1362,26 +1363,34 @@ async function boot() {
     hud.toast(`${missionName(id)} – erste Welle in ${mss(sim.mission.timer)}`);
     saveDirty = true;
   };
-  /** Mission neu beginnen: Mission 1 frischer Stand wie ?fresh (Bauten gehen verloren), sonst Stand beim Missionsbeginn. */
+  /**
+   * Mission neu beginnen: Mission 1 frischer Stand wie ?fresh (Bauten gehen verloren), sonst Stand beim Missionsbeginn.
+   * Review R1: Fehlt der Startstand in einer späteren Mission (alter Stand, Debug), beginnt **dieselbe** Mission mit der jetzigen
+   * Insel neu (Herzstein voll) – nie Rückfall auf Mission 1.
+   */
   const restartMission = () => {
     const ms = sim.missionStart;
-    if (mission.id !== TUNING.missions.order[0] && ms) {
+    if (mission.id !== TUNING.missions.order[0]) {
+      const id = sim.mission.id as MissionId;
       resetRunState();
-      if (applySave(sim, ms, false, true)) {
-        sim.missionStart = ms;
-        sim.checkpoint = null;
-        mission.paused = false;
-        timeCtl.set('normal', { instant: true });
-        timeCtl.configureReserve(sim.reserveMax, sim.reserveRegen, true);
-        if (mode === 'turret') exitTurret();
-        forceDockGlider();
-        player.setPosition(spawn);
-        rig.yaw = 0;
-        for (let i = 0; i < hpShow.length; i++) hpShow[i] = 0;
-        if (store && saveEnabled) saveTo(store, sim, Date.now());
-        hud.toast(`${missionName(mission.id)} – neu begonnen`);
-        return;
+      if (!(ms && applySave(sim, ms, false, true))) {
+        sim.heartHp = TUNING.heart.hp;
+        sim.heartRepairing = false;
+        mission.begin(id);
       }
+      sim.missionStart = ms ?? snapshot(sim, Date.now()) as unknown as Record<string, unknown>;
+      sim.checkpoint = null;
+      mission.paused = false;
+      timeCtl.set('normal', { instant: true });
+      timeCtl.configureReserve(sim.reserveMax, sim.reserveRegen, true);
+      if (mode === 'turret') exitTurret();
+      forceDockGlider();
+      player.setPosition(spawn);
+      rig.yaw = 0;
+      for (let i = 0; i < hpShow.length; i++) hpShow[i] = 0;
+      if (store && saveEnabled) saveTo(store, sim, Date.now());
+      hud.toast(`${missionName(mission.id)} – neu begonnen`);
+      return;
     }
     combat.clearAll();
     combatView.clearParticles();
@@ -1407,7 +1416,9 @@ async function boot() {
   /** M4 8.3: Sieg-Tafel mit „Weiter: <nächste Mission>“, falls es eine gibt */
   const victoryNext = () => (panel === 'victory' ? nextMission(mission.id) : null);
   const panelButtons = (): string[] => {
-    const restart = panelArmed ? 'Wirklich? Bauten gehen verloren' : 'Mission neu beginnen';
+    // Mission 1 beginnt frisch (Bauten weg); spätere Missionen kehren zum Stand beim Missionsbeginn zurück
+    const armed = mission.id === TUNING.missions.order[0] ? 'Wirklich? Bauten gehen verloren' : 'Wirklich? Zurück zum Missionsbeginn';
+    const restart = panelArmed ? armed : 'Mission neu beginnen';
     if (panel === 'defeat') return [`Welle ${Math.min(mission.wavesTotal, sim.mission.wavesDone + 1)} wiederholen`, restart];
     const n = victoryNext();
     return n ? [`Weiter: ${missionName(n)}`, 'Weiter bauen', restart] : ['Weiter bauen', restart];

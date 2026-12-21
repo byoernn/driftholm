@@ -351,7 +351,8 @@ export function applySave(sim: BaseSim, raw: unknown, inCheckpoint = false, inSt
   // M3.1: Vorrang (ungültig/fehlend → Standard)
   fresh.priority = d.priority === 'defense' || d.priority === 'shield' || d.priority === 'maintenance' ? d.priority : TUNING.energy.priority.default;
   fresh.checkpoint = null;
-  fresh.missionStart = missionStart;
+  // Review R1: ein Checkpoint trägt keinen Missions-Startstand – beim Laden eines Checkpoints bleibt der vorhandene erhalten
+  fresh.missionStart = inCheckpoint ? sim.missionStart : missionStart;
   copyInto(sim, fresh);
   return true;
 }

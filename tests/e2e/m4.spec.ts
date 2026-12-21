@@ -75,7 +75,7 @@ async function measure(page: Page, sels: string[] = SELS) {
     let toastOver: string[] = [];
     if (t && vis(t) && (t.textContent ?? '').trim()) {
       const tb = t.getBoundingClientRect();
-      toastOver = boxes.filter((b) => !/#belt|#bmenu/.test(b.name) || true).filter((b) => Math.min(tb.right, b.x + b.w) - Math.max(tb.x, b.x) > 0.5 && Math.min(tb.bottom, b.y + b.h) - Math.max(tb.y, b.y) > 0.5).map((b) => b.name);
+      toastOver = boxes.filter((b) => Math.min(tb.right, b.x + b.w) - Math.max(tb.x, b.x) > 0.5 && Math.min(tb.bottom, b.y + b.h) - Math.max(tb.y, b.y) > 0.5).map((b) => b.name);
     }
     return { boxes, over, outside, toastOver };
   }, sels);
@@ -524,6 +524,45 @@ test.describe('M4 Ausbau (Desktop/Gamepad)', () => {
     expect(s.mission).toMatchObject({ id: 'm2', phase: 'calm', wavesDone: 0 });
     expect((await call(page, 'sockets'))[4].state).toBe('empty');
     expect(s.heart.hp).toBe(TUNING.heart.hp);
+    expect(errors).toEqual([]);
+  });
+
+  test('T8b: Review R1 – Neuladen im Kampf und „Welle wiederholen“ behalten den Startstand; Neubeginn bleibt in Mission 2', async ({ page }) => {
+    test.setTimeout(120_000);
+    const Q = '?test&webgl&save';
+    const errors = await boot(page, Q);
+    await call(page, 'build', 4, 'windmill', 'crystal', { instant: true, free: true });
+    expect(await call(page, 'startMission', 'm2')).toBe(true);
+    // nach dem Missionsbeginn gebaut → beim Neubeginn verworfen
+    await call(page, 'build', 5, 'generator', 'crystal', { instant: true, free: true });
+    await call(page, 'startWave', 1);
+    await adv(page, 10);
+    let s = await st(page);
+    expect(s.mission).toMatchObject({ id: 'm2', phase: 'warning', missionStart: true });
+    // Vorrang-Wechsel im Kampf schreibt den Checkpoint als Speicher (saveCheckpoint) – mit Startstand
+    await call(page, 'setPriority', 'shield');
+    const saved = await page.evaluate((k) => JSON.parse(localStorage.getItem(k)!), TUNING.save.key);
+    expect(saved.missionStart).not.toBeNull();
+    await reload(page, Q);
+    s = await st(page);
+    expect(s.mission).toMatchObject({ id: 'm2', phase: 'warning', missionStart: true });
+    // Niederlage → „Welle wiederholen“ (Checkpoint) → Startstand bleibt
+    await call(page, 'setMissionPhase', 'lost');
+    await advUntil(page, "s.hud.overlay === 'defeat'", 400);
+    expect(await call(page, 'defeatChoice', 'retry')).toBe(true);
+    await adv(page, 2);
+    s = await st(page);
+    expect(s.mission).toMatchObject({ id: 'm2', phase: 'warning', missionStart: true });
+    // Niederlage → „Mission neu beginnen“ → Stand beim Start der Sturmkante (nicht Mission 1)
+    await call(page, 'setMissionPhase', 'lost');
+    await advUntil(page, "s.hud.overlay === 'defeat'", 400);
+    expect(await call(page, 'defeatChoice', 'restart')).toBe(true);
+    await adv(page, 2);
+    s = await st(page);
+    expect(s.mission).toMatchObject({ id: 'm2', phase: 'calm', wavesDone: 0, missionStart: true });
+    const so = await call(page, 'sockets');
+    expect(so[4]).toMatchObject({ state: 'ready', type: 'windmill' });
+    expect(so[5].state).toBe('empty');
     expect(errors).toEqual([]);
   });
 
