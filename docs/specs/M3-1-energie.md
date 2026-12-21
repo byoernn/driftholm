@@ -145,10 +145,12 @@ bezahlten Schüsse (0,25 E/s ÷ 1,25 E); der bemannte Turm wie bisher ⅓ Rate k
 
 ### 4.5 Vorwarnung
 - **Prognose** je Kreis mit Bedarf: `eta = (stored − Schwelle) / −netSmoothed`, nur wenn `netSmoothed < −0,1 E/s`.
-  **Nachbesserung (6.4.2):** zusätzlich aus dem erwarteten Schussbedarf der Türme; es gilt die pessimistischere Prognose.
-  Die Vorwarnung erlischt erst, wenn die Prognose 1,5 s lang über 12 s liegt (kein Flackern).
-- `eta ≤ warnEta` (**10 s**) → **Vorwarnung**: Kerbe dieses Kreises auf der Energieleiste pulsiert bernstein, leises Ticken
-  (2 Hz, Holzklöppel) aus der Energieleiste; beim Rang-1-Kreis Text „Speicher leer in 0:08“.
+  **Nachbesserung (6.4.2/6.4.3):** zweistufig. **Stufe 1 „gelb, still“** (pessimistische Prognose aus Bilanz, gehaltenem
+  Schussbedarf und Anflug): Kerbe pulsiert dezent gelb, kein Ton. **Stufe 2** (Prognose aus Kampf-Mitteln und Dauerverbrauch;
+  Anflug zählt nur bei Ankunft ≤ 8 s und Bedarf der Gegner über der Reserve) ist die eigentliche Vorwarnung (unten).
+  Beide erlöschen erst, wenn ihre Prognose 1,5 s lang über 12 s liegt (kein Flackern).
+- Stufe 2: `eta ≤ warnEta` (**10 s**) → **Vorwarnung**: Kerbe dieses Kreises auf der Energieleiste pulsiert bernstein, leises
+  Ticken (2 Hz, Holzklöppel) aus der Energieleiste; beim Rang-1-Kreis Text „Speicher leer in 0:08“.
 - Schwelle erreicht → **gedrosselt**: Symbol des Kreises bernstein, Klang „Drossel“ (zwei fallende Messingtöne, je Kreis eigene
   Tonhöhe), Toast **einmal je Kreis und Welle**: „Wartung gedrosselt – unter 35 %“. Erholung über Schwelle + 2 % (Hysterese
   `warnHysteresis`) → Symbol wieder hell, steigender Ton.
@@ -256,6 +258,8 @@ energy: {
     warnEta: 10, warnNet: -0.1, warnHysteresis: 0.02,
     /** Nachbesserung 6.4.2: Hysterese der Vorwarnung, gehaltener Schussbedarf, Anflug-Prognose */
     warnEtaClear: 12, warnClearHold: 1.5, warnShotFall: 15, warnMinApproachSpeed: 5,
+    /** Nachschärfung 6.4.3 (zweistufig): Stufe 2 aus Kampf-Mitteln, Anflug nur bei Ankunft ≤ 8 s und Bedarf > Reserve */
+    warnAvgMinT: 10, warnArriveMax: 8, warnNeedPerHp: 0.15, warnNeedPriorHp: 200, warnNeedMargin: 0.5, warnRearm: 0.05,
     /** Glättung des Kuppel-Versorgungsgrads (s) */
     supplySmoothing: 0.5,
     /** Hinweis „[T] Zeitlupe · [V] Vorrang“: einmal je Mission, Dauer (s Echtzeit) */
@@ -518,6 +522,78 @@ L3 die Liste in der Zeitlupe ist nach Rang sortiert (Vorrang oben).
 - **D** M8 (Wartung wird nie gedrosselt) ist akzeptiert: Im Kampf läuft Wartung nur auf ausdrücklichen Auftrag, automatische
   Aufträge warten – deshalb fehlt der Bedarf, der gedrosselt werden könnte.
 
+#### 6.4.3 Nachschärfung: zweistufige Vorwarnung (Lead: Fehlalarm)
+
+Die Vorwarnung aus 6.4.2 lief in der Festung bei „Abwehr vor“ Ø 46 s je Welle mit Ticken, obwohl dort nie gedrosselt wird –
+ein Fehlalarm. Jetzt zwei Stufen (`BaseSim.updateCircles`, Spiel und Harness gleich):
+
+- **Stufe 1 „gelb, still“** (`circles.*.pre`, `etaPre`): die pessimistische Prognose aus 6.4.2 (Bilanz, gehaltener
+  Schussbedarf, Anflug). Nur die Kerbe pulsiert dezent gelb (`.notch.pre`), kein Ton, kein Text, kein Ereignis.
+- **Stufe 2 „Warnung“** (`warn`, `eta`; Ticken, „Speicher leer in 0:08“, Ereignis `circleWarn`): die kleinste von
+  1. **Kampf-Mittel:** Abnahme aus den über den Kampf gemittelten Zuteilungen je Kreis (Mittel über mindestens `warnAvgMinT`
+     10 s), stückweise über die Schwellen: Kreise über ihrer Schwelle ziehen ihr Mittel, darunter nur ihren Anteil an der
+     Einnahme (gewichtet wie 4.2);
+  2. **Dauerverbrauch:** Bedarf von Schild und Wartung (soweit nicht vorher gedrosselt) minus Einnahme – trägt Kuppeln und
+     Wartung ohne Mittelungs-Verzug (E16);
+  3. **Anflug/Salve** wie Stufe 1, aber nur, wenn ein Gegner in ≤ `warnArriveMax` 8 s eintrifft (+2 s Hysterese, solange
+     Stufe 2 an ist) **und** die erschienenen Gegner mehr brauchen als die Reserve: `Bedarf · warnNeedMargin (0,5) > Speicher −
+     Schwelle`, Bedarf = Trefferpunkte der gemeldeten Gegner (Warnphase: ganze Welle; Angriff: lebende, nahe zuerst –
+     `MissionSystem.reportThreat`) × gemessene Speicher-Abnahme je abgebautem Trefferpunkt in diesem Kampf (Vorgabe
+     `warnNeedPerHp` 0,15 E/TP für die ersten `warnNeedPriorHp` 200 TP).
+- **Wieder scharf:** Nach einer Drosselung tickt Stufe 2 desselben Kreises erst wieder, wenn der Speicher über Schwelle +
+  `warnRearm` (5 % der Kapazität) stieg; ein Vorrang-Wechsel macht alle Kreise sofort wieder scharf. (Verhindert Dauer-Ticken
+  am Rand der Schwelle.) Beide Stufen mit Hysterese wie 6.4.2 (12 s / 1,5 s).
+
+**Fehlalarm-Zeit** (Harness): Sekunden Vorwarnung je Welle in Einsätzen, auf die bis `falseAlarmWindow` 20 s nach ihrem Ende
+**keine Drosselung desselben Kreises** folgt; dazu Anteil der Einsätze ohne Folge. Für die Abwehr zusätzlich die Lesart
+„Notbetrieb-Schuss zählt als Folge“ (der Speicher lief für die Automaten leer, 4.4 – für den Spieler sichtbar an halber
+Feuerrate). **Vorwarnzeit** wie 6.4.2, aber Drosselungen ≤ `switchWindow` **5 s** nach einem Vorrang-Wechsel (auch im selben
+Schritt) werden getrennt gezählt (vorher ≤ 2 s ausgenommen): Ein Wechsel setzt die Schwelle sofort neu, da gibt es nichts
+vorherzusagen. Bei allen diesen Drosselungen (M5 30×, M7 10×, situativ 10× + 2×) lief Stufe 2 spätestens ab dem Wechsel.
+
+Messung `npm run balance -- tests/sim/m31.test.ts`, Seeds 1–10. „Vorher“ = Stand f56a808 (einstufig) = heutige Stufe 1.
+Fehlalarm als Ø s je Welle (Einsätze ohne Folge / alle); „–“ = keine Drosselung außerhalb des Wechsel-Fensters.
+
+| Szenario | Kreis | **Stufe 2** Vorwarnzeit min / Ø | **Stufe 2** Fehlalarm (streng) | Stufe 2 Fehlalarm, Notbetrieb als Folge | Stufe 1 (= vorher) Vorwarnzeit min / Ø | Stufe 1 Fehlalarm |
+|---|---|---|---|---|---|---|
+| M3 Festung, Abwehr vor | Abwehr | – (nie gedrosselt) | 11,0 s (18/18) | **2,8 s** | – | **46,5 s** (20/20) |
+| M3 Festung, Abwehr vor | Schild | 19,3 / 25,3 s | **7,0 s** (10/22) | – | 34,3 / 48,8 s | 0,0 s (0/11) |
+| M4 Festung, Schild ab Vorwarnung | Abwehr | 22,9 / 23,8 s | 12,1 s (7/17) | **0,2 s** | 33,3 / 34,0 s | 21,0 s (9/23) |
+| M4 Festung, Schild ab Vorwarnung | Schild | – (nie gedrosselt) | **2,8 s** (12/12) | – | – | 53,8 s (14/14) |
+| Festung Schild vor | Abwehr / Schild | 22,7 / 23,8 s · – | 14,7 s (6/15) · **3,1 s** (11/11) | **0,2 s** · – | 34,9 / 35,8 s · – | 22,9 s · 53,1 s |
+| Festung situativ | Abwehr / Schild | – (10× nach Wechsel, alle gewarnt) · 13,4 / 14,1 s | **6,7 s** (13/35) · **7,0 s** (20/42) | 3,4 s · – | – · 49,1 / 49,5 s | 7,8 s · 2,9 s |
+| M1 passiv Kampagne | Abwehr | 11,9 / 29,0 s | 12,9 s (53/71) | 0,3 s | 27,9 / 43,3 s | 23,0 s |
+| M5 Kampagne bomber60 | Abwehr / Schild | – (30× nach Wechsel, alle gewarnt) · 10,0 / 14,9 s | 1,0 s · 4,0 s | 1,0 s · – | – · 10,6 / 20,1 s | 3,6 s · 7,4 s |
+| M6 Kampagne Abwehr vor | Abwehr / Schild | 10,3 / 30,4 s · 8,7 / 13,1 s | 9,2 s · 2,3 s | 2,2 s · – | 23,7 / 37,8 s · 10,9 / 20,7 s | 13,3 s · 5,2 s |
+| M7 W4 Gleiter zerstört | Abwehr / Schild | – (10× nach Wechsel, alle gewarnt) · **6,2 / 7,4 s** | 0,3 s · 6,7 s | 0,3 s · – | – · 30,4 / 34,2 s | 5,9 s · 11,3 s |
+| M8 ausgewogen (nie gedrosselt) | Abwehr / Schild / Wartung | – | 0 · 0 · 5,5 s (10/10) | – | – | 12,4 · 22,6 · 17,8 s |
+| knapp Abwehr vor | Abwehr / Schild | 16,8 / 27,2 s · 14,4 / 16,8 s | 11,2 s (7/27) · 0 | 0,0 s · – | 23,6 / 33,9 s · 20,2 / 22,5 s | 11,5 s · 0 |
+| knapp Schild ab Vorwarnung | Abwehr / Schild | 8,5 / 11,8 s · 8,1 / 11,2 s | 0 · 0 | 0 · – | 12,1 / 15,2 s · 18,2 / 21,2 s | 0 · 0 |
+| knapp Schild vor | Abwehr / Schild | 9,7 / 12,1 s · 8,3 / 10,7 s | 0 · 0 | 0 · – | 12,5 / 14,8 s · 17,8 / 20,0 s | 0 · 0 |
+| knapp situativ | Abwehr / Schild | – (10× nach Wechsel, alle gewarnt) · 14,4 / 16,8 s | 0 · 0 | 0 · – | – · 20,2 / 22,5 s | 0 · 0 |
+
+**Ziele:**
+- *Fehlalarm Ø ≤ 8 s je Welle in der Festung:* **Schild überall erfüllt** (2,8–7,0 s statt bis 54 s). **Abwehr streng gezählt
+  nicht** (Abwehr vor 11,0 s, Schild ab Vorwarnung 12,1 s, Schild vor 14,7 s; situativ 6,7 s) – gezählt mit Notbetrieb als
+  Folge 0,2–3,4 s. Diese Einsätze sind knappe Fälle: Die Salve leert den Speicher tatsächlich bis an die Schwelle 0, die
+  Automaten feuern danach im Notbetrieb (Festung Abwehr vor Ø 3 Notbetrieb-Schüsse je Lauf), nur das Flag „gedrosselt“ (Speicher
+  exakt 0) fällt nicht. Ticken ging dort von Ø 46,5 s auf 11,0 s je Welle zurück, die stillen 46 s liegen nur noch auf Stufe 1.
+  Eine Variante, die die Abwehr schon bei Reserve < ein Schuss als gedrosselt meldet, macht diese Einsätze „mit Folge“, erzeugt
+  aber am Wellenende Drosselungen mit nur 1–3 s Vorlauf – verworfen; zur Entscheidung an den Lead.
+- *Vorwarnzeit Stufe 2 min ≥ 8 s:* überall außer **M7 Schild 6,2 s** (Ø 7,4 s) – erlaubter Rückfall auf ≥ 6 s. Begründung: Stufe 2
+  rechnet mit gemessenen Mitteln und lässt den Anflug nur gefiltert zu; mehr Vorlauf dort gäbe nur die ungefilterte Anflug-
+  Prognose, und genau die erzeugt die Festung-Fehlalarme. Stufe 1 lief in M7 ≥ 30 s vorher (Kerbe gelb).
+- Keine Drosselung außerhalb des Wechsel-Fensters ohne Stufe-2-Vorwarnung („ohne 0“ überall).
+
+**Balance** unverändert (Harness-Regel „Schild ab Vorwarnung“ schaltet jetzt bei Stufe 1, wie vor der Zweistufigkeit): M1
+verloren W5 10/10 (W1–4 10/10), M5 gewonnen 10/10 Herz Ø 67 % (min 57 %), M6 Ø 37 % (Δ 30 Pp), M7 Δ 0 E und wartend 10/10,
+M8 Wartung nie gedrosselt, knapp situativ 52 % besser als die beste statische Stellung.
+
+**Tests:** Unit (`m31fixes`): Salve – Stufe 1 vor Stufe 2, beide ≥ 8 s vor der Drosselung und vor dem ersten Schuss, genau ein
+Einsatz; reicht die Reserve für die gemeldeten Gegner → nur Stufe 1, kein `circleWarn`; brauchen sie mehr → Stufe 2 vor dem
+ersten Schuss; nach einer Drosselung erst ab Schwelle + `warnRearm` wieder Stufe 2, Vorrang-Wechsel macht scharf. E29 gilt für
+Stufe 2 (Ausnahme M7 Schild s. o.).
+
 
 ---
 
@@ -572,7 +648,7 @@ https://en.wikipedia.org/wiki/Project_Nomads (auch https://wikimili.com/en/Proje
 | Aufruf | Rückgabe / Wirkung |
 |---|---|
 | `state().energy.priority` | `'defense' \| 'shield' \| 'maintenance'` |
-| `state().energy.circles` | `{ defense, shield, maintenance }` je `{ rank, floor (E), demand (E/s), got (E/s), supply (0..1), throttled, warn, eta (s \| null), credit, held (Anzahl wartender Aufträge) }` |
+| `state().energy.circles` | `{ defense, shield, maintenance }` je `{ rank, floor (E), demand (E/s), got (E/s), supply (0..1), throttled, warn (Stufe 2), eta (s \| null, Stufe 2), pre (Stufe 1), etaPre (s \| null), credit, held (Anzahl wartender Aufträge) }` |
 | `state().energy.pylons` | `[{ socket, on, supply, absorbEff }]` |
 | `state().hud.priority` | `{ visible, expanded (Zeitlupe), notches: [{ circle, x }], hint }` |
 | `state().glider.held` | bool |
@@ -637,7 +713,7 @@ https://en.wikipedia.org/wiki/Project_Nomads (auch https://wikimili.com/en/Proje
 | E26 | Automatik (Nachtrag): mit Energie Schussabstand 0,22 s und 1,25 E je Schuss; Kreis Abwehr darf nicht zahlen → Notbetrieb mit doppeltem Abstand, 0 E Kosten, nie stumm (Unit N1, E2E C24) | ja |
 | E27 | Überladung: Vorrang Schild im Kampf → Dämpfung 90 %, Grundlast × 1,5, Rampe 0,5 s hoch / 2 s herunter; in Ruhe keine Überladung (Unit N2); Kuppel-Versorgung fällt mit 1,5 s, steigt mit 0,5 s (N3) | ja |
 | E28 | Entscheidung: knappe Festung, situativ ≤ 0,85 × beste statische Stellung (Herzschaden, Seeds 1–8, Unit `m3balance`) | ja |
-| E29 | Nachbesserung, Vorwarnung: jede erste Drosselung je Welle hat ≥ 8 s Vorwarnung (Harness, alle Szenarien 6.4.2); Unit: Salve aus 4 Automaten gegen anfliegende Bomber → Vorwarnung ≥ 8 s vor der Drosselung und vor dem ersten Schuss, genau ein Einsatz; Bedarf setzt 1 s aus → kein zweites `circleWarn` | ja |
+| E29 | Nachbesserung, Vorwarnung: jede erste Drosselung je Welle hat ≥ 8 s Vorwarnung Stufe 2 (Harness, alle Szenarien 6.4.3; Drosselungen ≤ 5 s nach Vorrang-Wechsel getrennt, M7 Schild ≥ 6 s); Fehlalarm-Zeit gemessen (6.4.3); Unit: Salve aus 4 Automaten gegen anfliegende Bomber → Vorwarnung ≥ 8 s vor der Drosselung und vor dem ersten Schuss, genau ein Einsatz; Bedarf setzt 1 s aus → kein zweites `circleWarn` | ja |
 | E30 | Gleiter-Auftrag erlischt beim Abheben und bei Zerstörung; späterer Nachbau wartet im Kampf (Unit) | ja |
 | E31 | Ruhebetrieb zeigt kein „kein Strom“ (E2E mit `setCalmRules(true)`); Erst-Hinweis Gleiter einmal je Gerät, 4 s (E2E) | ja |
 | E32 | Keine Auto-Wartung nach Niederlage; Dämpfungsschuld wird getilgt (einziger Verbraucher, über Schwelle, Phasenwechsel) und nicht mitgespeichert (Unit) | ja |

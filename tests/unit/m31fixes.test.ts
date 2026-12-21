@@ -195,7 +195,7 @@ describe('Finding 7: Bau bei Teilversorgung ist „verlangsamt“, nicht „paus
 
 describe('Lead A + Finding 9: Vorwarnung vor teuren Salven ≥ 8 s, ohne Flackern', () => {
   /** n Automatik-Türme im Ursprung (Schüsse gehen ins Leere), Bomber fliegt aus 140 m auf das Herz zu */
-  function salvoRig(n: number, energy: number, prio: 'defense' | 'shield') {
+  function salvoRig(n: number, energy: number, prio: 'defense' | 'shield', threatHp = -1) {
     const { sim, combat } = setup();
     sim.windOverride = 0;
     sim.build(3, 'pylon', 'crystal', { instant: true, free: true });
@@ -220,6 +220,8 @@ describe('Lead A + Finding 9: Vorwarnung vor teuren Salven ≥ 8 s, ohne Flacker
         sim.beginStep(H);
         for (let i = 0; i < n; i++) stepAutoTurret(runs[i], turrets[i] as never, 'crystal', true, H, ctx, out);
         combat.step(H);
+        // wie Mission.reportThreat: verbleibende / schon erschienene Trefferpunkte (−1 = keine Meldung, Bedarf unbekannt)
+        if (threatHp >= 0) sim.reportThreat(threatHp, threatHp);
         sim.endStep(H);
       },
     };
@@ -227,13 +229,14 @@ describe('Lead A + Finding 9: Vorwarnung vor teuren Salven ≥ 8 s, ohne Flacker
   for (const [name, prio, circle] of [['Abwehr vor, Kreis Abwehr leer', 'defense', 'defense'], ['Schild vor, Kreis Abwehr an seiner Schwelle', 'shield', 'defense']] as const) {
     it(`${name}: Vorwarnung kommt ≥ 8 s vor der Drosselung (vor dem ersten Schuss)`, () => {
       const rig = salvoRig(4, 60, prio);
-      let t = 0, warnT = -1, thrT = -1, firstShot = -1, warnOns = 0, was = false;
+      let t = 0, warnT = -1, preT = -1, thrT = -1, firstShot = -1, warnOns = 0, was = false;
       while (t < 60 && thrT < 0) {
         rig.step(); t += H;
         const k = rig.sim.circle(circle);
         if (k.warn && !was) warnOns++;
         was = k.warn;
         if (warnT < 0 && k.warn) warnT = t;
+        if (preT < 0 && k.pre) preT = t;
         if (firstShot < 0 && rig.sim.shotDemand > 0) firstShot = t;
         if (k.active) thrT = t;
       }
@@ -243,8 +246,70 @@ describe('Lead A + Finding 9: Vorwarnung vor teuren Salven ≥ 8 s, ohne Flacker
       // die Vorwarnung beruht auf der Anflug-Prognose: sie kommt vor dem ersten Schuss
       expect(warnT).toBeLessThan(firstShot);
       expect(warnOns).toBe(1);
+      // Stufe 1 (still) kommt nie später als Stufe 2
+      expect(preT).toBeGreaterThan(0);
+      expect(preT).toBeLessThanOrEqual(warnT);
     });
   }
+  it('Zweistufig (6.4.2): reicht die Reserve für die gemeldeten Gegner, pulsiert im Anflug nur Stufe 1 – kein Ticken, kein circleWarn', () => {
+    // gemeldet 1 Bomber (480 TP): Bedarf mit Vorgabe 0,15 E/TP ≈ 72 E; volle Reserve ≥ Bedarf · warnNeedMargin → Stufe 2 bleibt still
+    const rig = salvoRig(4, 1000, 'defense', TUNING.enemies.bomber.hp);
+    let t = 0, pre = false, warn = false, firstShot = -1;
+    const evs: SimEvent[] = [];
+    // Anflug und die erste Sekunde der Salve
+    while (t < 30 && (firstShot < 0 || t < firstShot + 1)) {
+      rig.step(); t += H;
+      if (firstShot < 0 && rig.sim.shotDemand > 0) firstShot = t;
+      const k = rig.sim.circle('defense');
+      if (k.pre) pre = true;
+      if (k.warn) warn = true;
+      evs.push(...drain(rig.sim));
+    }
+    expect(rig.sim.nearNeed * PR.warnNeedMargin).toBeLessThan(rig.sim.freeStored);
+    expect(pre).toBe(true);
+    expect(warn).toBe(false);
+    expect(evs.some((e) => e.kind === 'circleWarn' && e.circle === 'defense')).toBe(false);
+  });
+  it('Zweistufig (6.4.2): brauchen die gemeldeten Gegner mehr als Reserve / warnNeedMargin → Stufe 2 vor dem ersten Schuss', () => {
+    const rig = salvoRig(4, 60, 'defense', 3 * TUNING.enemies.bomber.hp);
+    let t = 0, warnT = -1, firstShot = -1;
+    while (t < 20 && (warnT < 0 || firstShot < 0)) {
+      rig.step(); t += H;
+      if (warnT < 0 && rig.sim.circle('defense').warn) warnT = t;
+      if (firstShot < 0 && rig.sim.shotDemand > 0) firstShot = t;
+    }
+    expect(rig.sim.nearNeed * PR.warnNeedMargin).toBeGreaterThan(60);
+    expect(warnT).toBeGreaterThan(0);
+    expect(warnT).toBeLessThan(firstShot);
+  });
+  it('Zweistufig (6.4.2): nach einer Drosselung tickt Stufe 2 erst wieder über Schwelle + warnRearm; Vorrang-Wechsel macht sie scharf', () => {
+    const { sim } = setup();
+    sim.windOverride = 0;
+    const cap = sim.capacity, floor = PR.floors[2] * cap;
+    let maint = 6;
+    const tick = () => { sim.beginStep(H); sim.draw('maintenance', maint * H); sim.endStep(H); drain(sim); };
+    sim.setEnergy(floor + 10);
+    for (let i = 0; i < Math.round(8 / H) && !sim.circle('maintenance').throttled; i++) tick();
+    expect(sim.circle('maintenance').throttled).toBe(true);
+    // knapp über der Erholungs-Schwelle (Hysterese), aber unter Schwelle + warnRearm: Drosselung endet, Stufe 2 bleibt still
+    sim.setEnergy(floor + (PR.warnHysteresis + 0.01) * cap);
+    maint = 3;
+    tick(); tick();
+    const k = sim.circle('maintenance');
+    expect(k.throttled).toBe(false);
+    expect(k.rearm).toBe(false);
+    for (let i = 0; i < 20; i++) tick();
+    expect(k.warn).toBe(false);
+    expect(k.pre).toBe(true);
+    // über Schwelle + warnRearm: wieder scharf
+    sim.setEnergy(floor + (PR.warnRearm + 0.01) * cap);
+    tick();
+    expect(k.rearm).toBe(true);
+    // Vorrang-Wechsel: neue Schwellen, sofort scharf
+    k.rearm = false;
+    sim.setPriority('maintenance');
+    expect(k.rearm).toBe(true);
+  });
   it('Hysterese: Bedarf setzt kurz (1 s) aus → Vorwarnung bleibt (kein zweites circleWarn); erst nach warnClearHold aus', () => {
     const { sim } = setup();
     sim.windOverride = 0;

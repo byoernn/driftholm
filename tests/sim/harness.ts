@@ -58,7 +58,7 @@ export interface Scenario {
   priorityScript?: { t: number; priority: EnergyCircle }[];
   /**
    * M3.1: Vorrang-Regel des Bots: 'bomber60' = Schild vor, solange ein Bomber ≤ 60 m vom Herz ist, sonst Abwehr vor;
-   * 'shieldOnWarn' = ab der ersten Schild-Vorwarnung Schild vor.
+   * 'shieldOnWarn' = ab der ersten Schild-Vorwarnung (Stufe 1, wie vor der Zweistufigkeit) Schild vor.
    */
   priorityRule?: 'bomber60' | 'shieldOnWarn';
   /** M3.1: Gleiter zu diesem Zeitpunkt (s seit Angriffsbeginn) zerstört */
@@ -81,16 +81,31 @@ export interface CircleStats {
   throttled: number;
   /**
    * erste Vorwarnung / erste Drosselung (s seit Angriffsbeginn; -1 = nie); Vorwarnzeit = kleinster Abstand Vorwarnung → Drosselung
-   * je Welle (nur Drosselungen ohne Vorrang-Wechsel in den letzten 2 s – ein Wechsel drosselt absichtlich sofort; -1 = nie)
+   * je Welle (nur Drosselungen ohne Vorrang-Wechsel in den letzten switchWindow s – ein Wechsel setzt die Schwelle sofort neu; -1 = nie)
    */
   firstWarn: number; firstThrottle: number; lead: number;
   /**
-   * Vorwarnzeit je Welle (erste Drosselung ohne Vorrang-Wechsel in den 2 s davor): Dauer der Vorwarnung, die unmittelbar vor der
+   * Vorwarnzeit je Welle (erste Drosselung ohne Vorrang-Wechsel in den switchWindow s davor): Dauer der Vorwarnung, die unmittelbar vor der
    * Drosselung lief (auch aus der Vorwarnungs-Phase der Mission heraus); 0 = Drosselung ohne Vorwarnung
    */
   leads: number[];
-  /** Zeit mit Vorwarnung (s, Kampf) und Zahl der Vorwarnungs-Einsätze (Flackern) */
+  /**
+   * erste Drosselungen je Welle bis switchWindow s nach einem Vorrang-Wechsel (nicht in leads: der Wechsel setzt die Schwelle
+   * sofort neu) und davon mit Vorwarnung Stufe 2 spätestens ab dem Wechsel
+   */
+  switchThr: number; switchWarned: number;
+  /** Zeit mit Vorwarnung Stufe 2 (s, Kampf) und Zahl der Vorwarnungs-Einsätze (Flackern) */
   warnTime: number; warnOns: number;
+  /** Stufe 1 (still): Vorwarnzeiten wie leads, Zeit und Einsätze */
+  preLeads: number[]; preTime: number; preOns: number;
+  /**
+   * Fehlalarm (Spezifikation 6.4.2): Vorwarnungs-Einsätze, auf die bis falseAlarmWindow s nach ihrem Ende keine Drosselung desselben
+   * Kreises folgt – Summe ihrer Dauer (s) und Zahl, je Stufe; Ep = alle Einsätze
+   */
+  falseWarn: number; falseWarnN: number; warnEp: number;
+  falsePre: number; falsePreN: number; preEp: number;
+  /** wie falseWarn, aber für Kreis Abwehr zählt auch ein Notbetrieb-Schuss der Automatik als Folge (Abwehr kann nicht zahlen) */
+  falseWarnNb: number; falseWarnNbN: number;
   /** mittlere und kleinste Versorgung (got/Bedarf) in Schritten mit Bedarf */
   supplyAvg: number; supplyMin: number;
 }
@@ -119,9 +134,16 @@ export interface Result {
   gliderHeldAtEnd: boolean; gliderRebuildStart: number;
   /** Vorrang-Wechsel; Angriffszeit (s) mit Vorrang Schild */
   switches: number; shieldTime: number;
+  /** Zahl der Kämpfe (Wellen ab Vorwarnung bzw. Angriff) – Bezug der Fehlalarm-Zeit je Welle */
+  combats: number;
 }
 
-const newCs = (): CircleStats => ({ throttled: 0, firstWarn: -1, firstThrottle: -1, lead: -1, leads: [], warnTime: 0, warnOns: 0, supplyAvg: 1, supplyMin: 1 });
+/** Fehlalarm: Folge-Fenster nach dem Ende einer Vorwarnung (s Sim) */
+export const falseAlarmWindow = 20;
+/** Vorwarnzeit: Drosselungen bis zu so vielen s nach einem Vorrang-Wechsel zählen gesondert (Folge des Wechsels) */
+export const switchWindow = 5;
+
+const newCs = (): CircleStats => ({ throttled: 0, firstWarn: -1, firstThrottle: -1, lead: -1, leads: [], switchThr: 0, switchWarned: 0, warnTime: 0, warnOns: 0, preLeads: [], preTime: 0, preOns: 0, falseWarn: 0, falseWarnN: 0, warnEp: 0, falsePre: 0, falsePreN: 0, preEp: 0, falseWarnNb: 0, falseWarnNbN: 0, supplyAvg: 1, supplyMin: 1 });
 
 let island: ReturnType<typeof createIsland> | null = null;
 let nb: ReturnType<typeof createIsland> | null = null;
@@ -188,7 +210,7 @@ export async function runScenario(sc: Scenario): Promise<Result> {
     phase: '', heartDmg: 0, time: 0, kills: 0, escaped: 0, shots: { auto: 0, manned: 0, autoFree: 0 }, shotsAt: { auto: { swarmer: 0, bomber: 0 }, manned: { swarmer: 0, bomber: 0 } },
     hits: { auto: { swarmer: 0, bomber: 0 }, manned: { swarmer: 0, bomber: 0 } }, bySt: { approach: { shots: 0, hits: 0 }, circle: { shots: 0, hits: 0 } }, turretsLost: 0, buildingDmg: 0, energyEnd: 0, minEnergy: Infinity,
     circles: { defense: newCs(), shield: newCs(), maintenance: newCs() }, shieldSupplyAvg: 1, waves: [], heartEnd: 0, lostWave: 0,
-    gliderHeldAtEnd: false, gliderRebuildStart: -1, switches: 0, shieldTime: 0, heartBy: { bomb: 0, bolt: 0, absorbed: 0 },
+    gliderHeldAtEnd: false, gliderRebuildStart: -1, switches: 0, shieldTime: 0, combats: 0, heartBy: { bomb: 0, bolt: 0, absorbed: 0 },
   };
   const supSum = { defense: 0, shield: 0, maintenance: 0 }, supN = { defense: 0, shield: 0, maintenance: 0 };
   let shieldSum = 0, shieldN = 0;
@@ -260,6 +282,12 @@ export async function runScenario(sc: Scenario): Promise<Result> {
   const setPrio = (c: EnergyCircle) => { if (sim.priority !== c) { sim.setPriority(c); res.switches++; lastSwitch = simT; } };
   /** je Welle: Beginn der laufenden Vorwarnung (simT, -1 = keine), Drosselung schon gezählt; Kampf im letzten Schritt */
   const wWarn = { defense: -1, shield: -1, maintenance: -1 }, wThr = { defense: false, shield: false, maintenance: false };
+  const wPre = { defense: -1, shield: -1, maintenance: -1 };
+  /** Fehlalarm: Einsätze je Kreis und Stufe [Beginn, Ende] (simT) und Drosselungs-Beginne */
+  const eps = Object.fromEntries(CIRCLES.map((c) => [c, { warn: [] as [number, number][], pre: [] as [number, number][], thr: [] as number[], wOn: -1, pOn: -1, act: false }])) as Record<EnergyCircle, { warn: [number, number][]; pre: [number, number][]; thr: number[]; wOn: number; pOn: number; act: boolean }>;
+  /** Notbetrieb-Schüsse der Automatik (simT) und Zählerstand im letzten Schritt */
+  const nbShots: number[] = [];
+  let nbLast = 0;
   let wasCombat = false;
   const bot = () => {
     if (mission.phase !== 'attack') return;
@@ -269,7 +297,7 @@ export async function runScenario(sc: Scenario): Promise<Result> {
       let near = false;
       for (const e of combat.enemies) if (e.alive && e.type === 'bomber' && Math.hypot(e.x, e.z) <= 60) { near = true; break; }
       setPrio(near ? 'shield' : 'defense');
-    } else if (sc.priorityRule === 'shieldOnWarn' && !shieldWarned && sim.circle('shield').warn) { shieldWarned = true; setPrio('shield'); }
+    } else if (sc.priorityRule === 'shieldOnWarn' && !shieldWarned && sim.circle('shield').pre) { shieldWarned = true; setPrio('shield'); }
     if (sc.gliderDestroyedAt !== undefined && Math.abs(atk - sc.gliderDestroyedAt) < h / 2) {
       sim.glider = { state: 'rebuilding', hp: 0, rebuildLeft: TUNING.glider.rebuildTime, held: false };
     }
@@ -286,6 +314,7 @@ export async function runScenario(sc: Scenario): Promise<Result> {
     }
     combat.step(h);
     mission.step(h);
+    mission.reportThreat();
     sim.endStep(h);
     sc.probe?.(sim, atk, simT);
     if (sc.trace) for (const ev of sim.events) if (ev.kind === 'circleWarn' || ev.kind === 'circleThrottled') sc.trace.push(`${atk.toFixed(1)} W${sim.mission.wavesDone + 1} E${sim.stored.toFixed(0)} net${sim.netSmoothed.toFixed(1)} ${sim.priority[0]} ${ev.kind} ${ev.circle}`);
@@ -309,17 +338,35 @@ export async function runScenario(sc: Scenario): Promise<Result> {
     for (const ev of mission.events) if (ev.kind === 'attack') { atk = 0; scriptI = 0; shieldWarned = false; }
     mission.events = [];
     // Vorwarnzeit: Welle beginnt mit dem Kampf (Vorwarnungs-Phase oder direkt Angriff)
-    if (sim.inCombat && !wasCombat) for (const c of CIRCLES) { wWarn[c] = -1; wThr[c] = false; }
+    if (sim.inCombat && !wasCombat) { res.combats++; for (const c of CIRCLES) { wWarn[c] = wPre[c] = -1; wThr[c] = false; } }
+    if (res.shots.autoFree > nbLast) { nbShots.push(simT); nbLast = res.shots.autoFree; }
+    for (const c of CIRCLES) {
+      // Fehlalarm: Einsätze beider Stufen und Drosselungs-Beginne über den ganzen Lauf
+      const k = sim.circle(c), e = eps[c];
+      if (k.active && !e.act) e.thr.push(simT);
+      e.act = k.active;
+      if (k.warn && e.wOn < 0) e.wOn = simT; else if (!k.warn && e.wOn >= 0) { e.warn.push([e.wOn, simT]); e.wOn = -1; }
+      if (k.pre && e.pOn < 0) e.pOn = simT; else if (!k.pre && e.pOn >= 0) { e.pre.push([e.pOn, simT]); e.pOn = -1; }
+    }
     wasCombat = sim.inCombat;
     if (sim.inCombat) {
       for (const c of CIRCLES) {
         const k = sim.circle(c), st = res.circles[c];
         if (k.active && !wThr[c]) {
           wThr[c] = true;
-          if (simT - lastSwitch > 2) { const l = wWarn[c] >= 0 ? simT - wWarn[c] : 0; st.leads.push(l); st.lead = st.lead < 0 ? l : Math.min(st.lead, l); }
+          const l = wWarn[c] >= 0 ? simT - wWarn[c] : 0;
+          if (simT - lastSwitch > switchWindow) {
+            st.leads.push(l); st.lead = st.lead < 0 ? l : Math.min(st.lead, l);
+            st.preLeads.push(wPre[c] >= 0 ? simT - wPre[c] : 0);
+          } else {
+            // Drosselung als Folge eines Vorrang-Wechsels (auch im selben Schritt): Vorwarnung (Stufe 2) spätestens ab dem Wechsel?
+            st.switchThr++;
+            if (wWarn[c] >= 0 && l >= simT - lastSwitch - 2 * h) st.switchWarned++;
+          }
         }
         // laufende Vorwarnung merken (warn erlischt im Schritt der Drosselung – deshalb erst nach der Auswertung)
         if (k.warn) { st.warnTime += h; if (wWarn[c] < 0) { wWarn[c] = simT; st.warnOns++; } } else if (!k.active) wWarn[c] = -1;
+        if (k.pre) { st.preTime += h; if (wPre[c] < 0) { wPre[c] = simT; st.preOns++; } } else if (!k.active) wPre[c] = -1;
       }
     }
     if (sc.infiniteEnergy) sim.setEnergy(sim.capacity);
@@ -376,6 +423,18 @@ export async function runScenario(sc: Scenario): Promise<Result> {
     }
   }
   res.phase = mission.phase;
+  // Fehlalarm: Einsätze ohne Drosselung desselben Kreises bis falseAlarmWindow s nach ihrem Ende (laufende enden jetzt)
+  for (const c of CIRCLES) {
+    const e = eps[c], st = res.circles[c];
+    if (e.wOn >= 0) e.warn.push([e.wOn, simT]);
+    if (e.pOn >= 0) e.pre.push([e.pOn, simT]);
+    const unfollowed = (ep: [number, number][], thr = e.thr) => ep.filter(([a, b]) => !thr.some((t) => t >= a && t <= b + falseAlarmWindow));
+    const fw = unfollowed(e.warn), fp = unfollowed(e.pre);
+    const fn = c === 'defense' ? unfollowed(e.warn, [...e.thr, ...nbShots]) : fw;
+    st.falseWarnNbN = fn.length; st.falseWarnNb = fn.reduce((x, [a, b]) => x + b - a, 0);
+    st.warnEp = e.warn.length; st.falseWarnN = fw.length; st.falseWarn = fw.reduce((x, [a, b]) => x + b - a, 0);
+    st.preEp = e.pre.length; st.falsePreN = fp.length; st.falsePre = fp.reduce((x, [a, b]) => x + b - a, 0);
+  }
   res.heartDmg = Math.round(hp0 - sim.heartHp);
   res.heartEnd = Math.round(sim.heartHp);
   res.time = Math.round(t);

@@ -16,11 +16,21 @@ const RUNS = (env.RUNS ?? 'M1,M3,M4,M5,M6,M7,M8,K,E,M9').split(',');
 const mean = (a: number[]) => (a.length ? a.reduce((x, y) => x + y, 0) / a.length : NaN);
 const f = (n: number, d = 0) => (Number.isFinite(n) ? n.toFixed(d) : '-');
 const all = (g: (s: number) => Scenario) => Promise.all(SEEDS.map((s) => runScenario(g(s))));
-/** Vorwarnzeit je Kreis über alle Seeds und Wellen: min / Ø, Anzahl gemessener Drosselungen, davon ohne Vorwarnung */
+/**
+ * Vorwarnzeit je Kreis über alle Seeds und Wellen: min / Ø, Anzahl gemessener Drosselungen, davon ohne Vorwarnung – für Stufe 2
+ * (Ticken) und Stufe 1 (still); Fehlalarm-Zeit je Welle (Vorwarnung ohne Drosselung bis 20 s danach) und Anteil ohne Folge
+ */
 const lead = (r: Result[], k: 'defense' | 'shield' | 'maintenance') => {
-  const l = r.flatMap((q) => q.circles[k].leads);
-  const w = `Vorwarnung Ø${f(mean(r.map((q) => q.circles[k].warnTime)))}s in Ø${f(mean(r.map((q) => q.circles[k].warnOns)), 1)} Einsätzen`;
-  return (l.length ? `min ${f(Math.min(...l), 1)}s Ø${f(mean(l), 1)}s (${l.length}×, ohne ${l.filter((x) => x <= 0).length})` : '-') + ` · ${w}`;
+  const lt = (l: number[]) => (l.length ? `min ${f(Math.min(...l), 1)}s Ø${f(mean(l), 1)}s (${l.length}×, ohne ${l.filter((x) => x <= 0).length})` : '-');
+  const waves = r.reduce((x, q) => x + q.combats, 0);
+  const s = (q: Result) => q.circles[k];
+  const sum = (g: (q: Result) => number) => r.reduce((x, q) => x + g(q), 0);
+  const fa = (t: (q: Result) => number, n: (q: Result) => number, ep: (q: Result) => number) =>
+    `Fehlalarm Ø${f(sum(t) / waves, 1)}s/Welle (${sum(n)}/${sum(ep)} ohne Folge)`;
+  const sw = sum((q) => s(q).switchThr) ? ` [nach Vorrang-Wechsel ≤5 s: ${sum((q) => s(q).switchThr)}×, ab Wechsel gewarnt ${sum((q) => s(q).switchWarned)}]` : '';
+  const nb = k === 'defense' ? ` [mit Notbetrieb als Folge Ø${f(sum((q) => s(q).falseWarnNb) / waves, 1)}s, ${sum((q) => s(q).falseWarnNbN)}×]` : '';
+  return `S2 ${lt(r.flatMap((q) => s(q).leads))}${sw} · ${fa((q) => s(q).falseWarn, (q) => s(q).falseWarnN, (q) => s(q).warnEp)}${nb} · Ø${f(sum((q) => s(q).warnTime) / waves, 1)}s/Welle` +
+    `\n      S1 ${lt(r.flatMap((q) => s(q).preLeads))} · ${fa((q) => s(q).falsePre, (q) => s(q).falsePreN, (q) => s(q).preEp)} · Ø${f(sum((q) => s(q).preTime) / waves, 1)}s/Welle`;
 };
 const line = (name: string, r: Result[]) => {
   const c = (k: 'defense' | 'shield' | 'maintenance') => {

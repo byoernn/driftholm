@@ -87,12 +87,19 @@ export interface CircleState {
   throttled: boolean;
   /** gedrosselt und mit Bedarf (Anzeige bernstein) */
   active: boolean;
-  /** Vorwarnung (Prognose ≤ warnEta) */
+  /** Vorwarnung Stufe 2 (Ticken, Toast): gemessene Prognose ≤ warnEta */
   warn: boolean;
-  /** Prognose bis zur Schwelle (s Sim) oder null */
+  /** Prognose Stufe 2 bis zur Schwelle (s Sim) oder null: gemessene Bilanz, laufender Schussbedarf, Gegner kurz vor Ankunft */
   eta: number | null;
   /** Vorwarnung: Zeit (s Sim), seit der die Prognose über warnEtaClear liegt bzw. fehlt (Hysterese gegen Flackern) */
   clearT: number;
+  /** Vorwarnung Stufe 1 (still, Kerbe pulsiert): vorausschauende Prognose ≤ warnEta (oder Stufe 2) */
+  pre: boolean;
+  /** Prognose Stufe 1 (s Sim) oder null: pessimistisch mit gehaltenem Schussbedarf und Anflug */
+  etaPre: number | null;
+  preClearT: number;
+  /** Stufe 2 scharf (nach einer Drosselung erst wieder über Schwelle + warnRearm) */
+  rearm: boolean;
   /** zweckgebundenes Guthaben (E, Teil von stored) */
   credit: number;
   /** wartende automatische Aufträge */
@@ -103,7 +110,7 @@ export interface CircleState {
 }
 
 const newCircle = (circle: EnergyCircle): CircleState => ({
-  circle, rank: 1, floor: 0, demand: 0, got: 0, supply: 1, throttled: false, active: false, warn: false, eta: null, clearT: 0, credit: 0, held: 0, req: 0, paid: 0,
+  circle, rank: 1, floor: 0, demand: 0, got: 0, supply: 1, throttled: false, active: false, warn: false, eta: null, clearT: 0, pre: false, etaPre: null, preClearT: 0, rearm: true, credit: 0, held: 0, req: 0, paid: 0,
 });
 
 export function freshMission(): MissionData {
@@ -230,6 +237,21 @@ export class BaseSim {
    * über shotStarved (engaged); steigt sofort, fällt mit warnShotFall – Grundlage der vorausschauenden Prognose.
    */
   shotDemand = 0;
+  /**
+   * Vorwarnung Stufe 2 (Spezifikation 6.4.2): Kampf-Mittelwerte seit Beginn des Kampfs – Dauer (s), bezahlt je Kreis (E),
+   * Erzeugung (E) – und Bedarf der Gegner im Anflug: Trefferpunkte der Welle (reportThreat), davon schon erschienen, im Kampf
+   * abgebaute Trefferpunkte; daraus der Energiebedarf der erschienenen Gegner (nearNeed, E; Infinity = nicht gemeldet).
+   */
+  private fightT = 0;
+  private fightPaid = [0, 0, 0];
+  private fightInc = 0;
+  /** Abnahme des Speichers im Kampf (E, Verbrauch − Erzeugung) */
+  private fightDrop = 0;
+  private threatAll = -1;
+  private stepThreat = -1;
+  private stepThreatNear = 0;
+  private hpRemoved = 0;
+  nearNeed = Infinity;
   private stepShotDemand = 0;
   /** Prognose vor dem Kontakt: voller Schussbedarf aller Türme mit Ziel oder anfliegendem Gegner (E/s), früheste Ankunft (s) */
   shotPotential = 0;
@@ -283,7 +305,8 @@ export class BaseSim {
     this.gliderSeen = 'docked';
     this.wasCombat = false;
     this.combatThrottled = false;
-    this.shotDemand = this.stepShotDemand = 0;
+    this.shotDemand = this.stepShotDemand = this.hpRemoved = this.fightT = this.fightInc = this.fightDrop = 0;
+    this.threatAll = this.stepThreat = -1; this.nearNeed = Infinity; this.fightPaid.fill(0);
     this.boost = 0;
     this.resetCircles();
   }
@@ -345,6 +368,8 @@ export class BaseSim {
   /** Vorrang setzen (wie Tippen); kostet nichts, wirkt sofort. */
   setPriority(c: EnergyCircle): boolean {
     if (!CIRCLES.includes(c)) return false;
+    // neue Schwellen: Vorwarnung Stufe 2 wieder scharf (die Lage ist neu, Spezifikation 6.4.2)
+    if (c !== this.priority) for (const k of this.circles) k.rearm = true;
     this.priority = c;
     this.updateRanks();
     return true;
@@ -360,7 +385,7 @@ export class BaseSim {
   }
   private resetCircles() {
     for (const k of this.circles) {
-      k.demand = 0; k.got = 0; k.supply = 1; k.throttled = false; k.active = false; k.warn = false; k.eta = null; k.clearT = 0; k.credit = 0; k.held = 0; k.req = 0; k.paid = 0;
+      k.demand = 0; k.got = 0; k.supply = 1; k.throttled = false; k.active = false; k.warn = false; k.eta = null; k.clearT = 0; k.pre = false; k.etaPre = null; k.preClearT = 0; k.rearm = true; k.credit = 0; k.held = 0; k.req = 0; k.paid = 0;
     }
     this.updateRanks();
   }
@@ -601,7 +626,7 @@ export class BaseSim {
     this.wasCombat = combat;
     for (const k of this.circles) {
       this.repayDebt(k, Infinity);
-      k.credit = 0; k.warn = false; k.eta = null; k.clearT = 0;
+      k.credit = 0; k.warn = false; k.eta = null; k.clearT = 0; k.pre = false; k.etaPre = null; k.preClearT = 0; k.rearm = true;
       if (k.throttled) { k.throttled = false; if (k.active) this.events.push({ kind: 'circleRecovered', circle: k.circle, rank: k.rank }); }
       k.active = false;
     }
@@ -642,6 +667,12 @@ export class BaseSim {
     if (starved && want) this.requestShot(h, interval, cost);
     return starved;
   }
+
+  /**
+   * Vorwarnung Stufe 2: Trefferpunkte der laufenden Welle (alle verbleibenden / davon schon erschienen, Mission.reportThreat),
+   * einmal je Schritt vor endStep. Ohne Meldung (Tests ohne Mission) gilt der Bedarf als unbekannt (Anflug zählt immer).
+   */
+  reportThreat(all: number, near: number) { this.stepThreat = all; this.stepThreatNear = near; }
 
   /** Vorwarnung: ein Turm wird ab `arrive` s mit `rate` E/s feuern wollen (Ziel vorhanden: arrive 0). */
   expectShots(rate: number, arrive: number) {
@@ -827,11 +858,16 @@ export class BaseSim {
 
   /**
    * M3.1 4.5: Bedarf/Zuteilung glätten, Drosselung (Hysterese) und Vorwarnung (Prognose) je Kreis, Ereignisse.
-   * Nachbesserung (Lead A, Spezifikation 6.4.2): Die Prognose nimmt die pessimistischste von drei Abnahmen – gemessen
-   * (netSmoothed), erwartet mit gehaltenem Schussbedarf der Türme mit Ziel (shotDemand) und erwartet ab der Ankunft anfliegender
-   * Gegner (shotPotential/shotArrive), jeweils mit Bedarf Schild und Wartung, abzüglich Erzeugung. So warnt sie, bevor teure
-   * Salven den Speicher leeren. Die Vorwarnung erlischt erst, wenn die Prognose warnClearHold s lang über warnEtaClear liegt
-   * (bzw. keine Abnahme mehr erwartet wird) – kein Flackern (Finding 9).
+   * Nachbesserung (Lead A, Spezifikation 6.4.2) – Vorwarnung in zwei Stufen:
+   * - Stufe 1 (pre, still – Kerbe pulsiert): pessimistischste von drei Abnahmen – gemessen (netSmoothed), mit gehaltenem
+   *   Schussbedarf der Türme mit Ziel (shotDemand, fällt mit warnShotFall) und ab der Ankunft anfliegender Gegner
+   *   (shotPotential/shotArrive), jeweils mit Bedarf Schild und Wartung, abzüglich Erzeugung.
+   * - Stufe 2 (warn – Ticken, „Speicher leer in“, circleWarn): Kampf-Mittel (fightEta, stückweise über die Schwellen) und
+   *   Dauerverbrauch (Kuppeln, Wartung); Anflug bzw. laufende Salve nur, wenn ein Gegner in ≤ warnArriveMax s eintrifft und die
+   *   erschienenen Gegner mehr als Reserve / warnNeedMargin brauchen (nearNeed). Nach einer Drosselung erst wieder ab Schwelle +
+   *   warnRearm (bzw. nach einem Vorrang-Wechsel).
+   * Beide Stufen erlöschen erst, wenn ihre Prognose warnClearHold s lang über warnEtaClear liegt (bzw. keine Abnahme mehr
+   * erwartet wird) – kein Flackern (Finding 9).
    */
   private updateCircles(h: number) {
     const PR = TUNING.energy.priority;
@@ -842,6 +878,19 @@ export class BaseSim {
     // erwarteter Schussbedarf: steigt sofort, fällt geglättet (Ziele wechseln, Zielwahl im Takt)
     const sd = this.stepShotDemand;
     this.shotDemand = !combat ? 0 : sd >= this.shotDemand ? sd : this.shotDemand + (sd - this.shotDemand) * (1 - Math.exp(-h / PR.warnShotFall));
+    // Stufe 2: Kampf-Mittelwerte; Energiebedarf der erschienenen Gegner = ihre Trefferpunkte · (Abnahme des Speichers je
+    // abgebautem Trefferpunkt im Kampf, mit Vorgabe warnNeedPerHp für die ersten warnNeedPriorHp)
+    const th = this.stepThreat;
+    this.stepThreat = -1;
+    if (!combat) { this.fightT = this.fightInc = this.fightDrop = this.hpRemoved = 0; this.fightPaid.fill(0); }
+    else { this.fightT += h; this.fightInc += (this.net + this.drain) * h; this.fightDrop -= this.net * h; for (let i = 0; i < 3; i++) this.fightPaid[i] += this.circles[i].paid; }
+    if (!combat || th < 0) { this.threatAll = -1; this.nearNeed = Infinity; }
+    else {
+      if (this.threatAll >= 0) this.hpRemoved += Math.max(0, this.threatAll - th);
+      this.threatAll = th;
+      const H0 = PR.warnNeedPriorHp;
+      this.nearNeed = this.stepThreatNear * Math.max(0, this.fightDrop + PR.warnNeedPerHp * H0) / (this.hpRemoved + H0);
+    }
     for (const c of this.circles) {
       c.demand += (c.req / h - c.demand) * k;
       c.got += (c.paid / h - c.got) * k;
@@ -877,23 +926,71 @@ export class BaseSim {
       const active = c.throttled && hasDemand;
       if (active && !c.active) { this.events.push({ kind: 'circleThrottled', circle: c.circle, rank: c.rank }); this.combatThrottled = true; }
       if (!c.throttled) c.active = false; else if (active) c.active = true;
-      // Prognose und Vorwarnung (mit Hysterese)
-      let eta: number | null = null;
+      // Prognose und Vorwarnung in zwei Stufen (je mit Hysterese)
+      let eta: number | null = null, etaPre: number | null = null;
       if (combat && hasDemand && !c.throttled) {
         const m = Math.max(0, free - floor);
-        if (dNet > minDrain) eta = m / dNet;
-        if (dHeld > minDrain) eta = Math.min(eta ?? Infinity, m / dHeld);
-        if (dPre > minDrain && arrive < Infinity) eta = Math.min(eta ?? Infinity, arrive + m / dPre);
+        // Stufe 1: pessimistischste der drei Abnahmen
+        if (dNet > minDrain) etaPre = m / dNet;
+        if (dHeld > minDrain) etaPre = Math.min(etaPre ?? Infinity, m / dHeld);
+        if (dPre > minDrain && arrive < Infinity) etaPre = Math.min(etaPre ?? Infinity, arrive + m / dPre);
+        // Stufe 2: Kampf-Mittel (stückweise über die Schwellen); Anflug bzw. laufende Salve nur, wenn ein Gegner in
+        // ≤ warnArriveMax s eintrifft (oder schon beschossen wird) und die erschienenen Gegner mehr als Reserve / warnNeedMargin brauchen
+        eta = this.fightEta(c, free, minDrain);
+        // Dauerverbrauch (Kuppeln, Wartung) ist nicht stoßweise: gilt sofort, soweit die Kreise bis zur Schwelle von c ziehen
+        let steady = -this.income;
+        for (let i = 1; i < 3; i++) if (cs[i].floor <= floor + 1e-9) steady += cs[i].demand;
+        if (steady > minDrain) eta = Math.min(eta ?? Infinity, m / steady);
+        // (Schüsse ziehen nur bis zur Schwelle der Abwehr – liegt sie über der von c, zählt die Salve für c nicht)
+        // (laufende Vorwarnung: Ankunftsgrenze um die Hysterese warnEtaClear − warnEta weiter, kein Flackern an der Grenze)
+        const soon = arrive <= PR.warnArriveMax + (c.warn ? PR.warnEtaClear - PR.warnEta : 0);
+        if (soon && dPre > minDrain && cs[0].floor <= floor + 1e-9 && this.nearNeed * PR.warnNeedMargin > m) eta = Math.min(eta ?? Infinity, arrive + m / dPre);
       }
       c.eta = eta;
-      if (!combat || c.throttled) { c.warn = false; c.clearT = 0; }
-      else if (!c.warn) {
-        if (c.eta !== null && c.eta <= PR.warnEta) { c.warn = true; c.clearT = 0; this.events.push({ kind: 'circleWarn', circle: c.circle, rank: c.rank, eta: c.eta }); }
-      } else if (c.eta === null || c.eta > PR.warnEtaClear) {
+      c.etaPre = etaPre;
+      if (!combat || c.throttled) { c.warn = c.pre = false; c.clearT = c.preClearT = 0; c.rearm = !combat; continue; }
+      // nach einer Drosselung tickt Stufe 2 erst wieder, wenn der Speicher warnRearm über der Schwelle war (kein Dauerticken an der Schwelle)
+      if (!c.rearm && free > floor + PR.warnRearm * cap) c.rearm = true;
+      if (!c.warn) {
+        if (c.rearm && eta !== null && eta <= PR.warnEta) { c.warn = true; c.clearT = 0; this.events.push({ kind: 'circleWarn', circle: c.circle, rank: c.rank, eta }); }
+      } else if (eta === null || eta > PR.warnEtaClear) {
         c.clearT += h;
         if (c.clearT >= PR.warnClearHold) { c.warn = false; c.clearT = 0; }
       } else c.clearT = 0;
+      if (!c.pre) {
+        if (c.warn || (etaPre !== null && etaPre <= PR.warnEta)) { c.pre = true; c.preClearT = 0; }
+      } else if (!c.warn && (etaPre === null || etaPre > PR.warnEtaClear)) {
+        c.preClearT += h;
+        if (c.preClearT >= PR.warnClearHold) { c.pre = false; c.preClearT = 0; }
+      } else c.preClearT = 0;
     }
+  }
+
+  /**
+   * Stufe 2: Zeit (s), bis der freie Speicher die Schwelle von c erreicht – mit den Kampf-Mittelwerten (bezahlt je Kreis,
+   * Erzeugung) und stückweise: unter der Schwelle eines nachrangigen Kreises zieht dieser nur noch seinen Einnahme-Anteil.
+   * null = erreicht sie nie.
+   */
+  private fightEta(c: CircleState, free: number, minDrain: number): number | null {
+    const T = Math.max(this.fightT, TUNING.energy.priority.warnAvgMinT);
+    const inc = this.fightInc / T;
+    const W = TUNING.energy.priority.weights, Wsum = W[0] + W[1] + W[2];
+    let L = free, t = 0;
+    const target = c.floor;
+    for (let guard = 0; guard < 4 && L > target + 1e-9; guard++) {
+      let d = -inc, next = target;
+      for (let i = 0; i < 3; i++) {
+        const k = this.circles[i];
+        const avg = this.fightPaid[i] / T;
+        if (k.floor < L - 1e-9) { d += avg; if (k.floor > next) next = k.floor; }
+        // unter seiner Schwelle lebt ein Kreis nur noch von seinem Einnahme-Anteil (gedrosselt: aktuelle Zuteilung)
+        else d += Math.min(avg, k.throttled ? k.got : inc * W[k.rank - 1] / Wsum);
+      }
+      if (d <= minDrain) return null;
+      t += (L - next) / d;
+      L = next;
+    }
+    return t;
   }
 
   /** Kompletter Schritt ohne Turmschüsse (Tests, Laden). */

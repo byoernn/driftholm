@@ -214,6 +214,14 @@ export const TUNING = {
        * (Abstand jenseits der Reichweite / Geschwindigkeit, mindestens warnMinApproachSpeed m/s)
        */
       warnMinApproachSpeed: 5,
+      /**
+       * Stufe 2 der Vorwarnung (Ticken + Anzeige „Speicher leer in“; Spezifikation 6.4.2): Prognose aus den Kampf-Mittelwerten
+       * (Mittel über mindestens warnAvgMinT s Sim) und dem Dauerverbrauch (Kuppeln, Wartung). Anflug bzw. laufende Salve zählen
+       * nur, wenn ein Gegner in ≤ warnArriveMax s eintrifft und die erschienenen Gegner mehr als Reserve / warnNeedMargin brauchen:
+       * Bedarf = Trefferpunkte · Abnahme des Speichers je abgebautem Trefferpunkt im Kampf (Vorgabe warnNeedPerHp E/TP für die
+       * ersten warnNeedPriorHp TP). Nach einer Drosselung tickt Stufe 2 erst wieder ab Schwelle + warnRearm (Anteil der Kapazität).
+       */
+      warnAvgMinT: 10, warnArriveMax: 8, warnNeedPerHp: 0.15, warnNeedPriorHp: 200, warnNeedMargin: 0.5, warnRearm: 0.05,
       /** Glättung des Kuppel-Versorgungsgrads (s): Anstieg; Abfall (Nachklingen, M3.1 Nachtrag) */
       supplySmoothing: 0.5,
       supplyFall: 1.5,

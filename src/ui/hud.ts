@@ -30,7 +30,8 @@ export interface PrioCircleHud {
   circle: EnergyCircle; rank: number;
   /** full = voll versorgt · throttled = gedrosselt · idle = kein Bedarf */
   state: 'full' | 'throttled' | 'idle';
-  warn: boolean; held: number;
+  /** Vorwarnung Stufe 2 (Ticken) bzw. Stufe 1 (still, nur Kerbe) */
+  warn: boolean; pre: boolean; held: number;
   /** Versorgung 0..100 (%) und Prognose (s) oder −1 */
   pct: number; eta: number;
 }
@@ -349,8 +350,9 @@ export class Hud {
       const vis = f > 0;
       if (f !== n.f) { n.f = f; if (vis) n.el.style.left = `${(f * 100).toFixed(2)}%`; }
       const c = p.circles[i];
-      const nk = (vis ? 1 : 0) | (c.warn ? 2 : 0) | (c.state === 'throttled' ? 4 : 0);
-      if (nk !== n.key) { n.key = nk; n.el.className = `notch${vis ? '' : ' gone'}${c.warn ? ' warn' : ''}${c.state === 'throttled' ? ' throttled' : ''}`; }
+      const pre = c.pre && !c.warn;
+      const nk = (vis ? 1 : 0) | (c.warn ? 2 : 0) | (c.state === 'throttled' ? 4 : 0) | (pre ? 8 : 0);
+      if (nk !== n.key) { n.key = nk; n.el.className = `notch${vis ? '' : ' gone'}${c.warn ? ' warn' : ''}${pre ? ' pre' : ''}${c.state === 'throttled' ? ' throttled' : ''}`; }
     }
     if (p.flow !== this.prioFlow) {
       this.prioFlow = p.flow;

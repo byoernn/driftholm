@@ -331,6 +331,9 @@ body.touch-mode #hud[data-mode="glider"] #glider-hud { opacity: .8; }
 #energy-notches .notch.gone { display: none; }
 
 #energy-notches .notch.warn { animation: notchWarn .5s infinite alternate; }
+/* Vorwarnung Stufe 1 (still): Kerbe pulsiert dezent gelb, langsam */
+#energy-notches .notch.pre { animation: notchPre 1.2s ease-in-out infinite alternate; }
+@keyframes notchPre { to { color: #ffe08a; border-left-color: #c9a24a; } }
 #energy-notches .notch.throttled { color: #ffb347; border-left-color: #ffb347; }
 @keyframes notchWarn { from { color: #fff3dc; border-left-color: #2b1d12; } to { color: #ffb347; border-left-color: #ffb347; box-shadow: 0 0 6px #ffb347; } }
 #energy-flow { display: inline-flex; width: 14px; height: 14px; color: #e0573c; margin-right: -6px; }

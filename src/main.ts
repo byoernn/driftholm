@@ -1578,6 +1578,7 @@ async function boot() {
         glider.step(h);
         combat.step(h);
         mission.step(h);
+        mission.reportThreat();
         sim.endStep(h);
         player.beforePhysics();
         world.step();
@@ -1695,7 +1696,7 @@ async function boot() {
   const defeatCam = { x: 0, y: 0, z: 0 };
   const prioHud: PrioHud = {
     visible: true, priority: 'defense', expanded: false, touch: false, dim: false, combat: false,
-    circles: CIRCLES.map((c) => ({ circle: c, rank: 1, state: 'full' as const, warn: false, held: 0, pct: 100, eta: -1 })),
+    circles: CIRCLES.map((c) => ({ circle: c, rank: 1, state: 'full' as const, warn: false, pre: false, held: 0, pct: 100, eta: -1 })),
     notch: { defense: 0, shield: 0, maintenance: 0 }, flow: null,
   };
   /** M3.1 3.2: Herzstein beschädigt in Ruhe (Auto-Wartung an, keine Reparatur läuft) */
@@ -1900,7 +1901,7 @@ async function boot() {
       const k = sim.circles[i], c = ph.circles[i];
       c.rank = k.rank;
       c.state = k.demand <= PRI.demandMin ? 'idle' : k.throttled ? 'throttled' : 'full';
-      c.warn = k.warn; c.held = k.held;
+      c.warn = k.warn; c.pre = k.pre; c.held = k.held;
       c.pct = Math.round(k.supply * 100);
       c.eta = k.eta ?? -1;
       ph.notch[k.circle] = k.rank > 1 ? PRI.floors[k.rank - 1] : 0;
@@ -2016,7 +2017,7 @@ async function boot() {
           // M3.1 10
           priority: sim.priority, free: sim.freeStored, autoMaintenance: sim.autoMaintenance, calmRules: sim.calmRules,
           circles: Object.fromEntries(sim.circles.map((k) => [k.circle, {
-            rank: k.rank, floor: k.floor, demand: k.demand, got: k.got, supply: k.supply, throttled: k.throttled, active: k.active, warn: k.warn, eta: k.eta, credit: k.credit, held: k.held,
+            rank: k.rank, floor: k.floor, demand: k.demand, got: k.got, supply: k.supply, throttled: k.throttled, active: k.active, warn: k.warn, eta: k.eta, pre: k.pre, etaPre: k.etaPre, credit: k.credit, held: k.held,
           }])),
           pylons: sim.sockets.filter((q) => q.state === 'ready' && q.type === 'pylon').map((q) => ({ socket: q.id, on: q.on, supply: q.supply, spin: q.spin, absorbEff: sim.absorbEff(q) })),
           shieldBoost: sim.boost,
