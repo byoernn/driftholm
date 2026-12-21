@@ -12,7 +12,7 @@ const { defaultBrowserType: _dbt, ...phone } = phoneDev as typeof phoneDev & { d
 void _dbt;
 
 /** Bedienelemente und HUD-Blöcke, die sich nicht überlappen dürfen (Eltern/Kind-Paare ausgenommen) */
-const SELS = ['.tbtn', '.time-switch', '#belt', '#energy', '#heart-medal', '#wave-line', '#glider-hud', '#time-display', '#panel .pn-btn', '#bmenu', '#view-info'];
+const SELS = ['.tbtn', '.time-switch', '#belt', '#energy', '#heart-medal', '#wave-line', '#glider-hud', '#time-display', '#panel .pn-btn', '#bmenu', '#view-info', '#score-box'];
 
 interface Box { name: string; x: number; y: number; w: number; h: number; idx: number }
 /** Sichtbare Elemente messen und Überlappungen (ohne Eltern/Kind) bestimmen – im Browser, damit contains() geht. */
@@ -71,6 +71,17 @@ function markerViolations(markers: S[], boxes: Box[]) {
   }
   return bad;
 }
+/** Gürtel: Anzeige, Deckkraft (inline), Platzgrößen und Unterkante der Zeile darüber (Energie, Welle, Herz-Medaille) */
+async function beltInfo(page: Page) {
+  return page.evaluate(() => {
+    const b = document.getElementById('belt')!;
+    const r = b.getBoundingClientRect();
+    const slots = [...b.querySelectorAll<HTMLElement>('.slot')].filter((el) => getComputedStyle(el).display !== 'none').map((el) => el.getBoundingClientRect().width);
+    const above = ['energy', 'wave-line', 'heart-medal'].map((id) => document.getElementById(id)).filter((el): el is HTMLElement => !!el && getComputedStyle(el).display !== 'none')
+      .map((el) => el.getBoundingClientRect()).filter((q) => q.right > r.left && q.left < r.right && q.height > 0);
+    return { display: getComputedStyle(b).display, opacity: b.style.opacity, top: r.top, bottom: r.bottom, slots, aboveBottom: Math.max(0, ...above.map((q) => q.bottom)) };
+  });
+}
 async function tapEl(page: Page, sel: string) {
   const b = (await page.locator(sel).first().boundingBox())!;
   await page.touchscreen.tap(b.x + b.width / 2, b.y + b.height / 2);
@@ -95,17 +106,14 @@ test.describe('QA M3 Touch – Kampf und Gleiter', () => {
       await expect(page.locator('#touch')).toHaveClass(/active/);
       const size = page.viewportSize()!;
       const report: Record<string, unknown> = {};
-      /** known: Überlappungen eines gemeldeten Befunds (F2) – als Annotation festgehalten, nicht als Fehlschlag */
-      const check = async (scene: string, withMarkers = false, known?: RegExp) => {
+      const check = async (scene: string, withMarkers = false) => {
         const m = await measure(page);
         const s = await st(page);
         const mv = withMarkers ? markerViolations(s.hud.markers, m.boxes) : [];
         report[scene] = { n: m.boxes.length, over: m.over, outside: m.outside, toastOver: m.toastOver, markers: s.hud.markers.length, markerViolations: mv };
         log(`QA-T1 ${label} ${scene}`, report[scene]);
         await page.screenshot({ path: `${SHOTS}/qa-m3-touch-${label}-${scene}.png` });
-        const knownOver = known ? m.over.filter((o: string) => known.test(o)) : [];
-        if (knownOver.length) test.info().annotations.push({ type: 'bekannter Befund F2', description: `${label} ${scene}: ${knownOver.join('; ')}` });
-        expect(m.over.filter((o: string) => !knownOver.includes(o)), `${scene}: Überlappungen`).toEqual([]);
+        expect(m.over, `${scene}: Überlappungen`).toEqual([]);
         expect(m.outside, `${scene}: außerhalb des Bildes`).toEqual([]);
         expect(mv, `${scene}: Marker zu nah an Bedienelementen`).toEqual([]);
       };
@@ -118,6 +126,17 @@ test.describe('QA M3 Touch – Kampf und Gleiter', () => {
       await ringOfEnemies(page);
       await adv(page, 40);
       await check('fuss-angriff', true);
+      // Gürtel zu Fuß: kompakt direkt unter Energie-/Wellenzeile, nicht in der Bildmitte, im Angriff gedämpft
+      const belt = await beltInfo(page);
+      log(`QA-T1 ${label} Gürtel`, belt);
+      expect(belt.display).not.toBe('none');
+      for (const w of belt.slots) { expect(w).toBeGreaterThanOrEqual(40); expect(w).toBeLessThanOrEqual(44); }
+      expect(belt.top).toBeGreaterThanOrEqual(belt.aboveBottom - 0.5);
+      expect(belt.top - belt.aboveBottom).toBeLessThan(16);
+      expect(belt.bottom).toBeLessThan(size.height * 0.3);
+      expect(Number(belt.opacity)).toBeCloseTo(TUNING.belt.attackOpacityTouch, 2);
+      // Trefferbox zeigt in der Mission die besiegten Räuber, nicht Ballontreffer
+      expect((await st(page)).hud.scoreText).toMatch(/^Räuber besiegt: \d+$/);
       // 3× per echtem Tap verweigert
       await tapEl(page, '.tseg[data-step="fast"]');
       await adv(page, 2);
@@ -135,6 +154,7 @@ test.describe('QA M3 Touch – Kampf und Gleiter', () => {
       await enterTurret(page, 0);
       await adv(page, 30);
       await check('turm-angriff', true);
+      expect((await beltInfo(page)).display, 'Gürtel im Turm ausgeblendet').toBe('none');
       await call(page, 'press', 'TouchInteract');
       await adv(page, 1);
       await call(page, 'release', 'TouchInteract');
@@ -150,6 +170,7 @@ test.describe('QA M3 Touch – Kampf und Gleiter', () => {
       await ringOfEnemies(page, 80);
       await adv(page, 30);
       await check('gleiter-angriff', true);
+      expect((await beltInfo(page)).display, 'Gürtel im Gleiter ausgeblendet').toBe('none');
       // ⌂ per Tap → Autopilot, Landung
       await tapEl(page, '.tbtn-home');
       await adv(page, 2);
@@ -163,7 +184,7 @@ test.describe('QA M3 Touch – Kampf und Gleiter', () => {
       await adv(page, 45);
       s = await st(page);
       expect(s.buildView.open).toBe(true);
-      await check('bauansicht-angriff', false, /#view-info/);
+      await check('bauansicht-angriff');
       await call(page, 'press', 'Escape'); await adv(page, 1); await call(page, 'release', 'Escape'); await adv(page, 40);
       // 5) Niederlage-Tafel
       await call(page, 'setHeartHp', 0);
@@ -192,6 +213,21 @@ test.describe('QA M3 Touch – Kampf und Gleiter', () => {
       expect(errors).toEqual([]);
     });
   }
+
+  test('QA-T3 Touch: App im Hintergrund → Pause (Feind-Schleifen stumm über showPause)', async ({ page }) => {
+    const errors = await boot(page);
+    await call(page, 'startWave', 2, { skipWarning: true });
+    await adv(page, 30);
+    expect((await st(page)).paused).toBe(false);
+    await page.evaluate(() => {
+      Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' });
+      Object.defineProperty(document, 'hidden', { configurable: true, get: () => true });
+      document.dispatchEvent(new Event('visibilitychange', { bubbles: true }));
+    });
+    await adv(page, 2);
+    expect((await st(page)).paused).toBe(true);
+    expect(errors).toEqual([]);
+  });
 
   test('QA-T2 Touch: Partikel-Obergrenze 150 bei vielen Explosionen', async ({ page }) => {
     const errors = await boot(page);

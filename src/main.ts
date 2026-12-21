@@ -226,7 +226,12 @@ async function boot() {
   }
   let saveTimer = 0;
   let saveDirty = false;
-  addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') doSave(); });
+  addEventListener('visibilitychange', () => {
+    if (document.visibilityState !== 'hidden') return;
+    doSave();
+    // Touch (Nachbesserung M3): App im Hintergrund → Pause, sonst läuft der Kampf beim Zurückkehren einfach weiter
+    if (input.usingTouch && !paused && panel === 'none') showPause();
+  });
   addEventListener('pagehide', () => doSave());
   // Zustand der Tafeln (Sieg/Niederlage) und der Niederlage-Sequenz
   let panel: Panel = 'none';
@@ -257,6 +262,8 @@ async function boot() {
     overlay.classList.remove('hidden');
     sfx.setJetpack(false);
     sfx.setGlider(false, 0);
+    // Gegner-Schleifen stumm (enemyAudio läuft in der Pause nicht; nach dem Fortsetzen stellt es die Pegel wieder her)
+    sfx.setEnemyLoops(0, 0, 0, 0);
     // Pause schließt Bauansicht und Gebäudemenü wie Abbrechen
     closeOverlays();
   };
@@ -378,7 +385,7 @@ async function boot() {
   const nearPad = (): boolean => {
     if (player.dead || mode !== 'foot') return false;
     const p = player.position;
-    return Math.hypot(p.x - glider.f.x, p.z - glider.f.z) <= GL.boardRange + 2;
+    return Math.hypot(p.x - glider.f.x, p.z - glider.f.z) <= GL.boardRange + GL.padHintExtra;
   };
   let nearGliderNow = false;
   const enterGlider = (): boolean => {
@@ -432,18 +439,21 @@ async function boot() {
     hint('Gleiter fliegt allein zum Steg');
     return true;
   };
+  let spareGliderEvents: typeof glider.events = [];
   let smokeTimer = 0;
   const gliderFwd = { x: 0, y: 0, z: 0 };
   const gliderVel = { x: 0, y: 0, z: 0 };
   const handleGliderEvents = () => {
     if (!glider.events.length) return;
     const evs = glider.events;
-    glider.events = [];
-    for (const e of evs) {
+    glider.events = spareGliderEvents;
+    spareGliderEvents = evs;
+    for (let i = 0; i < evs.length; i++) {
+      const e = evs[i];
       switch (e.kind) {
         case 'collision':
           if (mode === 'glider') { sfx.gliderBump(); rig.addShake(GL.shakePerHit * 2); }
-          burstAt('wood', e.x, e.y, e.z, 8, 6);
+          burstAt('wood', e.x, e.y, e.z, GL.fx.bump.n, GL.fx.bump.speed);
           break;
         case 'landed':
           if (e.pilot && mode === 'glider') { leaveGlider(null, null); sfx.thunk(); }
@@ -453,12 +463,12 @@ async function boot() {
         case 'autopilotCancelled': hint('Autopilot aus'); break;
         case 'destroyed': {
           const sp = spatial(e.x, e.y, e.z);
-          sfx.explosion(Math.min(sp.dist, 10), sp.pan, true);
-          burstAt('fire', e.x, e.y, e.z, C.burstBomber, 12);
-          burstAt('wood', e.x, e.y, e.z, 14, 9);
+          sfx.explosion(Math.min(sp.dist, GL.fx.destroySoundDist), sp.pan, true);
+          burstAt('fire', e.x, e.y, e.z, C.burstBomber, GL.fx.destroyFire.speed);
+          burstAt('wood', e.x, e.y, e.z, GL.fx.destroyWood.n, GL.fx.destroyWood.speed);
           if (e.pilot && mode === 'glider') {
             leaveGlider({ x: e.x, y: e.y, z: e.z }, { x: e.vx * GL.bailSpeedFactor, y: GL.ejectUpSpeed, z: e.vz * GL.bailSpeedFactor });
-            rig.addShake(0.6);
+            rig.addShake(GL.fx.destroyShake);
           }
           hud.toast(`Gleiter zerstört – Nachbau am Steg (${GL.rebuildCost} E)`);
           saveDirty = true;
@@ -467,6 +477,7 @@ async function boot() {
         default: break;
       }
     }
+    evs.length = 0;
   };
 
   // ---------- Bauansicht ----------
@@ -756,8 +767,8 @@ async function boot() {
       case 'destroyed': {
         const b = socketPos(e.socket); const s = spatial(b.x, b.y, b.z); sfx.destroyed(s.dist, s.pan);
         if (menu.open && menu.socket === e.socket) closeMenu();
-        sim.mission.stats.lost++;
-        burstAt('wood', b.x, b.y + 1.5, b.z, 14, 8);
+        if (sim.mission.phase !== 'lost') sim.mission.stats.lost++; // Statistik ab Niederlage eingefroren
+        burstAt('wood', b.x, b.y + C.fx.buildingWood.up, b.z, C.fx.buildingWood.n, C.fx.buildingWood.speed);
         if ((mode === 'turret' && e.socket === activeTurret) || e.socket === mannedLost) {
           mannedLost = -1;
           hud.toast('Turm zerstört!');
@@ -829,13 +840,15 @@ async function boot() {
 
   const burstAt = (kind: BurstKind, x: number, y: number, z: number, n: number, speed?: number) => combatView.burst(kind, x, y, z, n, speed);
   /** Treffer je Quelle und Gegnertyp (Debug-API, Balance-Messung) */
+  /** Kuppel-Durchtritte gesamt (Debug-API) */
+  let domePasses = 0;
   const hitStats = { auto: { swarmer: 0, bomber: 0 }, manned: { swarmer: 0, bomber: 0 }, glider: { swarmer: 0, bomber: 0 } };
   const handleCombatEvent = (e: CombatEvent) => {
     switch (e.kind) {
       case 'enemyHit':
         if (e.source === 'auto' || e.source === 'manned' || e.source === 'glider') hitStats[e.source][e.type]++;
         if (!e.kill && (e.source === 'manned' || e.source === 'glider')) { hud.showHit(); sfx.hit(); }
-        burstAt('spark', e.x, e.y, e.z, 4, 6);
+        burstAt('spark', e.x, e.y, e.z, C.fx.hit.n, C.fx.hit.speed);
         break;
       case 'kill': {
         mission.countKill();
@@ -845,11 +858,11 @@ async function boot() {
         const sp = spatial(e.x, e.y, e.z);
         if (sp.dist <= TUNING.audio.explosionRange) sfx.explosion(sp.dist, sp.pan, big);
         if (e.source === 'manned' || e.source === 'glider') { hud.showHit(true); sfx.kill(); }
-        burstAt('fire', e.x, e.y, e.z, big ? C.burstBomber : C.burstSwarmer, big ? 14 : 9);
-        burstAt('cold', e.x, e.y, e.z, big ? 8 : 4, 6);
+        burstAt('fire', e.x, e.y, e.z, big ? C.burstBomber : C.burstSwarmer, big ? C.fx.killFire.bomberSpeed : C.fx.killFire.swarmerSpeed);
+        burstAt('cold', e.x, e.y, e.z, big ? C.fx.killCold.bomber : C.fx.killCold.swarmer, C.fx.killCold.speed);
         // Hit-Stop nur bei eigenen Treffern (bemannt, Gleiter, Debug-Treffer), nicht bei Automatik oder Ablauf-Abschüssen
         if (big && (e.source === 'manned' || e.source === 'glider' || e.source === 'debug')) hitStop = C.hitStop;
-        if (big) rig.addShake(C.shakeBomb * Math.max(0, 1 - sp.dist / 120));
+        if (big) rig.addShake(C.shakeBomb * Math.max(0, 1 - sp.dist / C.shakeBomberRange));
         break;
       }
       case 'escaped': mission.countEscaped(); break;
@@ -866,11 +879,21 @@ async function boot() {
       case 'bombExploded': {
         const sp = spatial(e.x, e.y, e.z);
         if (sp.dist <= TUNING.audio.explosionRange) sfx.explosion(sp.dist, sp.pan, false);
-        burstAt('fire', e.x, e.y, e.z, C.burstBomb, 10);
-        if (!e.air) { burstAt('wood', e.x, e.y, e.z, 6, 7); rig.addShake(C.shakeBomb * Math.max(0, 1 - sp.dist / 60)); }
+        burstAt('fire', e.x, e.y, e.z, C.burstBomb, C.fx.bombFire.speed);
+        if (!e.air) { burstAt('wood', e.x, e.y, e.z, C.fx.bombWood.n, C.fx.bombWood.speed); rig.addShake(C.shakeBomb * Math.max(0, 1 - sp.dist / C.shakeBombRange)); }
         break;
       }
-      case 'boltImpact': burstAt('spark', e.x, e.y, e.z, 3, 5); break;
+      case 'boltImpact': burstAt('spark', e.x, e.y, e.z, C.fx.boltImpact.n, C.fx.boltImpact.speed); break;
+      case 'domePass': {
+        // warmer Ring an der Durchtrittsstelle, Normale der Halbellipsoid-Hülle (M3 5.3)
+        const b = baseView.socketBottom(e.pylon), s = sim.sockets[e.pylon];
+        const R = buildingStats('pylon', s.variant ?? 'crystal').domeRadius, Ry = R * TUNING.build.buildings.pylon.domeHeight;
+        combatView.domeRing(e.x, e.y, e.z, (e.x - b.x) / (R * R), (e.y - b.y) / (Ry * Ry), (e.z - b.z) / (R * R));
+        const sp = spatial(e.x, e.y, e.z);
+        if (sp.dist <= TUNING.audio.explosionRange) sfx.shieldPlop(sp.dist, sp.pan);
+        domePasses++;
+        break;
+      }
       case 'damage': {
         if (e.target.kind === 'heart') { heartFlash = TUNING.heart.medalFlash; heartView.hit(); sfx.heartHit(); }
         else if (e.target.kind === 'socket') hpShow[e.target.id] = C.hpBarAfterHit;
@@ -887,6 +910,9 @@ async function boot() {
     const k = parseRelicKey(r.key);
     return k ? `${relicName(k.type, k.variant)} – am Herzstein` : '';
   };
+  let spareSimEvents: SimEvent[] = [];
+  let spareCombatEvents: CombatEvent[] = [];
+  let spareMissionEvents: MissionEvent[] = [];
   const handleMissionEvent = (e: MissionEvent) => {
     switch (e.kind) {
       case 'warning': {
@@ -932,9 +958,14 @@ async function boot() {
     input.lockOnClick = false;
     if (document.pointerLockElement) document.exitPointerLock();
   };
+  /** KI-Zustand vor der Niederlage-Sequenz (Debug setEnemyAI bleibt erhalten) */
+  let aiBeforeDefeat = true;
   const startDefeat = () => {
     if (defeatTimer >= 0) return;
     defeatTimer = 0;
+    // Gegner schweben nur noch und feuern nicht (Nachbesserung M3); Statistik ist ab 'lost' eingefroren
+    aiBeforeDefeat = combat.aiEnabled;
+    combat.aiEnabled = false;
     closeOverlays();
     if (mode === 'turret') exitTurret();
     forceDockGlider();
@@ -947,6 +978,7 @@ async function boot() {
   const endDefeat = () => {
     defeatTimer = -1;
     combat.clearAll();
+    combat.aiEnabled = aiBeforeDefeat;
     combatView.clearParticles();
     combatView.setWarning([]);
     rig.startTransition();
@@ -1053,7 +1085,7 @@ async function boot() {
         for (const g of w.groups) {
           if (n >= markerCand.length) break;
           const a = g.dir * DEG, c = markerCand[n++];
-          c.x = Math.cos(a) * TUNING.waves.spawnDistance; c.z = Math.sin(a) * TUNING.waves.spawnDistance; c.y = 30; c.d = TUNING.waves.spawnDistance; c.kind = 'group';
+          c.x = Math.cos(a) * TUNING.waves.spawnDistance; c.z = Math.sin(a) * TUNING.waves.spawnDistance; c.y = C.groupMarkerHeight; c.d = TUNING.waves.spawnDistance; c.kind = 'group';
         }
       }
     }
@@ -1068,7 +1100,7 @@ async function boot() {
     // Bedienelemente (Touch) zwischenspeichern
     blockerTimer -= dt;
     if (input.usingTouch && blockerTimer <= 0 && n > 0) {
-      blockerTimer = 0.5;
+      blockerTimer = C.markerBlockerInterval;
       blockerRects = [];
       for (const sel of TOUCH_CONTROLS) document.querySelectorAll(sel).forEach((el) => {
         const b = (el as HTMLElement).getBoundingClientRect();
@@ -1120,7 +1152,7 @@ async function boot() {
       if (!e.alive || e.type !== 'bomber' || e.hp >= e.maxHp - 1e-6 || panel !== 'none') continue;
       const d = Math.hypot(e.x - camera.position.x, e.y - camera.position.y, e.z - camera.position.z);
       if (d > C.enemyHpRange) continue;
-      tmpV.set(e.x, e.y + 3.2, e.z).project(camera);
+      tmpV.set(e.x, e.y + C.enemyBarLift, e.z).project(camera);
       if (tmpV.z >= 1 || Math.abs(tmpV.x) > 1 || Math.abs(tmpV.y) > 1) continue;
       const bar = enemyBars[b++];
       bar.visible = true; bar.x = (tmpV.x + 1) / 2 * W; bar.y = (1 - tmpV.y) / 2 * H; bar.ratio = e.hp / e.maxHp;
@@ -1416,6 +1448,7 @@ async function boot() {
           jumpEdge = false;
         }
         // M3: Erzeugung/Pylone → Türme → Kampf → Mission → Bau/Reparatur (Herzstein gleichrangig)
+        sim.gliderAtPad = glider.state === 'docked';
         sim.beginStep(h);
         stepTurrets(h);
         glider.step(h);
@@ -1441,28 +1474,17 @@ async function boot() {
       handleGliderEvents();
       if (glider.present && sim.glider.hp < GL.hp * GL.smokeBelow && glider.state !== 'docked') {
         smokeTimer -= simDt;
-        if (smokeTimer <= 0) { smokeTimer = GL.smokeInterval; burstAt('smoke', glider.f.x, glider.f.y + 0.2, glider.f.z, 1, 1.5); }
+        if (smokeTimer <= 0) { smokeTimer = GL.smokeInterval; burstAt('smoke', glider.f.x, glider.f.y + GL.fx.smoke.up, glider.f.z, GL.fx.smoke.n, GL.fx.smoke.speed); }
       }
       player.update(simDt, acc / h);
       if (!player.dead && mode === 'foot') sim.pickupAt(player.position.x, player.position.y, player.position.z);
       targets.update(simDt, gameTime);
 
       // Ereignisse der Simulation
-      if (sim.events.length) {
-        const evs = sim.events;
-        sim.events = [];
-        for (const e of evs) handleEvent(e);
-      }
-      if (combat.events.length) {
-        const evs = combat.events;
-        combat.events = [];
-        for (const e of evs) handleCombatEvent(e);
-      }
-      if (mission.events.length) {
-        const evs = mission.events;
-        mission.events = [];
-        for (const e of evs) handleMissionEvent(e);
-      }
+      // Ereignislisten tauschen statt neu anlegen (keine Allokation pro Frame; Handler dürfen neue Ereignisse erzeugen)
+      if (sim.events.length) spareSimEvents = drainEvents(sim, spareSimEvents, handleEvent);
+      if (combat.events.length) spareCombatEvents = drainEvents(combat, spareCombatEvents, handleCombatEvent);
+      if (mission.events.length) spareMissionEvents = drainEvents(mission, spareMissionEvents, handleMissionEvent);
       if (menu.open && menu.socket !== HEART_MENU && sim.sockets[menu.socket].state === 'empty') closeMenu();
       // Niederlage-Sequenz (Echtzeit), danach Tafel
       if (defeatTimer >= 0) { defeatTimer += dt; if (defeatTimer >= TUNING.mission.defeatTime - 1e-9) endDefeat(); }
@@ -1482,8 +1504,8 @@ async function boot() {
     heartView.update(hr, crackStage(hr), simDt, paused ? 0 : dt, defeatTimer >= 0 ? Math.min(1, defeatTimer / TUNING.mission.defeatTime) : 0);
     combatView.sync(combat, simDt, paused ? 0 : dt);
     gliderView.sync(glider, paused ? 0 : dt, simDt, sim.glider.state === 'rebuilding' ? 1 - sim.glider.rebuildLeft / GL.rebuildTime : -1, camera);
-    launchPad.lamp.visible = glider.state !== 'launching' || Math.floor(realClock * 6) % 2 === 0;
-    launchPad.sock.rotation.y = launchPad.angle - (TUNING.wind.fromDeg + 180) * DEG + Math.sin(realClock * 2.3) * 0.12 * sim.wind;
+    launchPad.lamp.visible = glider.state !== 'launching' || Math.floor(realClock * GL.padLampToggles) % 2 === 0;
+    launchPad.sock.rotation.y = launchPad.angle - (TUNING.wind.fromDeg + 180) * DEG + Math.sin(realClock * GL.sockSwayRate) * GL.sockSwayAmp * sim.wind;
     if (!paused) sfx.setGlider(mode === 'glider' && glider.state !== 'docked', glider.f.speed / GL.speedBoost);
     if (!paused) { sfx.update(dt); enemyAudio(); }
     for (let i = 0; i < hpShow.length; i++) hpShow[i] = Math.max(0, hpShow[i] - dt);
@@ -1585,7 +1607,7 @@ async function boot() {
 
   const touchCtx: TouchContext = { mode: 'foot', paused: false, interactLabel: '', gear: false, timeStep: 'normal', reserve: 1, reserveLow: false, timeDenied: false, canConfirm: false };
   const hudCtx: HudState = {
-    mode: 'foot', fuel: 1, heat: 0, overheated: false, turretStarved: false, score: 0, barrel: null, gamepad: false, touch: false,
+    mode: 'foot', fuel: 1, heat: 0, overheated: false, turretStarved: false, score: 0, scoreLabel: 'Treffer', attack: false, barrel: null, gamepad: false, touch: false,
     energy: { stored: 0, capacity: 0, netSmoothed: 0, starved: false, wind: 0 },
     time: { step: 'normal', display: 1, sinceChange: 0, reserve: 0, reserveMax: 0, denied: false },
     belt: { slots: [], selected: 0, stackLimit: 0 },
@@ -1610,7 +1632,7 @@ async function boot() {
       const dx = e.x - f.x, dy = e.y - f.y, dz = e.z - f.z, d = Math.hypot(dx, dy, dz);
       if (d > 1e-3 && d < W.speed * W.life && (dx * gliderFwd.x + dy * gliderFwd.y + dz * gliderFwd.z) / d >= cosMax) { g.warm = true; break; }
     }
-    if (!input.usingTouch && !input.usingGamepad && glider.state === 'flying') { ghSteer.x = input.mouseStick.x * 60; ghSteer.y = -input.mouseStick.y * 60; g.steer = ghSteer; }
+    if (!input.usingTouch && !input.usingGamepad && glider.state === 'flying') { ghSteer.x = input.mouseStick.x * GL.steerDotPx; ghSteer.y = -input.mouseStick.y * GL.steerDotPx; g.steer = ghSteer; }
     else g.steer = null;
     return g;
   };
@@ -1630,7 +1652,10 @@ async function boot() {
     const head = `<b>${relicName(k.type, k.variant)}</b>${slot.n > 1 ? ` ×${slot.n}` : ''}`;
     const vals = `${fmt(st.cost, 0)} E · ${fmt(st.buildTime, 0)} s · ${rateText(k.type, k.variant, sim.wind)}`;
     const keys = input.usingTouch ? '' : `<div class="vi-keys">${keyHint('A/D', '←/→')} Sockel · ${keyHint('LMB', 'A')} Bauen · ${keyHint('R', 'LB/RB')} Relikt · ${keyHint('X', 'Y')} Ablegen · ${keyHint('RMB', 'B')} Zurück</div>`;
-    return { html: `<div>${head} · ${vals}</div><div>${sock}${amber ? ' · <span class="amber">Speicher reicht nicht – Bau dauert länger</span>' : ''}</div>${keys}`, amber };
+    const warn = amber ? ' · <span class="amber">Speicher reicht nicht – Bau dauert länger</span>' : '';
+    // Touch: eine Zeile, Sockel vorn (wird bei Platzmangel nicht abgeschnitten) – hält die Kopfleiste flach (QA F2)
+    if (input.usingTouch) return { html: `<div>${sock}</div><div>${head} · ${vals}${warn}</div>`, amber };
+    return { html: `<div>${head} · ${vals}</div><div>${sock}${warn}</div>${keys}`, amber };
   };
 
   const heartCol = new THREE.Color(), heartColFull = new THREE.Color(TUNING.heart.colorFull), heartColMid = new THREE.Color(TUNING.heart.colorMid);
@@ -1703,7 +1728,12 @@ async function boot() {
     const hs = hudCtx;
     hs.mode = mode; hs.fuel = player.state.fuel; hs.heat = t ? t.heatRatio : 0; hs.overheated = t ? t.isOverheated : false;
     hs.turretStarved = mode === 'turret' && sim.turretStarved;
-    hs.score = targets.score; hs.barrel = barrel; hs.gamepad = pad; hs.touch = input.usingTouch;
+    // Zähler oben rechts: in der laufenden Mission Abschüsse, sonst (?test angehalten) Übungsballon-Treffer wie in M1
+    const missionLive = !mission.paused;
+    hs.score = missionLive ? sim.mission.stats.kills : targets.score;
+    hs.scoreLabel = missionLive ? 'Räuber besiegt:' : 'Treffer';
+    hs.attack = sim.mission.phase === 'attack';
+    hs.barrel = barrel; hs.gamepad = pad; hs.touch = input.usingTouch;
     hs.energy.stored = e.stored; hs.energy.capacity = e.capacity; hs.energy.netSmoothed = e.netSmoothed; hs.energy.starved = e.starved; hs.energy.wind = e.wind;
     const ht = hs.time;
     ht.step = timeCtl.step; ht.display = timeCtl.displayFactor; ht.sinceChange = timeCtl.sinceChange; ht.reserve = timeCtl.reserve; ht.reserveMax = timeCtl.reserveMax; ht.denied = timeDenied;
@@ -1840,7 +1870,7 @@ async function boot() {
         })),
         combat: {
           enemyShots: combat.boltCount, bombs: combat.bombCount, playerShots: combat.shotCount, particles: combatView.particleCount,
-          hitStop, absorbed: combat.absorbedEnergy, hits: hitStats, shotsTotal: combat.shotsFired, lastDamage: combat.lastDamage, defeatTimer, aiEnabled: combat.aiEnabled,
+          hitStop, absorbed: combat.absorbedEnergy, domePasses, hits: hitStats, shotsTotal: combat.shotsFired, lastDamage: combat.lastDamage, defeatTimer, aiEnabled: combat.aiEnabled,
         },
         turrets: sim.sockets.filter((q) => q.state === 'ready' && q.type === 'turret').map((q) => {
           const tt = baseView.turret(q.id);
@@ -1875,6 +1905,7 @@ async function boot() {
         audio: { lowpass: sfx.fxLowpass, drums: sfx.drums, horn: sfx.horn, voices: sfx.voiceCount },
         hud: {
           toast: hud.toastText, slowmo: document.body.classList.contains('slowmo'),
+          scoreText: document.getElementById('score-box')?.textContent?.replace(/\s+/g, ' ').trim() ?? '',
           waveText: hud.waveText, heartText: hud.heartTextValue, markers: markerSnapshot(), markersShown,
           overlay: panel === 'none' ? 'none' : panel, panelSel, panelArmed, panelButtons: panel === 'none' ? [] : panelButtons(),
         },
@@ -2036,6 +2067,15 @@ async function boot() {
 }
 
 /** Auf dem Smartphone: Vollbild und Querformat (wo der Browser es erlaubt). */
+/** Hängt die volle Ereignisliste gegen die leere Ersatzliste aus, verarbeitet sie und gibt sie geleert als neue Ersatzliste zurück. */
+function drainEvents<T>(src: { events: T[] }, spare: T[], fn: (e: T) => void): T[] {
+  const evs = src.events;
+  src.events = spare;
+  for (let i = 0; i < evs.length; i++) fn(evs[i]);
+  evs.length = 0;
+  return evs;
+}
+
 function enterFullscreenLandscape() {
   const el = document.documentElement;
   const req = el.requestFullscreen?.bind(el);

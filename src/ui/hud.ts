@@ -30,6 +30,10 @@ export interface HudState {
   mode: 'foot' | 'turret' | 'glider';
   fuel: number; heat: number; overheated: boolean; turretStarved: boolean;
   score: number; barrel?: { x: number; y: number } | null; gamepad: boolean; touch: boolean;
+  /** Beschriftung des Zählers oben rechts: „Treffer“ (Übungsballons) bzw. „Räuber besiegt:“ (Mission läuft) */
+  scoreLabel: string;
+  /** Angriff läuft (Touch: Gürtel halbtransparent) */
+  attack: boolean;
   energy: { stored: number; capacity: number; netSmoothed: number; starved: boolean; wind: number };
   time: { step: 'slow' | 'normal' | 'fast'; display: number; sinceChange: number; reserve: number; reserveMax: number; denied: boolean };
   belt: { slots: readonly (BeltSlot | null)[]; selected: number; stackLimit: number };
@@ -74,6 +78,8 @@ export class Hud {
   private crosshair = $('crosshair');
   private barrelMark = $('barrel-mark');
   private score = $('score');
+  private scoreLabel = $('score-label');
+  private beltTouchTimer = 0;
   private hitmark = $('hitmark');
   private backend = $('backend');
   private energyFill = $('energy-fill');
@@ -143,6 +149,9 @@ export class Hud {
   onMenuRow: ((index: number) => void) | null = null;
 
   constructor() {
+    document.documentElement.style.setProperty('--slot-touch', `${TUNING.belt.slotPxTouch}px`);
+    // Berührung macht den (im Angriff halbtransparenten) Gürtel kurz voll sichtbar – Capture, weil die Plätze selbst stoppen
+    this.beltEl.addEventListener('pointerdown', () => { this.beltTouchTimer = TUNING.belt.touchFullTime; }, { capture: true });
     for (let i = 0; i < TUNING.belt.slotsMax; i++) {
       const el = document.createElement('div');
       el.className = 'slot empty';
@@ -307,7 +316,9 @@ export class Hud {
       this.barrelMark.style.opacity = '1';
       this.barrelMark.style.transform = `translate(${s.barrel.x}px, ${s.barrel.y}px)`;
     } else this.barrelMark.style.opacity = '0';
-    this.score.textContent = String(s.score);
+    const sc = String(s.score);
+    if (this.score.textContent !== sc) this.score.textContent = sc;
+    if (this.scoreLabel.textContent !== s.scoreLabel) this.scoreLabel.textContent = s.scoreLabel;
     this.hitTimer = Math.max(0, this.hitTimer - dt);
     this.hitmark.style.opacity = this.hitTimer > 0 ? String(Math.min(1, this.hitTimer / TUNING.combat.hitMarkTime)) : '0';
     if (this.hitTimer <= 0 && this.killMark) { this.killMark = false; this.hitmark.classList.remove('kill'); }
@@ -371,8 +382,15 @@ export class Hud {
     this.pulseTimer = Math.max(0, this.pulseTimer - dt);
     this.slotEls.forEach((el, i) => el.classList.toggle('pulse', this.pulseTimer > 0 && i === this.pulseSlot));
     const beltVisible = s.mode === 'foot' || s.viewOpen;
-    this.beltEl.style.opacity = !beltVisible ? '0' : s.viewOpen || s.touch || this.beltIdle < TUNING.belt.dimAfter ? '1' : String(TUNING.belt.dimOpacity);
+    this.beltTouchTimer = Math.max(0, this.beltTouchTimer - dt);
+    let bo = '1';
+    if (!beltVisible) bo = '0';
+    else if (s.touch) { if (s.attack && !s.viewOpen && this.beltTouchTimer <= 0) bo = String(TUNING.belt.attackOpacityTouch); }
+    else if (!s.viewOpen && this.beltIdle >= TUNING.belt.dimAfter) bo = String(TUNING.belt.dimOpacity);
+    if (this.beltEl.style.opacity !== bo) this.beltEl.style.opacity = bo;
     this.beltEl.classList.toggle('hidden', !beltVisible);
+    // Touch: im Turm und im Gleiter ganz aus (Nachbesserung M3)
+    this.beltEl.classList.toggle('gone', s.touch && !beltVisible);
     const bh = s.gamepad && beltVisible && !s.viewOpen ? '<kbd>←</kbd><kbd>→</kbd> · <kbd>X</kbd> Bauen' : '';
     if (this.beltHint.innerHTML !== bh) this.beltHint.innerHTML = bh;
 

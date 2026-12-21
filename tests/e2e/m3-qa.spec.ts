@@ -59,7 +59,9 @@ test.describe('QA M3 – Ablauf Niederlage / Sieg / Checkpoint', () => {
     const cp = await cpState(page);
     log('QA-1 Checkpoint', cp);
     expect(cp.heart).toBe(555);
-    expect(cp.gliderHp).toBeCloseTo(80, 5);
+    // Nachbesserung: angedockt repariert sich der Gleiter am Steg (+6 HP/s), deshalb > 80 im Checkpoint
+    expect(cp.gliderHp).toBeGreaterThan(80);
+    expect(cp.gliderHp).toBeLessThan(TUNING.glider.hp);
     // im Angriff alles verändern
     await advQ(page, 16 * 60);
     expect((await st(page)).mission.phase).toBe('attack');
@@ -1001,6 +1003,24 @@ test.describe('QA M3 – Nachprüfung Gegner im echten Spiel (C9, C10)', () => {
     expect(r.sockDmg).toBeGreaterThan(0);
     expect(r.sockDmg % 6).toBeCloseTo(0, 6);
     expect(r.maxMove).toBeLessThan(0.01);
+    expect(errors).toEqual([]);
+  });
+
+  test('QA-17 Trefferbox: ?test zeigt Ballontreffer, in der Mission „Räuber besiegt: N“ (Ballons zählen dort nicht)', async ({ page }) => {
+    const errors = await boot(page);
+    let s = await st(page);
+    expect(s.mission.paused).toBe(true);
+    expect(s.hud.scoreText).toMatch(/^Treffer \d+$/);
+    await call(page, 'startWave', 1, { skipWarning: true });
+    await adv(page, 10);
+    s = await st(page);
+    expect(s.hud.scoreText).toBe('Räuber besiegt: 0');
+    const e0 = s.enemies[0];
+    await call(page, 'damageEnemy', e0.id, 1e4);
+    await adv(page, 10);
+    s = await st(page);
+    expect(s.mission.kills).toBe(1);
+    expect(s.hud.scoreText).toBe('Räuber besiegt: 1');
     expect(errors).toEqual([]);
   });
 });

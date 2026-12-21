@@ -81,6 +81,12 @@ export class CombatView {
   private shots: THREE.InstancedMesh;
   private parts: THREE.InstancedMesh;
   private streaks: THREE.InstancedMesh;
+  /** Kuppel-Durchtritte (M3 5.3): warme Ringe, gepoolt, ein Draw-Call */
+  private rings: THREE.InstancedMesh;
+  private ringPool: { life: number; x: number; y: number; z: number; nx: number; ny: number; nz: number }[] = [];
+  private zAxis = new THREE.Vector3(0, 0, 1);
+  private cRing = new THREE.Color('#ffc870');
+  private lastCount = new Map<THREE.InstancedMesh, number>();
   private particles: Particle[] = [];
   private maxParticles: number;
   private m = new THREE.Matrix4();
@@ -142,7 +148,10 @@ export class CombatView {
     sg.setAttribute('color', new THREE.BufferAttribute(col, 3));
     this.streakMat = new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, fog: false });
     this.streaks = mk(sg, this.streakMat, 12);
-    this.all = [this.swarmers, this.swarmerGlow, this.bombers, this.bomberGlow, this.bolts, this.bombs, this.shots, this.parts, this.streaks];
+    const ringMat = new THREE.MeshBasicMaterial({ color: '#ffffff', transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide });
+    this.rings = mk(new THREE.RingGeometry(0.38, 0.5, 20), ringMat, C.domeRings);
+    for (let i = 0; i < C.domeRings; i++) { this.rings.setColorAt(i, this.cRing); this.ringPool.push({ life: 0, x: 0, y: 0, z: 0, nx: 0, ny: 1, nz: 0 }); }
+    this.all = [this.swarmers, this.swarmerGlow, this.bombers, this.bomberGlow, this.bolts, this.bombs, this.shots, this.parts, this.streaks, this.rings];
     scene.add(this.group);
   }
 
@@ -150,6 +159,14 @@ export class CombatView {
   setWarning(dirs: readonly number[]) {
     this.streakDirs.length = 0;
     for (const d of dirs) if (!this.streakDirs.includes(d)) this.streakDirs.push(d);
+  }
+
+  /** Kuppel-Durchtritt: Ring an (x, y, z), Ebene senkrecht zur Normalen (nx, ny, nz); voller Pool → ältester wird ersetzt. */
+  domeRing(x: number, y: number, z: number, nx: number, ny: number, nz: number) {
+    let r = this.ringPool[0];
+    for (const q of this.ringPool) { if (q.life <= 0) { r = q; break; } if (q.life < r.life) r = q; }
+    const l = Math.hypot(nx, ny, nz) || 1;
+    r.life = TUNING.combat.domeRingTime; r.x = x; r.y = y; r.z = z; r.nx = nx / l; r.ny = ny / l; r.nz = nz / l;
   }
 
   /** Partikel-Ausbruch; bei voller Grenze werden neue Effekte kleiner (weniger Teile). */
@@ -256,12 +273,35 @@ export class CombatView {
       }
     }
     this.streaks.count = this.streakAlpha > 0.01 ? n : 0;
+    // Kuppel-Ringe: wachsen und verblassen (additiv → Farbe gegen Schwarz)
+    n = 0;
+    const RT = TUNING.combat.domeRingTime, RS = TUNING.combat.domeRingSize;
+    for (const r of this.ringPool) {
+      if (r.life <= 0) continue;
+      r.life -= realDt;
+      if (r.life <= 0) continue;
+      const k = r.life / RT;
+      this.dir.set(r.nx, r.ny, r.nz);
+      this.q.setFromUnitVectors(this.zAxis, this.dir);
+      const sc = RS * (1.4 - 0.4 * k);
+      this.m.compose(this.p.set(r.x, r.y, r.z), this.q, this.s.set(sc, sc, sc));
+      this.rings.setMatrixAt(n, this.m);
+      this.rings.setColorAt(n, this.c.copy(this.cRing).multiplyScalar(k));
+      n++;
+    }
+    this.rings.count = n;
+    // Hochladen nur, wenn sich etwas ändern kann; leere Pools nicht zeichnen
     for (const im of this.all) {
-      im.instanceMatrix.needsUpdate = true;
-      if (im.instanceColor) im.instanceColor.needsUpdate = true;
+      const last = this.lastCount.get(im) ?? -1;
+      im.visible = im.count > 0;
+      if (im.count > 0 || last !== 0) {
+        im.instanceMatrix.needsUpdate = true;
+        if (im.instanceColor) im.instanceColor.needsUpdate = true;
+      }
+      this.lastCount.set(im, im.count);
     }
   }
 
   /** Alles ausblenden (Niederlage). */
-  clearParticles() { for (const p of this.particles) p.life = 0; }
+  clearParticles() { for (const p of this.particles) p.life = 0; for (const r of this.ringPool) r.life = 0; }
 }
