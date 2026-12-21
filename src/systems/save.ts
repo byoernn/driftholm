@@ -68,7 +68,7 @@ function serializeBase(sim: BaseSim, savedAt: number): SaveData {
     version: TUNING.save.version,
     savedAt,
     time: sim.time,
-    energy: sim.stored,
+    energy: sim.storedNet,
     belt: sim.belt.slots.map((s) => (s ? { key: s.key, n: s.n } : null)),
     beltSelected: sim.belt.selected,
     beltSlots: sim.belt.slotCount,

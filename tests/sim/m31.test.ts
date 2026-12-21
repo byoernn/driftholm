@@ -16,10 +16,16 @@ const RUNS = (env.RUNS ?? 'M1,M3,M4,M5,M6,M7,M8,K,E,M9').split(',');
 const mean = (a: number[]) => (a.length ? a.reduce((x, y) => x + y, 0) / a.length : NaN);
 const f = (n: number, d = 0) => (Number.isFinite(n) ? n.toFixed(d) : '-');
 const all = (g: (s: number) => Scenario) => Promise.all(SEEDS.map((s) => runScenario(g(s))));
+/** Vorwarnzeit je Kreis über alle Seeds und Wellen: min / Ø, Anzahl gemessener Drosselungen, davon ohne Vorwarnung */
+const lead = (r: Result[], k: 'defense' | 'shield' | 'maintenance') => {
+  const l = r.flatMap((q) => q.circles[k].leads);
+  const w = `Vorwarnung Ø${f(mean(r.map((q) => q.circles[k].warnTime)))}s in Ø${f(mean(r.map((q) => q.circles[k].warnOns)), 1)} Einsätzen`;
+  return (l.length ? `min ${f(Math.min(...l), 1)}s Ø${f(mean(l), 1)}s (${l.length}×, ohne ${l.filter((x) => x <= 0).length})` : '-') + ` · ${w}`;
+};
 const line = (name: string, r: Result[]) => {
   const c = (k: 'defense' | 'shield' | 'maintenance') => {
     const w = r.map((q) => q.circles[k].firstWarn).filter((x) => x >= 0), t = r.map((q) => q.circles[k].firstThrottle).filter((x) => x >= 0);
-    return `${k[0].toUpperCase()}: warn ${w.length}×Ø${f(mean(w))}s thr ${t.length}×Ø${f(mean(t))}s dur Ø${f(mean(r.map((q) => q.circles[k].throttled)))}s sup Ø${f(100 * mean(r.map((q) => q.circles[k].supplyAvg)))}%/min${f(100 * Math.min(...r.map((q) => q.circles[k].supplyMin)))}% Vorwarnzeit min ${f(Math.min(...r.map((q) => q.circles[k].lead).filter((x) => x >= 0)), 1)}s`;
+    return `${k[0].toUpperCase()}: warn ${w.length}×Ø${f(mean(w))}s thr ${t.length}×Ø${f(mean(t))}s dur Ø${f(mean(r.map((q) => q.circles[k].throttled)))}s sup Ø${f(100 * mean(r.map((q) => q.circles[k].supplyAvg)))}%/min${f(100 * Math.min(...r.map((q) => q.circles[k].supplyMin)))}% Vorwarnzeit ${lead(r, k)}`;
   };
   console.log(`${name}: ${r.map((q) => q.phase).join(',')} | heartDmg Ø${f(mean(r.map((q) => q.heartDmg)))} [${r.map((q) => q.heartDmg).join(',')}] heartEnd Ø${f(mean(r.map((q) => q.heartEnd)))} (Bomben Ø${f(mean(r.map((q) => q.heartBy.bomb)))} Bolzen Ø${f(mean(r.map((q) => q.heartBy.bolt)))} gedämpft Ø${f(mean(r.map((q) => q.heartBy.absorbed)))}) | bldDmg Ø${f(mean(r.map((q) => q.buildingDmg)))} turretsLost Ø${f(mean(r.map((q) => q.turretsLost)), 1)} | minE Ø${f(mean(r.map((q) => q.minEnergy)))} Eend Ø${f(mean(r.map((q) => q.energyEnd)))} | shieldSup Ø${f(100 * mean(r.map((q) => q.shieldSupplyAvg)))}% switches Ø${f(mean(r.map((q) => q.switches)))} Schild-Zeit Ø${f(mean(r.map((q) => q.shieldTime)))}s | Schüsse auto Ø${f(mean(r.map((q) => q.shots.auto)))} (Notbetrieb Ø${f(mean(r.map((q) => q.shots.autoFree)))}) T Ø${f(mean(r.map((q) => q.time)))}s\n   ${c('defense')}\n   ${c('shield')}\n   ${c('maintenance')}`);
   if (r[0].waves.length > 1) console.log(`   Wellen: ${r.map((q) => q.waves.map((w) => `${w.wave}:${w.phase[0]}${w.heartDmg}`).join(' ')).join(' | ')}`);

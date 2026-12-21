@@ -181,10 +181,11 @@ export class Hud {
   private notchesEl = $('energy-notches');
   private flowEl = $('energy-flow');
   private heartWrench = $('heart-wrench');
-  private prioBtns: { el: HTMLElement; dot: HTMLElement; cnt: HTMLElement; label: HTMLElement; circle: EnergyCircle; cls: string; held: number; text: string }[] = [];
-  private notchEls: { el: HTMLElement; circle: EnergyCircle; left: string; cls: string }[] = [];
+  /** je Kreis-Symbol die zuletzt geschriebenen Werte (Zahlen-Schlüssel – Texte nur bei Änderung bauen) */
+  private prioBtns: { el: HTMLElement; dot: HTMLElement; cnt: HTMLElement; label: HTMLElement; circle: EnergyCircle; key: number; held: number; textKey: number; rank: number }[] = [];
+  private notchEls: { el: HTMLElement; circle: EnergyCircle; f: number; key: number }[] = [];
+  private prioKey = -1;
   private prioTouch: boolean | null = null;
-  private prioCls = '';
   private prioFlow: EnergyCircle | null | undefined = undefined;
   private prioTouchTimer = 0;
   private wrenchOn = false;
@@ -199,6 +200,9 @@ export class Hud {
 
   constructor() {
     document.documentElement.style.setProperty('--slot-touch', `${TUNING.belt.slotPxTouch}px`);
+    // M3.1 Weiche (Touch): Tippziel und Deckkraft in Turm/Gleiter aus tuning.ts
+    document.documentElement.style.setProperty('--prio-touch', `${TUNING.energy.priority.touchTargetPx}px`);
+    document.documentElement.style.setProperty('--prio-dim', String(TUNING.energy.priority.touchDimOpacity));
     // Berührung macht den (im Angriff halbtransparenten) Gürtel kurz voll sichtbar – Capture, weil die Plätze selbst stoppen
     this.beltEl.addEventListener('pointerdown', () => { this.beltTouchTimer = TUNING.belt.touchFullTime; }, { capture: true });
     for (let i = 0; i < TUNING.belt.slotsMax; i++) {
@@ -261,22 +265,25 @@ export class Hud {
       this.prioList.appendChild(label);
       el.addEventListener('pointerdown', (e) => {
         e.preventDefault(); e.stopPropagation();
+        // Zeiger festhalten: zieht die Maus/der Finger vom Symbol weg, kommt das Loslassen trotzdem hier an (sonst hinge die Aktion)
+        try { el.setPointerCapture(e.pointerId); } catch { /* synthetische Ereignisse */ }
         this.prioTouchTimer = TUNING.energy.priority.touchFullTime;
         this.onPrioPress?.(c, true);
       });
       const up = (e: PointerEvent) => { e.preventDefault(); e.stopPropagation(); this.onPrioPress?.(c, false); };
       el.addEventListener('pointerup', up);
       el.addEventListener('pointercancel', up);
+      el.addEventListener('lostpointercapture', () => this.onPrioPress?.(c, false));
       el.addEventListener('contextmenu', (e) => e.preventDefault());
       this.prioEl.appendChild(el);
-      this.prioBtns.push({ el, dot: el.querySelector('.dot')!, cnt: el.querySelector('.cnt')!, label, circle: c, cls: '', held: -1, text: '' });
+      this.prioBtns.push({ el, dot: el.querySelector('.dot')!, cnt: el.querySelector('.cnt')!, label, circle: c, key: -1, held: -1, textKey: -1, rank: -1 });
       const n = document.createElement('i');
       n.className = 'notch';
       n.dataset.c = c;
       n.innerHTML = CIRCLE_ICONS[c];
       n.style.transition = `left ${TUNING.energy.priority.notchMoveTime}s ease-in-out`;
       this.notchesEl.appendChild(n);
-      this.notchEls.push({ el: n, circle: c, left: '', cls: '' });
+      this.notchEls.push({ el: n, circle: c, f: -1, key: -1 });
     }
     this.prioEl.appendChild(this.prioList);
     this.prioEta.className = 'peta';
@@ -300,35 +307,50 @@ export class Hud {
     }
     this.prioTouchTimer = Math.max(0, this.prioTouchTimer - dt);
     const dim = p.dim && this.prioTouchTimer <= 0;
-    const cls = `${p.visible ? '' : 'gone'} ${p.expanded ? 'expanded' : ''} ${dim ? 'dim' : ''} ${p.combat ? 'combat' : 'calm'}`;
-    if (cls !== this.prioCls) { this.prioCls = cls; this.prioEl.className = cls; }
+    // Zustände als Zahlen-Schlüssel vergleichen; Klassen und Texte nur bei Änderung bauen (keine Strings je Bild)
+    const pk = (p.visible ? 1 : 0) | (p.expanded ? 2 : 0) | (dim ? 4 : 0) | (p.combat ? 8 : 0);
+    if (pk !== this.prioKey) {
+      this.prioKey = pk;
+      this.prioEl.className = `${p.visible ? '' : 'gone'} ${p.expanded ? 'expanded' : ''} ${dim ? 'dim' : ''} ${p.combat ? 'combat' : 'calm'}`;
+    }
     for (let i = 0; i < this.prioBtns.length; i++) {
       const b = this.prioBtns[i];
       const c = p.circles[i];
-      const bc = `pc r${c.rank} ${c.state}${c.warn ? ' warn' : ''}${c.held > 0 ? ' held' : ''}${c.circle === p.priority ? ' first' : ''}`;
-      if (bc !== b.cls) { b.cls = bc; b.el.className = bc; }
+      const st = c.state === 'idle' ? 0 : c.state === 'throttled' ? 1 : 2;
+      const first = c.circle === p.priority;
+      const key = c.rank | (st << 2) | (c.warn ? 16 : 0) | (c.held > 0 ? 32 : 0) | (first ? 64 : 0);
+      if (key !== b.key) {
+        b.key = key;
+        b.el.className = `pc r${c.rank} ${c.state}${c.warn ? ' warn' : ''}${c.held > 0 ? ' held' : ''}${first ? ' first' : ''}`;
+      }
       if (c.held !== b.held) { b.held = c.held; b.cnt.textContent = c.held > 0 ? String(c.held) : ''; }
+      // Liste (Zeitlupe) nach Rang sortiert: Vorrang oben
+      if (c.rank !== b.rank) { b.rank = c.rank; b.label.style.order = String(c.rank); }
       if (p.expanded) {
-        const name = CIRCLE_NAMES[c.circle];
-        let text: string;
-        if (c.state === 'idle') text = `${name}: kein Bedarf`;
-        else if (c.state === 'throttled') text = `${name}: ${c.pct} %`;
-        else if (c.eta >= 0) text = `${name} drosselt in ${Math.floor(c.eta / 60)}:${String(Math.floor(c.eta % 60)).padStart(2, '0')}`;
-        else text = `${name}: ${c.pct} %`;
-        if (c.held > 0) text += ` · ${c.held} wartet`;
-        if (text !== b.text) { b.text = text; b.label.textContent = text; }
-        b.label.className = `pl ${c.state}${c.warn ? ' warn' : ''}`;
+        const etaS = c.state === 'full' && c.eta >= 0 ? Math.floor(c.eta) : -1;
+        const tk = key + 128 * (etaS + 1) + 128 * 100000 * (c.pct + 1) + 128 * 100000 * 1000 * c.held;
+        if (tk !== b.textKey) {
+          b.textKey = tk;
+          const name = CIRCLE_NAMES[c.circle];
+          let text: string;
+          if (c.state === 'idle') text = `${name}: kein Bedarf`;
+          else if (c.state === 'throttled') text = `${name}: ${c.pct} %`;
+          else if (etaS >= 0) text = `${name} drosselt in ${Math.floor(etaS / 60)}:${String(etaS % 60).padStart(2, '0')}`;
+          else text = `${name}: ${c.pct} %`;
+          if (c.held > 0) text += ` · ${c.held} wartet`;
+          b.label.textContent = text;
+          b.label.className = `pl ${c.state}${c.warn ? ' warn' : ''}`;
+        }
       }
     }
     for (let i = 0; i < this.notchEls.length; i++) {
       const n = this.notchEls[i];
       const f = p.notch[n.circle];
       const vis = f > 0;
-      const left = vis ? `${(f * 100).toFixed(2)}%` : '';
-      if (left !== n.left) { n.left = left; if (vis) n.el.style.left = left; }
+      if (f !== n.f) { n.f = f; if (vis) n.el.style.left = `${(f * 100).toFixed(2)}%`; }
       const c = p.circles[i];
-      const nc = `notch${vis ? '' : ' gone'}${c.warn ? ' warn' : ''}${c.state === 'throttled' ? ' throttled' : ''}`;
-      if (nc !== n.cls) { n.cls = nc; n.el.className = nc; }
+      const nk = (vis ? 1 : 0) | (c.warn ? 2 : 0) | (c.state === 'throttled' ? 4 : 0);
+      if (nk !== n.key) { n.key = nk; n.el.className = `notch${vis ? '' : ' gone'}${c.warn ? ' warn' : ''}${c.state === 'throttled' ? ' throttled' : ''}`; }
     }
     if (p.flow !== this.prioFlow) {
       this.prioFlow = p.flow;

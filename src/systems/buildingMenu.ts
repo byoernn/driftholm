@@ -100,7 +100,7 @@ export function menuHeader(s: SocketSim, wind: number): MenuHeader {
     hp: Math.round(s.hp), maxHp: Math.round(st.hp),
     rate: rateText(type, variant, type === 'windmill' ? wind : undefined),
     progress: s.state === 'building' ? s.progress : null,
-    paused: s.state === 'building' && s.waiting,
+    paused: s.state === 'building' && s.stalled,
     pylon: type === 'pylon' && s.state === 'ready' ? `${s.on ? 'an' : 'aus'} · ${!s.on ? 'ohne Strom' : s.spin <= 0 ? 'Ruhebetrieb' : `Versorgung ${Math.round(s.supply * 100)} %`}` : '',
   };
 }

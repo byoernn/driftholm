@@ -24,6 +24,8 @@ kbd { display: inline-block; padding: 1px 7px; margin: 0 2px; border-radius: 5px
 
 /* ---------- Touch-Steuerung ---------- */
 html, body { touch-action: none; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; overscroll-behavior: none; }
+/* Lead-Playtest L1: kein blaues Tipp-Rechteck auf Touch-Knöpfen (Weiche, Zeitschalter, Bau-Knöpfe, Menü, Gürtel) */
+*, *::before, *::after { -webkit-tap-highlight-color: transparent; }
 .mob { display: none; }
 body.touch-mode .mob { display: block; }
 body.touch-mode span.mob { display: inline; }
@@ -66,7 +68,7 @@ body.touch-mode #fuel { left: calc(50% + 56px); }
 #energy { position: absolute; left: 50%; top: 12px; transform: translateX(-50%); display: flex; align-items: center; gap: 8px; text-shadow: 0 1px 3px #000a; }
 #energy-bar { position: relative; width: 220px; height: 18px; border-radius: 9px; background: #2b1d12e6; border: 2px solid #6b4a30; box-shadow: inset 0 1px 3px #000a, 0 1px 5px #0008; overflow: hidden; }
 #energy-fill { position: absolute; inset: 0; background: linear-gradient(#e6c46a, #c9a24a 55%, #9c7a32); transform-origin: left; }
-#energy-text { position: absolute; inset: 0; text-align: center; font-size: 12px; line-height: 18px; font-weight: bold; color: #fff8ec; text-shadow: 0 0 3px #000, 0 1px 2px #000; }
+#energy-text { position: absolute; inset: 0; z-index: 2; text-align: center; font-size: 12px; line-height: 18px; font-weight: bold; color: #fff8ec; text-shadow: 0 0 3px #000, 0 1px 2px #000; }
 #energy-net { min-width: 58px; font-size: 13px; font-weight: bold; color: #a9c35a; }
 #energy-net.neg { color: #e0573c; }
 #energy.starved #energy-bar { animation: starve 1s infinite; }
@@ -203,7 +205,8 @@ body.touch-mode.build-view #view-info { bottom: auto; top: calc(50px + env(safe-
 body.touch-mode.build-view #view-info > div { display: inline; }
 body.touch-mode.build-view #view-info > div + div::before { content: ' · '; }
 body.touch-mode #hud.view #toast { bottom: auto; top: calc(50px + env(safe-area-inset-top)); left: calc(210px + env(safe-area-inset-left)); right: calc(76px + env(safe-area-inset-right));
-  transform: none; text-align: center; z-index: 2; background: #2b1d12; padding: 6px 8px; border-radius: 10px; overflow: hidden; text-overflow: ellipsis; }
+  transform: none; text-align: center; z-index: 2; background: #2b1d12; padding: 6px 8px; border-radius: 10px; overflow: hidden; text-overflow: ellipsis;
+  line-height: 1.3; min-height: 1.3em; }
 body.touch-mode #hold-ring { display: none; }
 .tbtn-gear { width: 48px; height: 48px; right: calc(18px + env(safe-area-inset-right)); top: calc(114px + env(safe-area-inset-top)); font-size: 24px; }
 .tbtn-confirm { width: 84px; height: 84px; right: calc(22px + env(safe-area-inset-right)); bottom: calc(22px + env(safe-area-inset-bottom)); background: #5f8f3acc; }
@@ -322,7 +325,7 @@ body.touch-mode #hud[data-mode="glider"] #glider-hud { opacity: .8; }
 
 /* ---------- M3.1: Energie-Weiche, Kerben, Herz-Erinnerung ---------- */
 #energy-barwrap { position: relative; }
-#energy-notches { position: absolute; inset: 0; pointer-events: none; }
+#energy-notches { position: absolute; inset: 0; pointer-events: none; z-index: 1; }
 #energy-notches .notch { position: absolute; top: -3px; bottom: -3px; width: 0; border-left: 2px solid #2b1d12; box-shadow: 1px 0 0 #fff3c499; color: #fff3dc; }
 #energy-notches .notch svg { position: absolute; left: -7px; top: -13px; width: 12px; height: 12px; filter: drop-shadow(0 0 2px #000); }
 #energy-notches .notch.gone { display: none; }
@@ -353,15 +356,15 @@ body.touch-mode #hud[data-mode="glider"] #glider-hud { opacity: .8; }
 #prio .pc.held .cnt::before { content: '⧗'; margin-right: 1px; }
 #prio { position: relative; }
 #prio .plist { display: none; position: absolute; top: 100%; left: 0; margin-top: 4px; padding: 3px 6px; border-radius: 7px; background: #1d3550d9; border: 1px solid #8fd0ff88; pointer-events: none; z-index: 2; }
-#prio.expanded .plist { display: block; }
+#prio.expanded .plist { display: flex; flex-direction: column; }
 #prio .pl { white-space: nowrap; font-size: 11px; font-weight: bold; color: #fff3dc; text-shadow: 0 1px 2px #000; line-height: 1.35; }
 #prio .pl.throttled, #prio .pl.warn { color: #ffb347; }
 #prio .pl.idle { opacity: .7; }
 #prio.expanded .pc { border-color: #8fd0ff; }
 #prio.expanded .pc.first { border-color: #c9a24a; }
 body.touch-mode #prio { position: absolute; left: calc(66px + env(safe-area-inset-left)); top: calc(64px + env(safe-area-inset-top)); gap: 6px; transition: opacity .2s; }
-body.touch-mode #prio.dim { opacity: .8; }
-body.touch-mode #prio .pc, body.touch-mode #prio .pc.first { width: 40px; height: 40px; }
+body.touch-mode #prio.dim { opacity: var(--prio-dim, .8); }
+body.touch-mode #prio .pc, body.touch-mode #prio .pc.first { width: var(--prio-touch, 40px); height: var(--prio-touch, 40px); }
 body.touch-mode #prio .pc .pi { width: 20px; height: 20px; }
 body.touch-mode #prio .pc.first .pi { width: 24px; height: 24px; }
 body.touch-mode #prio .pl { font-size: 10px; }
@@ -372,5 +375,6 @@ body.touch-mode #heart-medal { pointer-events: auto; }
 #prio .peta { position: absolute; top: 100%; left: 0; margin-top: 4px; white-space: nowrap; font-size: 12px; font-weight: bold; color: #ffb347; text-shadow: 0 0 3px #000, 0 1px 2px #000; pointer-events: none; animation: blink .5s infinite alternate; }
 #prio .peta:empty { display: none; }
 body.touch-mode #prio .peta { font-size: 11px; }
-/* Touch: Energieleiste am oberen Bildrand – Kerben-Symbole in die Leiste (rechts neben der Kerbe), sonst abgeschnitten */
-body.touch-mode #energy-notches .notch svg { left: 2px; top: auto; bottom: 1px; width: 10px; height: 10px; }
+/* Touch: Energieleiste am oberen Bildrand – Kerben-Symbole in die Leiste, links neben der Kerbe (weg von der mittigen Zahl,
+   L2); die Zahl liegt darüber (z-index) und bleibt mit Schatten lesbar */
+body.touch-mode #energy-notches .notch svg { left: -12px; top: auto; bottom: 1px; width: 10px; height: 10px; opacity: .85; }

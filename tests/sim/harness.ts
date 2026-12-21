@@ -15,7 +15,7 @@ import { buildingStats, type BuildingType, type Variant } from '../../src/system
 import { createIsland } from '../../src/world/island';
 import { Turret } from '../../src/turret/turret';
 import { aimError, anglesFromDir, autoTarget, autoTrack, rotateTurret } from '../../src/turret/turretLogic';
-import { newAutoRuns, newAutoShot, stepAutoTurret, type AutoTurretCtx } from '../../src/turret/autoTurret';
+import { newAutoRuns, newAutoShot, stepAutoTurret, stepMannedTurret, type AutoTurretCtx } from '../../src/turret/autoTurret';
 
 /** Tuning-Überschreibungen für Messreihen: "enemies.swarmer.weaveDeg=0;combat.autoTurret.spreadDeg=2" (Zahlen; Listen als 1,2,3). */
 export function applyOverrides(ov: string | undefined) {
@@ -50,6 +50,8 @@ export interface Scenario {
   /** Automatik dieser Türme aus (Menü-Schalter) */
   autoOff?: number[];
   trace?: string[];
+  /** Messsonde nach jedem Schritt (Diagnose: Zeit seit Angriffsbeginn, Simulationszeit) */
+  probe?: (sim: BaseSim, atk: number, simT: number) => void;
   /** M3.1: Vorrang-Stellung zu Beginn */
   priority?: EnergyCircle;
   /** M3.1: Vorrang zu festen Zeitpunkten (s seit Angriffsbeginn der jeweiligen Welle) */
@@ -82,6 +84,13 @@ export interface CircleStats {
    * je Welle (nur Drosselungen ohne Vorrang-Wechsel in den letzten 2 s – ein Wechsel drosselt absichtlich sofort; -1 = nie)
    */
   firstWarn: number; firstThrottle: number; lead: number;
+  /**
+   * Vorwarnzeit je Welle (erste Drosselung ohne Vorrang-Wechsel in den 2 s davor): Dauer der Vorwarnung, die unmittelbar vor der
+   * Drosselung lief (auch aus der Vorwarnungs-Phase der Mission heraus); 0 = Drosselung ohne Vorwarnung
+   */
+  leads: number[];
+  /** Zeit mit Vorwarnung (s, Kampf) und Zahl der Vorwarnungs-Einsätze (Flackern) */
+  warnTime: number; warnOns: number;
   /** mittlere und kleinste Versorgung (got/Bedarf) in Schritten mit Bedarf */
   supplyAvg: number; supplyMin: number;
 }
@@ -112,7 +121,7 @@ export interface Result {
   switches: number; shieldTime: number;
 }
 
-const newCs = (): CircleStats => ({ throttled: 0, firstWarn: -1, firstThrottle: -1, lead: -1, supplyAvg: 1, supplyMin: 1 });
+const newCs = (): CircleStats => ({ throttled: 0, firstWarn: -1, firstThrottle: -1, lead: -1, leads: [], warnTime: 0, warnOns: 0, supplyAvg: 1, supplyMin: 1 });
 
 let island: ReturnType<typeof createIsland> | null = null;
 let nb: ReturnType<typeof createIsland> | null = null;
@@ -230,12 +239,10 @@ export async function runScenario(sc: Scenario): Promise<Result> {
     }
     else autoTrack(t.state, h, -1);
     rotateTurret(t.state, h, true);
-    // wie main.ts: will feuern, darf nicht zahlen → Notbetrieb, Bedarf melden (Einnahme-Teilung)
-    const starved = sim.shotStarved(h, T.fireInterval, want);
-    const shot = t.step(h, want, { intervalMul: starved ? TUNING.build.buildings.turret.starvedIntervalMul : 1, heatMul: buildingStats('turret', s.variant!).heatMul });
+    // derselbe Schritt wie main.ts: will feuern, darf nicht zahlen → Notbetrieb, Bedarf melden (Einnahme-Teilung)
+    const { shot } = stepMannedTurret(t, s.variant!, h, want, sim);
     if (shot) {
       if (e) res.shotsAt.manned[e.type]++;
-      if (!starved) sim.payShot();
       shotDir.x = shot.dir.x; shotDir.y = shot.dir.y; shotDir.z = shot.dir.z;
       combat.aimAssist(shot.origin.x, shot.origin.y, shot.origin.z, shotDir, T.aimAssistDeg);
       combat.fireShot(shot.origin.x, shot.origin.y, shot.origin.z, shotDir.x, shotDir.y, shotDir.z, { source: 'manned' });
@@ -251,8 +258,9 @@ export async function runScenario(sc: Scenario): Promise<Result> {
   let scriptI = 0, shieldWarned = false;
   let lastSwitch = -Infinity;
   const setPrio = (c: EnergyCircle) => { if (sim.priority !== c) { sim.setPriority(c); res.switches++; lastSwitch = simT; } };
-  /** je Welle: Zeitpunkt der ersten Vorwarnung, Drosselung schon gezählt */
+  /** je Welle: Beginn der laufenden Vorwarnung (simT, -1 = keine), Drosselung schon gezählt; Kampf im letzten Schritt */
   const wWarn = { defense: -1, shield: -1, maintenance: -1 }, wThr = { defense: false, shield: false, maintenance: false };
+  let wasCombat = false;
   const bot = () => {
     if (mission.phase !== 'attack') return;
     const sp = sc.priorityScript;
@@ -279,6 +287,7 @@ export async function runScenario(sc: Scenario): Promise<Result> {
     combat.step(h);
     mission.step(h);
     sim.endStep(h);
+    sc.probe?.(sim, atk, simT);
     if (sc.trace) for (const ev of sim.events) if (ev.kind === 'circleWarn' || ev.kind === 'circleThrottled') sc.trace.push(`${atk.toFixed(1)} W${sim.mission.wavesDone + 1} E${sim.stored.toFixed(0)} net${sim.netSmoothed.toFixed(1)} ${sim.priority[0]} ${ev.kind} ${ev.circle}`);
     sim.events.length = 0;
     for (const ev of combat.events) {
@@ -297,23 +306,29 @@ export async function runScenario(sc: Scenario): Promise<Result> {
       }
     }
     combat.events = [];
-    for (const ev of mission.events) if (ev.kind === 'attack') {
-      atk = 0; scriptI = 0; shieldWarned = false;
-      for (const c of CIRCLES) { wWarn[c] = -1; wThr[c] = false; }
-    }
+    for (const ev of mission.events) if (ev.kind === 'attack') { atk = 0; scriptI = 0; shieldWarned = false; }
     mission.events = [];
+    // Vorwarnzeit: Welle beginnt mit dem Kampf (Vorwarnungs-Phase oder direkt Angriff)
+    if (sim.inCombat && !wasCombat) for (const c of CIRCLES) { wWarn[c] = -1; wThr[c] = false; }
+    wasCombat = sim.inCombat;
+    if (sim.inCombat) {
+      for (const c of CIRCLES) {
+        const k = sim.circle(c), st = res.circles[c];
+        if (k.active && !wThr[c]) {
+          wThr[c] = true;
+          if (simT - lastSwitch > 2) { const l = wWarn[c] >= 0 ? simT - wWarn[c] : 0; st.leads.push(l); st.lead = st.lead < 0 ? l : Math.min(st.lead, l); }
+        }
+        // laufende Vorwarnung merken (warn erlischt im Schritt der Drosselung – deshalb erst nach der Auswertung)
+        if (k.warn) { st.warnTime += h; if (wWarn[c] < 0) { wWarn[c] = simT; st.warnOns++; } } else if (!k.active) wWarn[c] = -1;
+      }
+    }
     if (sc.infiniteEnergy) sim.setEnergy(sim.capacity);
     res.minEnergy = Math.min(res.minEnergy, sim.stored);
     if (mission.phase === 'attack' && atk >= 0) {
       for (const c of CIRCLES) {
         const k = sim.circle(c), st = res.circles[c];
         if (k.warn && st.firstWarn < 0) st.firstWarn = atk;
-        if (k.warn && wWarn[c] < 0) wWarn[c] = atk;
         if (k.active) { st.throttled += h; if (st.firstThrottle < 0) st.firstThrottle = atk; }
-        if (k.active && !wThr[c]) {
-          wThr[c] = true;
-          if (simT - lastSwitch > 2) { const l = wWarn[c] >= 0 ? atk - wWarn[c] : 0; st.lead = st.lead < 0 ? l : Math.min(st.lead, l); }
-        }
         if (k.demand > TUNING.energy.priority.demandMin) { supSum[c] += k.supply; supN[c]++; st.supplyMin = Math.min(st.supplyMin, k.supply); }
       }
       for (const s of sim.sockets) if (s.state === 'ready' && s.type === 'pylon' && s.on) { shieldSum += s.supply * s.spin; shieldN++; }

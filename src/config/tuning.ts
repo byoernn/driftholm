@@ -205,8 +205,15 @@ export const TUNING = {
       creditCap: 2,
       /** Vorwarnung ab Prognose (s Sim), nur bei Bilanz unter warnNet (E/s); Erholung bei Schwelle + Hysterese (Anteil der Kapazität) */
       warnEta: 10, warnNet: -0.1, warnHysteresis: 0.02,
-      /** Vorwarnung erlischt erst wieder über dieser Prognose (s Sim) – kein Flackern */
-      warnEtaClear: 12,
+      /** Vorwarnung erlischt erst, wenn die Prognose warnClearHold s (Sim) lang über warnEtaClear liegt oder fehlt – kein Flackern */
+      warnEtaClear: 12, warnClearHold: 1.5,
+      /** Prognose (Nachbesserung): erwarteter Schussbedarf der Türme mit Ziel fällt mit dieser Zeitkonstante (s Sim), steigt sofort */
+      warnShotFall: 15,
+      /**
+       * Prognose vor dem Kontakt: Türme ohne Ziel melden ihren vollen Schussbedarf ab der geschätzten Ankunft des nächsten Gegners
+       * (Abstand jenseits der Reichweite / Geschwindigkeit, mindestens warnMinApproachSpeed m/s)
+       */
+      warnMinApproachSpeed: 5,
       /** Glättung des Kuppel-Versorgungsgrads (s): Anstieg; Abfall (Nachklingen, M3.1 Nachtrag) */
       supplySmoothing: 0.5,
       supplyFall: 1.5,
@@ -222,7 +229,7 @@ export const TUNING = {
       soundCooldown: 2,
       /** Ticken der Vorwarnung (Hz, Echtzeit) */
       tickHz: 2,
-      /** Touch: Deckkraft der Weiche in Turm/Gleiter, volle Deckkraft nach Berührung (s Echtzeit); Tippziel (px) */
+      /** Touch: Deckkraft der Weiche in Turm/Gleiter, volle Deckkraft nach Berührung (s Echtzeit); Tippziel (px) – als CSS-Variablen gesetzt */
       touchDimOpacity: 0.8, touchFullTime: 2, touchTargetPx: 40,
       /** Kuppel flackert unter diesem Versorgungsgrad */
       flickerBelow: 0.5,
@@ -230,8 +237,10 @@ export const TUNING = {
   },
   /** M3.1: Wartung (Spezifikation M3-1 3) */
   maintenance: {
-    /** Auto-Wartung in Ruhe; Herzstein ausgenommen (3.2) */
-    autoInCalm: true, includeHeart: false,
+    /** Auto-Wartung in Ruhe; Herzstein ist nie dabei (3.2, nur ausdrücklich) */
+    autoInCalm: true,
+    /** Herz-Erinnerung in Ruhe erst ab diesem Schaden (HP) – kein Hinweis für Rundungsreste */
+    heartRemindMinDamage: 0.5,
     /** automatische Aufträge warten im Kampf, außer bei Vorrang „Wartung“ */
     holdAutoInCombat: true,
     /** Halten am Steg für ausdrücklichen Gleiter-Auftrag (s Echtzeit, wie Gebäudemenü) */
@@ -460,6 +469,8 @@ export const TUNING = {
         /** M3.1: Deckkraft-Faktor der Kuppel im Ruhebetrieb bzw. als Untergrenze bei Teilversorgung; Flackern (Hz) */
         domeMatte: 0.35,
         domeFlickerHz: 7,
+        /** Flackertiefe unter flickerBelow (Anteil der Helligkeit, der flackert) */
+        domeFlickerDepth: 0.4,
         /** Kuppel: Grund-Deckkraft, Atmen (Amplitude, Hz), Kristall-Drehung (°/s) */
         domeOpacity: 0.16,
         domeBreathAmp: 0.05,
@@ -954,6 +965,8 @@ export const TUNING = {
     /** Nicken umkehren (Flugsimulator-Gewohnheit); im Pausemenü umschaltbar */
     /** M3.1 Kapitel 8: Flugzeug-Logik als Standard (Stick hoch = Nase runter); gespeicherte Wahl des Spielers hat Vorrang */
     invertPitch: true,
+    /** M3.1 8: Erst-Hinweis zur Nick-Richtung beim ersten Gleiterstart je Gerät (s Echtzeit) */
+    pitchHintTime: 4,
     /** Boost: Vorrat (s), Aufladen (s je s) nach rechargeDelay s ohne Boost */
     boostTime: 3,
     boostRegen: 1 / 3,

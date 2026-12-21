@@ -9,7 +9,7 @@ import { createSky } from './world/sky';
 import { Player } from './player/player';
 import type { Turret } from './turret/turret';
 import { dirFromAngles } from './turret/turretLogic';
-import { newAutoRuns, newAutoShot, stepAutoTurret, type AutoTurretCtx, type AutoTurretRun } from './turret/autoTurret';
+import { newAutoRuns, newAutoShot, stepAutoTurret, stepMannedTurret, type AutoTurretCtx, type AutoTurretRun } from './turret/autoTurret';
 import { CameraRig } from './camera/cameraRig';
 import { DEG, Rng } from './core/math';
 import { Targets } from './world/targets';
@@ -404,8 +404,19 @@ async function boot() {
     hud.toast(rebuild ? `Nachbau läuft · ${GL.rebuildCost} E` : 'Gleiter wird repariert');
     return true;
   };
+  /** M3.1 8: Erst-Hinweis zur Nick-Richtung beim ersten Gleiterstart je Gerät */
+  const PITCH_HINT_KEY = 'driftholm.hint.gliderPitch';
+  const gliderPitchHint = () => {
+    try {
+      if (localStorage.getItem(PITCH_HINT_KEY)) return;
+      localStorage.setItem(PITCH_HINT_KEY, '1');
+    } catch { return; }
+    const stick = input.usingTouch || input.usingGamepad ? 'Stick' : 'Maus';
+    queueToast(`${stick} hoch = Nase ${glider.invertPitch ? 'runter' : 'hoch'} · umstellbar im Pausemenü`, GL.pitchHintTime);
+  };
   const enterGlider = (): boolean => {
     if (!glider.board()) return false;
+    gliderPitchHint();
     closeOverlays();
     rig.startTransition(GL.boardCamTime);
     rig.resetGlider();
@@ -486,7 +497,8 @@ async function boot() {
             leaveGlider({ x: e.x, y: e.y, z: e.z }, { x: e.vx * GL.bailSpeedFactor, y: GL.ejectUpSpeed, z: e.vz * GL.bailSpeedFactor });
             rig.addShake(GL.fx.destroyShake);
           }
-          hud.toast(sim.isHeldAuto() ? 'Gleiter zerstört – Nachbau nach der Welle' : `Gleiter zerstört – Nachbau am Steg (${GL.rebuildCost} E)`);
+          // endStep hat den Nachbau dieses Schritts schon eingeordnet: wartet er (Kampf, kein Auftrag), folgt er nach der Welle
+          hud.toast(sim.glider.held ? 'Gleiter zerstört – Nachbau nach der Welle' : `Gleiter zerstört – Nachbau am Steg (${GL.rebuildCost} E)`);
           saveDirty = true;
           break;
         }
@@ -518,7 +530,9 @@ async function boot() {
   /** Kamera-Ziel vor dem Einpassen (Inselmitte, zur Figur hin verschoben) */
   const viewBaseFocus = { x: 0, y: 0, z: 0 };
   /** Touch-Bedienflächen der Bauansicht (CSS-px), die keinen Sockel-Marker verdecken dürfen (B13). */
-  const TOUCH_BLOCKERS = ['#belt', '#energy', '.time-switch', '.tbtn-pause', '.tbtn-cancel', '.tbtn-confirm', '.tbtn-drop', '#view-info', '#prio'];
+  // #toast: Toast-Band der Bauansicht (style.css body.touch-mode #hud.view #toast, feste Breite, min. eine Zeile hoch, auch
+  // unsichtbar vermessen) – seit die Energie-Weiche oben links Platz belegt, dürfen Sockel nicht unter den Toast rücken
+  const TOUCH_BLOCKERS = ['#belt', '#energy', '.time-switch', '.tbtn-pause', '.tbtn-cancel', '.tbtn-confirm', '.tbtn-drop', '#view-info', '#prio', '#toast'];
   const touchBlockers = (): PxRect[] => {
     const out: PxRect[] = [];
     for (const sel of TOUCH_BLOCKERS) {
@@ -527,9 +541,6 @@ async function boot() {
       const b = el.getBoundingClientRect();
       if (b.width > 0 && b.height > 0 && getComputedStyle(el).display !== 'none') out.push({ x: b.x, y: b.y, w: b.width, h: b.height });
     }
-    // Toast-Band der Bauansicht (style.css: body.touch-mode #hud.view #toast – top 50, links 210, rechts 76, eine Zeile ≈ 31 px):
-    // seit die Energie-Weiche (M3.1) oben links Platz belegt, rückt der Ausschnitt nach rechts – Sockel dürfen nicht unter den Toast
-    out.push({ x: 210, y: 50, w: Math.max(0, innerWidth - 286), h: 32 });
     return out;
   };
   const computeViewPoints = () => {
@@ -615,15 +626,23 @@ async function boot() {
   /** Herzstein-Erinnerung in dieser Ruhephase schon gezeigt */
   let heartReminded = false;
   const prioKey = () => (input.usingTouch ? '' : input.usingGamepad ? ' [View]' : ' [V]');
-  const setPriority = (c: EnergyCircle) => {
-    sim.setPriority(c);
+  /**
+   * Rückmeldung zum Umschalten: Klang und sofort ein kurzer Toast. Ein gerade sichtbarer anderer Toast geht dabei nicht verloren:
+   * er rückt an den Anfang der Warteschlange und kommt danach noch einmal (früher überschrieben).
+   */
+  const announcePriority = () => {
     sfx.leverClack();
-    hud.toast(`Vorrang: ${CIRCLE_NAMES[c]}`, PRI.switchToastTime);
+    const text = `Vorrang: ${CIRCLE_NAMES[sim.priority]}`;
+    for (let i = toastQueue.length - 1; i >= 0; i--) if (toastQueue[i].text.startsWith('Vorrang: ')) toastQueue.splice(i, 1);
+    const cur = hud.toastText;
+    if (cur && !cur.startsWith('Vorrang: ')) toastQueue.unshift({ text: cur, time: TUNING.ui.toastTime, calm: cur === toastShown.text && toastShown.calm });
+    hud.toast(text, PRI.switchToastTime);
     saveDirty = true;
   };
+  const setPriority = (c: EnergyCircle) => { sim.setPriority(c); announcePriority(); };
   /** V / View weiterschalten, Symbol antippen/anklicken wählt direkt – in allen Modi, nicht in Pause/Tafeln (Aufrufer). */
   const handlePriority = () => {
-    if (input.pressed('priorityNext')) setPriority(CIRCLES[(CIRCLES.indexOf(sim.priority) + 1) % CIRCLES.length]);
+    if (input.pressed('priorityNext')) { sim.cyclePriority(); announcePriority(); }
     if (input.pressed('priorityDefense')) setPriority('defense');
     if (input.pressed('priorityShield')) setPriority('shield');
     if (input.pressed('priorityMaintenance')) setPriority('maintenance');
@@ -878,8 +897,9 @@ async function boot() {
       case 'gliderRebuilt': sfx.bell(); hud.toast('Gleiter nachgebaut – bereit am Steg'); saveDirty = true; break;
       case 'circleWarn': break;
       case 'circleThrottled': case 'circleRecovered': onCircleEvent(e); break;
+      case 'energyShort': queueToast('Energie war knapp – mehr Erzeuger bauen', TUNING.ui.toastTime, true); break;
       case 'maintenanceStart':
-        queueToast(`Wartung läuft: ${[e.buildings > 0 ? `${e.buildings} ${e.buildings === 1 ? 'Gebäude' : 'Gebäude'}` : '', e.glider ? 'Gleiter' : ''].filter(Boolean).join(', ')} · ≈ ${Math.round(e.cost)} E`);
+        queueToast(`Wartung läuft: ${[e.buildings > 0 ? `${e.buildings} ${e.buildings === 1 ? 'Gebäude' : 'Gebäude'}` : '', e.glider ? 'Gleiter' : ''].filter(Boolean).join(', ')} · ≈ ${Math.round(e.cost)} E`, TUNING.ui.toastTime, true);
         saveDirty = true; break;
       default: saveDirty = true;
     }
@@ -895,8 +915,14 @@ async function boot() {
   /** HP-Leiste je Sockel nach Treffer sichtbar (Echtzeit) */
   const hpShow: number[] = sim.sockets.map(() => 0);
   /** Zweiter Toast nach dem ersten (Wellenende → Belohnung) */
-  const toastQueue: { text: string; time: number }[] = [];
-  const queueToast = (t: string, time: number = TUNING.ui.toastTime) => { if (!hud.toastVisible && toastQueue.length === 0) hud.toast(t, time); else toastQueue.push({ text: t, time }); };
+  /** calm: gehört zur beginnenden Ruhe (überlebt das Wellenende); sonst Kampf-Hinweis, der mit dem Wellenende veraltet */
+  const toastQueue: { text: string; time: number; calm?: boolean }[] = [];
+  /** zuletzt von queueToast direkt gezeigter Toast (Echtzeit) – das Wellenende stellt ihn hinten an, statt ihn zu überschreiben */
+  const toastShown = { text: '', time: 0, at: -1, calm: false };
+  const queueToast = (t: string, time: number = TUNING.ui.toastTime, calm = false) => {
+    if (!hud.toastVisible && toastQueue.length === 0) { hud.toast(t, time); toastShown.text = t; toastShown.time = time; toastShown.at = realClock; toastShown.calm = calm; }
+    else toastQueue.push({ text: t, time, calm });
+  };
   const autoRuns: AutoTurretRun[] = newAutoRuns(sim.sockets.length);
   const spreadRng = new Rng(TUNING.mission.seed + 101);
   const spreadRnd = () => spreadRng.next();
@@ -1014,9 +1040,13 @@ async function boot() {
       case 'attack': combatView.setWarning([]); targets.setEnabled(false); sfx.setDrums(true); break;
       case 'waveEnd': {
         sim.checkpoint = null;
+        // „überstanden“ und Belohnung zuerst; Hinweise der beginnenden Ruhe, die in diesem Bild schon angestoßen wurden (Wartung
+        // läuft, Energie war knapp – bei mehreren Schritten je Bild kommen sie vor dem Wellenende an), bleiben dahinter;
+        // wartende Kampf-Hinweise (Drosselung, Zeitlupe) sind mit dem Wellenende veraltet
+        const pending = toastQueue.splice(0).filter((q) => q.calm);
+        if (hud.toastVisible && toastShown.at === realClock && toastShown.calm) pending.unshift({ text: toastShown.text, time: toastShown.time, calm: true });
         hud.toast(`Welle ${e.wave} überstanden`);
-        toastQueue.length = 0;
-        toastQueue.push({ text: `Belohnung: ${rewardText(e.reward)}`, time: TUNING.ui.toastTime });
+        toastQueue.push({ text: `Belohnung: ${rewardText(e.reward)}`, time: TUNING.ui.toastTime }, ...pending);
         if (e.reward.kind === 'reserve') timeCtl.configureReserve(sim.reserveMax, sim.reserveRegen);
         sfx.hornBlast(1, true);
         sfx.setDrums(false);
@@ -1312,15 +1342,10 @@ async function boot() {
       }
       // bemannt: volle Feuerrate, Notbetrieb ohne Energie (M2), Zielhilfe für Gamepad/Touch (M3 5.2)
       autoRuns[s.id].target = -1; autoRuns[s.id].firing = false;
-      // M3.1 4.3: darf der Kreis Abwehr nicht zahlen → Notbetrieb (⅓ Rate, kostenlos); Bedarf melden (Einnahme-Teilung)
-      const starved = sim.shotStarved(h, TUNING.turret.fireInterval, firing);
-      const shot = t.step(h, firing, {
-        intervalMul: starved ? TUNING.build.buildings.turret.starvedIntervalMul : 1,
-        heatMul: buildingStats('turret', s.variant!).heatMul,
-      });
+      // M3.1 4.3: darf der Kreis Abwehr nicht zahlen → Notbetrieb (kostenlos, langsamer); gemeinsamer Schritt mit dem Harness
+      const { shot, starved } = stepMannedTurret(t, s.variant!, h, firing, sim);
       sim.turretStarved = starved;
       if (shot) {
-        if (!starved) sim.payShot();
         shotsFired++;
         autoRuns[s.id].shotsFired++;
         shotDir.x = shot.dir.x; shotDir.y = shot.dir.y; shotDir.z = shot.dir.z;
@@ -1674,12 +1699,12 @@ async function boot() {
     notch: { defense: 0, shield: 0, maintenance: 0 }, flow: null,
   };
   /** M3.1 3.2: Herzstein beschädigt in Ruhe (Auto-Wartung an, keine Reparatur läuft) */
-  const heartReminderOn = () => sim.autoMaintenance && !sim.inCombat && sim.mission.phase !== 'lost' && sim.heartHp < HT.hp - 0.5 && !sim.heartRepairing;
+  const heartReminderOn = () => sim.autoMaintenance && !sim.inCombat && sim.mission.phase !== 'lost' && sim.heartHp < HT.hp - TUNING.maintenance.heartRemindMinDamage && !sim.heartRepairing;
   /** Herz-Erinnerung (Toast einmal je Ruhephase) und Ticken der Vorwarnung (Echtzeit) */
   const energyCues = (dt: number) => {
     if (heartReminderOn() && !heartReminded) {
       heartReminded = true;
-      queueToast(`Herzstein beschädigt – reparieren ≈ ${Math.round(sim.heartRepairCost())} E`);
+      queueToast(`Herzstein beschädigt – reparieren ≈ ${Math.round(sim.heartRepairCost())} E`, TUNING.ui.toastTime, true);
     }
     let warn = false;
     for (const k of sim.circles) if (k.warn) warn = true;
@@ -1930,12 +1955,13 @@ async function boot() {
       l.touched = view.open && view.touched === s.id;
       l.occupiedType = s.type;
       l.progress = s.state === 'building' && (view.open || d <= B.progressRange) ? s.progress : -1;
-      l.paused = s.state === 'building' && s.waiting;
+      l.paused = s.state === 'building' && s.stalled;
       const maxHp = s.type ? buildingStats(s.type, s.variant!).hp : 1;
       l.hp = s.state === 'ready' && (s.hp < maxHp - 1e-6 || s.repairing || d <= B.hpBarRange || hpShow[s.id] > 0) && !view.open ? s.hp / maxHp : -1;
       l.autoOff = s.state === 'ready' && s.type === 'turret' && !s.auto && !view.open;
       l.repairing = s.repairing && !s.held;
-      l.noPower = s.state === 'ready' && s.type === 'pylon' && s.on && !s.powered;
+      // Ruhebetrieb (spin 0) ist kein Stromausfall – „kein Strom“ nur für eine hochgefahrene Kuppel ohne Versorgung
+      l.noPower = s.state === 'ready' && s.type === 'pylon' && s.on && s.spin > 0 && !s.powered;
       const vis = l.mark !== null || l.progress >= 0 || l.hp >= 0 || l.noPower || l.autoOff;
       if (view.open) anchor.set(socketTops[s.id].x, socketTops[s.id].y + 0.2, socketTops[s.id].z);
       tmpV.copy(anchor).project(camera);
@@ -1959,7 +1985,8 @@ async function boot() {
   // ---------- Debug-API für QA (Playwright) ----------
   const sockState = () => sim.sockets.map((s) => {
     const b = baseView.socketBottom(s.id);
-    return { id: s.id, x: s.x, y: baseView.socketTop(s.id), z: s.z, bottom: b.y, state: s.state, type: s.type, variant: s.variant, progress: s.progress, hp: s.hp, on: s.on, powered: s.powered, repairing: s.repairing, waiting: s.waiting, repairAuto: s.repairAuto, held: s.held, supply: s.supply, spin: s.spin };
+    return { id: s.id, x: s.x, y: baseView.socketTop(s.id), z: s.z, bottom: b.y, state: s.state, type: s.type, variant: s.variant, progress: s.progress, hp: s.hp, on: s.on, powered: s.powered, repairing: s.repairing, waiting: s.waiting, stalled: s.stalled, repairAuto: s.repairAuto, held: s.held, supply: s.supply, spin: s.spin,
+      label: { noPower: labels[s.id].noPower, paused: labels[s.id].paused } };
   });
   const firstTurret = () => (activeTurret >= 0 && isReadyTurret(activeTurret) ? activeTurret : readyTurrets()[0] ?? -1);
   (window as unknown as { __driftholm: unknown }).__driftholm = {

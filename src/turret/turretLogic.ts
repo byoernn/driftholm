@@ -191,6 +191,22 @@ export function autoTarget(px: number, py: number, pz: number, list: readonly Au
   return los(best.x, best.y, best.z) ? best.id : -1;
 }
 
+/**
+ * M3.1 Nachbesserung (Vorwarnung): geschätzte Zeit (s), bis der erste lebende Gegner die Reichweite der Automatik erreicht –
+ * Abstand jenseits der Reichweite durch Geschwindigkeit (mindestens warnMinApproachSpeed). Infinity = kein Gegner.
+ */
+export function approachTime(px: number, py: number, pz: number, list: readonly (AutoCandidate & { vx: number; vy: number; vz: number })[]): number {
+  const R = TUNING.combat.autoTurret.range, vMin = TUNING.energy.priority.warnMinApproachSpeed;
+  let best = Infinity;
+  for (const e of list) {
+    if (!e.alive) continue;
+    const d = Math.hypot(e.x - px, e.y - py, e.z - pz) - R;
+    const t = d <= 0 ? 0 : d / Math.max(vMin, Math.hypot(e.vx, e.vy, e.vz));
+    if (t < best) best = t;
+  }
+  return best;
+}
+
 /** Richtung (normiert, wird überschrieben) gleichverteilt im Kegel maxDeg streuen; rnd liefert [0, 1). */
 export function spreadDir(dir: { x: number; y: number; z: number }, maxDeg: number, rnd: () => number) {
   const cosMax = Math.cos(maxDeg * DEG);
