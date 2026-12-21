@@ -539,7 +539,11 @@ export const TUNING = {
     cancelRefund: 0.5,
     /** „Kniff gelernt …“ (s, Echtzeit) */
     learnToastTime: 3.5,
-    workbench: { maxRows: 6, closeOnStart: true },
+    workbench: {
+      maxRows: 6, closeOnStart: true,
+      /** Werkbock neben der Wiege (Welt-m relativ zur Inselmitte), Fortschrittsring über dem Herzstein (sichtbar bis ringRange m) */
+      prop: { x: 2.3, z: -1.2, yawDeg: 35 }, ringRange: 40, ringLift: 0.9, ringRadius: 1.0, ringSegments: 24,
+    },
     /** Fundorte: K1 Felsnase unter dem Heimatinselrand (Winkel, Abstand über den Rand hinaus, Tiefe unter Randhöhe, Radius) */
     finds: [
       { id: 'K1', island: 'home', ledge: { deg: 170, out: 1.0, below: 6, radius: 2.2, thickness: 1.4 }, r: 0, deg: 170, kniff: 'beltSlot' },
@@ -917,7 +921,7 @@ export const TUNING = {
    */
   missions: {
     order: ['m1', 'm2'] as readonly MissionId[],
-    m1: { name: 'Erste Wacht', victoryTitle: 'Die Insel hält' },
+    m1: { name: 'Erste Wacht', victoryTitle: 'Die Insel hält stand' },
     m2: {
       name: 'Sturmkante',
       victoryTitle: 'Die Sturmkante hält',

@@ -1,6 +1,6 @@
 import * as THREE from 'three/webgpu';
 import RAPIER from '@dimforge/rapier3d-compat';
-import { TUNING, type EnergyCircle, type WaveReward } from './config/tuning';
+import { TUNING, type EnergyCircle, type MissionId, type WaveReward } from './config/tuning';
 import { isTouchDevice, TOUCH_CODES, type TouchContext } from './input/touch';
 import { BELT_ACTIONS, Input, requestPointerLockSafe, type Action } from './input/input';
 import { FOOT_QUERY_GROUPS, ROCK_GROUPS } from './core/physicsGroups';
@@ -19,8 +19,8 @@ import { createLaunchPad } from './world/launchPad';
 import { GliderView } from './world/gliderView';
 import { GliderSim, forwardOf, type CastHit, type GliderInput } from './systems/glider';
 import { CombatSim, type CombatEvent } from './systems/combat';
-import { Mission, type MissionEvent } from './systems/mission';
-import { kniffName } from './systems/progress';
+import { isMissionId, Mission, missionName, nextMission, type MissionEvent } from './systems/mission';
+import { isKniffId, KNIFF_IDS, kniffCost, kniffName, kniffTime } from './systems/progress';
 import { crackStage, heartPercent, mss } from './systems/heart';
 import { CIRCLE_NAMES, Hud, newWorldLabel, type EdgeMarker, type EnemyBar, type HudState, type PrioHud, type WorldLabel } from './ui/hud';
 import { Sfx } from './audio/audio';
@@ -33,7 +33,9 @@ import {
   BuildViewState, clockwiseOrder, cursorPick, fitView, fitViewPx, initialSelection, markReason, marksSignature, nearestPoint,
   projectView, socketMarks, stepSelection, viewCameraPosition, type Mark, type P2, type PxRect, type V3,
 } from './systems/buildView';
-import { BuildingMenuState, heartMenuHeader, heartMenuRows, menuHeader, menuRows, rateText, type MenuRow } from './systems/buildingMenu';
+import {
+  BuildingMenuState, heartMenuHeader, heartMenuRows, menuHeader, menuRows, rateText, workbenchHeader, workbenchRows, type HeartMenuInput, type MenuRow,
+} from './systems/buildingMenu';
 import { InteractHold, interactKind } from './systems/interact';
 import { edgeGap, neighborPlacement, onHomeIsland, pushOut, socketReach } from './systems/geometry';
 import { applySave, loadFrom, saveTo, snapshot } from './systems/save';
@@ -46,6 +48,8 @@ type Mode = 'foot' | 'turret' | 'glider';
 const ZERO = { x: 0, y: 0 };
 /** Menü-Kennung des Herzsteins (kein Sockel) */
 const HEART_MENU = -1;
+/** Menü-Kennung der Werkbank (Tafel am Herzstein, M4 2.4) */
+const WORKBENCH = -2;
 type Panel = 'none' | 'victory' | 'defeat';
 
 async function boot() {
@@ -546,7 +550,7 @@ async function boot() {
   /** Touch-Bedienflächen der Bauansicht (CSS-px), die keinen Sockel-Marker verdecken dürfen (B13). */
   // #toast: Toast-Band der Bauansicht (style.css body.touch-mode #hud.view #toast, feste Breite, min. eine Zeile hoch, auch
   // unsichtbar vermessen) – seit die Energie-Weiche oben links Platz belegt, dürfen Sockel nicht unter den Toast rücken
-  const TOUCH_BLOCKERS = ['#belt', '#energy', '.time-switch', '.tbtn-pause', '.tbtn-cancel', '.tbtn-confirm', '.tbtn-drop', '#view-info', '#prio', '#toast'];
+  const TOUCH_BLOCKERS = ['#belt', '.store-tab', '#energy', '.time-switch', '.tbtn-pause', '.tbtn-cancel', '.tbtn-confirm', '.tbtn-drop', '#view-info', '#prio', '#toast'];
   const touchBlockers = (): PxRect[] => {
     const out: PxRect[] = [];
     for (const sel of TOUCH_BLOCKERS) {
@@ -568,7 +572,26 @@ async function boot() {
     socketTops.forEach((pt, i) => toPx(projectView(pt, viewCam, viewYaw, V.pitchDeg, V.fov, aspect), points[i]));
     toPx(projectView({ x: 0, y: viewBaseFocus.y, z: 0 }, viewCam, viewYaw, V.pitchDeg, V.fov, aspect), center);
   };
-  const viewKey = () => sim.belt.slots[view.relicSlot]?.key ?? null;
+  /** M4 4.2: Leiste der Bauansicht – Gürtel oder Truhe (nur mit fertigem Truhenhaus) */
+  let viewStore: 'belt' | 'vault' = 'belt';
+  const viewSlots = () => (viewStore === 'vault' ? sim.vault.slots : sim.belt.slots);
+  const viewKey = () => viewSlots()[view.relicSlot]?.key ?? null;
+  /** M4 3.2: gesperrter Gürtelplatz → Hinweis (mit Sperrfrist), Doppelklopfen */
+  const lockedHint = (i: number) => {
+    hint(`Platz ${i + 1} gesperrt – Kniff „${kniffName('beltSlot')}“ an der Werkbank`, TUNING.belt.lockedHintCooldown);
+    sfx.deny();
+  };
+  /** Bauansicht: Leiste Gürtel ↔ Truhe umschalten */
+  const toggleViewStore = () => {
+    if (viewStore === 'belt' && sim.vaultSocket() < 0) { hint('Kein Truhenhaus'); sfx.deny(); return; }
+    viewStore = viewStore === 'belt' ? 'vault' : 'belt';
+    const sl = viewSlots();
+    const first = sl.findIndex((x) => !!x);
+    view.relicSlot = first >= 0 ? first : 0;
+    if (viewStore === 'belt') sim.belt.selected = view.relicSlot;
+    refreshMarks(true);
+    sfx.woodClick();
+  };
   /** Signatur der Markierungen (Relikt-Art + Zustand je Sockel) – Neuberechnung nur bei Zustandswechsel (Review R7). */
   let marksSig = -1, marksKey: string | null = null;
   const refreshMarks = (force = false) => {
@@ -620,6 +643,7 @@ async function boot() {
   const closeBuildView = () => {
     if (!view.open) return;
     view.close();
+    viewStore = 'belt';
     rig.startTransition(V.transitionTime);
     if (view.autoSlowed && !view.userChangedTime) { timeCtl.set('normal'); sfx.setTimeStep('normal'); }
     view.autoSlowed = false;
@@ -642,6 +666,11 @@ async function boot() {
   let warnTickTimer = 0;
   /** Herzstein-Erinnerung in dieser Ruhephase schon gezeigt */
   let heartReminded = false;
+  /** M4 2.4: „Werkbank: n Kniffe bereit“ in dieser Ruhe schon gezeigt bzw. ausgelassen (erste Ruhe nach „Kniff gelernt“) */
+  let benchToasted = false;
+  let benchSkipCalm = false;
+  /** Werkbank-Feilen (Echtzeit-Takt, Simulationszeit) */
+  let benchFileTimer = 0;
   const prioKey = () => (input.usingTouch ? '' : input.usingGamepad ? ' [View]' : ' [V]');
   /**
    * Rückmeldung zum Umschalten: Klang und sofort ein kurzer Toast. Ein gerade sichtbarer anderer Toast geht dabei nicht verloren:
@@ -699,25 +728,38 @@ async function boot() {
   const setViewRelic = (slot: number) => {
     if (slot < 0 || slot === view.relicSlot) return;
     view.relicSlot = slot;
-    sim.belt.selected = slot;
+    if (viewStore === 'belt') sim.belt.selected = slot;
     refreshMarks();
     sfx.woodClick();
   };
   const viewDeny = () => { view.denyTimer = V.denyShakeTime; sfx.deny(); };
   const viewConfirm = () => {
     if (!view.canConfirm) return;
-    const slot = sim.belt.slots[view.relicSlot];
+    const slot = viewSlots()[view.relicSlot];
     if (!slot || view.socket < 0) { viewDeny(); return; }
     const k = parseRelicKey(slot.key)!;
     const p = player.position;
-    if (!sim.build(view.socket, k.type, k.variant, { player: { x: p.x, z: p.z } })) { viewDeny(); return; }
+    if (!sim.build(view.socket, k.type, k.variant, { player: { x: p.x, z: p.z }, fromVault: viewStore === 'vault' })) { viewDeny(); return; }
     sfx.thunk();
     if (!V.stayOpenAfterBuild) closeBuildView();
     else refreshMarks();
   };
   const viewDrop = () => {
     const slot = view.relicSlot;
+    // M4 4.2: mit Truhenhaus heißt „Ablegen“ Einlagern bzw. (Truhen-Leiste) Auslagern
+    if (viewStore === 'vault') {
+      const r = sim.unstoreRelic(slot);
+      if (r === 'ok') { sfx.plop(); refreshMarks(true); return; }
+      if (r === 'full') hint('Gürtel voll');
+      viewDeny(); return;
+    }
     if (!sim.belt.slots[slot]) { viewDeny(); return; }
+    if (sim.vaultSocket() >= 0) {
+      const r = sim.storeRelic(slot);
+      if (r === 'ok') { sfx.plop(); refreshMarks(true); return; }
+      // Truhe voll: Doppelklopfen + Grund, dann wie bisher auf den Boden
+      if (r === 'full') { hint('Truhe voll'); sfx.deny(); }
+    }
     if (!player.state.grounded || !onHome()) { hint('Nur stehend auf deiner Insel ablegen'); viewDeny(); return; }
     const p = player.position, f = player.facingYaw, d = TUNING.belt.dropForward;
     sim.drop(slot, p.x - Math.sin(f) * d, p.y + TUNING.belt.dropHeight, p.z - Math.cos(f) * d);
@@ -749,16 +791,46 @@ async function boot() {
   const closeMenu = () => { if (menu.open) { menu.close(); sfx.woodClick(); } };
   /** Herzstein-Menü (M3 2): Zeilen nur bei Änderung neu bauen */
   let heartRowsSig = '';
+  const nextMissionName = () => { const n = sim.mission.phase === 'won' ? nextMission(mission.id) : null; return n ? missionName(n) : undefined; };
+  const heartInput: HeartMenuInput = { heartHp: 0, heartRepairing: false, heartRepairCost: () => sim.heartRepairCost(), progress: sim.progress, inCombat: false };
+  const jobSig = () => { const j = sim.progress.job; return j ? `${j.id}${j.level}:${Math.round(j.progress * 100)}:${j.held}:${Math.round(j.drawn)}` : '-'; };
   const refreshHeartRows = (force = false) => {
-    const sig = `${Math.round(sim.heartHp)}|${sim.heartRepairing}|${Math.round(sim.heartRepairCost())}`;
+    const sig = `${Math.round(sim.heartHp)}|${sim.heartRepairing}|${Math.round(sim.heartRepairCost())}|${jobSig()}|${sim.progress.ready}|${sim.inCombat}|${sim.mission.phase}|${mission.id}`;
     if (!force && sig === heartRowsSig) return;
     heartRowsSig = sig;
-    menuRowsCache = heartMenuRows(sim);
+    const hi = heartInput;
+    hi.heartHp = sim.heartHp; hi.heartRepairing = sim.heartRepairing; hi.progress = sim.progress; hi.inCombat = sim.inCombat;
+    hi.phase = sim.mission.phase; hi.nextMission = nextMissionName();
+    menuRowsCache = heartMenuRows(hi);
   };
   const openHeartMenu = () => {
     menu.openAt(HEART_MENU, false);
     refreshHeartRows(true);
     sfx.paper();
+  };
+  /** Werkbank-Tafel (M4 2.4): gleiche Bedienung wie das Gebäudemenü, Kennung WORKBENCH */
+  let benchPage = 0;
+  let benchSig = '';
+  const refreshBenchRows = (force = false) => {
+    const sig = `${jobSig()}|${sim.progress.readyIds().join(',')}|${sim.inCombat}|${benchPage}`;
+    if (!force && sig === benchSig) return;
+    benchSig = sig;
+    menuRowsCache = workbenchRows(sim.progress, sim.inCombat, benchPage);
+    if (menu.hovered >= menuRowsCache.length) menu.hovered = menuRowsCache.length - 1;
+  };
+  const openWorkbench = () => {
+    if (sim.inCombat && TUNING.progress.holdInCombat) { hint('Werkbank ruht im Kampf'); sfx.deny(); return false; }
+    if (view.open) closeBuildView();
+    menu.openAt(WORKBENCH, false);
+    benchPage = 0;
+    refreshBenchRows(true);
+    sfx.paper();
+    return true;
+  };
+  const refreshAnyMenu = () => {
+    if (menu.socket === WORKBENCH) refreshBenchRows();
+    else if (menu.socket === HEART_MENU) refreshHeartRows();
+    else refreshMenuRows(sim.sockets[menu.socket]);
   };
   const execMenuRow = (index: number) => {
     const rows = menuRowsCache;
@@ -768,6 +840,16 @@ async function boot() {
     if (a.kind === 'arm') { sfx.deny(); return; }
     if (a.kind !== 'exec') return;
     switch (a.id) {
+      case 'workbench': openWorkbench(); break;
+      case 'kniff': {
+        const k = rows[index]?.kniff;
+        if (k && sim.startKniff(k)) { sfx.woodClick(); if (TUNING.progress.workbench.closeOnStart) closeMenu(); else refreshBenchRows(true); }
+        else sfx.deny();
+        break;
+      }
+      case 'jobCancel': sim.cancelKniff(); sfx.woodClick(); refreshBenchRows(true); break;
+      case 'more': benchPage++; menu.hovered = 0; refreshBenchRows(true); sfx.paper(); break;
+      case 'mission': { const n = nextMission(mission.id); closeMenu(); if (n) startMission(n); break; }
       case 'enter': closeMenu(); enterTurret(id); break;
       case 'toggle': sim.togglePylon(id); sfx.woodClick(); break;
       case 'repair': if (id === HEART_MENU) sim.repairHeart(); else sim.repair(id); sfx.woodClick(); break;
@@ -807,6 +889,15 @@ async function boot() {
     const code = TOUCH_CODES.belt + (i + 1);
     el.addEventListener('pointerdown', (e) => { e.preventDefault(); e.stopPropagation(); input.simulate(code, true); });
     const up = () => input.simulate(code, false);
+    el.addEventListener('pointerup', up);
+    el.addEventListener('pointercancel', up);
+  }
+
+  // M4 4.3: Reiter „Truhe/Gürtel“ an der Leiste (Touch und Maus) → Aktion viewStoreToggle
+  {
+    const el = hud.storeTab;
+    el.addEventListener('pointerdown', (e) => { e.preventDefault(); e.stopPropagation(); input.simulate(TOUCH_CODES.storeToggle, true); });
+    const up = () => input.simulate(TOUCH_CODES.storeToggle, false);
     el.addEventListener('pointerup', up);
     el.addEventListener('pointercancel', up);
   }
@@ -912,6 +1003,25 @@ async function boot() {
       case 'pylonAutoOff': sfx.deny(); hint('Schild abgeschaltet – keine Energie', 0); saveDirty = true; break;
       case 'gliderRebuilt': sfx.bell(); hud.toast('Gleiter nachgebaut – bereit am Steg'); saveDirty = true; break;
       case 'circleWarn': break;
+      // ----- M4 -----
+      case 'kniffLearned':
+        if (e.source === 'find') { sfx.kniffFound(); hud.toast(`Kniff gefunden: ${kniffName(e.id)}`, TUNING.progress.learnToastTime); }
+        else if (e.source === 'wave') benchSkipCalm = true; // Toast kommt mit dem Wellenende
+        else if (e.source === 'debug') queueToast(`Kniff gelernt: ${kniffName(e.id)} – an der Werkbank ausbauen`, TUNING.progress.learnToastTime, true);
+        saveDirty = true; break;
+      case 'kniffDone': {
+        sfx.bell();
+        queueToast(`Ausbau fertig: ${kniffName(e.id)} – ${sim.progress.resultText(e.id)}`, TUNING.ui.toastTime, true);
+        if (e.id === 'beltSlot') hud.pulseBeltSlot(sim.belt.slotCount - 1);
+        if (e.id === 'reserve' || e.id === 'regen') timeCtl.configureReserve(sim.reserveMax, sim.reserveRegen);
+        saveDirty = true; break;
+      }
+      case 'jobStart': saveDirty = true; break;
+      case 'jobCancel': hint(`Ausbau abgebrochen · +${Math.round(e.refund)} E`, 0); saveDirty = true; break;
+      case 'toVault': hint('Gürtel voll – Relikt zur Truhe', TUNING.belt.fullToastCooldown); burstAt('spark', e.x, e.y, e.z, 6, 2); saveDirty = true; break;
+      case 'vaultLanded': if (e.ok) { const b = socketPos(sim.vaultSocket() >= 0 ? sim.vaultSocket() : 0); const sp = spatial(b.x, b.y, b.z); if (sp.dist <= TUNING.audio.hammerRange) sfx.plop(); } saveDirty = true; break;
+      case 'vaultSpilled': hud.toast(`Truhe ausgeschüttet – ${e.n} Relikte liegen am Sockel ${e.socket + 1}`); saveDirty = true; break;
+      case 'stored': case 'unstored': saveDirty = true; break;
       case 'circleThrottled': case 'circleRecovered': onCircleEvent(e); break;
       case 'energyShort': queueToast('Energie war knapp – mehr Erzeuger bauen', TUNING.ui.toastTime, true); break;
       case 'maintenanceStart':
@@ -1086,10 +1196,11 @@ async function boot() {
         queueToast(`Räuber im Anflug · Vorrang: ${CIRCLE_NAMES[sim.priority]}${prioKey()}`, TUNING.ui.toastTime, false, { front: true });
         prioToasted.fill(false);
         heartReminded = false;
+        benchToasted = false;
         sfx.hornBlast();
         sfx.setDrums(true);
         targets.setEnabled(false);
-        const w = TUNING.waves.list[e.wave - 1];
+        const w = mission.waves[e.wave - 1];
         combatView.setWarning(w ? w.groups.map((g) => g.dir) : []);
         break;
       }
@@ -1178,8 +1289,49 @@ async function boot() {
     if (menu.open) closeMenu();
     return ok;
   };
-  /** Mission neu beginnen: frischer Stand wie ?fresh (Bauten gehen verloren). */
+  /** gemeinsame Aufräumarbeit beim Missionsbeginn bzw. Neubeginn */
+  const resetRunState = () => {
+    combat.clearAll();
+    combatView.clearParticles();
+    combatView.setWarning([]);
+    sim.checkpoint = null;
+    targets.setEnabled(true);
+    sfx.stopDrums();
+    prioHintShown = false; prioToasted.fill(false); heartReminded = false;
+    benchToasted = false; benchSkipCalm = false;
+    toastQueue.length = 0;
+    if (menu.open) closeMenu();
+  };
+  /** M4 8.3: Mission beginnen (Ruhe vor Welle 1); Insel, Gürtel, Truhe, Kniffe, Energie bleiben. Schreibt missionStart. */
+  const startMission = (id: MissionId) => {
+    resetRunState();
+    mission.begin(id);
+    sim.missionStart = snapshot(sim, Date.now()) as unknown as Record<string, unknown>;
+    if (store && saveEnabled) saveTo(store, sim, Date.now());
+    hud.toast(`${missionName(id)} – erste Welle in ${mss(sim.mission.timer)}`);
+    saveDirty = true;
+  };
+  /** Mission neu beginnen: Mission 1 frischer Stand wie ?fresh (Bauten gehen verloren), sonst Stand beim Missionsbeginn. */
   const restartMission = () => {
+    const ms = sim.missionStart;
+    if (mission.id !== TUNING.missions.order[0] && ms) {
+      resetRunState();
+      if (applySave(sim, ms, false, true)) {
+        sim.missionStart = ms;
+        sim.checkpoint = null;
+        mission.paused = false;
+        timeCtl.set('normal', { instant: true });
+        timeCtl.configureReserve(sim.reserveMax, sim.reserveRegen, true);
+        if (mode === 'turret') exitTurret();
+        forceDockGlider();
+        player.setPosition(spawn);
+        rig.yaw = 0;
+        for (let i = 0; i < hpShow.length; i++) hpShow[i] = 0;
+        if (store && saveEnabled) saveTo(store, sim, Date.now());
+        hud.toast(`${missionName(mission.id)} – neu begonnen`);
+        return;
+      }
+    }
     combat.clearAll();
     combatView.clearParticles();
     combatView.setWarning([]);
@@ -1196,32 +1348,42 @@ async function boot() {
     rig.yaw = 0;
     for (let i = 0; i < hpShow.length; i++) hpShow[i] = 0;
     prioHintShown = false; prioToasted.fill(false); heartReminded = false;
+    benchToasted = false; benchSkipCalm = false;
     toastQueue.length = 0;
     if (store && saveEnabled) saveTo(store, sim, Date.now());
     hud.toast(START_TOAST);
   };
-  const panelButtons = (): [string, string] => {
-    if (panel === 'defeat') return [`Welle ${Math.min(mission.wavesTotal, sim.mission.wavesDone + 1)} wiederholen`, panelArmed ? 'Wirklich? Bauten gehen verloren' : 'Mission neu beginnen'];
-    return ['Weiter bauen', panelArmed ? 'Wirklich? Bauten gehen verloren' : 'Mission neu beginnen'];
+  /** M4 8.3: Sieg-Tafel mit „Weiter: <nächste Mission>“, falls es eine gibt */
+  const victoryNext = () => (panel === 'victory' ? nextMission(mission.id) : null);
+  const panelButtons = (): string[] => {
+    const restart = panelArmed ? 'Wirklich? Bauten gehen verloren' : 'Mission neu beginnen';
+    if (panel === 'defeat') return [`Welle ${Math.min(mission.wavesTotal, sim.mission.wavesDone + 1)} wiederholen`, restart];
+    const n = victoryNext();
+    return n ? [`Weiter: ${missionName(n)}`, 'Weiter bauen', restart] : ['Weiter bauen', restart];
   };
-  /** Tafel-Knopf ausführen; Neubeginn braucht eine Bestätigung. */
+  const panelCount = () => (panel === 'victory' && victoryNext() ? 3 : 2);
+  /** Tafel-Knopf ausführen; Neubeginn (letzter Knopf) braucht eine Bestätigung. */
   const panelChoose = (i: number) => {
     if (panel === 'none') return;
-    if (i === 1 && !panelArmed) { panelArmed = true; panelSel = 1; sfx.deny(); return; }
+    const last = panelCount() - 1;
+    if (i === last && !panelArmed) { panelArmed = true; panelSel = last; sfx.deny(); return; }
     const was = panel;
+    const next = victoryNext();
     panel = 'none'; panelArmed = false;
     input.lockOnClick = !input.usingTouch && !testMode;
     sfx.woodClick();
-    if (i === 1) restartMission();
+    if (i === last) restartMission();
     else if (was === 'defeat') loadCheckpoint();
+    else if (next && i === 0) startMission(next);
     // Sieg „Weiter bauen“: freies Spiel, Mission bleibt 'won'
   };
   hud.onPanelButton = (i) => { if (panel !== 'none') { panelSel = i; panelChoose(i); } };
   const handlePanel = () => {
-    if (input.pressed('menuUp') || input.pressed('timeSlow')) { panelSel = 0; panelArmed = false; sfx.tick(); }
-    if (input.pressed('menuDown') || input.pressed('timeFast')) { panelSel = 1; sfx.tick(); }
+    const last = panelCount() - 1;
+    if (input.pressed('menuUp') || input.pressed('timeSlow')) { panelSel = Math.max(0, panelSel - 1); panelArmed = false; sfx.tick(); }
+    if (input.pressed('menuDown') || input.pressed('timeFast')) { panelSel = Math.min(last, panelSel + 1); if (panelSel !== last) panelArmed = false; sfx.tick(); }
     const st = menu.stick(input.stick.y);
-    if (st !== 0) { panelSel = st > 0 ? 1 : 0; if (panelSel === 0) panelArmed = false; sfx.tick(); }
+    if (st !== 0) { panelSel = Math.max(0, Math.min(last, panelSel + st)); if (panelSel !== last) panelArmed = false; sfx.tick(); }
     if (input.pressed('cancel') && panelArmed) { panelArmed = false; sfx.woodClick(); }
     else if (input.pressed('confirm') || input.padPressed('jump')) panelChoose(panelSel);
   };
@@ -1256,7 +1418,7 @@ async function boot() {
     let n = 0;
     const ph = sim.mission.phase;
     if (ph === 'warning') {
-      const w = TUNING.waves.list[mission.wave - 1];
+      const w = mission.waves[mission.wave - 1];
       if (w) {
         for (const g of w.groups) {
           if (n >= markerCand.length) break;
@@ -1470,9 +1632,16 @@ async function boot() {
         if (!glider.inBounds && glider.piloted) hint('Zu weit draußen');
       } else if (viewWasOpen) {
         // ----- Bauansicht -----
-        BELT_ACTIONS.forEach((a, i) => { if (i < sim.belt.slotCount && input.pressed(a)) setViewRelic(i); });
-        if (input.pressed('viewRelicNext')) setViewRelic(sim.belt.nextOccupied(view.relicSlot, 1));
-        if (input.pressed('viewRelicPrev')) setViewRelic(sim.belt.nextOccupied(view.relicSlot, -1));
+        if (viewStore === 'vault' && sim.vaultSocket() < 0) { viewStore = 'belt'; view.relicSlot = Math.max(0, sim.belt.firstOccupied()); refreshMarks(true); }
+        if (input.pressed('viewStoreToggle')) toggleViewStore();
+        const store = viewStore === 'vault' ? sim.vault : sim.belt;
+        BELT_ACTIONS.forEach((a, i) => {
+          if (!input.pressed(a)) return;
+          if (i < store.slotCount) setViewRelic(i);
+          else if (viewStore === 'belt') lockedHint(i);
+        });
+        if (input.pressed('viewRelicNext')) setViewRelic(store.nextOccupied(view.relicSlot, 1));
+        if (input.pressed('viewRelicPrev')) setViewRelic(store.nextOccupied(view.relicSlot, -1));
         refreshMarks();
         if (input.pressed('viewNext')) selectViewSocket(stepSelection(view.socket, order, 1));
         if (input.pressed('viewPrev')) selectViewSocket(stepSelection(view.socket, order, -1));
@@ -1494,11 +1663,12 @@ async function boot() {
         if (view.open && (player.dead || !onHome())) closeBuildView();
       } else if (menuWasOpen) {
         // ----- Gebäudemenü (Sockel oder Herzstein) -----
-        const heartMenu = menu.socket === HEART_MENU;
+        const heartMenu = menu.socket < 0;
         const s = heartMenu ? null : sim.sockets[menu.socket];
         if (!heartMenu && (!s || s.state === 'empty' || s.state === 'demolishing')) closeMenu();
+        else if (menu.socket === WORKBENCH && sim.inCombat && TUNING.progress.holdInCombat) { closeMenu(); hint('Werkbank ruht im Kampf'); }
         else {
-          if (s) refreshMenuRows(s); else refreshHeartRows();
+          refreshAnyMenu();
           const n = menuRowsCache.length;
           if (anyPressed('menuUp', false)) { menu.move(-1, n); sfx.tick(); }
           if (anyPressed('menuDown', false)) { menu.move(1, n); sfx.tick(); }
@@ -1544,7 +1714,8 @@ async function boot() {
         } else {
           let opened = false;
           BELT_ACTIONS.forEach((a, i) => {
-            if (opened || i >= sim.belt.slotCount || !input.pressed(a)) return;
+            if (opened || !input.pressed(a)) return;
+            if (i >= sim.belt.slotCount) { lockedHint(i); opened = true; return; }
             sim.belt.selected = i;
             if (!sim.belt.slots[i]) { hint('Platz leer'); sfx.woodClick(); opened = true; return; }
             opened = true;
@@ -1674,7 +1845,7 @@ async function boot() {
       if (sim.events.length) spareSimEvents = drainEvents(sim, spareSimEvents, handleEvent);
       if (combat.events.length) spareCombatEvents = drainEvents(combat, spareCombatEvents, handleCombatEvent);
       if (mission.events.length) spareMissionEvents = drainEvents(mission, spareMissionEvents, handleMissionEvent);
-      if (menu.open && menu.socket !== HEART_MENU && sim.sockets[menu.socket].state === 'empty') closeMenu();
+      if (menu.open && menu.socket >= 0 && sim.sockets[menu.socket].state === 'empty') closeMenu();
       // Niederlage-Sequenz (Echtzeit), danach Tafel
       if (defeatTimer >= 0) { defeatTimer += dt; if (defeatTimer >= TUNING.mission.defeatTime - 1e-9) endDefeat(); }
       pumpToasts();
@@ -1692,6 +1863,20 @@ async function boot() {
     const hr = Math.max(0, sim.heartHp / HT.hp);
     heartFlash = Math.max(0, heartFlash - dt);
     heartView.update(hr, crackStage(hr), simDt, paused ? 0 : dt, defeatTimer >= 0 ? Math.min(1, defeatTimer / TUNING.mission.defeatTime) : 0);
+    // M4 2.4: Werkbock + Fortschrittsring, Feilen im Takt (räumlich, nur solange der Auftrag läuft)
+    {
+      const j = sim.progress.job, WB = TUNING.progress.workbench;
+      const dh = Math.hypot(player.position.x, player.position.z);
+      heartView.setWorkbench(j ? j.progress : -1, dh <= WB.ringRange);
+      if (j && !j.held && simDt > 0) {
+        benchFileTimer -= simDt;
+        if (benchFileTimer <= 0) {
+          benchFileTimer = TUNING.progress.fileInterval;
+          const sp = spatial(WB.prop.x, heartBase + 1, WB.prop.z);
+          if (sp.dist <= TUNING.progress.fileRange) sfx.file(-1, sp.dist, sp.pan);
+        }
+      }
+    }
     combatView.sync(combat, simDt, paused ? 0 : dt);
     gliderView.sync(glider, paused ? 0 : dt, simDt, sim.glider.state === 'rebuilding' ? 1 - sim.glider.rebuildLeft / GL.rebuildTime : -1, camera);
     launchPad.lamp.visible = glider.state !== 'launching' || Math.floor(realClock * GL.padLampToggles) % 2 === 0;
@@ -1765,8 +1950,16 @@ async function boot() {
   };
   /** M3.1 3.2: Herzstein beschädigt in Ruhe (Auto-Wartung an, keine Reparatur läuft) */
   const heartReminderOn = () => sim.autoMaintenance && !sim.inCombat && sim.mission.phase !== 'lost' && sim.heartHp < HT.hp - TUNING.maintenance.heartRemindMinDamage && !sim.heartRepairing;
+  /** M4 2.4: Messing-Hammer am Herz-Medaillon – in Ruhe ein lernbarer Kniff und kein Auftrag */
+  const benchHammerOn = () => !sim.inCombat && sim.mission.phase !== 'lost' && !sim.progress.job && sim.progress.ready > 0;
   /** Herz-Erinnerung (Toast einmal je Ruhephase) und Ticken der Vorwarnung (Echtzeit) */
   const energyCues = (dt: number) => {
+    // M4 2.4: einmal je Ruhephase „Werkbank: n Kniffe bereit“ (nicht in der ersten Ruhe nach „Kniff gelernt“)
+    if (benchHammerOn() && !benchToasted && sim.mission.phase !== 'warning') {
+      benchToasted = true;
+      if (benchSkipCalm) benchSkipCalm = false;
+      else { const n = sim.progress.ready; queueToast(`Werkbank: ${n} ${n === 1 ? 'Kniff' : 'Kniffe'} bereit`, TUNING.ui.toastTime, true); }
+    }
     if (heartReminderOn() && !heartReminded) {
       heartReminded = true;
       queueToast(`Herzstein beschädigt – reparieren ≈ ${Math.round(sim.heartRepairCost())} E`, TUNING.ui.toastTime, true);
@@ -1847,20 +2040,23 @@ async function boot() {
   };
   const keyHint = (k: string, p: string) => `<kbd>${input.usingGamepad ? p : k}</kbd>`;
   const viewInfoHtml = (): { html: string; amber: boolean } => {
-    const slot = sim.belt.slots[view.relicSlot];
-    if (!slot) return { html: '<b>Platz leer</b> – anderes Relikt wählen', amber: false };
+    const slot = viewSlots()[view.relicSlot];
+    if (!slot) return { html: viewStore === 'vault' ? '<b>Fach leer</b> – anderes Relikt wählen' : '<b>Platz leer</b> – anderes Relikt wählen', amber: false };
     const k = parseRelicKey(slot.key)!;
     const st = buildingStats(k.type, k.variant);
     let sock: string;
     if (view.touched >= 0 && !selectable[view.touched]) {
       const o = sim.sockets[view.touched];
-      sock = `Sockel ${view.touched + 1}: ${markReason(marks[view.touched], o.type ? BUILDING_NAMES[o.type] : '')}`;
+      sock = `Sockel ${view.touched + 1}: ${markReason(marks[view.touched], o.type ? BUILDING_NAMES[o.type] : '', k.type)}`;
     } else if (view.socket >= 0) sock = `Sockel ${view.socket + 1}`;
     else sock = '<em>Kein freier Sockel für dieses Relikt</em>';
     const amber = sim.stored < st.cost;
-    const head = `<b>${relicName(k.type, k.variant)}</b>${slot.n > 1 ? ` ×${slot.n}` : ''}`;
+    const head = `${viewStore === 'vault' ? 'Truhe: ' : ''}<b>${relicName(k.type, k.variant)}</b>${slot.n > 1 ? ` ×${slot.n}` : ''}`;
     const vals = `${fmt(st.cost, 0)} E · ${fmt(st.buildTime, 0)} s · ${rateText(k.type, k.variant, sim.wind)}`;
-    const keys = input.usingTouch ? '' : `<div class="vi-keys">${keyHint('A/D', '←/→')} Sockel · ${keyHint('LMB', 'A')} Bauen · ${keyHint('R', 'LB/RB')} Relikt · ${keyHint('X', 'Y')} Ablegen · ${keyHint('RMB', 'B')} Zurück</div>`;
+    const hasVault = sim.vaultSocket() >= 0;
+    const dropWord = hasVault ? (viewStore === 'vault' ? 'Auslagern' : 'Einlagern') : 'Ablegen';
+    const storeKey = hasVault ? ` · ${keyHint('F', 'X')} ${viewStore === 'vault' ? 'Gürtel' : 'Truhe'}` : '';
+    const keys = input.usingTouch ? '' : `<div class="vi-keys">${keyHint('A/D', '←/→')} Sockel · ${keyHint('LMB', 'A')} Bauen · ${keyHint('R', 'LB/RB')} Relikt · ${keyHint('X', 'Y')} ${dropWord}${storeKey} · ${keyHint('RMB', 'B')} Zurück</div>`;
     const warn = amber ? ' · <span class="amber">Speicher reicht nicht – Bau dauert länger</span>' : '';
     // Touch: eine Zeile, Sockel vorn (wird bei Platzmangel nicht abgeschnitten) – hält die Kopfleiste flach (QA F2)
     if (input.usingTouch) return { html: `<div>${sock}</div><div>${head} · ${vals}${warn}</div>`, amber };
@@ -1871,10 +2067,12 @@ async function boot() {
   const waveOut: [string, '' | 'warn' | 'won'] = ['', ''];
   const waveLine = (): [string, '' | 'warn' | 'won'] => {
     const d = sim.mission, n = mission.wavesTotal;
-    if (d.phase === 'calm') { waveOut[0] = `Welle ${Math.min(n, d.wavesDone + 1)}/${n} in ${mss(d.timer)}`; waveOut[1] = ''; }
+    // M4 8.3: Missionsname in Ruhe (ab Mission 2; Touch ohne Namen)
+    const named = mission.id !== TUNING.missions.order[0] && !input.usingTouch ? `${mission.name} · ` : '';
+    if (d.phase === 'calm') { waveOut[0] = `${named}Welle ${Math.min(n, d.wavesDone + 1)}/${n} in ${mss(d.timer)}`; waveOut[1] = ''; }
     else if (d.phase === 'warning') { waveOut[0] = `Räuber im Anflug · ${mss(d.timer)}`; waveOut[1] = 'warn'; }
     else if (d.phase === 'attack') { const k = mission.enemiesLeft; waveOut[0] = `Welle ${d.wavesDone + 1}/${n} · ${k} ${k === 1 ? 'Räuber' : 'Räuber'}`; waveOut[1] = ''; }
-    else if (d.phase === 'won') { waveOut[0] = 'Insel gehalten'; waveOut[1] = 'won'; }
+    else if (d.phase === 'won') { waveOut[0] = mission.id === TUNING.missions.order[0] ? 'Insel gehalten' : `${mission.name} gehalten`; waveOut[1] = 'won'; }
     else { waveOut[0] = 'Herzstein zerbrochen'; waveOut[1] = 'warn'; }
     return waveOut;
   };
@@ -1904,7 +2102,8 @@ async function boot() {
     tc.mode = view.open ? 'view' : menu.open || panel !== 'none' ? 'menu' : mode; tc.paused = paused; tc.interactLabel = touchLabel; tc.gear = gear;
     tc.timeStep = timeCtl.step; tc.reserve = timeCtl.reserveMax > 0 ? timeCtl.reserve / timeCtl.reserveMax : 0;
     tc.reserveLow = timeCtl.reserve < TUNING.time.reserve.lowWarn; tc.timeDenied = timeDenied;
-    tc.canConfirm = view.canConfirm && view.socket >= 0 && !!sim.belt.slots[view.relicSlot];
+    tc.canConfirm = view.canConfirm && view.socket >= 0 && !!viewSlots()[view.relicSlot];
+    tc.dropLabel = view.open && sim.vaultSocket() >= 0 ? (viewStore === 'vault' ? 'Auslagern' : 'Einlagern') : 'Ablegen';
     input.touch.update(tc);
     const lockHint = !testMode && !paused && !pad && !input.usingTouch && !input.pointerLocked && !view.open && !menu.open ? `<kbd>Klick</kbd> Klicken für Mausblick<br>` : '';
     const E = keyHint('E', 'Y');
@@ -1950,7 +2149,10 @@ async function boot() {
     hs.energy.stored = e.stored; hs.energy.capacity = e.capacity; hs.energy.netSmoothed = e.netSmoothed; hs.energy.starved = e.starved; hs.energy.wind = e.wind;
     const ht = hs.time;
     ht.step = timeCtl.step; ht.display = timeCtl.displayFactor; ht.sinceChange = timeCtl.sinceChange; ht.reserve = timeCtl.reserve; ht.reserveMax = timeCtl.reserveMax; ht.denied = timeDenied;
-    hs.belt.slots = sim.belt.slots; hs.belt.selected = view.open ? view.relicSlot : sim.belt.selected; hs.belt.stackLimit = sim.belt.stackLimit;
+    const vaultView = view.open && viewStore === 'vault';
+    hs.belt.slots = vaultView ? sim.vault.slots : sim.belt.slots; hs.belt.selected = view.open ? view.relicSlot : sim.belt.selected;
+    hs.belt.stackLimit = vaultView ? sim.vault.stackLimit : sim.belt.stackLimit;
+    hs.belt.store = vaultView ? 'vault' : 'belt'; hs.belt.vaultTab = view.open && sim.vaultSocket() >= 0;
     hs.viewOpen = view.open; hs.menuOpen = menu.open;
     hud.update(dt, hs);
     hud.setGlider(mode === 'glider' ? gliderHud() : null);
@@ -1983,18 +2185,21 @@ async function boot() {
     for (const k of sim.circles) if (k.rank === 1) r1 = k;
     hud.setPrioEta(r1.warn && !ph.expanded ? (r1.shown !== null ? `Speicher leer in ${mss(r1.shown)}` : `${CIRCLE_NAMES[r1.circle]} wird knapp`) : '');
     hud.setHeartWrench(heartReminderOn());
+    hud.setHeartHammer(benchHammerOn());
     if (view.open) {
       const info = viewInfoHtml();
       hud.setViewInfo(info.html, view.denyTimer > 0, info.amber);
       hud.setViewCursor(view.cursor.x, view.cursor.y, view.cursorVisible && !input.usingTouch);
     }
     if (menu.open || menu.anim > 0) {
-      if (menu.socket === HEART_MENU) {
+      if (menu.socket === WORKBENCH) {
+        hud.setMenu(workbenchHeader(sim.progress), menuRowsCache, menu.hovered, menu.glutArmed, menu.shakeRow, menu.anim, input.usingTouch);
+      } else if (menu.socket === HEART_MENU) {
         const wave = sim.mission.phase === 'won' ? mission.wavesTotal : Math.min(mission.wavesTotal, sim.mission.wavesDone + 1);
         hud.setMenu(heartMenuHeader(sim.heartHp, wave, mission.wavesTotal), menuRowsCache, menu.hovered, menu.glutArmed, menu.shakeRow, menu.anim, input.usingTouch);
       } else {
         const s = sim.sockets[menu.socket];
-        if (s && s.type) hud.setMenu(menuHeader(s, sim.wind), menuRowsCache, menu.hovered, menu.glutArmed, menu.shakeRow, menu.anim, input.usingTouch);
+        if (s && s.type) hud.setMenu(menuHeader(s, sim.wind, s.type === 'vault' ? { used: sim.vault.slots.filter((x) => !!x).length, slots: sim.vault.slotCount, stack: sim.vault.stackLimit } : undefined), menuRowsCache, menu.hovered, menu.glutArmed, menu.shakeRow, menu.anim, input.usingTouch);
       }
     }
     // Herz-Medaillon, Wellen-Zeile, Marker, Tafel (M3 8.1)
@@ -2006,7 +2211,7 @@ async function boot() {
     hud.setWave(...waveLine());
     updateMarkers(dt);
     hud.setPanel(panel === 'none' ? null : {
-      title: panel === 'victory' ? 'Die Insel hält stand' : 'Der Herzstein ist zerbrochen',
+      title: panel === 'victory' ? (TUNING.missions[mission.id as MissionId]?.victoryTitle ?? 'Die Insel hält stand') : 'Der Herzstein ist zerbrochen',
       stats: panelStats(),
       buttons: panelButtons(), selected: panelSel, armed: panelArmed,
       keys: `${keyHint('↑/↓', '↑/↓')} Auswahl · ${keyHint('Enter', 'A')} Bestätigen`,
@@ -2090,7 +2295,21 @@ async function boot() {
           pylons: sim.sockets.filter((q) => q.state === 'ready' && q.type === 'pylon').map((q) => ({ socket: q.id, on: q.on, supply: q.supply, spin: q.spin, absorbEff: sim.absorbEff(q) })),
           shieldBoost: sim.boost,
         },
-        belt: sim.belt.snapshot(),
+        belt: (() => {
+          const b = sim.belt.snapshot() as unknown as Record<string, unknown>;
+          return { ...b, slotCount: sim.belt.slotCount, stackLimit: sim.belt.stackLimit, locked: TUNING.belt.slotsMax - sim.belt.slotCount, layout: { ...hud.beltLayout }, rects: hud.beltRects(sim.belt.slotCount) };
+        })(),
+        // ----- M4 13 -----
+        progress: { learned: { ...sim.progress.learned }, done: { ...sim.progress.done }, job: sim.progress.job ? { ...sim.progress.job } : null, found: [...sim.progress.found], ready: sim.progress.ready },
+        vault: { socket: sim.vaultSocket(), slots: sim.vault.slots.map((x) => (x ? { key: x.key, n: x.n } : null)), open: view.open && viewStore === 'vault', flights: sim.vault.flights.length, stackLimit: sim.vault.stackLimit },
+        workbench: {
+          open: menu.open && menu.socket === WORKBENCH,
+          rows: menu.open && menu.socket === WORKBENCH ? menuRowsCache.map((r) => {
+            const lvl = r.kniff ? sim.progress.done[r.kniff] + 1 : 0;
+            return { id: r.kniff ?? r.id, row: r.id, level: lvl, cost: r.kniff && r.id === 'kniff' ? kniffCost(r.kniff, lvl) : 0, time: r.kniff && r.id === 'kniff' ? kniffTime(r.kniff, lvl) : 0, disabled: !r.enabled, reason: r.reason, label: r.label };
+          }) : [],
+          hovered: menu.hovered, hammer: benchHammerOn(),
+        },
         inventory: sim.belt.totals(),
         buildView: {
           open: view.open, transition: view.transition, closing: view.closing, relicSlot: view.relicSlot, socket: view.socket,
@@ -2105,7 +2324,7 @@ async function boot() {
         },
         timeScale: {
           step: timeCtl.step, target: timeCtl.target, current: timeCtl.current, actual: timeCtl.actual, display: timeCtl.displayFactor, limited: timeCtl.limited, steps: lastSteps,
-          reserve: timeCtl.reserve, reserveMax: timeCtl.reserveMax, regenPerSec: timeCtl.regenPerSec,
+          reserve: { value: timeCtl.reserve, max: sim.reserveMax, regen: sim.reserveRegen }, reserveMax: timeCtl.reserveMax, regenPerSec: timeCtl.regenPerSec,
           enemiesActive: enemiesActive(), denied: timeCtl.denied,
         },
         mission: {
@@ -2113,6 +2332,7 @@ async function boot() {
           timer: sim.mission.timer, enemiesLeft: mission.enemiesLeft, spawnedPending: mission.pending.length,
           kills: sim.mission.stats.kills, escaped: sim.mission.stats.escaped, lost: sim.mission.stats.lost, time: sim.mission.stats.time,
           paused: mission.paused, checkpoint: !!sim.checkpoint, attackTime: mission.attackTime,
+          id: mission.id, name: mission.name, missionStart: !!sim.missionStart, missionsWon: [...sim.missionsWon],
         },
         heart: (() => {
           const hr = Math.max(0, sim.heartHp / HT.hp);
@@ -2321,11 +2541,41 @@ async function boot() {
       if (c === 'restart') { panelArmed = true; panelChoose(1); } else panelChoose(0);
       return true;
     },
-    victoryChoice: (c: 'continue' | 'restart') => {
+    victoryChoice: (c: 'continue' | 'restart' | 'next') => {
       if (panel !== 'victory') return false;
-      if (c === 'restart') { panelArmed = true; panelChoose(1); } else panelChoose(0);
+      const n = panelCount();
+      if (c === 'next' && n < 3) return false;
+      if (c === 'restart') { panelArmed = true; panelChoose(n - 1); } else panelChoose(c === 'next' ? 0 : n - 2);
       return true;
     },
+    // ----- M4 -----
+    learnKniff: (id: string, n = 1) => (isKniffId(id) ? sim.learnKniff(id, n, 'debug') : 0),
+    completeKniff: (id: string, n = 1) => {
+      if (!isKniffId(id)) return 0;
+      if (sim.progress.learned[id] < sim.progress.done[id] + n) sim.progress.learn(id, sim.progress.done[id] + n - sim.progress.learned[id]);
+      const p = player.position;
+      const got = sim.completeKniff(id, n);
+      sim.applyProgress(p.x, p.z);
+      timeCtl.configureReserve(sim.reserveMax, sim.reserveRegen);
+      return got;
+    },
+    startKniff: (id: string) => (isKniffId(id) ? sim.startKniff(id) : false),
+    cancelKniff: () => sim.cancelKniff(),
+    kniffIds: () => [...KNIFF_IDS],
+    workbenchOpen: () => {
+      if (mode !== 'foot' || player.dead) return false;
+      if (menu.open) closeMenu();
+      return openWorkbench();
+    },
+    workbenchTap: (row: number) => { if (!menu.open || menu.socket !== WORKBENCH) return false; menu.hovered = row; execMenuRow(row); return true; },
+    vaultGive: (key: string, n = 1) => {
+      const k = parseRelicKey(key);
+      if (!k) return 0;
+      return sim.vault.add(relicKey(k.type, k.variant), n);
+    },
+    viewStoreToggle: () => { input.simulate(TOUCH_CODES.storeToggle, true); releaseNext.push(TOUCH_CODES.storeToggle); },
+    vaultTap: (slot: number) => { const c = TOUCH_CODES.belt + (slot + 1); input.simulate(c, true); releaseNext.push(c); },
+    startMission: (id: string) => { if (!isMissionId(id)) return false; startMission(id); return true; },
     combatShots: () => combat.shots.filter((q) => q.alive).map((q) => ({ x: q.x, y: q.y, z: q.z, source: q.source })),
     bombs: () => combat.bombs.filter((q) => q.alive).map((q) => ({ x: q.x, y: q.y, z: q.z, vx: q.vx, vy: q.vy, vz: q.vz })),
     tuning: TUNING,

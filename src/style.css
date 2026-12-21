@@ -400,3 +400,7 @@ body.touch-mode #belt .store-tab { width: var(--store-tab, 40px); height: var(--
 #heart-hammer { position: absolute; left: -6px; bottom: -4px; width: 16px; height: 16px; color: #e6c46a; display: none; filter: drop-shadow(0 0 2px #000); }
 #heart-hammer.on { display: block; }
 #heart-hammer svg { width: 100%; height: 100%; }
+/* M4 8.3: Sieg-Tafel mit drei Knöpfen – flacher, damit sie auf 640×360 passt */
+#panel.three .pn-btns { gap: 6px; }
+#panel.three .pn-btn { min-height: 48px; font-size: 16px; }
+@media (max-height: 400px) { #panel.three { padding: 10px 14px 8px; } #panel.three .pn-title { font-size: 20px; margin-bottom: 2px; } #panel.three .pn-stats { font-size: 12px; line-height: 1.35; margin-bottom: 6px; } #panel.three .pn-btn { min-height: 44px; } }

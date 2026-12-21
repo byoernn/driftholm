@@ -486,7 +486,7 @@ export class Hud {
   }
 
   /** Sieg-/Niederlage-Tafel; null schließt sie. */
-  setPanel(p: { title: string; stats: string; buttons: [string, string]; selected: number; armed: boolean; keys: string } | null) {
+  setPanel(p: { title: string; stats: string; buttons: readonly string[]; selected: number; armed: boolean; keys: string } | null) {
     const sig = p ? JSON.stringify(p) : '';
     if (sig === this.panelSig) return;
     this.panelSig = sig;
@@ -496,10 +496,17 @@ export class Hud {
     this.panelTitle.textContent = p.title;
     this.panelStats.innerHTML = p.stats;
     this.panelKeys.innerHTML = p.keys;
+    // M4 8.3: 2 oder 3 Knöpfe; der letzte („Mission neu beginnen“) braucht die Bestätigung
+    const last = p.buttons.length - 1;
+    this.panel.classList.toggle('three', p.buttons.length > 2);
+    // nicht gebrauchte Knöpfe aus dem DOM nehmen (nicht nur verstecken – Tests/Fokus sehen nur echte Knöpfe)
+    const box = this.panelBtns[0].parentElement!;
     this.panelBtns.forEach((b, i) => {
-      b.textContent = p.buttons[i];
-      b.classList.toggle('sel', i === p.selected && !(p.armed && i === 1));
-      b.classList.toggle('armed', p.armed && i === 1);
+      if (i <= last && !b.isConnected) box.appendChild(b);
+      else if (i > last && b.isConnected) b.remove();
+      b.textContent = p.buttons[i] ?? '';
+      b.classList.toggle('sel', i === p.selected && !(p.armed && i === last));
+      b.classList.toggle('armed', p.armed && i === last);
     });
   }
   get panelOpen() { return this.panel.classList.contains('open'); }
