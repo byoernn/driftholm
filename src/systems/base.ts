@@ -284,13 +284,13 @@ export class BaseSim {
   /** Speicher ohne zweckgebundene Guthaben. */
   get freeStored(): number {
     const cs = this.circles;
-    return this.stored - cs[0].credit - cs[1].credit - cs[2].credit;
+    return this.stored - Math.max(0, cs[0].credit) - Math.max(0, cs[1].credit) - Math.max(0, cs[2].credit);
   }
   /** Was ein Kreis jetzt ausgeben darf: Guthaben + Speicher oberhalb seiner Schwelle. */
   available(c: EnergyCircle, creditKeep = 0): number {
     const k = this.circles[CIRCLES.indexOf(c)];
     const cs = this.circles;
-    const credits = cs[0].credit + cs[1].credit + cs[2].credit;
+    const credits = Math.max(0, cs[0].credit) + Math.max(0, cs[1].credit) + Math.max(0, cs[2].credit);
     const pool = credits > 0 ? this.stored - credits - this.floorOf(c) : this.stored - this.floorOf(c);
     return Math.max(0, k.credit - creditKeep) + Math.max(0, pool);
   }
@@ -375,10 +375,17 @@ export class BaseSim {
     }
     for (let i = 0; i < 3; i++) {
       const k = cs[i];
-      if (shareTmp[i] <= 0) continue;
+      let g = shareTmp[i];
+      if (g <= 0) continue;
+      // Schuld aus vorgestreckter Dämpfung (payAbsorb) zuerst aus dem eigenen Anteil tilgen – diese Energie ist schon verbraucht
+      if (k.credit < 0) {
+        const r = Math.min(g, -k.credit, this.stored);
+        k.credit += r; this.stored -= r; this.stepConsumed += r; g -= r;
+        if (g <= 0) continue;
+      }
       // nur Kreise unter ihrer Schwelle leben vom Anteil; oberhalb bleibt er im Speicher (dort zieht der Kreis ihn)
       if (freeBefore > this.floorOf(k.circle) + 1e-9) continue;
-      k.credit = Math.min(PR.creditCap, k.credit + shareTmp[i]);
+      k.credit = Math.min(PR.creditCap, k.credit + g);
     }
   }
 
@@ -388,8 +395,21 @@ export class BaseSim {
     return TUNING.build.buildings.pylon.absorb * s.supply * s.spin;
   }
 
-  /** Schaden-Dämpfung bezahlen (Kreis Schild, ganzes Guthaben nutzbar). Gibt den bezahlten Betrag zurück. */
-  payAbsorb(cost: number): number { return this.draw('shield', cost); }
+  /**
+   * Schaden-Dämpfung bezahlen (Kreis Schild). Reicht es im Kampf nicht, streckt der Kreis Schild den Rest vor (Schuld bis creditCap),
+   * die er aus seinen nächsten Einnahme-Anteilen tilgt – die Kuppel dämpft nach ihrer Versorgung, ist danach kurz schwächer.
+   * Gibt den bezahlten (bzw. vorgestreckten) Betrag zurück.
+   */
+  payAbsorb(cost: number): number {
+    let paid = this.draw('shield', cost);
+    const rest = cost - paid;
+    if (rest > 1e-12 && this.inCombat) {
+      const k = this.circles[1];
+      const debt = Math.min(rest, Math.max(0, TUNING.energy.priority.creditCap + Math.min(0, k.credit)));
+      if (debt > 0) { k.credit = Math.min(0, k.credit) - debt; k.paid += debt; paid += debt; }
+    }
+    return paid;
+  }
 
   get wind(): number { return this.windOverride ?? windAt(this.time); }
 
@@ -494,7 +514,7 @@ export class BaseSim {
     }
     let ratio = 1;
     if (want > 0) {
-      const paid = this.draw('shield', want, PR.shieldReserve);
+      const paid = this.draw('shield', want);
       ratio = paid / want;
       if (P.autoOffWhenEmpty && paid < want - 1e-12) {
         for (const s of this.sockets) if (s.state === 'ready' && s.type === 'pylon' && s.on) this.pylonOff(s.id);
@@ -715,6 +735,8 @@ export class BaseSim {
       c.got += (c.paid / h - c.got) * k;
       if (c.demand < 1e-9) c.demand = 0;
       if (c.got < 1e-9) c.got = 0;
+      // Guthaben ohne Verbraucher löst sich auf (sonst bliebe Energie zweckgebunden liegen); Schuld bleibt bis zur Tilgung
+      if (c.demand <= PR.demandMin && c.credit > 0) c.credit = 0;
       c.supply = c.demand > PR.demandMin ? Math.min(1, c.got / c.demand) : 1;
       const floor = this.floorOf(c.circle);
       c.floor = floor;

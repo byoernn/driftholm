@@ -240,7 +240,7 @@ test.describe('M2 QA-Nachprüfung', () => {
     expect(e2.stored).toBeLessThanOrEqual(100);
   });
 
-  test('B39: Bau bei leerem Speicher 2,5 %/s; eingeschalteter Pylon schaltet sich bei 0 ab (Toast), Bau läuft weiter', async ({ page }) => {
+  test('B39: Bau bei leerem Speicher 2,5 %/s; eingeschalteter Pylon bleibt bei 0 an (M3.1 Teilversorgung), Bau läuft weiter', async ({ page }) => {
     await boot(page);
     await placeSafe(page);
     await call(page, 'setWind', 0);
@@ -266,9 +266,9 @@ test.describe('M2 QA-Nachprüfung', () => {
     const q1 = (await sockets(page))[5].progress;
     const s2 = await st(page);
     mess('B39 mit Pylon: Fortschritt %/s, starved, Verlauf', [+(((q1 - q0) / 4) * 100).toFixed(3), s2.energy.starved, samples]);
-    // Entscheidung Producer (F2): Pylon schaltet sich ab, zieht nichts mehr → keine Sackgasse
-    expect(samples.every((x) => x.on === false && x.pw === false)).toBe(true);
-    expect(Math.abs(((q1 - q0) / 4) * 100 - 2.5)).toBeLessThanOrEqual(0.1);
+    // M3.1 (ersetzt F2): Pylon bleibt an und teilt sich die Einnahme mit dem Bau → keine Sackgasse, Bau läuft weiter
+    expect(samples.every((x) => x.on === true && x.pw === true)).toBe(true);
+    expect(((q1 - q0) / 4) * 100).toBeGreaterThan(0.5);
   });
 
   test('B42: 0 ≤ stored ≤ capacity in jedem Frame (10 min Zufalls-Skript, wechselnde Zeitfaktoren)', async ({ page }) => {

@@ -617,19 +617,24 @@ test.describe('M2 Aufbau (E2E)', () => {
     await adv(page, 2);
     expect((await sockets(page))[6].powered).toBe(true);
     await call(page, 'setEnergy', 0);
-    await adv(page, 2);
-    // leer → schaltet sich ab, Hinweis; geht nicht von selbst wieder an (Spezifikation 3.3)
+    await adv(page, 60);
+    // M3.1 (ersetzt M2 3.3 / QA F2): leer → bleibt an, teilversorgt aus der Einnahme, kein Abschalt-Hinweis
+    let p6 = (await sockets(page))[6];
+    expect(p6.on).toBe(true);
+    expect(p6.powered).toBe(true);
+    expect(p6.supply).toBeGreaterThan(0.2);
+    expect(p6.supply).toBeLessThan(1);
+    expect((await st(page)).hud.toast).not.toContain('Schild abgeschaltet');
+    // Tippen schaltet aus und wieder ein
+    await call(page, 'togglePylon', 6);
+    expect((await sockets(page))[6].on).toBe(false);
     expect((await sockets(page))[6].powered).toBe(false);
-    expect((await sockets(page))[6].on).toBe(false);
-    expect((await st(page)).hud.toast).toContain('Schild abgeschaltet');
     await call(page, 'setEnergy', 10.5);
+    await call(page, 'togglePylon', 6);
     await adv(page, 2);
-    expect((await sockets(page))[6].on).toBe(false);
-    await call(page, 'togglePylon', 6);
-    expect((await sockets(page))[6].on).toBe(true);
-    expect((await sockets(page))[6].powered).toBe(true);
-    await call(page, 'togglePylon', 6);
-    expect((await sockets(page))[6].on).toBe(false);
+    p6 = (await sockets(page))[6];
+    expect(p6.on).toBe(true);
+    expect(p6.powered).toBe(true);
     await page.screenshot({ path: `${SHOTS}/m2-insel-gebaeude-test.png` });
   });
 

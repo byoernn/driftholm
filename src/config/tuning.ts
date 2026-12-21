@@ -201,10 +201,8 @@ export const TUNING = {
       /** Schwelle je Rang (Anteil der Kapazität) und Gewicht für die Einnahme-Teilung */
       floors: [0, 0.15, 0.35] as readonly number[],
       weights: [3, 2, 1] as readonly number[],
-      /** zweckgebundenes Guthaben je gedrosseltem Kreis (E): ≥ ein Schuss und ≥ Dämpfung einer Bombe (1,5 E) */
+      /** zweckgebundenes Guthaben je gedrosseltem Kreis (E, ≥ ein Schuss); zugleich Grenze der vorgestreckten Schild-Dämpfung (Schuld, ≥ eine Bombe bei halber Versorgung 1,5 E) */
       creditCap: 2,
-      /** Schild-Grundlast greift das Guthaben nur oberhalb dieses Rests an (E) – der Rest bleibt für die Dämpfung einer Bombe */
-      shieldReserve: 1.5,
       /** Vorwarnung ab Prognose (s Sim), nur bei Bilanz unter warnNet (E/s); Erholung bei Schwelle + Hysterese (Anteil der Kapazität) */
       warnEta: 10, warnNet: -0.1, warnHysteresis: 0.02,
       /** Vorwarnung erlischt erst wieder über dieser Prognose (s Sim) – kein Flackern */

@@ -132,7 +132,7 @@ describe('M3.1 Verteilung (E3–E9)', () => {
     longBuild(sim);
     sim.setEnergy(0);
     const sh = new Shooters(2);
-    run(sim, 15, sh); // Schild füllt zuerst seine Bomben-Reserve (shieldReserve 1,5 E)
+    run(sim, 8, sh);
     const got = meanGot(sim, 10, sh);
     expect(Math.abs(got.defense - 0.25)).toBeLessThan(0.01);
     expect(Math.abs(got.shield - 0.5 * 2 / 6)).toBeLessThan(0.01);
@@ -165,6 +165,26 @@ describe('M3.1 Verteilung (E3–E9)', () => {
     combat.applyDamage({ kind: 'heart' }, 100);
     expect(hp0 - sim.heartHp).toBeGreaterThan(68);
     expect(hp0 - sim.heartHp).toBeLessThan(72);
+  });
+  it('kein Aussetzer bei 0 E: Kuppel teilversorgt ab dem ersten Moment; Dämpfung vorgestreckt und aus dem Schild-Anteil getilgt', () => {
+    const { sim, combat } = setup();
+    sim.build(3, 'pylon', 'crystal', { instant: true, free: true });
+    longBuild(sim);
+    sim.setEnergy(0);
+    let minSup = 1;
+    for (let i = 0; i < Math.round(6 / H); i++) { sim.step(H); if (i > 60) minSup = Math.min(minSup, sim.sockets[3].supply); }
+    expect(minSup).toBeGreaterThan(0.2);
+    combat.applyDamage({ kind: 'heart' }, 100);
+    const sh = sim.circle('shield');
+    expect(sh.credit).toBeLessThan(0);
+    expect(sh.credit).toBeGreaterThanOrEqual(-PR.creditCap);
+    const sup0 = sim.sockets[3].supply;
+    let n = 0;
+    while (sh.credit < 0 && n < 60 / H) { sim.step(H); n++; expect(sim.stored).toBeGreaterThanOrEqual(0); }
+    // Tilgung mit dem Schild-Anteil (0,167 E/s) – währenddessen ist die Kuppel schwächer
+    expect(n * H).toBeGreaterThan(1);
+    expect(n * H).toBeLessThan(20);
+    expect(sup0).toBeGreaterThan(0.3);
   });
   it('E8: keine Sackgasse – Kuppel an, Speicher 0, nur Grundstrom, Windrad wird fertig (≤ 20 E / 0,083 E/s + 5 %)', () => {
     const { sim } = setup();
