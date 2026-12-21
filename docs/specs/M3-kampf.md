@@ -727,3 +727,42 @@ Standardentscheidungen sind getroffen; die Umsetzung kann ohne Antwort starten.
 9. Sollen **Wellen früher gerufen** werden können (Knopf „Welle jetzt“, mit Bonus), oder reicht der Schnellvorlauf in der Ruhe?
 10. Figur zu Fuß unverwundbar in M3 – okay bis zur Handwaffe/Entermannschaft (M4)?
 11. **Bomber 480 HP** (9.5): Mit dem Gleiter-MG dauert ein Bomber jetzt ≈ 14 s statt 9 s. Gleiter-MG-Schaden im Playtest prüfen (Gleiter-Arbeitspaket).
+
+## 17. Nachbesserung (nach QA, Review und Lead-Playtest)
+Entscheidungen von Lead/Producer, umgesetzt auf `feat/m3-kampf`. Werte stehen in `src/config/tuning.ts`.
+
+- **Gleiter nach zweitem Absprung (QA F1):** Beim Besteigen/Zurücksetzen werden Autopilot-Phase und -Zeit zurückgesetzt; der
+  leere Gleiter fliegt wieder zum Steg und dockt an (E2E QA-9 ohne `test.fail`). C42 prüft jetzt zusätzlich einen Ring aus
+  8 Startpunkten in 150 m: Landung ≤ Weglänge/24 m/s + 7 s (Weglänge = Wendekreis-Bogen + Strecke zum Tor + Torabstand).
+- **Keine Niederlage außerhalb einer Welle:** Eine Welle endet erst, wenn auch ihre Bomben und Feindbolzen weg sind
+  (`CombatSim.projectiles(wave)`). Die Niederlage wird nur in warning/attack geprüft; in calm/won kann Herzschaden das Herz
+  höchstens auf `heart.minHpOutsideWave` = **1 HP** bringen. Folge in der Balance-Tabelle: Bombenschaden nach dem letzten
+  Abschuss zählt jetzt zur Welle (p2 W1 25 → 26, p4k W1 14 → 16, m2 W1 17 → 19, m2 W3 5/10 Sockel beschädigt, m2 W4 10/10);
+  C22 (p2 W5) unverändert.
+- **Niederlage-Ablauf:** Ab Phase lost ist die Statistik eingefroren (Abschüsse, Entkommene, Verluste, Zeit) und die
+  Gegner-KI aus, bis die Tafel geschlossen wird.
+- **Automatik-Turm** ist ein gemeinsames Modul (`src/turret/autoTurret.ts`) für Spiel und Balance-Harness; der Harness achtet
+  den Automatik-Schalter. Balance-Ausgabe bitgleich zum Stand davor.
+- **Schwärmer-Bolzen auf den Gleiter** zielen mit Vorhalt × `swarmer.gliderLead.leadFactor` = **0,7** und einem Zielfehler
+  (Streukegel `scatterDeg` = **4°**). Messung (`tests/unit/m3gliderBolts.test.ts`, 6 verfolgende Schwärmer, Gleiter 120 HP,
+  Patrouille über der Insel, 20 Seeds): gerade fliegend Median **31,7 s** bis zur Zerstörung (Ziel 25–40 s), mit
+  Kurven **56,3 s**, Kurven + Boost **58,8 s**. Hinweis: „geradeaus“ heißt Patrouille über der Insel (gerade bis 120 m, dann
+  wenden) – auf einer echten Geraden hängt der 24-m/s-Gleiter die 16-m/s-Schwärmer ab (Median 101 s).
+- **Schildkuppel** dämpft nur den angedockten Gleiter, nicht den fliegenden. Durchquert ein Bolzen oder eine Bombe die
+  Kuppel (Halbellipsoid, Höhe `pylon.domeHeight` = 0,62 × Radius), erscheint an der Durchtrittsstelle ein heller Ring
+  (`combat.domeRingTime` 0,3 s, gepoolt, `domeRings` = 16, ein Draw-Call) und in Hörweite das weiche Plopp.
+- **Gleiter-Reparatur am Steg:** Angedockt und beschädigt repariert er sich mit `glider.dockRepairHpPerSec` = **6 HP/s** für
+  `dockRepairCostPerHp` = **0,1 E/HP** über die gemeinsame Reparatur-Energieverteilung; ohne Energie pausiert sie.
+- **Trefferbox oben rechts:** In der Mission „Räuber besiegt: N“ (Abschüsse der Mission, Ballontreffer zählen nicht). Mit
+  `?test` (Mission pausiert) bleibt „Treffer N“ der Übungsballons.
+- **Touch-Gürtel:** Im Turm und im Gleiter ausgeblendet. Zu Fuß kompakt (Plätze `belt.slotPxTouch` = **40 px**, Tippziel
+  ≥ 40 px) direkt unter Energie-/Wellenzeile, nie in der Bildmitte; im Angriff Deckkraft `attackOpacityTouch` = **0,75**,
+  bei Berührung `touchFullTime` = 2 s voll. Bauansicht: Info-Zeile einzeilig (Sockel vorn) unter Wellenzeile und Herz-Medaille (QA F2); Kamerahöhe
+  bleibt ≤ 50 m (640×360: 47 m). Per
+  Bounding-Box geprüft auf 640×360, 844×390 und Pixel 7 quer (QA-T1, inkl. Randmarker und Trefferbox).
+- **Pause:** Feind-Klangschleifen verstummen in der Pause; auf Touch pausiert das Spiel, wenn die App in den Hintergrund geht.
+- **Speicherstand:** Baustellenschaden wird gespeichert und beim Laden auf [0, max HP] begrenzt; Nachbauzeit des Gleiters auf
+  `glider.rebuildTime` gekappt; Zähler-Obergrenze `save.maxStat`. Ein Belohnungsrelikt geht bei vollem Boden
+  (`save.maxDropped`) nie verloren: Das älteste normale abgelegte Relikt weicht.
+- **Aufräumarbeiten:** Magische Zahlen aus Mission, Gegnern, Kampf, Gleiter und `main.ts` nach `tuning.ts`; Ereignislisten
+  werden getauscht statt neu angelegt; Pools werden nur bei Änderung hochgeladen und bei 0 Instanzen ausgeblendet.
