@@ -566,6 +566,25 @@ test.describe('M4 Ausbau (Desktop/Gamepad)', () => {
     expect(errors).toEqual([]);
   });
 
+  test('T8c: B1 – Sturmkante erklärt den Vorrang einmal zu Beginn der ersten Vorwarnung (hinter dem Vorwarnungs-Toast)', async ({ page }) => {
+    test.setTimeout(120_000);
+    const errors = await boot(page);
+    expect(await call(page, 'startMission', 'm2')).toBe(true);
+    await adv(page, 200); // Start-Toast abklingen lassen
+    await call(page, 'startWave', 1);
+    const t = await collectToasts(page, 60 * 12);
+    const iWarn = t.findIndex((x) => x.startsWith('Räuber im Anflug · Vorrang:'));
+    const iHint = t.findIndex((x) => x.startsWith('Bomber über der Insel:'));
+    expect(iWarn).toBeGreaterThanOrEqual(0);
+    expect(iHint).toBe(iWarn + 1);
+    expect(t[iHint]).toContain('ermüdet');
+    // erneute erste Vorwarnung derselben Mission: kein zweites Mal
+    await call(page, 'startWave', 1);
+    const t2 = await collectToasts(page, 60 * 12);
+    expect(t2.some((x) => x.startsWith('Bomber über der Insel:'))).toBe(false);
+    expect(errors).toEqual([]);
+  });
+
   test('T9: Speicherstand v4 schreiben/laden, v3 migrieren (Welle 3, Sieg), manipulierte Stände (G41–G43)', async ({ page }) => {
     test.setTimeout(150_000);
     const Q = '?test&webgl&save';
