@@ -7,7 +7,7 @@ import * as THREE from 'three/webgpu';
 import { TUNING } from '../../src/config/tuning';
 import { DEG, Rng } from '../../src/core/math';
 import { BaseSim, CIRCLES } from '../../src/systems/base';
-import type { EnergyCircle, KniffId, MissionId } from '../../src/config/tuning';
+import type { EnergyCircle, KniffId, LegId, MissionId } from '../../src/config/tuning';
 import { KNIFF_IDS, kniffCost } from '../../src/systems/progress';
 import { TimeControl } from '../../src/systems/time';
 import { newHailRuns, newHailShot, stepHail } from '../../src/turret/hailTower';
@@ -596,5 +596,66 @@ export async function runScenario(sc: Scenario): Promise<Result> {
   }
   res.shieldSupplyAvg = shieldN ? shieldSum / shieldN : 1;
   world.free();
+  return res;
+}
+
+// ---------- M5 13.1: Fahrt eines Teilstücks (Reise-Modul DOM-frei, gleiche Logik wie das Spiel) ----------
+export interface TripScenario {
+  leg: LegId;
+  seed: number;
+  /** Speicher zu Beginn als Anteil der Kapazität (0..1) */
+  storedShare: number;
+  /** alle Erzeuger vor dem Start abreißen (nur Grundstrom) */
+  noProducers?: boolean;
+  /** Fahrtrichtung: Start am Ende b statt a */
+  reverse?: boolean;
+}
+export interface TripResult {
+  /** Fahrzeit ohne Ab-/Anlegen (s) und gesamt (s) */
+  time: number; total: number;
+  /** nominale Fahrzeit (Länge / Stufen-Geschwindigkeit) */
+  nominal: number;
+  drawn: number; income: number; minStored: number; avgSupply: number; minSpeed: number; arrived: boolean;
+}
+/** M1-Ende-Insel (13.1) */
+export const M1_END_ISLAND: { socket: number; type: BuildingType; variant: Variant }[] = [
+  { socket: 0, type: 'turret', variant: 'crystal' }, { socket: 1, type: 'turret', variant: 'crystal' }, { socket: 2, type: 'turret', variant: 'crystal' },
+  { socket: 3, type: 'pylon', variant: 'glut' }, { socket: 4, type: 'generator', variant: 'crystal' }, { socket: 5, type: 'generator', variant: 'glut' },
+  { socket: 6, type: 'windmill', variant: 'crystal' }, { socket: 7, type: 'windmill', variant: 'glut' },
+];
+export function runTrip(sc: TripScenario): TripResult {
+  const sim = new BaseSim();
+  sim.autoMaintenance = true;
+  for (let i = 0; i < sim.sockets.length; i++) sim.demolish(i, { instant: true });
+  if (!sc.noProducers) for (const b of M1_END_ISLAND) sim.build(b.socket, b.type, b.variant, { instant: true, free: true });
+  else for (const b of M1_END_ISLAND) if (b.type === 'turret' || b.type === 'pylon') sim.build(b.socket, b.type, b.variant, { instant: true, free: true });
+  for (const [id, n] of [['beltSlot', 1], ['reserve', 1], ['stack', 1]] as const) { sim.progress.learn(id, n); sim.progress.complete(id, n); }
+  sim.applyProgress();
+  sim.mission.phase = 'won';
+  const h = TUNING.physics.fixedStep;
+  // Seed: anderer Zeitpunkt im Windverlauf
+  for (let t = 0; t < sc.seed * 7.3; t += h) { sim.beginStep(h); sim.endStep(h); }
+  sim.setEnergy(sim.capacity * sc.storedShare);
+  const L = TUNING.travel.legs.find((l) => l.id === sc.leg)!;
+  const v = sim.voyage;
+  v.node = sc.reverse ? L.b : L.a;
+  v.depart(sc.reverse ? L.a : L.b, 'calm');
+  const res: TripResult = { time: 0, total: 0, nominal: L.length / TUNING.travel.drive[v.drive].speed, drawn: 0, income: 0, minStored: Infinity, avgSupply: 0, minSpeed: Infinity, arrived: false };
+  let supN = 0;
+  for (let i = 0; i < 60 * 60 * 20 && v.trip; i++) {
+    const sailing = v.trip.status === 'sailing';
+    sim.beginStep(h);
+    sim.endStep(h);
+    res.total += h;
+    if (sailing) {
+      res.time += h;
+      res.income += sim.income * h;
+      res.minStored = Math.min(res.minStored, sim.stored);
+      if (v.trip) { res.avgSupply += v.trip.supply; supN++; if (v.trip.ramp >= 1) res.minSpeed = Math.min(res.minSpeed, v.trip.speed); }
+    }
+    if (v.trip) res.drawn = v.trip.drawn;
+  }
+  res.arrived = !v.trip;
+  res.avgSupply /= Math.max(1, supN);
   return res;
 }
