@@ -63,7 +63,7 @@ zuerst findet, baut einfach die nächste Stufe).
 | ID | Name (Stufen) | Stufen | Kosten je Stufe | Dauer je Stufe | Wirkung je fertiger Stufe |
 |---|---|---|---|---|---|
 | `beltSlot` | Gürtelöse | 3 | 20 / 35 / 50 E | 8 / 10 / 12 s | +1 Gürtelplatz (5 → 8) |
-| `stack` | Tiefe Fassung / Doppelfassung | 2 | 30 / 60 E | 10 / 14 s | Stapellimit nächste Stufe aus `belt.stackSteps` (3 → 5 → 9) |
+| `stack` | Fassung (Toast/Zeile „Fassung 1/2“, „Fassung 2/2“; 11.3.4 F7a) | 2 | 30 / 60 E | 10 / 14 s | Stapellimit nächste Stufe aus `belt.stackSteps` (3 → 5 → 9) |
 | `reserve` | Uhrfeder | 2 | 15 / 30 E | 6 / 8 s | Zeitreserve-Kapazität +2 s (6 → 8 → 10) |
 | `regen` | Schnelles Aufziehen | 1 | 40 E | 10 s | Aufladen +0,1 s/s (0,2 → 0,3) |
 | `windmill` | Zweiter Flügelkranz | 1 | 60 E | 12 s | alle Windräder: Erzeugung × 1,25 |
@@ -124,7 +124,7 @@ ausbauen“ (3,5 s Echtzeit, Warteschlange wie M3.1 6.4.2 Punkt 4, hinter „Wel
 ### 2.5 Kniff-Funde in der Welt (`progress.finds`)
 | ID | Ort | Kniff | Gedanke |
 |---|---|---|---|
-| **K1** | Heimatinsel, **Felsnase unter dem Rand** bei **170°**: Mitte bei `edge(170°) + 1,0 m`, Oberseite **6 m unter Randhöhe**, Scheibe r = 2,2 m mit eigenem Zylinder-Collider (wie ein Sockel, aus Fels) | `beltSlot` | Wer über die Kante springt, entdeckt sie; Rückweg mit Jetpack (Gipfel +15 m) bequem. Bewusst *unter* der Insel – das Zuhause hat noch Geheimnisse. |
+| **K1** | Heimatinsel, **Felsnase in einer Felskerbe unter dem Rand** bei **170°** (Neufassung 11.3.4): senkrechte Felswand, Außenfläche am weitesten Randpunkt, Krone 0,3 m unter Randhöhe; Scheibe r = 3,2 m steckt 0,7 m in der Wand (begehbar ≈ 5,7 m nach außen), Oberseite **6 m unter Randhöhe**; der Felskegel ragt dort (± 14°) nicht über den Rand | `beltSlot` | Wer über die Kante springt, entdeckt sie; Rückweg mit Jetpack (Gipfel +15 m) bequem. Bewusst *unter* der Insel – das Zuhause hat noch Geheimnisse. |
 | **K2** | Mooszahn, r = 9 m / **300°**, im Schatten eines großen Moosfelsens (Deko-`avoid` r = 2 m) | `regen` | Belohnt, wer die Nachbarinsel ganz absucht, nicht nur die Lichtsäulen. |
 
 - **Aussehen:** Pergamentrolle mit zwei Messingkappen und rotbrauner Kordel, schwebt 0,6 m über Grund, wippt ± 0,1 m, **keine
@@ -701,6 +701,57 @@ Kuppel, Automaten):** Playwright `advanceQuiet` (voller Spiel-Tick ohne Zeichnen
 Chromium/SwiftShader im Container, 6 Blöcke à 300 Ticks: **Ø 0,45–0,82 ms/Tick**, Spitzen 2,1–4,2 ms. Reines Harness (Node, nur
 Systeme): ≈ 0,03 ms/Tick. Unter der Grenze 1,5 ms – keine Optimierung nötig; die Bildrate auf dem Pixel 7 bleibt Playtest (Zeichnen).
 
+#### 11.3.4 QA-Nachbesserung (QA-Bericht `docs/qa/M4.md`, F1–F7; Lead-Entscheidungen)
+
+**K1 Felsnase (F1–F3) – neu gestaltet.** Bisher lag die innere Hälfte der Scheibe *unter* dem Inselrand (Jetpack stieß an die
+Oberseite), der natürliche Lauf über die Kante flog hinaus, Gegensteuern zog darunter, und „Space + W“ drückte sich unter den Rand
+(11,5 s, Treibstoff 0,02). Jetzt: eine **Felskerbe** – senkrechte Felswand, deren Außenfläche am weitesten Randpunkt im Bereich der
+Nase liegt (`IslandData.rimReach`), Krone `wallTopDrop` 0,3 m unter Randhöhe (von oben unter dem Gras verborgen); der Felskegel ist
+dort (± `notchHalfDeg` 14°) auf den Rand zurückgenommen, damit nichts über der Nase hängt. Die Scheibe (r 3,2 m, `inset` 0,7 m in
+der Wand) reicht ≈ 5,7 m nach außen. Folgen: Die ganze begehbare Fläche liegt außerhalb von Rand und Felskegel; wer gegensteuert,
+stößt an die Wand und rutscht auf die Nase; „Space + W“ steigt an der Wand entlang über den Rand. Maße in
+`progress.finds[K1].ledge` (`radius`, `inset`, `wallThickness`, `wallMargin`, `wallTopDrop`, `notchHalfDeg`; `out` entfällt).
+Messung (QA4-1/QA4-1b, echte Eingabe, Anlauf 4 m innerhalb der Kante, Kante 28,81 m, Wand 28,98 m, Außenrand 34,68 m):
+
+| Anlauf | Landung (r) | | Rückweg „Space + W sofort“ (Treibstoff voll) | Zeit | Treibstoff |
+|---|---|---|---|---|---|
+| W gehalten | 32,98 m ✓ | | vom Landepunkt (W gehalten) | 1,40 s | 0,67 |
+| W nach dem Abgang los | 29,68 m ✓ | | vom Wandfuß | 1,37 s | 0,68 |
+| S kurz (≈ 0,15 s) | 29,72 m ✓ | | vom Außenrand | 1,80 s | 0,54 |
+| S gehalten | 29,35 m ✓ (an der Wand hinab) | | Außenrand, erst senkrecht, dann W | 3,3 s | 0,05 |
+
+Jetpack senkrecht von fünf Stellen (Wandfuß Mitte/links/rechts, Mitte, Außenrand): nie Decke, immer über Randhöhe und zurück.
+Grenzen (bewusst): Sprint oder Sprung über die Kante (≈ 35–36 m) fliegt über die Nase hinaus → Respawn wie bisher. Entdeckung:
+Bei normaler Kamera ist die Nase vom Rand aus nicht zu sehen, erst beim steilen Blick hinab; das Klingeln (12 m) bleibt der Hinweis.
+
+**F4 – erledigt:** Last und Ermüdung der Überladung zählen nur, wenn eine fertige, eingeschaltete Kuppel steht
+(`BaseSim.hasActiveDome`); ohne Kuppel kein Toast „Überladung ermüdet“, der Hinweis „einmal je Mission“ bleibt aufgespart.
+**F5 – erledigt:** „Mission neu beginnen“ in Mission 1 setzt die Hinweise „einmal je Mission“ (Sturmkante, Ermüdung) zurück wie
+Mission 2 und jeder Missionsbeginn.
+**F6 – Entscheidung: Ein Fund ist ein dauerhafter Erkundungsfund** (12 „Speichern bei Kniff gefunden“ gilt auch im Kampf).
+`BaseSim.collectFind` trägt Fund + Stufe in Checkpoint und Missions-Startstand nach (`recordFindIn`, Rest unverändert), im Kampf
+wird sofort der Checkpoint gespeichert; der frische Neubeginn von Mission 1 behält Funde (`keepFinds`, gelernt, nicht ausgebaut).
+Format v4 unverändert – keine Migration nötig (alte Stände ohne Fund: die Rolle liegt einfach noch da). Relikte im Kampf bleiben wie
+in M3 (Checkpoint) – sie sind Bau-Ressource der Welle, kein Wissen.
+**F7 – Texte:** (a) Spezifikation folgt dem Spiel: „Fassung“ mit Stufenzahl wie alle Kniffe (eine Benennung je Kniff, Stufe als
+Zahl – Toasts, Werkbank und Herzstein-Zeile bleiben einheitlich). (b) Ausgegraute Werkbank-Zeilen zeigen „Werkbank belegt ·
+Wirkung · Kosten · Dauer“ der richtigen Stufe (läuft Fassung 1, zeigt Fassung 2/2 „Stapel bis 9 · 60 E · 14 s“; Debug-Zeile ebenso).
+(c) Gürtel und Truhe voll: „Gürtel voll und Truhe voll – Relikt verbauen oder ablegen“. (d) Touch: „Überladung ermüdet –
+Vorrang-Symbol oben links tippen: kurz Abwehr vor, dann ist sie wieder frisch“; Desktop/Gamepad weiter mit [V]/[View].
+(e) „Kniff gelernt“ nur, wenn die Welle wirklich eine Stufe gab (`waveEnd.learned`).
+
+**Abgleich mit dem Original:** Wie das Vorbild versteckte Inhalte unter oder an Inseln platzierte und ob Funde einen Rückschlag
+überdauerten, ist **unbekannt** (keine Quelle, 14). Übernommen wird nur das Genre-Prinzip „Erkundung wird dauerhaft belohnt“; die
+Felskerbe ist eigene Gestaltung.
+
+Tests: Unit `tests/unit/m4qafix.test.ts` (F4, F6 – scheitert ohne den Fix –, F7b/c/e); E2E QA4-1/-1b (K1 neu, ohne `test.fail`),
+QA4-3b/-4/-5b ohne `test.fail`, QA4-5b zusätzlich „Welle wiederholen“/„Mission neu beginnen“, QA4-7/-9/-10/-T3 prüfen die Texte.
+Prüfung: `npm run typecheck` fehlerfrei; `npm test` 286/286 (19 Dateien); volle E2E-Suite lokal (`?webgl`, ohne CI) 183/183.
+Balance (`npm run balance`, Seeds 1–10) **unverändert** gegenüber 11.3.3 – F4 betrifft nur Stände ohne Kuppel: M3.1 M1 passiv
+10/10 verloren, M5 10/10 · 65 % (min 55 %), M6 37 %, knappe Festung Abwehr 144 / Schild 206 / situativ 73 → 49 %; M4 S2 9/10,
+S3 10/10 · 73 %, fest Schild 38 %, fest Abwehr 8/10 · 12 %, S4 10/10 (Hagel 18 % weniger), S5 8/10, S6 1,25/1,50, S8 10,0/14,2 %,
+S10 10/10. K1 hat auf die Balance keinen Einfluss (Harness ohne Felsnase).
+
 ---
 
 ## 12. Speicherstand (Version 4)
@@ -725,7 +776,10 @@ Schlüssel bleibt `driftholm.save.v1`. **Version 4** = Version 3 plus:
   wie bisher nicht gespeichert; nach dem Laden ist die Reserve voll.
 - Gürtel-Array hat die Länge der freigeschalteten Plätze (5…8); Stapel > Limit werden beim Laden in die Truhe bzw. als abgelegte
   Relikte verschoben (nie gelöscht, Grenze `maxDropped`).
-- **Speichern:** zusätzlich bei Kniff gelernt/gefunden, Auftrag Start/Ende/Abbruch, Ein-/Auslagern, Missionsstart.
+- **Speichern:** zusätzlich bei Kniff gelernt/gefunden, Auftrag Start/Ende/Abbruch, Ein-/Auslagern, Missionsstart. **Funde sind
+  dauerhaft (11.3.4 F6):** Ein Fund wird sofort auch in den Kampf-Checkpoint und den Missions-Startstand eingetragen (nur `found` +
+  eine gelernte Stufe) und im Kampf als Checkpoint gespeichert; „Welle wiederholen“, Neuladen und „Mission neu beginnen“ (auch der
+  frische Neubeginn von Mission 1) behalten ihn. Format unverändert v4, keine Migration.
 - **Migration v3 → v4:** `wavesDone ≥ 3` oder gespeicherte Reserve-Kapazität ≥ 8 → `reserve` learned = done = 1 (bereits
   erhaltene +2 s bleiben); für bereits überstandene Wellen von Mission 1 werden ihre Kniffe als **gelernt** (nicht ausgebaut)
   nachgetragen; bei `phase = 'won'` erscheint das Truhenhaus-Relikt am Herzstein. Gürtel mit > 5 Plätzen aus Debug-Ständen →
