@@ -30,6 +30,9 @@ export function kniffTime(id: KniffId, level: number): number {
   return t[Math.max(0, Math.min(t.length - 1, level - 1))];
 }
 
+/** Zahl im deutschen Format, höchstens 3 Nachkommastellen (1.25 → „1,25“, 0.1 → „0,1“). */
+export function deNum(n: number): string { return String(Math.round(n * 1000) / 1000).replace('.', ','); }
+
 export class Progress {
   learned = zero();
   done = zero();
@@ -64,18 +67,31 @@ export class Progress {
   /** Noch ausbaubare Stufen eines Kniffs (learned − done). */
   open(id: KniffId): number { return this.learned[id] - this.done[id]; }
 
-  /** Kniffe mit ausbaubarer Stufe (Zeilen der Werkbank), ohne den laufenden Auftrag. */
-  readyIds(): KniffId[] {
-    return KNIFF_IDS.filter((id) => this.open(id) > 0 && !(this.job && this.job.id === id && this.open(id) <= 1));
+  /** Hat der Kniff eine ausbaubare Stufe, die nicht schon der laufende Auftrag ist? */
+  private isReady(id: KniffId): boolean { return this.open(id) > 0 && !(this.job && this.job.id === id && this.open(id) <= 1); }
+
+  /** Kniffe mit ausbaubarer Stufe (Zeilen der Werkbank), ohne den laufenden Auftrag. Legt ein Array an – nur beim Zeilenbau. */
+  readyIds(): KniffId[] { return KNIFF_IDS.filter((id) => this.isReady(id)); }
+
+  /** Bitmaske der lernbaren Kniffe (Bit i = KNIFF_IDS[i]) – ohne Allokation, für Änderungsprüfungen je Bild (Review R4). */
+  readyMask(): number {
+    let m = 0;
+    for (let i = 0; i < KNIFF_IDS.length; i++) if (this.isReady(KNIFF_IDS[i])) m |= 1 << i;
+    return m;
   }
 
-  /** Anzahl lernbarer Kniffe (für Hinweis/Debug). */
-  get ready(): number { return this.readyIds().length; }
+  /** Anzahl lernbarer Kniffe (für Hinweis/Debug) – ohne Allokation. */
+  get ready(): number {
+    let n = 0;
+    for (let i = 0; i < KNIFF_IDS.length; i++) if (this.isReady(KNIFF_IDS[i])) n++;
+    return n;
+  }
 
   /** Ausgebaute bzw. insgesamt mögliche Stufen (Infokopf „ausgebaut 4/10“). */
   get doneTotal(): number { return KNIFF_IDS.reduce((a, id) => a + this.done[id], 0); }
   get levelsTotal(): number { return KNIFF_IDS.reduce((a, id) => a + kniffLevels(id), 0); }
 
+  /** `combat` = Kampf oder verloren (BaseSim.startKniff) – dann ruht die Werkbank. */
   startRefusal(id: KniffId, combat: boolean): StartRefusal {
     if (combat && TUNING.progress.holdInCombat) return 'combat';
     if (this.job) return 'busy';
@@ -124,27 +140,28 @@ export class Progress {
   get generatorIncome(): number { return TUNING.progress.kniffe.generator.income * this.done.generator; }
   get generatorCapacity(): number { return TUNING.progress.kniffe.generator.capacity * this.done.generator; }
 
-  /** Wirkung einer Stufe als kurzer Text (Werkbank-Zeile). */
+  /** Wirkung einer Stufe als kurzer Text (Werkbank-Zeile) – Werte aus TUNING (Review R3). */
   effectText(id: KniffId): string {
+    const K = TUNING.progress.kniffe;
     switch (id) {
       case 'beltSlot': return '+1 Gürtelplatz';
       case 'stack': return `Stapel bis ${TUNING.belt.stackSteps[Math.min(TUNING.belt.stackSteps.length - 1, this.done.stack + 1)]}`;
-      case 'reserve': return `Zeitreserve +${TUNING.progress.kniffe.reserve.perLevel} s`;
-      case 'regen': return 'Aufladen +0,1 s/s';
-      case 'windmill': return 'Windräder × 1,25';
-      case 'generator': return 'Generatoren +0,6 E/s';
+      case 'reserve': return `Zeitreserve +${deNum(K.reserve.perLevel)} s`;
+      case 'regen': return `Aufladen +${deNum(K.regen.perLevel)} s/s`;
+      case 'windmill': return `Windräder × ${deNum(K.windmill.mul)}`;
+      case 'generator': return `Generatoren +${deNum(K.generator.income)} E/s`;
     }
   }
 
-  /** Ergebnis nach dem Ausbau (Toast „Ausbau fertig: Gürtelöse – 6 Plätze“). */
+  /** Ergebnis nach dem Ausbau (Toast „Ausbau fertig: Gürtelöse – 6 Plätze“) – Werte aus TUNING bzw. abgeleitet (Review R3). */
   resultText(id: KniffId): string {
     switch (id) {
       case 'beltSlot': return `${this.beltSlots} Plätze`;
       case 'stack': return `Stapel bis ${this.stackLimit}`;
-      case 'reserve': return `Zeitreserve ${this.reserveMax} s`;
-      case 'regen': return `Aufladen ${this.reserveRegen.toFixed(1).replace('.', ',')} s/s`;
-      case 'windmill': return 'Windräder × 1,25';
-      case 'generator': return 'Generatoren +0,6 E/s, +50 Speicher';
+      case 'reserve': return `Zeitreserve ${deNum(this.reserveMax)} s`;
+      case 'regen': return `Aufladen ${deNum(this.reserveRegen)} s/s`;
+      case 'windmill': return `Windräder × ${deNum(this.windmillMul)}`;
+      case 'generator': return `Generatoren +${deNum(this.generatorIncome)} E/s, +${deNum(this.generatorCapacity)} Speicher`;
     }
   }
 

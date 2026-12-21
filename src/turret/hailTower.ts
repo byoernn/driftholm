@@ -124,9 +124,9 @@ function pickTarget(run: HailRun, combat: CombatSim, delay: number) {
     if (bp.t < bestT) { bestT = bp.t; best = b; }
   }
   if (best) { run.kind = 'bomb'; run.targetId = best.serial; return; }
-  // 2. Bombenwache
+  // 2. Bombenwache (abgedrehte Bomber – Welle vorbei, countedOut – werfen nicht mehr: Review R6)
   for (const e of combat.enemies) {
-    if (e.alive && e.type === 'bomber' && Math.hypot(e.x, e.z) <= H.bombWatchRange) { run.watch = true; return; }
+    if (e.alive && e.type === 'bomber' && !e.countedOut && Math.hypot(e.x, e.z) <= H.bombWatchRange) { run.watch = true; return; }
   }
   // 3. Schwärmer-Gruppe (meiste Nachbarn im Splitterradius; Gleichstand: der nächste)
   let bestE: Enemy | null = null, bestN = 0, bestD = Infinity;
@@ -135,7 +135,7 @@ function pickTarget(run: HailRun, combat: CombatSim, delay: number) {
     if (!interceptEnemy(e, delay, lp)) continue;
     let n = 0;
     for (const o of combat.enemies) {
-      if (!o.alive || o.type !== 'swarmer') continue;
+      if (!o.alive || o.type !== 'swarmer' || o.countedOut) continue;
       if (Math.hypot(o.x - e.x, o.y - e.y, o.z - e.z) <= H.burstRadius) n++;
     }
     const d = Math.hypot(e.x - piv.x, e.y - piv.y, e.z - piv.z);
@@ -206,7 +206,7 @@ export function stepHail(run: HailRun, s: SocketSim, h: number, combat: CombatSi
   else { run.aimX = lp.x; run.aimY = lp.y; run.aimZ = lp.z; }
   if (run.watch && !has) {
     // Bombenwache: Bündel steil über dem Herzstein
-    run.aimX = 0; run.aimZ = 0; run.aimY = combat.heartTop + 18;
+    run.aimX = 0; run.aimZ = 0; run.aimY = combat.heartTop + H.watchAimHeight;
   }
   const want = has && run.reload <= 0;
   const starved = sim.shotStarved(h, interval, want, H.energyPerBurst, has);

@@ -13,6 +13,7 @@ import { newAutoRuns, newAutoShot, stepAutoTurret, stepMannedTurret, type AutoTu
 import { hailPivot, newHailRuns, newHailShot, stepHail, type HailRun } from './turret/hailTower';
 import { CameraRig } from './camera/cameraRig';
 import { DEG, Rng } from './core/math';
+import { Sig } from './core/sig';
 import { Targets } from './world/targets';
 import { HeartView } from './world/heartView';
 import { CombatView, type BurstKind } from './world/combatView';
@@ -123,7 +124,8 @@ async function boot() {
     if (f.ledge) {
       const L = f.ledge, la = L.deg * DEG;
       const e = island.edge(la);
-      const rim = island.heightAt(Math.cos(la) * (e - 0.6), Math.sin(la) * (e - 0.6));
+      const ri = e - PF.findLayout.rimInset;
+      const rim = island.heightAt(Math.cos(la) * ri, Math.sin(la) * ri);
       const x = Math.cos(la) * (e + L.out), z = Math.sin(la) * (e + L.out), top = rim - L.below;
       findLedges.push({ x, top, z, radius: L.radius, thickness: L.thickness });
       return { id: f.id, x, y: top + PF.scroll.floatHeight, z, kniff: f.kniff };
@@ -152,21 +154,22 @@ async function boot() {
     { x: padFoot.x, z: padFoot.z, r: GL.padClearRadius },
   ], { crowns });
   const nbFinds = PF.finds.filter((f) => f.island === 'neighbor' && !f.ledge);
+  const FL = PF.findLayout;
   const nbDecor = decorateIsland(nb, NI.seed + 5, [
     ...TUNING.relics.spawns.filter((r) => r.island === 'neighbor').map((r) => ({ x: Math.cos(r.angleDeg * DEG) * r.r, z: Math.sin(r.angleDeg * DEG) * r.r, r: 2 })),
     // M4 2.5: Platz für die Rolle und ihren Moosfels
-    ...nbFinds.map((f) => ({ x: Math.cos(f.deg * DEG) * (f.r + 1.2), z: Math.sin(f.deg * DEG) * (f.r + 1.2), r: 3.2 })),
+    ...nbFinds.map((f) => ({ x: Math.cos(f.deg * DEG) * (f.r + FL.clearOffset), z: Math.sin(f.deg * DEG) * (f.r + FL.clearOffset), r: FL.clearRadius })),
   ], { count: 9, roots: 12, crowns });
   const findsView = new KniffFindsView(scene, findPoints);
   for (const L of findLedges) findsView.addLedge(L.x, L.top, L.z, L.radius, L.thickness);
   for (const f of nbFinds) {
-    // Moosfels 2,4 m weiter außen, die Rolle liegt in seinem Schatten (Sonne kommt von außen)
-    const a = f.deg * DEG, rx = nbPos.x + Math.cos(a) * (f.r + 2.4), rz = nbPos.z + Math.sin(a) * (f.r + 2.4);
-    findsView.addMossRock(rx, nbHeightAt(rx, rz) - 0.3, rz, 1.5);
-    world.createCollider(RAPIER.ColliderDesc.ball(1.5).setTranslation(rx, nbHeightAt(rx, rz) + 0.6, rz));
+    // Moosfels weiter außen, die Rolle liegt in seinem Schatten (Sonne kommt von außen); Collider = Darstellung (ein Radius)
+    const a = f.deg * DEG, rx = nbPos.x + Math.cos(a) * (f.r + FL.rockOffset), rz = nbPos.z + Math.sin(a) * (f.r + FL.rockOffset);
+    findsView.addMossRock(rx, nbHeightAt(rx, rz) - FL.rockSink, rz, FL.rockRadius);
+    world.createCollider(RAPIER.ColliderDesc.ball(FL.rockRadius).setTranslation(rx, nbHeightAt(rx, rz) + FL.rockColliderLift, rz));
   }
   /** Klingeln der Rollen (Echtzeit-Takt je Fund) */
-  const chimeTimers = findPoints.map((_, i) => i * 0.7);
+  const chimeTimers = findPoints.map((_, i) => i * FL.chimeStagger);
   const crownFade = new CrownFade();
   crownFade.add(crowns);
   // Bäume/Felsen bekommen einfache Collider
@@ -830,14 +833,18 @@ async function boot() {
   };
   const closeMenu = () => { if (menu.open) { menu.close(); sfx.woodClick(); } };
   /** Herzstein-Menü (M3 2): Zeilen nur bei Änderung neu bauen */
-  let heartRowsSig = '';
+  const heartRowsSig = new Sig();
   const nextMissionName = () => { const n = sim.mission.phase === 'won' ? nextMission(mission.id) : null; return n ? missionName(n) : undefined; };
   const heartInput: HeartMenuInput = { heartHp: 0, heartRepairing: false, heartRepairCost: () => sim.heartRepairCost(), progress: sim.progress, inCombat: false };
-  const jobSig = () => { const j = sim.progress.job; return j ? `${j.id}${j.level}:${Math.round(j.progress * 100)}:${j.held}:${Math.round(j.drawn)}` : '-'; };
+  /** Auftrag in die Änderungsprüfung (ohne Zeichenketten – Review R4) */
+  const addJobSig = (sg: Sig) => {
+    const j = sim.progress.job;
+    sg.add(j ? j.id : '').add(j ? j.level : 0).add(j ? Math.round(j.progress * 100) : 0).add(j ? j.held : false).add(j ? Math.round(j.drawn) : 0);
+  };
   const refreshHeartRows = (force = false) => {
-    const sig = `${Math.round(sim.heartHp)}|${sim.heartRepairing}|${Math.round(sim.heartRepairCost())}|${jobSig()}|${sim.progress.ready}|${sim.inCombat}|${sim.mission.phase}|${mission.id}`;
-    if (!force && sig === heartRowsSig) return;
-    heartRowsSig = sig;
+    const sg = heartRowsSig.begin().add(Math.round(sim.heartHp)).add(sim.heartRepairing).add(Math.round(sim.heartRepairCost()));
+    addJobSig(sg);
+    if (!sg.add(sim.progress.readyMask()).add(sim.inCombat).add(sim.mission.phase).add(mission.id).end() && !force) return;
     const hi = heartInput;
     hi.heartHp = sim.heartHp; hi.heartRepairing = sim.heartRepairing; hi.progress = sim.progress; hi.inCombat = sim.inCombat;
     hi.phase = sim.mission.phase; hi.nextMission = nextMissionName();
@@ -850,11 +857,11 @@ async function boot() {
   };
   /** Werkbank-Tafel (M4 2.4): gleiche Bedienung wie das Gebäudemenü, Kennung WORKBENCH */
   let benchPage = 0;
-  let benchSig = '';
+  const benchSig = new Sig();
   const refreshBenchRows = (force = false) => {
-    const sig = `${jobSig()}|${sim.progress.readyIds().join(',')}|${sim.inCombat}|${benchPage}`;
-    if (!force && sig === benchSig) return;
-    benchSig = sig;
+    const sg = benchSig.begin();
+    addJobSig(sg);
+    if (!sg.add(sim.progress.readyMask()).add(sim.inCombat).add(benchPage).end() && !force) return;
     menuRowsCache = workbenchRows(sim.progress, sim.inCombat, benchPage);
     if (menu.hovered >= menuRowsCache.length) menu.hovered = menuRowsCache.length - 1;
   };
@@ -1943,7 +1950,7 @@ async function boot() {
         benchFileTimer -= simDt;
         if (benchFileTimer <= 0) {
           benchFileTimer = TUNING.progress.fileInterval;
-          const sp = spatial(WB.prop.x, heartBase + 1, WB.prop.z);
+          const sp = spatial(WB.prop.x, heartBase + PF.fileSoundLift, WB.prop.z);
           if (sp.dist <= TUNING.progress.fileRange) sfx.file(-1, sp.dist, sp.pan);
         }
       }
@@ -2214,7 +2221,7 @@ async function boot() {
       else if (nearGliderNow) h = `${E} Gleiter fliegen`;
       else if (sim.glider.state === 'rebuilding' && sim.glider.held && nearPad()) h = `Nachbau nach der Welle · <span class="holdkey">${E}<i></i></span> halten: Nachbau jetzt · ${Math.round(sim.glider.rebuildLeft * GL.rebuildCost / GL.rebuildTime)} E`;
       else if (sim.glider.state === 'rebuilding' && nearPad()) h = `Gleiter wird nachgebaut · ${Math.ceil(sim.glider.rebuildLeft)} s`;
-      else h = `${keyHint('WASD', 'L')} Laufen · ${keyHint('Leertaste', 'A')} Springen (halten: Jetpack) · ${keyHint('Shift', 'L3')} Sprinten · ${keyHint('1–5', 'X')} Bauen`;
+      else h = `${keyHint('WASD', 'L')} Laufen · ${keyHint('Leertaste', 'A')} Springen (halten: Jetpack) · ${keyHint('Shift', 'L3')} Sprinten · ${keyHint(`1–${sim.belt.slotCount}`, 'X')} Bauen`;
       hud.setHint(lockHint + h);
     } else if (mode === 'glider') {
       const R = keyHint('R', 'B');

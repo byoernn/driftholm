@@ -72,6 +72,18 @@ export function maxCount(type: BuildingType): number {
   return type === 'vault' ? TUNING.build.buildings.vault.maxCount : Infinity;
 }
 
+/** Gebäude dieses Typs auf den Sockeln (alle Zustände außer leer) – einzige Zählung (BaseSim.buildRefusal, Bauansicht). */
+export function typeCount(sockets: readonly { state: string; type: BuildingType | null }[], type: BuildingType): number {
+  let n = 0;
+  for (const s of sockets) if (s.state !== 'empty' && s.type === type) n++;
+  return n;
+}
+
+/** Ist die Höchstzahl dieses Typs (Truhenhaus 1) schon erreicht? */
+export function atMaxCount(sockets: readonly { state: string; type: BuildingType | null }[], type: BuildingType): boolean {
+  return typeCount(sockets, type) >= maxCount(type);
+}
+
 /** Darf dieser Gebäudetyp auf dem Sockel stehen (Kraftlinien-Sockel)? */
 export function allowedOnSocket(type: BuildingType, socket: number): boolean {
   const only = type === 'pylon' ? TUNING.build.buildings.pylon.onlySockets : null;

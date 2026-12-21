@@ -4,7 +4,7 @@ import { Belt } from './belt';
 import { socketBlocked } from './geometry';
 import { Progress, kniffCost, kniffTime } from './progress';
 import { Vault } from './vault';
-import { allowedOnSocket, buildingStats, maxCount, relicKey, type BuildingType, type RelicKey, type Variant } from './types';
+import { allowedOnSocket, atMaxCount, buildingStats, relicKey, typeCount, type BuildingType, type RelicKey, type Variant } from './types';
 
 /**
  * Aufbau-Simulation (M2): Sockel, Bauzustände, Energie, Gürtel, abgelegte Relikte, Reparatur, Relikt-Rückkehr.
@@ -653,7 +653,8 @@ export class BaseSim {
 
   /** Werkbank-Auftrag beginnen (Energie sperrt nie; im Kampf nicht). */
   startKniff(id: KniffId): boolean {
-    if (!this.progress.start(id, this.inCombat)) return false;
+    // verloren (Niederlage-Sequenz/Tafel) ruht die Werkbank wie im Kampf
+    if (!this.progress.start(id, this.inCombat || this.mission.phase === 'lost')) return false;
     this.events.push({ kind: 'jobStart', id, level: this.progress.job!.level });
     return true;
   }
@@ -1080,7 +1081,8 @@ export class BaseSim {
     if (this.vault.flights.length > 0) this.vault.stepFlights(h, (key, ok) => {
       if (!ok) {
         const v = this.vaultSocket();
-        const sx = v >= 0 ? this.sockets[v].x * 0.85 : TUNING.player.spawnX, sz = v >= 0 ? this.sockets[v].z * 0.85 : TUNING.player.spawnZ;
+        const k = TUNING.vault.spillLandShare;
+        const sx = v >= 0 ? this.sockets[v].x * k : TUNING.player.spawnX, sz = v >= 0 ? this.sockets[v].z * k : TUNING.player.spawnZ;
         this.pushDropped({ key, x: sx, y: this.groundAt(sx, sz) + TUNING.relics.floatHeight, z: sz, age: TUNING.belt.dropPickupDelay, left: true });
       }
       this.events.push({ kind: 'vaultLanded', key, ok });
@@ -1283,18 +1285,14 @@ export class BaseSim {
     if (!s) return 'invalid';
     if (s.state !== 'empty') return 'occupied';
     if (!allowedOnSocket(type, id)) return 'unsuitable';
-    if (this.typeCount(type) >= maxCount(type)) return 'maxCount';
+    if (atMaxCount(this.sockets, type)) return 'maxCount';
     if (opts.player && socketBlocked(opts.player.x, opts.player.z, s.x, s.z)) return 'blocked';
     if (!opts.free && (opts.fromVault ? this.vault.count(relicKey(type, variant)) : this.count(relicKey(type, variant))) <= 0) return 'noRelic';
     return 'none';
   }
 
   /** Gebäude dieses Typs auf der Insel (alle Zustände außer leer). */
-  typeCount(type: BuildingType): number {
-    let n = 0;
-    for (const s of this.sockets) if (s.state !== 'empty' && s.type === type) n++;
-    return n;
-  }
+  typeCount(type: BuildingType): number { return typeCount(this.sockets, type); }
 
   canBuild(id: number, type: BuildingType, variant: Variant, opts: BuildOptions = {}): boolean {
     return this.buildRefusal(id, type, variant, opts) === 'none';

@@ -1,7 +1,7 @@
 import { TUNING } from '../config/tuning';
 import type { BaseSim } from './base';
 import { socketBlocked } from './geometry';
-import { allowedOnSocket, maxCount, parseRelicKey, type BuildingType, type RelicKey } from './types';
+import { allowedOnSocket, atMaxCount, parseRelicKey, type BuildingType, type RelicKey } from './types';
 
 /**
  * Draufsicht-Bauansicht (Spezifikation 5.3) – reine Logik: Sockel-Markierungen, Auswahlreihenfolge,
@@ -13,18 +13,9 @@ export type Mark = 'free' | 'occupied' | 'unsuitable' | 'blocked';
 export interface P2 { x: number; y: number }
 
 /** Markierung je Sockel für das Relikt `key` (null = leerer Platz → nichts wählbar). */
-/** M4: Ist die Höchstzahl dieses Typs (Truhenhaus 1) schon erreicht? */
-export function atMaxCount(sim: Pick<BaseSim, 'sockets'>, type: BuildingType): boolean {
-  const max = maxCount(type);
-  if (max === Infinity) return false;
-  let n = 0;
-  for (const s of sim.sockets) if (s.state !== 'empty' && s.type === type) n++;
-  return n >= max;
-}
-
 export function socketMarks(sim: Pick<BaseSim, 'sockets'>, key: RelicKey | null, player: { x: number; z: number } | null): Mark[] {
   const parsed = key ? parseRelicKey(key) : null;
-  const full = parsed ? atMaxCount(sim, parsed.type) : false;
+  const full = parsed ? atMaxCount(sim.sockets, parsed.type) : false;
   return sim.sockets.map((s) => {
     if (s.state !== 'empty') return 'occupied';
     if (!parsed || !allowedOnSocket(parsed.type, s.id) || full) return 'unsuitable';
@@ -39,7 +30,7 @@ export function socketMarks(sim: Pick<BaseSim, 'sockets'>, key: RelicKey | null,
  */
 export function marksSignature(sim: Pick<BaseSim, 'sockets'>, key: RelicKey | null, px: number, pz: number): number {
   const parsed = key ? parseRelicKey(key) : null;
-  const full = parsed ? atMaxCount(sim, parsed.type) : false;
+  const full = parsed ? atMaxCount(sim.sockets, parsed.type) : false;
   let sig = 0;
   for (const s of sim.sockets) {
     const code = s.state !== 'empty' ? 0 : !parsed || !allowedOnSocket(parsed.type, s.id) || full ? 1 : socketBlocked(px, pz, s.x, s.z) ? 2 : 3;

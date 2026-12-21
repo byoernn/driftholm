@@ -178,6 +178,9 @@ export const falseAlarmWindow = 20;
 export const switchWindow = 5;
 /** M4 Vorrang-Regel 'active': Schild vor auch ohne nahen Bomber, solange Speicher ≥ dieser Anteil der Kapazität */
 export const ACTIVE_SHIELD_SHARE = 0.4;
+/** Bot-Regeln (keine Spielwerte, darum nicht in tuning.ts): Bomber „nah“ (Regeln bomber60/active) bzw. Gegner nah für slowGreedy (m) */
+export const BOMBER_NEAR_RANGE = 60;
+export const SLOW_GREEDY_RANGE = 75;
 
 const newCs = (): CircleStats => ({ throttled: 0, firstWarn: -1, firstThrottle: -1, lead: -1, leads: [], switchThr: 0, switchWarned: 0, warnTime: 0, warnOns: 0, preLeads: [], preTime: 0, preOns: 0, falseWarn: 0, falseWarnN: 0, warnEp: 0, falsePre: 0, falsePreN: 0, preEp: 0, falseWarnNb: 0, falseWarnNbN: 0, supplyAvg: 1, supplyMin: 1 });
 
@@ -362,7 +365,7 @@ export async function runScenario(sc: Scenario): Promise<Result> {
     if (!tc) return;
     if (sc.slowGreedy) {
       let near = false;
-      if (sim.inCombat) for (const e of combat.enemies) if (e.alive && Math.hypot(e.x, e.z) <= 75) { near = true; break; }
+      if (sim.inCombat) for (const e of combat.enemies) if (e.alive && Math.hypot(e.x, e.z) <= SLOW_GREEDY_RANGE) { near = true; break; }
       if (near && tc.step !== 'slow' && tc.reserve >= TUNING.time.reserve.minToActivate) tc.set('slow');
       else if (!near && tc.step === 'slow') tc.set('normal');
     }
@@ -388,7 +391,7 @@ export async function runScenario(sc: Scenario): Promise<Result> {
     while (sp && scriptI < sp.length && sp[scriptI].t <= atk + 1e-9) setPrio(sp[scriptI++].priority);
     if (sc.priorityRule === 'bomber60' || sc.priorityRule === 'active') {
       let near = false;
-      for (const e of combat.enemies) if (e.alive && e.type === 'bomber' && Math.hypot(e.x, e.z) <= 60) { near = true; break; }
+      for (const e of combat.enemies) if (e.alive && e.type === 'bomber' && Math.hypot(e.x, e.z) <= BOMBER_NEAR_RANGE) { near = true; break; }
       // M4 'active': zusätzlich Schild vor (Überladung), solange der Speicher reicht – Abwehr vor erst, wenn es knapp wird
       if (sc.priorityRule === 'active' && sim.stored >= ACTIVE_SHIELD_SHARE * sim.capacity) near = true;
       setPrio(near ? 'shield' : 'defense');

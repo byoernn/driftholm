@@ -436,6 +436,8 @@ export const TUNING = {
         /** Flattern der Stoff-Windfahne: Grundfrequenz (Hz) bei Wind 1 */
         bannerFlutterHz: 2.2,
         collider: { radius: 0.9, height: 6.5 },
+        /** M4 7: zweiter Flügelkranz dreht gegenläufig, um diesen Faktor schneller – nur Darstellung */
+        rotor2SpeedMul: 1.3,
       },
       generator: {
         cost: 45, buildTime: 10, hp: 250,
@@ -505,6 +507,8 @@ export const TUNING = {
         cost: 30, buildTime: 8, hp: 180,
         maxCount: 1,
         slots: 8,
+        /** Darstellung: Glimmer je Fach dreht (rad/s) */
+        glimmerSpin: 1.5,
         collider: { radius: 1.3, height: 3.0 },
         onlySockets: null as readonly number[] | null,
       },
@@ -512,6 +516,8 @@ export const TUNING = {
       hailTower: {
         cost: 45, buildTime: 10, hp: 220,
         collider: { radius: 1.2, height: 3.4 },
+        /** Darstellung: Bombenwache-Glimmen am Verschluss – Deckkraft Mitte ± Hub, Pulsen (rad/s Echtzeit) */
+        watchGlow: { base: 0.35, amp: 0.25, speed: 6 },
         onlySockets: null as readonly number[] | null,
       },
     },
@@ -520,6 +526,8 @@ export const TUNING = {
   vault: {
     flightTime: 2.0,
     spillRadius: 2.5,
+    /** Funke findet keinen Platz mehr (Truhe voll/weg): abgelegt auf dem Weg Sockel → Inselmitte, bei diesem Anteil des Sockelabstands */
+    spillLandShare: 0.85,
   },
   /**
    * M4 2 – Kniffe und Werkbank. Jedes Lernen gibt eine ausbaubare Stufe (learned ≤ levels), jeder Ausbau done += 1 (≤ learned).
@@ -554,6 +562,11 @@ export const TUNING = {
     /** Werkbock am Herzstein: Feil-Takt (s), hörbar bis (m) */
     fileInterval: 0.55,
     fileRange: 30,
+    /** Feil-Klang so hoch über dem Herzstein-Fuß (m) */
+    fileSoundLift: 1,
+    /** Fund-Aufbau (Welt-m): Randhöhe K1 so weit innen gemessen; Freifläche um Rolle+Moosfels (Versatz nach außen, Radius);
+     *  Moosfels weiter außen (Versatz, Einsinken, Radius, Collider-Hub); Klingel-Takte je Fund versetzt (s) */
+    findLayout: { rimInset: 0.6, clearOffset: 1.2, clearRadius: 3.2, rockOffset: 2.4, rockSink: 0.3, rockRadius: 1.5, rockColliderLift: 0.6, chimeStagger: 0.7 },
   },
   /** Relikt-Gürtel (Spezifikation 5.2) – ersetzt das unbegrenzte Inventar */
   belt: {
@@ -1008,6 +1021,8 @@ export const TUNING = {
       muzzleHeight: 3.2,
       /** Richtgeschwindigkeit des Rohrbündels (rad/s) – nur Darstellung */
       turnSpeed: 5,
+      /** Bombenwache: Bündel zielt so hoch über die Herzstein-Oberkante (m) – nur Darstellung */
+      watchAimHeight: 18,
     },
     /** Hit-Stop bei Bomber-Abschuss (s, Echtzeit) */
     hitStop: 0.04,

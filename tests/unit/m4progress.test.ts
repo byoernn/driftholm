@@ -20,6 +20,30 @@ describe('M4 Kniffe (G1, G9, G12)', () => {
     expect(sim.progress.snapshot()).toMatchObject({ learned: { beltSlot: 0 }, done: { beltSlot: 0 }, job: null, found: [], ready: 0 });
     expect([sim.belt.slotCount, sim.belt.stackLimit, sim.reserveMax, sim.reserveRegen]).toEqual([5, 3, 6, 0.2]);
   });
+  it('Review R3/R4: Wirkungstexte aus TUNING; ready/readyMask ohne Array, gleich readyIds', () => {
+    const p = new Progress();
+    const K = TUNING.progress.kniffe;
+    const de = (n: number) => String(n).replace('.', ',');
+    expect(p.effectText('windmill')).toBe(`Windräder × ${de(K.windmill.mul)}`);
+    expect(p.effectText('generator')).toBe(`Generatoren +${de(K.generator.income)} E/s`);
+    expect(p.effectText('regen')).toBe(`Aufladen +${de(K.regen.perLevel)} s/s`);
+    p.complete('generator', 1);
+    expect(p.resultText('generator')).toBe(`Generatoren +${de(K.generator.income)} E/s, +${K.generator.capacity} Speicher`);
+    p.learn('beltSlot', 2); p.learn('regen');
+    expect(p.ready).toBe(p.readyIds().length);
+    p.start('regen');
+    expect(p.readyIds()).toEqual(['beltSlot']);
+    expect(p.ready).toBe(1);
+    expect(p.readyMask()).toBe(1 << 0);
+  });
+  it('Nit: Werkbank-Auftrag startet nicht in Phase lost', () => {
+    const sim = mkSim();
+    sim.learnKniff('regen');
+    sim.mission.phase = 'lost';
+    expect(sim.startKniff('regen')).toBe(false);
+    sim.mission.phase = 'calm';
+    expect(sim.startKniff('regen')).toBe(true);
+  });
   it('learned ≤ levels, done ≤ learned, reihenfolge-unabhängig', () => {
     const p = new Progress();
     expect(p.learn('beltSlot', 5)).toBe(3);

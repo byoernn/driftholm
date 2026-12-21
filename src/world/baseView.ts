@@ -303,7 +303,7 @@ export class BaseView {
     // M4 7: Kniff-Ausbau sichtbar (zweiter, gegenläufiger Kranz; Druckkessel)
     if (b.rotor2) {
       b.rotor2.visible = sim.progress.done.windmill > 0 && b.shown >= 4;
-      if (working && b.rotor2.visible) b.rotor2.rotation.z -= TUNING.build.buildings.windmill.rotorSpeed * 1.3 * wind * simDt;
+      if (working && b.rotor2.visible) b.rotor2.rotation.z -= TUNING.build.buildings.windmill.rotorSpeed * TUNING.build.buildings.windmill.rotor2SpeedMul * wind * simDt;
     }
     if (b.boiler) b.boiler.visible = sim.progress.done.generator > 0 && b.shown >= 2;
     // M4 4.1: Fächer-Füllstand als Glimmer im Gitterfenster
@@ -312,7 +312,7 @@ export class BaseView {
       b.glimmers.forEach((m, i) => {
         const v = on ? sim.vault.slots[i] : null;
         m.visible = !!v;
-        if (v) { m.material = v.key.endsWith(':glut') ? this.glimmerGlut : this.glimmerCrystal; m.rotation.y = simTime * 1.5 + i; }
+        if (v) { m.material = v.key.endsWith(':glut') ? this.glimmerGlut : this.glimmerCrystal; m.rotation.y = simTime * TUNING.build.buildings.vault.glimmerSpin + i; }
       });
     }
     // M4 5.4: Hagelturm-Kopf dreht zur Zielrichtung; Bombenwache: Messing-Glimmen am Verschluss
@@ -327,7 +327,8 @@ export class BaseView {
       b.hailHead.rotation.y = b.headYaw;
       const glow = b.hailHead.children[b.hailHead.children.length - 1] as THREE.Mesh;
       glow.visible = working && this.hailWatch[sv.id];
-      if (glow.visible) this.hailGlow.opacity = 0.35 + 0.25 * Math.sin(this.realTime * 6);
+      const G = TUNING.build.buildings.hailTower.watchGlow;
+      if (glow.visible) this.hailGlow.opacity = G.base + G.amp * Math.sin(this.realTime * G.speed);
     }
     if (b.flywheel && working) b.flywheel.rotation.x += TUNING.build.buildings.generator.flywheelSpeed * simDt;
     if (b.steam && b.steamFrom) {
