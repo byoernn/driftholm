@@ -527,6 +527,9 @@ async function boot() {
       const b = el.getBoundingClientRect();
       if (b.width > 0 && b.height > 0 && getComputedStyle(el).display !== 'none') out.push({ x: b.x, y: b.y, w: b.width, h: b.height });
     }
+    // Toast-Band der Bauansicht (style.css: body.touch-mode #hud.view #toast – top 50, links 210, rechts 76, eine Zeile ≈ 31 px):
+    // seit die Energie-Weiche (M3.1) oben links Platz belegt, rückt der Ausschnitt nach rechts – Sockel dürfen nicht unter den Toast
+    out.push({ x: 210, y: 50, w: Math.max(0, innerWidth - 286), h: 32 });
     return out;
   };
   const computeViewPoints = () => {

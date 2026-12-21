@@ -110,6 +110,10 @@ Jeder Rang hat eine **Schwelle** (Anteil der Kapazität) und ein **Gewicht**:
    Kreis gedrosselt ist, gedeckelt auf `creditCap` = 2 E (reicht für einen Schuss und die Dämpfung einer Bombe, 1,5 E). Ausgaben nehmen erst das Guthaben, dann den Speicher
    oberhalb der Schwelle. Reihenfolge im Schritt unverändert: Schild (beginStep) → Schüsse → Wartung (endStep).
 4. **Folge:** Kein Kreis fällt je auf null Versorgung, solange er Gewicht hat – **keine Sackgasse**, kein harter Ausfall.
+5. **Umsetzung (Engineer, nach Messung):** Schwellen gelten **nur im Kampf** (`warning`/`attack`); in Ruhe ziehen alle Kreise bis 0
+   wie in M2 (sonst hätte sich die Ruhe-Wirtschaft und die M2-Abnahme geändert). Hat genau ein Kreis Bedarf und keine Schwelle,
+   wird nichts zweckgebunden (bitgleich zum alten Verhalten, Regression M2). Guthaben eines Kreises ohne Bedarf löst sich sofort
+   auf (keine liegengebliebene Energie). Bedarf = geglätteter angefragter Verbrauch (`demandSmoothing` 0,5 s).
 
 ### 4.3 Verhalten der Verbraucher bei Drosselung
 - **Automatik-Türme:** feuern, wenn der Kreis einen Schuss zahlen darf; sonst warten sie (keine Freigabe). Gedrosselt ergibt das
@@ -118,7 +122,11 @@ Jeder Rang hat eine **Schwelle** (Anteil der Kapazität) und ein **Gewicht**:
   Schild hat Vorrang“ bzw. „… Wartung hat Vorrang“, wenn der Grund der Vorrang ist.
 - **Kuppeln: Teilversorgung statt Abschalten.** Versorgungsgrad `supply` = bezahlte / gewünschte Grundlast, geglättet
   (Zeitkonstante `supplySmoothing` 0,5 s). Dämpfung = `absorb · supply` (voll 60 %). Absorptionskosten zahlt der Kreis Schild; reicht
-  es nicht, wird nur der bezahlbare Teil gedämpft. Die Kuppel wird mit `supply` blasser und flackert unter 50 %.
+  es im Kampf nicht, **streckt der Kreis Schild sie vor** (Schuld bis `creditCap` 2 E) und tilgt sie aus seinen nächsten
+  Einnahme-Anteilen – die Kuppel ist danach ein paar Sekunden schwächer (Rückmeldung „Treffer hat sie erschöpft“). Erst wenn auch
+  die Schuldgrenze erreicht ist, wird nur der bezahlbare Teil gedämpft. (Ein zunächst umgesetzter fester Rest von 1,5 E für die
+  Dämpfung ließ die Kuppel beim Erreichen von 0 E ≈ 9 s ganz ausfallen – genau der Abgrund, den M3.1 abschaffen soll; ersetzt.)
+  Die Kuppel wird mit `supply` blasser und flackert unter 50 %.
   **Das automatische Abschalten bei leerem Speicher entfällt** (M2 3.3 Schritt 2, Ereignis `pylonAutoOff`); von Hand ausschalten
   bleibt. Die Sackgasse, gegen die es eingeführt wurde, verhindern jetzt Ruhebetrieb und Einnahme-Teilung.
 - **Wartung:** Aufträge laufen anteilig langsamer (wie heute bei Mangel), Zustand „pausiert“ nur, wenn der Anteil 0 ist.
@@ -233,7 +241,7 @@ energy: {
     /** Schwelle je Rang (Anteil der Kapazität) und Gewicht für die Einnahme-Teilung */
     floors: [0, 0.15, 0.35] as readonly number[],
     weights: [3, 2, 1] as readonly number[],
-    /** zweckgebundenes Guthaben je gedrosseltem Kreis (E): ≥ ein Schuss und ≥ Dämpfung einer Bombe (1,5 E) */
+    /** zweckgebundenes Guthaben je gedrosseltem Kreis (E, ≥ ein Schuss); zugleich Grenze der vorgestreckten Schild-Dämpfung */
     creditCap: 2,
     /** Vorwarnung ab Prognose (s Sim), nur bei Bilanz unter warnNet (E/s); Erholung bei Schwelle + Hysterese */
     warnEta: 10, warnNet: -0.1, warnHysteresis: 0.02,
@@ -288,6 +296,59 @@ nacheinander mit Ruhephasen 90 s inkl. Erzeugung, Auto-Wartung und optionalem He
 
 Die Tabelle mit Ergebnissen kommt wie in M3 9.5 als Abschnitt in diese Spezifikation (Engineer), Regressionen in
 `tests/unit/m3balance.test.ts` (M1, M2, M5).
+
+### 6.4 Messergebnisse (Engineer, `npm run balance -- tests/sim/m31.test.ts`, Seeds 1–10)
+
+Werte unverändert wie 6.2 (`floors` 0 / 0,15 / 0,35, `weights` 3 / 2 / 1, `warnEta` 10 s, `creditCap` 2). Zusätzlich in
+`tuning.ts`: `warnEtaClear` 12 s (Vorwarnung erlischt erst über 12 s Prognose), `demandSmoothing` 0,5 s, `demandMin` 0,02 E/s,
+`soundCooldown` 2 s, `tickHz` 2, Touch `touchTargetPx` 40 / `touchDimOpacity` 0,8 / `touchFullTime` 2 s,
+`maintenance.heartMedalRange` 2,6 m, Kuppel `domeMatte` 0,35 / `domeFlickerHz` 7, `audio.throttleHz`. `shieldReserve` entfällt
+(siehe 4.3, Vorstrecken). Harness: dieselben Module wie das Spiel (`BaseSim`, `CombatSim`, `Mission`, `autoTurret.ts`),
+Auto-Wartung an, Ruhebetrieb der Kuppeln in der Kampagne; Einzelwellen starten ohne Vorwarnung (Kuppeln voll hochgefahren).
+
+| # | Ergebnis | Ziel | |
+|---|---|---|---|
+| M1 | Kampagne passiv: W1/W2 0, W3 292, W4 292 Herzschaden, **verloren in W5 10/10** | verloren in W5 ≥ 8/10, W1–4 10/10 | ✔ |
+| M2 | Einzelwellen p2/m2/p2k/p4 W1–5, Seeds 1–20: Herzschaden, Kills, Schüsse, Gebäudeschaden **bitgleich** zum Stand vor M3.1; einzig `energyEnd` teils −1 E (Auto-Wartung beginnt im Schritt des Wellenendes) | bitgleich | ✔ |
+| M3 | Festung W5, Start 200 E: Herzschaden 0, Speicher min Ø 180 E, **keine Vorwarnung, keine Drosselung** (Bilanz positiv: Automaten feuern nur auf Ziele, 336 Schüsse in 64 s ≈ 1,3 E/s statt 3,8 E/s aus 6.1; Einnahme 2,75 + Beute ≈ 3,7 E/s) | Abwehr-Drosselung ≥ 25 s nach Vorwarnung; Herzschaden ≤ heute (heute 0) | ✘ Szenario nicht knapp |
+| M4 | = M3 (Schild-Vorwarnung kommt nie) | echte Abwägung | ✘ nicht messbar |
+| M5 | Kampagne aktiv (bomber60): **gewonnen 10/10**, Herz am Ende Ø 95 % (min 91 %), Vorwarnungen Abwehr/Schild in W5, keine Drosselung (min 32 E) | gewonnen 10/10, Herz ≥ 40 % | ✔ |
+| M6 | nie umschalten: gewonnen 10/10, Herz Ø 95 % → **Δ zu M5 = 0 Pp** | gewonnen ≥ 8/10 ✔, Δ ≥ 10 Pp | ✘ (nichts knapp, Vorrang wirkungslos) |
+| M7 | W4, Gleiter bei 30 s zerstört: Energie am Wellenende Δ = **0 E** (10/10), am Ende wartend 10/10, Nachbau beginnt im ersten Ruhe-Schritt | Δ ± 1 E, Nachbau bei `calm` | ✔ |
+| M8 | Ausgewogen W5, Herz 300 HP, Reparatur bei 20 s (−25 E): Speicher min Ø 187 E, **keine Wartungs-Drosselung**, Abwehr nie unter 100 % | ≥ 1 Drosselung, Abwehr ≥ 80 % | ✘ Szenario nicht knapp (Abwehr-Teil ✔) |
+| M9 | `floors` ±0,05 und `weights` 4/2/1: M1 10/10 verloren in W5, M5 10/10 gewonnen (Herz Ø 95 %) | M1, M5 halten | ✔ |
+
+**Zusatzmessung „knappe Festung“** (4 Türme, 2 Kuppeln, kein Erzeuger, Start 100 E, Turm 0 bemannt), damit die Regel überhaupt
+greift:
+
+| Stellung | Herzschaden Ø | Gebäudeschaden Ø | Abwehr-Versorgung Ø | Kuppel-Versorgung Ø | Wellendauer |
+|---|---|---|---|---|---|
+| vor M3.1 (Kuppeln schalten bei 0 E ab) | 97 | 60 | – | – | 70 s |
+| Abwehr vor | **0** | 59 | 100 % | 80 % (Schild-Vorwarnung Ø 24 s, Drosselung ab 44 s) | 64 s |
+| Schild vor ab Schild-Vorwarnung | 281 | 91 | 38 % | 80 % | 82 s |
+| Schild nur bei Bomber ≤ 60 m (bomber60) | 281 | 91 | 38 % | 80 % | 82 s |
+
+Lesart (kritisch): Die Regel tut technisch, was sie soll – Vorwarnung 20 s vor der ersten Drosselung, keine Sackgasse, kein
+Kuppel-Ausfall, gegenüber M3 deutlich weniger Herzschaden (97 → 0). **Eine echte Abwägung ist sie in der heutigen Wirtschaft aber
+nicht:** „Schild vor“ hebt die Kuppel-Versorgung praktisch nicht (80 % → 80 %, bei leerem Speicher bekommt der Schild nur seinen
+Einnahme-Anteil 3/6 statt 2/6), kostet die Abwehr aber 60 Prozentpunkte – Gegner leben länger, die Welle dauert länger, das Herz
+nimmt mehr Schaden. Auch mit `weights` 6/2/1 oder 10/1/1 und `floors` 0,3/0,5 bleibt „Abwehr vor“ in beiden Werten besser
+(gemessen, Herzschaden „Schild vor“ 298–583). Die erlaubten Stellschrauben (6.2) können das nicht drehen; die Szenarien M3/M4/M6/M8
+werden außerdem in der heutigen Wirtschaft gar nicht knapp. **Offen für Game-Designer/PO** (keine Werte geändert): (a) gedrosselte
+Automaten im Notbetrieb wie der bemannte Turm (⅓ Rate, kostenlos), damit „Schild vor“ die Türme nicht stumm macht; (b) „Schild vor“
+mit echtem Bonus (z. B. Dämpfung 60 → 80 %); (c) Wirtschaft in W5 knapper (Kuppel 1 → 1,5 E/s) – sonst bleibt der Vorrang ein
+Sicherheitsnetz, das selten greift.
+
+**Weitere Umsetzungs-Abweichungen (Engineer):**
+- Herz-Medaillon (3.2): Steht die Figur weiter als 2,6 m vom Herzstein, zeigt ein Tipp statt eines Pfeils den Hinweis
+  „Herzstein: zur Inselmitte gehen“ (kein Weg-Pfeil umgesetzt).
+- Stick-Zone (4.7/E19): Die Stick-Zone ist die linke Bildhälfte über die ganze Höhe – auch Zeitschalter und Pause liegen darin.
+  „Keine Überlappung“ ist deshalb so umgesetzt und geprüft: Die Weiche liegt oben links unter dem Zeitschalter in der oberen
+  Bildhälfte, ihre Symbole fangen die Berührung ab (kein Stick, keine Bewegung beim Tippen), und sie überlappt kein anderes
+  Bedienelement und hält Abstand zu Randmarkern.
+- Touch: Kerben-Symbole liegen in der Energieleiste statt darüber (die Leiste sitzt am oberen Bildrand).
+- Erste-Drosselung-Hinweis lautet „[T] Zeitlupe · [V] Vorrang wechseln“ (wie 4.5).
+
 
 ---
 

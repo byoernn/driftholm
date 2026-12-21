@@ -543,7 +543,7 @@ test.describe('M3 Kampf (E2E)', () => {
     await call(page, 'clearSave');
   });
 
-  test('C29, C30, C32: Kuppel dämpft das Herz, Pylon schaltet ab, Turm zerstört mit Spieler', async ({ page }) => {
+  test('C29, C30, C32: Kuppel dämpft das Herz, bleibt bei leerem Speicher an (M3.1), Turm zerstört mit Spieler', async ({ page }) => {
     await boot(page);
     expect(TUNING.build.buildings.pylon.radius).toBe(15);
     await call(page, 'build', 3, 'pylon', 'crystal', { instant: true, free: true });
@@ -559,17 +559,19 @@ test.describe('M3 Kampf (E2E)', () => {
     expect(s.combat.lastDamage.target).toBe('heart');
     expect(s.combat.lastDamage.amount).toBeCloseTo(40, 6);
     expect(s.combat.lastDamage.absorbed).toBeCloseTo(60, 6);
-    // C30: leerer Speicher → Pylon aus, Schaden ungedämpft
+    // C30 (ersetzt durch M3.1 E7): leerer Speicher (Ruhe, kein Vorstrecken) → Pylon bleibt an, nur der bezahlbare Teil wird gedämpft
     await call(page, 'setEnergy', 0);
     await call(page, 'damageHeart', 100);
     await adv(page, 2);
     s = await st(page);
-    expect(s.heart.hp).toBeCloseTo(660, 5);
+    expect(s.heart.hp).toBeCloseTo(660, 0);
+    expect((await call(page, 'sockets'))[3].on).toBe(true);
+    expect(s.hud.toast).not.toBe('Schild abgeschaltet – keine Energie');
+    // ohne Kuppel (von Hand aus) −100
+    await call(page, 'togglePylon', 3);
     expect((await call(page, 'sockets'))[3].on).toBe(false);
-    expect(s.hud.toast).toBe('Schild abgeschaltet – keine Energie');
-    // ohne Kuppel −100
     await call(page, 'damageHeart', 100);
-    expect((await st(page)).heart.hp).toBeCloseTo(560, 5);
+    expect((await st(page)).heart.hp).toBeCloseTo(560, 0);
     // C32: Turm mit Spieler zerstört → zu Fuß am Ausstiegspunkt, Toast
     const so = (await call(page, 'sockets'))[0];
     const l = Math.hypot(so.x, so.z);
