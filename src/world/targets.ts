@@ -13,6 +13,8 @@ export class Targets {
   private partGeo = new THREE.TetrahedronGeometry(0.35, 0);
   private partMat = new THREE.MeshStandardMaterial({ color: '#ffcf70', emissive: '#ff8a3c', emissiveIntensity: 1.2, flatShading: true });
   score = 0;
+  /** M3 4.1: in Vorwarnung/Angriff ausgeblendet und nicht treffbar (keine Verwechslung mit Gegnern) */
+  enabled = true;
   private ab = new THREE.Vector3();
   private ac = new THREE.Vector3();
   private closest = new THREE.Vector3();
@@ -48,6 +50,8 @@ export class Targets {
     t.mesh.visible = true;
   }
 
+  setEnabled(on: boolean) { this.enabled = on; this.group.visible = on; }
+
   update(dt: number, time: number) {
     for (const t of this.list) {
       if (!t.alive) {
@@ -72,6 +76,7 @@ export class Targets {
 
   /** Prüft Segment a->b gegen alle Ziele. Gibt die Trefferposition zurück (wiederverwendeter Vektor – sofort kopieren). */
   hitTest(a: THREE.Vector3, b: THREE.Vector3): THREE.Vector3 | null {
+    if (!this.enabled) return null;
     const ab = this.ab.copy(b).sub(a), len2 = ab.lengthSq();
     const hitR = TUNING.targets.radius * TUNING.targets.hitRadiusFactor;
     for (const t of this.list) {
@@ -101,7 +106,7 @@ export class Targets {
 
   /** Für Debug/QA: Positionen und Zustand aller Ziele. */
   snapshot() {
-    return this.list.map((t) => ({ x: t.mesh.position.x, y: t.mesh.position.y, z: t.mesh.position.z, alive: t.alive }));
+    return this.list.map((t) => ({ x: t.mesh.position.x, y: t.mesh.position.y, z: t.mesh.position.z, alive: t.alive, visible: this.enabled && t.alive }));
   }
 
   get aliveCount() { return this.list.filter((t) => t.alive).length; }

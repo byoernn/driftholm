@@ -24,6 +24,31 @@ export class Sfx {
   /** Zielwert des Effekt-Tiefpasses (Hz) – auch ohne AudioContext abfragbar (Tests) */
   fxLowpass = 22050;
   private lastBySource = new Map<string, number>();
+  // ---- M3: Kampf ----
+  /** Effekt-Stimmen (Kampfklänge): Ende (AudioContext-Zeit) und Quellen; Grenze audio.maxVoices */
+  private voices: { end: number; nodes: AudioScheduledSourceNode[] }[] = [];
+  private collect: AudioScheduledSourceNode[] | null = null;
+  /** logischer Zustand (auch ohne AudioContext abfragbar): Trommel aktiv, Horn klingt (Echtzeit-Ende) */
+  drums = false;
+  private drumFade = 0;
+  private drumNext = 0;
+  private drumBeat = 0;
+  private hornUntil = 0;
+  private clock = 0;
+  private swarmGain: GainNode | null = null;
+  private swarmPan: StereoPannerNode | null = null;
+  private bomberGain: GainNode | null = null;
+  private bomberPan: StereoPannerNode | null = null;
+  // ---- M3: Gleiter ----
+  private propOsc: OscillatorNode | null = null;
+  private propOsc2: OscillatorNode | null = null;
+  private propGain: GainNode | null = null;
+  private propFilter: BiquadFilterNode | null = null;
+  /** Fahrtwind-Anteil 0..1 (lauter Wind mit Gleiter-Tempo) */
+  private flightWind = 0;
+  private gunVariant = 0;
+  /** Gleiter-Propeller hörbar (Tests) */
+  propeller = false;
 
   /** Muss nach einer Nutzerinteraktion aufgerufen werden. */
   start() {
@@ -71,6 +96,44 @@ export class Sfx {
     hum.connect(this.humGain); hum2.connect(h2g).connect(this.humGain);
     this.humGain.connect(this.fx);
     hum.start(); hum2.start();
+
+    // M3: Schwärmer-Sirren (zwei Sinus 620/655 Hz, Vibrato 9 Hz) und Bomber-Pulsieren (48 Hz, AM 1,5 Hz) – je eine Schleife,
+    // Lautstärke/Stereo nach dem nächsten Gegner des Typs
+    const mkLoop = (freqs: number[], type: OscillatorType, mod: { hz: number; depth: number; target: 'freq' | 'amp' }, lp: number) => {
+      const g = ctx.createGain(); g.gain.value = 0;
+      const pan = ctx.createStereoPanner();
+      const amp = ctx.createGain(); amp.gain.value = mod.target === 'amp' ? 0.6 : 1;
+      const f = ctx.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = lp;
+      const lfo = ctx.createOscillator(); lfo.frequency.value = mod.hz;
+      const lg = ctx.createGain(); lg.gain.value = mod.depth;
+      lfo.connect(lg);
+      if (mod.target === 'amp') lg.connect(amp.gain);
+      for (const fr of freqs) {
+        const o = ctx.createOscillator(); o.type = type; o.frequency.value = fr;
+        if (mod.target === 'freq') lg.connect(o.frequency);
+        o.connect(amp); o.start();
+      }
+      lfo.start();
+      amp.connect(f).connect(g).connect(pan).connect(this.fx);
+      return { g, pan };
+    };
+    const sw = mkLoop([620, 655], 'sine', { hz: 9, depth: 14, target: 'freq' }, 4000);
+    this.swarmGain = sw.g; this.swarmPan = sw.pan;
+    const bo = mkLoop([48, 96.5], 'triangle', { hz: 1.5, depth: 0.4, target: 'amp' }, 400);
+    this.bomberGain = bo.g; this.bomberPan = bo.pan;
+
+    // M3: Gleiter-Propeller – zwei leicht verstimmte Sägezähne durch Tiefpass, Tonhöhe ∝ Geschwindigkeit
+    this.propOsc = ctx.createOscillator(); this.propOsc.type = 'sawtooth'; this.propOsc.frequency.value = 70;
+    this.propOsc2 = ctx.createOscillator(); this.propOsc2.type = 'triangle'; this.propOsc2.frequency.value = 141;
+    this.propFilter = ctx.createBiquadFilter(); this.propFilter.type = 'lowpass'; this.propFilter.frequency.value = 500; this.propFilter.Q.value = 2;
+    const pam = ctx.createGain(); pam.gain.value = 0.7;
+    const plfo = ctx.createOscillator(); plfo.frequency.value = 14;
+    const plg = ctx.createGain(); plg.gain.value = 0.3;
+    plfo.connect(plg).connect(pam.gain); plfo.start();
+    this.propGain = ctx.createGain(); this.propGain.gain.value = 0;
+    this.propOsc.connect(pam); this.propOsc2.connect(pam);
+    pam.connect(this.propFilter).connect(this.propGain).connect(this.fx);
+    this.propOsc.start(); this.propOsc2.start();
     this.applyTime(0);
   }
 
@@ -120,9 +183,11 @@ export class Sfx {
     const A = TUNING.audio, W = TUNING.wind;
     const k = Math.max(0, Math.min(1, (wind - W.min) / (W.max - W.min)));
     let g = A.windGainMin + (A.windGainMax - A.windGainMin) * k;
+    // Gleiter: Fahrtwind wird mit dem Tempo lauter und heller
+    g += this.flightWind * A.gliderWindGain;
     if (this.slow) g *= Math.pow(10, A.slowWindDb / 20);
     this.windGain.gain.setTargetAtTime(g, this.ctx.currentTime, 0.5);
-    this.windFilter?.frequency.setTargetAtTime(360 + 200 * k, this.ctx.currentTime, 0.8);
+    this.windFilter?.frequency.setTargetAtTime(360 + 200 * k + 700 * this.flightWind, this.ctx.currentTime, 0.8);
   }
 
   /** Generator-Summen 0..1 (Nähe). */
@@ -140,6 +205,7 @@ export class Sfx {
     f.frequency.setValueAtTime(f0, t); f.frequency.exponentialRampToValueAtTime(Math.max(20, f1), t + dur);
     const g = ctx.createGain(); g.gain.setValueAtTime(gain, t); g.gain.exponentialRampToValueAtTime(0.0008, t + dur);
     n.connect(f).connect(g).connect(bus); n.start(t, Math.random()); n.stop(t + dur + 0.02);
+    this.collect?.push(n);
   }
 
   private tone(bus: AudioNode, t: number, type: OscillatorType, f0: number, f1: number, dur: number, gain: number, attack = 0.002) {
@@ -148,6 +214,7 @@ export class Sfx {
     o.frequency.setValueAtTime(f0, t); if (f1 !== f0) o.frequency.exponentialRampToValueAtTime(Math.max(20, f1), t + dur);
     const g = ctx.createGain(); g.gain.setValueAtTime(0.0001, t); g.gain.linearRampToValueAtTime(gain, t + attack); g.gain.exponentialRampToValueAtTime(0.0008, t + dur);
     o.connect(g).connect(bus); o.start(t); o.stop(t + dur + 0.02);
+    this.collect?.push(o);
   }
 
   /** Räumliche Lautstärke (linear bis 0 bei range) und Stereo-Position → Ziel-Knoten. */
@@ -315,5 +382,233 @@ export class Sfx {
     if (step === 'slow') this.noiseBurst(this.ui, t, 0.5, 'lowpass', 3200, 260, 1.5, 0.25);
     else if (step === 'fast') for (let i = 0; i < 5; i++) this.tone(this.ui, t + i * 0.055, 'square', 1800 + i * 160, 1800 + i * 160, 0.015, 0.05, 0.001);
     else this.tick();
+  }
+
+  // ---------- M3: Kampf (Spezifikation 8.2) ----------
+
+  /** Kampfklang als Effekt-Stimme: höchstens audio.maxVoices gleichzeitig, die älteste wird verworfen. */
+  private voice(dur: number, play: () => void) {
+    const ctx = this.ctx; if (!ctx) return;
+    this.pruneVoices();
+    while (this.voices.length >= TUNING.audio.maxVoices) {
+      const v = this.voices.shift()!;
+      for (const n of v.nodes) { try { n.stop(); } catch { /* schon gestoppt */ } }
+    }
+    this.collect = [];
+    play();
+    this.voices.push({ end: ctx.currentTime + dur, nodes: this.collect });
+    this.collect = null;
+  }
+  private pruneVoices() {
+    const t = this.ctx ? this.ctx.currentTime : 0;
+    let w = 0;
+    for (const v of this.voices) if (v.end > t) this.voices[w++] = v;
+    this.voices.length = w;
+  }
+  /** aktive Effekt-Stimmen (Kampf) */
+  get voiceCount() { this.pruneVoices(); return this.voices.length; }
+  /** Signalhorn klingt gerade (Echtzeit) */
+  get horn() { return this.clock < this.hornUntil; }
+
+  /** Echtzeit fortschreiben: Trommel-Planung (Vorlauf 0,2 s) und Ausklang. */
+  update(realDt: number) {
+    this.clock += realDt;
+    const A = TUNING.audio;
+    if (this.drumFade > 0) {
+      this.drumFade -= realDt;
+      if (this.drumFade <= 0) { this.drumFade = 0; this.drums = false; }
+    }
+    const ctx = this.ctx;
+    if (!ctx || !this.drums) return;
+    const beat = 60 / A.drumBpm;
+    if (this.drumNext < ctx.currentTime) this.drumNext = ctx.currentTime + 0.05;
+    while (this.drumNext < ctx.currentTime + 0.2) {
+      const accent = this.drumBeat % A.drumAccentEvery === 0;
+      const fade = this.drumFade > 0 ? this.drumFade / A.drumFadeOut : 1;
+      this.drumHit(this.drumNext, A.drumGain * fade * (accent ? 1.4 : 1));
+      this.drumNext += beat;
+      this.drumBeat++;
+    }
+  }
+
+  /** Kampftrommel ab Vorwarnung; aus = klingt in drumFadeOut s aus. */
+  setDrums(on: boolean) {
+    if (on) { if (!this.drums) this.drumBeat = 0; this.drums = true; this.drumFade = 0; }
+    else if (this.drums && this.drumFade <= 0) this.drumFade = TUNING.audio.drumFadeOut;
+  }
+  /** Sofort aus (Niederlage, Laden). */
+  stopDrums() { this.drums = false; this.drumFade = 0; }
+
+  /** tiefe Rahmentrommel: Sinus-Sweep 120→55 Hz + Rauschen (UI-unabhängig, Musik-Bus = master) */
+  private drumHit(t: number, gain: number) {
+    const ctx = this.ctx!;
+    const o = ctx.createOscillator(); o.type = 'sine';
+    o.frequency.setValueAtTime(120, t); o.frequency.exponentialRampToValueAtTime(55, t + 0.22);
+    const g = ctx.createGain(); g.gain.setValueAtTime(0.0001, t); g.gain.linearRampToValueAtTime(gain * 3, t + 0.006); g.gain.exponentialRampToValueAtTime(0.0008, t + 0.4);
+    o.connect(g).connect(this.master); o.start(t); o.stop(t + 0.45);
+    this.noiseBurst(this.master, t, 0.12, 'lowpass', 900, 200, 0.7, gain * 1.5);
+  }
+
+  /** Signalhorn: n Stöße à hornBlastTime (zwei leicht verstimmte Sägezähne, Tiefpass, Anschwellen). soft = 1 weicher Stoß. */
+  hornBlast(n: number = TUNING.audio.hornBlasts, soft = false) {
+    const A = TUNING.audio;
+    this.hornUntil = this.clock + n * (A.hornBlastTime + A.hornGap);
+    const ctx = this.ctx; if (!ctx) return;
+    const t0 = ctx.currentTime;
+    const peak = soft ? 0.09 : 0.16;
+    for (let i = 0; i < n; i++) {
+      const t = t0 + i * (A.hornBlastTime + A.hornGap);
+      const f = ctx.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = A.hornLowpass * (soft ? 0.7 : 1);
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.0001, t); g.gain.linearRampToValueAtTime(peak, t + A.hornAttack);
+      g.gain.setValueAtTime(peak, t + A.hornBlastTime - 0.25); g.gain.exponentialRampToValueAtTime(0.0008, t + A.hornBlastTime);
+      f.connect(g).connect(this.master);
+      for (const hz of A.hornHz) {
+        const o = ctx.createOscillator(); o.type = 'sawtooth'; o.frequency.value = hz;
+        o.connect(f); o.start(t); o.stop(t + A.hornBlastTime + 0.05);
+      }
+    }
+  }
+
+  /** Schwärmer-/Bomber-Schleifen: Pegel 0..1 nach Nähe des nächsten Gegners, Stereo-Lage. */
+  setEnemyLoops(swarm: number, swarmPan: number, bomber: number, bomberPan: number) {
+    const ctx = this.ctx; if (!ctx || !this.swarmGain || !this.bomberGain) return;
+    const t = ctx.currentTime;
+    this.swarmGain.gain.setTargetAtTime(0.05 * swarm * swarm, t, 0.1);
+    this.swarmPan!.pan.setTargetAtTime(swarmPan, t, 0.1);
+    this.bomberGain.gain.setTargetAtTime(0.16 * bomber * bomber, t, 0.2);
+    this.bomberPan!.pan.setTargetAtTime(bomberPan, t, 0.2);
+  }
+
+  /** Bolzen: kurzes Zischen um 2 kHz. */
+  bolt(dist: number, pan: number) {
+    if (!this.ctx || !this.gate('bolt')) return;
+    this.voice(0.15, () => {
+      const bus = this.spatial(dist, pan, TUNING.audio.boltRange); if (!bus) return;
+      this.noiseBurst(bus, this.ctx!.currentTime, 0.12, 'bandpass', 2000 * this.pitch, 1600 * this.pitch, 3, 0.3);
+    });
+  }
+
+  /** Bombe: fallender Pfeifton 1200→400 Hz über die Fallzeit. */
+  bombWhistle(fall: number, dist: number, pan: number) {
+    if (!this.ctx || !this.gate('bomb')) return;
+    this.voice(fall, () => {
+      const bus = this.spatial(dist, pan, TUNING.audio.bomberRange); if (!bus) return;
+      this.tone(bus, this.ctx!.currentTime, 'sine', 1200 * this.pitch, 400 * this.pitch, Math.max(0.2, fall), 0.07, 0.05);
+    });
+  }
+
+  /** Explosion: Rausch-Burst Tiefpass 600 Hz, 0,5 s; big (Bomber) zusätzlich Metallklang aus 3 unharmonischen Sinus; Tonhöhe ± 12 %. */
+  explosion(dist: number, pan: number, big = false) {
+    if (!this.ctx || !this.gate(big ? 'boom-big' : 'boom')) return;
+    this.voice(big ? 1.4 : 0.6, () => {
+      const bus = this.spatial(dist, pan, TUNING.audio.explosionRange); if (!bus) return;
+      const t = this.ctx!.currentTime, v = (1 + (Math.random() * 2 - 1) * 0.12) * this.pitch;
+      this.noiseBurst(bus, t, 0.5, 'lowpass', 600 * v, 120, 0.8, big ? 1.0 : 0.7);
+      this.tone(bus, t, 'sine', 90 * v, 40, 0.35, big ? 0.7 : 0.45);
+      if (big) for (const k of [1, 2.71, 4.13]) this.tone(bus, t + 0.02, 'sine', 330 * k * v, 300 * k * v, 1.2, 0.05, 0.003);
+    });
+  }
+
+  /** Herzstein-Treffer: tiefer Gong 70 Hz + kurzes Knacken. */
+  heartHit() {
+    if (!this.ctx || !this.gate('heart')) return;
+    this.voice(1.6, () => {
+      const t = this.ctx!.currentTime, p = this.pitch;
+      this.tone(this.fx, t, 'sine', 70 * p, 66 * p, 1.5, 0.45, 0.004);
+      this.tone(this.fx, t, 'sine', 70 * 2.4 * p, 70 * 2.3 * p, 0.8, 0.12, 0.004);
+      this.noiseBurst(this.fx, t, 0.06, 'highpass', 3000 * p, 1500, 0.8, 0.35);
+    });
+  }
+
+  /** Herz < 25 %: dumpfer Doppelschlag (leise). */
+  heartLow() {
+    if (!this.ctx) return;
+    this.voice(0.5, () => {
+      const t = this.ctx!.currentTime;
+      this.tone(this.fx, t, 'sine', 60, 45, 0.16, 0.22);
+      this.tone(this.fx, t + 0.22, 'sine', 55, 42, 0.18, 0.16);
+    });
+  }
+
+  /** Knarzen der ganzen Insel (Herz unter lowWarn). */
+  islandCreak() {
+    if (!this.ctx || !this.gate('icreak')) return;
+    this.voice(0.9, () => {
+      const ctx = this.ctx!, t = ctx.currentTime, p = this.pitch;
+      const o = ctx.createOscillator(); o.type = 'sawtooth';
+      o.frequency.setValueAtTime(52 * p, t); o.frequency.linearRampToValueAtTime(38 * p, t + 0.8);
+      const f = ctx.createBiquadFilter(); f.type = 'bandpass'; f.frequency.value = 300 * p; f.Q.value = 4;
+      const g = ctx.createGain(); g.gain.setValueAtTime(0.0001, t); g.gain.linearRampToValueAtTime(0.12, t + 0.15); g.gain.exponentialRampToValueAtTime(0.0008, t + 0.85);
+      o.connect(f).connect(g).connect(this.fx); o.start(t); o.stop(t + 0.9);
+      this.collect?.push(o);
+    });
+  }
+
+  /** Abschuss: hellerer Doppelton. */
+  kill() {
+    if (!this.ctx) return;
+    this.voice(0.4, () => {
+      const t = this.ctx!.currentTime, p = this.pitch;
+      this.tone(this.fx, t, 'triangle', 880 * p, 880 * p, 0.12, 0.18);
+      this.tone(this.fx, t + 0.09, 'triangle', 1320 * p, 1320 * p, 0.22, 0.16);
+    });
+  }
+
+  /** Schild-Absorption / Durchtritt: weiches Stoff-Plopp. */
+  shieldPlop(dist = 0, pan = 0) {
+    if (!this.ctx || !this.gate('shield')) return;
+    this.voice(0.25, () => {
+      const bus = this.spatial(dist, pan, TUNING.audio.explosionRange); if (!bus) return;
+      const t = this.ctx!.currentTime, p = this.pitch;
+      this.tone(bus, t, 'sine', 300 * p, 140 * p, 0.14, 0.2);
+      this.noiseBurst(bus, t, 0.08, 'lowpass', 1200 * p, 400, 0.7, 0.12);
+    });
+  }
+
+  // ---------- M3: Gleiter (Spezifikation 8.2) ----------
+
+  /** Propeller-Surren (Tonhöhe ∝ Geschwindigkeit) und Fahrtwind; on = false blendet aus. speed01 = v / Boost-Geschwindigkeit. */
+  setGlider(on: boolean, speed01: number) {
+    this.propeller = on;
+    const fw = on ? Math.max(0, Math.min(1, speed01)) : 0;
+    if (Math.abs(fw - this.flightWind) > 0.02 || (!on && this.flightWind > 0)) { this.flightWind = fw; this.setWind(this.windLevel); }
+    const ctx = this.ctx; if (!ctx || !this.propOsc || !this.propGain) return;
+    const t = ctx.currentTime, A = TUNING.audio;
+    const f = (A.propHzMin + (A.propHzMax - A.propHzMin) * fw) * this.pitch;
+    this.propOsc.frequency.setTargetAtTime(f, t, 0.12);
+    this.propOsc2!.frequency.setTargetAtTime(f * 2.02, t, 0.12);
+    this.propFilter!.frequency.setTargetAtTime(400 + 900 * fw, t, 0.2);
+    this.propGain.gain.setTargetAtTime(on ? A.propGain * (0.6 + 0.4 * fw) : 0, t, 0.15);
+  }
+
+  /** Bord-MG: hölzernes Rattern, 4 Varianten (Tonhöhe/Filter). */
+  gliderGun() {
+    if (!this.ctx || !this.gate('gmg')) return;
+    const v = this.gunVariant = (this.gunVariant + 1) % 4;
+    this.voice(0.12, () => {
+      const t = this.ctx!.currentTime, p = this.pitch * (0.9 + v * 0.07);
+      this.noiseBurst(this.fx, t, 0.07, 'bandpass', (1100 + v * 160) * p, 500 * p, 2.5, 0.32);
+      this.tone(this.fx, t, 'square', (180 + v * 14) * p, 90 * p, 0.05, 0.08);
+    });
+  }
+
+  /** Aufprall des Gleiters: dumpfes Holz-Krachen. */
+  gliderBump() {
+    if (!this.ctx) return;
+    this.voice(0.5, () => {
+      const t = this.ctx!.currentTime, p = this.pitch;
+      this.noiseBurst(this.fx, t, 0.35, 'lowpass', 900 * p, 150, 0.9, 0.8);
+      this.tone(this.fx, t, 'triangle', 110 * p, 55 * p, 0.3, 0.5);
+    });
+  }
+
+  /** Boost-Zünden: kurzes Fauchen. */
+  gliderBoost() {
+    if (!this.ctx || !this.gate('gboost')) return;
+    this.voice(0.6, () => {
+      const t = this.ctx!.currentTime, p = this.pitch;
+      this.noiseBurst(this.fx, t, 0.55, 'bandpass', 500 * p, 1800 * p, 1.2, 0.35);
+    });
   }
 }

@@ -1,0 +1,75 @@
+import type * as THREE from 'three/webgpu';
+import { TUNING } from '../config/tuning';
+import { DEG } from '../core/math';
+import type { BaseSim } from '../systems/base';
+import { leadPoint, type CombatSim } from '../systems/combat';
+import type { Enemy } from '../systems/enemies';
+import { buildingStats, type Variant } from '../systems/types';
+import type { Turret } from './turret';
+import { aimError, anglesFromDir, autoTarget, autoTrack, rotateTurret, spreadDir } from './turretLogic';
+
+/**
+ * Automatikbetrieb eines unbemannten Turms im festen Schritt (Simulationszeit, M3 5.1) – gemeinsam für das Spiel (main.ts)
+ * und das Balance-Harness (tests/sim/harness.ts), damit beide garantiert dieselbe Logik messen.
+ */
+export interface AutoTurretRun { target: number; timer: number; firing: boolean; shotsFired: number }
+
+/** Laufzustand je Sockel; Zielwahl-Takt je Turm versetzt, damit nicht alle im selben Schritt wählen. */
+export const newAutoRuns = (n: number): AutoTurretRun[] =>
+  Array.from({ length: n }, (_, i) => ({ target: -1, timer: (i / n) * TUNING.combat.autoTurret.retarget, firing: false, shotsFired: 0 }));
+
+export interface AutoTurretCtx {
+  combat: CombatSim;
+  sim: BaseSim;
+  /** Sichtlinie vom Drehpunkt (ctx.pivot, vor dem Aufruf gesetzt) zum Punkt */
+  los: (x: number, y: number, z: number) => boolean;
+  /** Zufall [0, 1) für die Streuung */
+  rnd: () => number;
+  /** Arbeitsvektor: Drehpunkt des Turms (wird hier gesetzt, los liest ihn) */
+  pivot: THREE.Vector3;
+}
+
+/** Ergebnis eines Schritts (wiederverwendet, keine Allokation): Schuss abgegeben, Ziel zum Schusszeitpunkt, Mündung. */
+export interface AutoTurretShot { fired: boolean; target: Enemy | null; x: number; y: number; z: number }
+export const newAutoShot = (): AutoTurretShot => ({ fired: false, target: null, x: 0, y: 0, z: 0 });
+
+const lead = { x: 0, y: 0, z: 0, t: 0 };
+const dir = { x: 0, y: 0, z: 0 };
+
+/** Ein Schritt: Zielwahl (Takt retarget), Vorhalt mit Fallausgleich, Vorsteuerung, Feuerfreigabe, Schuss mit Streuung. */
+export function stepAutoTurret(run: AutoTurretRun, t: Pick<Turret, 'state' | 'getPivot' | 'step'>, variant: Variant, auto: boolean, h: number, ctx: AutoTurretCtx, out: AutoTurretShot): AutoTurretShot {
+  const A = TUNING.combat.autoTurret, T = TUNING.turret, { combat, sim } = ctx;
+  out.fired = false; out.target = null;
+  let want = false;
+  let e = run.target >= 0 ? combat.get(run.target) : null;
+  if (!e) run.target = -1;
+  if (auto) {
+    run.timer -= h;
+    if (run.timer <= 0) {
+      run.timer += A.retarget;
+      const p = t.getPivot(ctx.pivot);
+      run.target = autoTarget(p.x, p.y, p.z, combat.enemies, 0, 0, ctx.los);
+      e = run.target >= 0 ? combat.get(run.target) : null;
+    }
+    if (e) {
+      const o = t.getPivot(ctx.pivot);
+      leadPoint(o.x, o.y, o.z, e.x, e.y, e.z, e.vx, e.vy, e.vz, T.projectileSpeed, lead);
+      // Fallausgleich der Geschosse
+      const dx = lead.x - o.x, dy = lead.y - o.y + 0.5 * T.projectileGravity * lead.t * lead.t, dz = lead.z - o.z;
+      const ang = anglesFromDir(dx, dy, dz);
+      autoTrack(t.state, h, e.id, ang.yaw, ang.pitch);
+      want = aimError(t.state, dx, dy, dz) < A.fireErrorDeg * DEG && sim.canPayShot();
+    } else autoTrack(t.state, h, -1);
+  } else { run.target = -1; run.timer = 0; autoTrack(t.state, h, -1); }
+  rotateTurret(t.state, h, true);
+  run.firing = want;
+  const shot = t.step(h, want, { intervalMul: A.intervalMul, heatMul: buildingStats('turret', variant).heatMul });
+  if (!shot) return out;
+  sim.payShot();
+  dir.x = shot.dir.x; dir.y = shot.dir.y; dir.z = shot.dir.z;
+  spreadDir(dir, A.spreadDeg, ctx.rnd);
+  combat.fireShot(shot.origin.x, shot.origin.y, shot.origin.z, dir.x, dir.y, dir.z, { source: 'auto' });
+  run.shotsFired++;
+  out.fired = true; out.target = e; out.x = shot.origin.x; out.y = shot.origin.y; out.z = shot.origin.z;
+  return out;
+}

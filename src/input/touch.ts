@@ -8,14 +8,15 @@ export const TOUCH_CODES = {
   belt: 'TouchBelt',
   buildingMenu: 'TouchBuildingMenu', confirm: 'TouchConfirm', cancel: 'TouchCancel', drop: 'TouchDrop',
   timeSlow: 'TouchTimeSlow', timeNormal: 'TouchTimeNormal', timeFast: 'TouchTimeFast',
+  boost: 'TouchBoost', brake: 'TouchBrake', home: 'TouchHome',
 } as const;
 
 export const isTouchDevice = () =>
   typeof window !== 'undefined' && (matchMedia('(pointer: coarse)').matches || 'ontouchstart' in window);
 
 export interface TouchContext {
-  /** view = Bauansicht, menu = Gebäudemenü offen */
-  mode: 'foot' | 'turret' | 'view' | 'menu';
+  /** view = Bauansicht, menu = Gebäudemenü offen, glider = Flug (M3 6.5) */
+  mode: 'foot' | 'turret' | 'view' | 'menu' | 'glider';
   /** Beschriftung des Kontextknopfs, leer = ausblenden */
   interactLabel: string;
   /** Knopf „⚙“ (Gebäudemenü) zeigen */
@@ -105,6 +106,10 @@ export class TouchControls {
     mk('confirm', '<span>✓</span><small>Bauen</small>', TOUCH_CODES.confirm);
     mk('drop', '<small>Ablegen</small>', TOUCH_CODES.drop);
     mk('cancel', '✕', TOUCH_CODES.cancel);
+    // Gleiter (M3 6.5): Boost auf dem Platz von „Zoom“, Bremse auf dem Platz von „Turm“, ⌂ auf dem Platz von „⚙“
+    mk('boost', '<span>»</span><small>Boost</small>', TOUCH_CODES.boost);
+    mk('brake', '<span>‖</span><small>Bremse</small>', TOUCH_CODES.brake);
+    mk('home', '⌂', TOUCH_CODES.home);
     // Drei-Feld-Zeitschalter oben links neben Pause
     const ts = document.createElement('div');
     ts.className = 'time-switch';
@@ -208,7 +213,7 @@ export class TouchControls {
 
   /** Knöpfe passend zum Spielzustand ein-/ausblenden. */
   update(ctx: TouchContext) {
-    const foot = ctx.mode === 'foot', turret = ctx.mode === 'turret', view = ctx.mode === 'view';
+    const foot = ctx.mode === 'foot', turret = ctx.mode === 'turret', view = ctx.mode === 'view', glider = ctx.mode === 'glider';
     if (ctx.mode !== this.mode) {
       // Moduswechsel: laufende Stick-/Blickgesten beenden
       this.stickId = this.lookId = null;
@@ -218,7 +223,10 @@ export class TouchControls {
       this.root.dataset.mode = ctx.mode;
     }
     show(this.buttons.jump, foot);
-    show(this.buttons.fire, turret);
+    show(this.buttons.fire, turret || glider);
+    show(this.buttons.boost, glider);
+    show(this.buttons.brake, glider);
+    show(this.buttons.home, glider);
     show(this.buttons.aim, turret);
     show(this.buttons.next, turret);
     show(this.buttons.gear, ctx.gear && foot);
@@ -235,7 +243,7 @@ export class TouchControls {
       const ts = slowBtn.parentElement!;
       ts.classList.remove('deny'); void ts.offsetWidth; ts.classList.add('deny');
     }
-    const lbl = foot || turret ? ctx.interactLabel : '';
+    const lbl = foot || turret || glider ? ctx.interactLabel : '';
     show(this.buttons.interact, lbl !== '');
     if (this.buttons.interact.dataset.label !== lbl) {
       this.buttons.interact.dataset.label = lbl;

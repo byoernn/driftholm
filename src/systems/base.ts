@@ -32,6 +32,31 @@ export interface SocketSim {
   free: boolean;
   /** Bau/Reparatur bekam im letzten Schritt weniger Energie als gewünscht (pausiert/verlangsamt) */
   waiting: boolean;
+  /** M3: Turm feuert unbemannt automatisch (je Sockel gespeichert, Standard an) */
+  auto: boolean;
+  /** M3: Schaden an einer Baustelle (HP = max(minSiteHp, Fortschritt × max HP) − siteDamage) */
+  siteDamage: number;
+}
+
+/** Missionsphasen (M3 4.1). */
+export type MissionPhase = 'calm' | 'warning' | 'attack' | 'won' | 'lost';
+
+/** Gespeicherter Missionsstand (M3 10); Laufzeit der Welle (Gegner, Gruppen) wird nie gespeichert. */
+export interface MissionData {
+  id: string;
+  /** abgeschlossene Wellen 0..5 */
+  wavesDone: number;
+  phase: MissionPhase;
+  /** Restzeit der Phase (s, Simulationszeit) */
+  timer: number;
+  stats: { kills: number; escaped: number; lost: number; time: number };
+}
+
+/** Gleiter-Zustand im Speicherstand (M3 6/10) – die Flug-Logik liefert ein eigenes Arbeitspaket. */
+export interface GliderData { state: 'docked' | 'rebuilding'; hp: number; rebuildLeft: number }
+
+export function freshMission(): MissionData {
+  return { id: TUNING.mission.id, wavesDone: 0, phase: 'calm', timer: TUNING.waves.calmFirst * TUNING.mission.difficulty.calmMul, stats: { kills: 0, escaped: 0, lost: 0, time: 0 } };
 }
 
 export type SimEvent =
@@ -50,7 +75,13 @@ export type SimEvent =
   | { kind: 'beltFull'; key: RelicKey; spawn: string | null; reason: 'stack' | 'slots' }
   | { kind: 'dropped'; key: RelicKey }
   /** Schildpylon bei leerem Speicher automatisch abgeschaltet (Spezifikation 3.3) */
-  | { kind: 'pylonAutoOff'; socket: number };
+  | { kind: 'pylonAutoOff'; socket: number }
+  /** M3: Baustelle durch Treffer zerstört (Relikt zurück wie Bauabbruch, Energie verloren) */
+  | { kind: 'siteDestroyed'; socket: number; type: BuildingType; variant: Variant }
+  | { kind: 'heartRepairStart' }
+  | { kind: 'heartRepairDone' }
+  /** M3: Gleiter am Steg nachgebaut */
+  | { kind: 'gliderRebuilt' };
 
 export interface CrystalReturn { key: RelicKey; remaining: number; socket: number }
 
@@ -61,6 +92,8 @@ export interface DroppedRelic {
   age: number;
   /** Figur hat den Aufsammelradius seit dem Ablegen verlassen */
   left: boolean;
+  /** Wellen-Belohnung (wird bei vollem Boden nie zugunsten eines normalen Relikts verdrängt) */
+  reward?: boolean;
 }
 
 /** Fundort mit Weltposition (vom Aufrufer gesetzt, da abhängig von der Inselgeometrie). */
@@ -108,6 +141,20 @@ export class BaseSim {
   turretStarved = false;
   /** Ereignisse für Darstellung/Ton/Speichern; Aufrufer leert die Liste */
   events: SimEvent[] = [];
+  /** M3: Herzstein (Mitte 0/0) – HP und laufende Reparatur */
+  heartHp: number = TUNING.heart.hp;
+  heartRepairing = false;
+  heartWaiting = false;
+  /** M3: Missionsstand (Logik in mission.ts) */
+  mission: MissionData = freshMission();
+  /** M3: Gleiter-Zustand (gespeichert; Flug läuft in systems/glider.ts) */
+  glider: GliderData = { state: 'docked', hp: TUNING.glider.hp, rebuildLeft: 0 };
+  /** Laufzeit (vom Spiel je Schritt gesetzt): Gleiter liegt am Steg (Selbstreparatur, Nachbesserung M3) */
+  gliderAtPad = true;
+  /** Gleiter-Reparatur am Steg wartet auf Energie */
+  gliderWaiting = false;
+  /** M3: Wellen-Checkpoint (vollständiger v3-Stand ohne eigenen Checkpoint) oder null */
+  checkpoint: Record<string, unknown> | null = null;
 
   private stepProduced = 0;
   private stepConsumed = 0;
@@ -118,7 +165,7 @@ export class BaseSim {
   reset() {
     this.sockets = TUNING.build.sockets.map((s) => ({
       id: s.id, x: s.x, z: s.z, state: 'empty' as SocketState, type: null, variant: null,
-      progress: 0, drawn: 0, hp: 0, repairing: false, on: false, powered: false, free: false, waiting: false,
+      progress: 0, drawn: 0, hp: 0, repairing: false, on: false, powered: false, free: false, waiting: false, auto: true, siteDamage: 0,
     }));
     for (const s of TUNING.build.sockets) {
       if (s.prebuilt) this.finishBuild(this.sockets[s.id], s.prebuilt as BuildingType, 'crystal', false, false);
@@ -136,6 +183,12 @@ export class BaseSim {
     this.starved = false;
     this.turretStarved = false;
     this.events = [];
+    this.heartHp = TUNING.heart.hp;
+    this.heartRepairing = false;
+    this.heartWaiting = false;
+    this.mission = freshMission();
+    this.glider = { state: 'docked', hp: TUNING.glider.hp, rebuildLeft: 0 };
+    this.checkpoint = null;
   }
 
   get wind(): number { return this.windOverride ?? windAt(this.time); }
@@ -274,7 +327,49 @@ export class BaseSim {
         want += Math.min(hpRate * h, st.hp - s.hp) * this.repairCostPerHp(s);
       }
     }
+    // Herzstein-Reparatur gleichrangig mit Bauten (M3 2)
+    const H = TUNING.heart;
+    const heartWant = this.heartRepairing ? Math.min(H.repairHpPerSec * h, H.hp - this.heartHp) * H.repairCostPerHp : 0;
+    want += heartWant;
+    // Gleiter-Nachbau am Steg gleichrangig (M3 6.4): rebuildCost über rebuildTime
+    const GL = TUNING.glider, gRate = GL.rebuildCost / GL.rebuildTime;
+    const gliderWant = this.glider.state === 'rebuilding' ? Math.min(gRate * h, this.glider.rebuildLeft * gRate) : 0;
+    want += gliderWant;
+    // Beschädigter Gleiter am Steg repariert sich selbst (Nachbesserung M3): dockRepairHpPerSec, dockRepairCostPerHp, gleichrangig
+    const gRepair = this.glider.state === 'docked' && this.gliderAtPad && this.glider.hp < GL.hp
+      ? Math.min(GL.dockRepairHpPerSec * h, GL.hp - this.glider.hp) * GL.dockRepairCostPerHp : 0;
+    want += gRepair;
     const ratio = want > 0 ? Math.min(1, this.stored / want) : 0;
+    if (this.heartRepairing) {
+      const got = heartWant * ratio;
+      this.stored -= got;
+      this.stepConsumed += got;
+      this.heartWaiting = got < heartWant - EPS;
+      this.heartHp = Math.min(H.hp, this.heartHp + got / H.repairCostPerHp);
+      if (H.hp - this.heartHp <= 1e-7) {
+        this.heartHp = H.hp; this.heartRepairing = false; this.heartWaiting = false;
+        this.events.push({ kind: 'heartRepairDone' });
+      }
+    }
+    this.gliderWaiting = false;
+    if (gRepair > 0) {
+      const got = gRepair * ratio;
+      this.stored -= got;
+      this.stepConsumed += got;
+      this.gliderWaiting = got < gRepair - EPS;
+      this.glider.hp = Math.min(GL.hp, this.glider.hp + got / GL.dockRepairCostPerHp);
+      if (GL.hp - this.glider.hp <= 1e-7) this.glider.hp = GL.hp;
+    }
+    if (this.glider.state === 'rebuilding') {
+      const got = gliderWant * ratio;
+      this.stored -= got;
+      this.stepConsumed += got;
+      this.glider.rebuildLeft = Math.max(0, this.glider.rebuildLeft - got / gRate);
+      if (this.glider.rebuildLeft <= 1e-7) {
+        this.glider = { state: 'docked', hp: GL.hp, rebuildLeft: 0 };
+        this.events.push({ kind: 'gliderRebuilt' });
+      }
+    }
     for (const s of this.sockets) {
       if (s.state === 'building') {
         const st = buildingStats(s.type!, s.variant!);
@@ -336,6 +431,8 @@ export class BaseSim {
     let waiting = false, pylonOff = false;
     for (const s of this.sockets) {
       if ((s.state === 'building' || (s.state === 'ready' && s.repairing)) && s.waiting) waiting = true;
+      if (this.heartRepairing && this.heartWaiting) waiting = true;
+      if (this.gliderWaiting) waiting = true;
       if (s.state === 'ready' && s.type === 'pylon' && s.on && !s.powered) pylonOff = true;
     }
     this.starved = this.stored < TUNING.energy.emptyEpsilon && (waiting || pylonOff || this.turretStarved);
@@ -421,6 +518,80 @@ export class BaseSim {
     return true;
   }
 
+  /**
+   * M3: Treffer an einem Sockel – fertiges Gebäude wie damage(), Baustelle nach M3 3.4 (HP = Fortschritt × max HP,
+   * mindestens combat.minSiteHp; zerstört → Relikt zurück wie Bauabbruch, gezogene Energie verloren). true = Ziel existierte.
+   */
+  hitSocket(id: number, hp: number): boolean {
+    const s = this.sockets[id];
+    if (!s) return false;
+    if (s.state === 'ready') return this.damage(id, hp);
+    if (s.state !== 'building') return false;
+    s.siteDamage += hp;
+    if (this.siteHp(s) > 0) return true;
+    const type = s.type!, variant = s.variant!, free = s.free;
+    this.clear(s);
+    this.events.push({ kind: 'siteDestroyed', socket: s.id, type, variant });
+    if (!free) this.giveBack(relicKey(type, variant), s.id);
+    return true;
+  }
+
+  /** Aktuelle HP einer Baustelle (M3 3.4). */
+  siteHp(s: SocketSim): number {
+    const max = buildingStats(s.type!, s.variant!).hp;
+    return Math.max(TUNING.combat.minSiteHp, s.progress * max) - s.siteDamage;
+  }
+
+  /** Herzstein: Reparatur starten (nur beschädigt, nicht schon laufend). */
+  repairHeart(): boolean {
+    if (this.heartRepairing || this.heartHp >= TUNING.heart.hp - 1e-9 || this.heartHp <= 0) return false;
+    this.heartRepairing = true;
+    this.events.push({ kind: 'heartRepairStart' });
+    return true;
+  }
+
+  /** Kosten einer Herzstein-Reparatur bis voll (E). */
+  heartRepairCost(): number { return (TUNING.heart.hp - this.heartHp) * TUNING.heart.repairCostPerHp; }
+
+  /** Schaden am Herzstein (ohne Kuppel – die rechnet combat.ts). Gibt den tatsächlichen Schaden zurück. */
+  damageHeart(hp: number): number {
+    const d = Math.min(this.heartHp, Math.max(0, hp));
+    this.heartHp -= d;
+    if (this.heartHp <= 0) { this.heartHp = 0; this.heartRepairing = false; this.heartWaiting = false; }
+    return d;
+  }
+
+  /** Beute/Belohnung gutschreiben (gedeckelt durch die Kapazität). Gibt die tatsächliche Gutschrift zurück. */
+  credit(e: number): number {
+    const before = this.stored;
+    this.stored = Math.min(this.capacity, this.stored + Math.max(0, e));
+    return this.stored - before;
+  }
+
+  /** Energie direkt abbuchen (Kuppel-Absorption). false, wenn der Speicher nicht reicht (dann nichts abgebucht). */
+  spend(e: number): boolean {
+    if (this.stored + 1e-9 < e) return false;
+    this.stored = Math.max(0, this.stored - e);
+    this.stepConsumed += e;
+    return true;
+  }
+
+  /** Pylon wegen leeren Speichers abschalten (M2 3.3 Schritt 2, M3 5.3). */
+  pylonOff(id: number) {
+    const s = this.sockets[id];
+    if (!s || s.type !== 'pylon' || !s.on) return;
+    s.on = false; s.powered = false;
+    this.events.push({ kind: 'pylonAutoOff', socket: id });
+  }
+
+  /** Turm-Automatik schalten (M3 5.1). */
+  setTurretAuto(id: number, on: boolean): boolean {
+    const s = this.sockets[id];
+    if (!s || s.type !== 'turret' || (s.state !== 'ready' && s.state !== 'building')) return false;
+    s.auto = on;
+    return true;
+  }
+
   /** Fundort-Relikt aufsammeln (einmalig). 'full' = kein Platz im Gürtel, Relikt bleibt liegen. */
   collect(id: string, type: BuildingType, variant: Variant): 'ok' | 'full' | 'already' {
     if (this.collected.has(id)) return 'already';
@@ -482,13 +653,16 @@ export class BaseSim {
   private startBuild(s: SocketSim, type: BuildingType, variant: Variant, free: boolean) {
     s.state = 'building'; s.type = type; s.variant = variant;
     s.progress = 0; s.drawn = 0; s.hp = 0; s.repairing = false; s.on = false; s.powered = false; s.free = free; s.waiting = false;
+    s.siteDamage = 0; s.auto = true;
     this.events.push({ kind: 'buildStart', socket: s.id, type, variant });
   }
 
   private finishBuild(s: SocketSim, type: BuildingType, variant: Variant, free: boolean, emit: boolean) {
     const st = buildingStats(type, variant);
     s.state = 'ready'; s.type = type; s.variant = variant;
-    s.progress = 1; s.drawn = free ? 0 : st.cost; s.hp = st.hp; s.repairing = false; s.free = free; s.waiting = false;
+    s.progress = 1; s.drawn = free ? 0 : st.cost; s.repairing = false; s.free = free; s.waiting = false;
+    // Baustellen-Schaden nimmt das fertige Gebäude mit (anteilig), mindestens 1 HP
+    s.hp = Math.max(1, st.hp - s.siteDamage); s.siteDamage = 0;
     s.on = type === 'pylon'; s.powered = type === 'pylon';
     if (emit) this.events.push({ kind: 'buildDone', socket: s.id, type, variant });
   }
@@ -522,7 +696,7 @@ export class BaseSim {
 
   private clear(s: SocketSim) {
     s.state = 'empty'; s.type = null; s.variant = null; s.progress = 0; s.drawn = 0; s.hp = 0;
-    s.repairing = false; s.on = false; s.powered = false; s.free = false; s.waiting = false;
+    s.repairing = false; s.on = false; s.powered = false; s.free = false; s.waiting = false; s.auto = true; s.siteDamage = 0;
   }
 
   /** Abriss im Gange sofort abschließen (beim Laden). */

@@ -17,10 +17,23 @@ const FIGURE = '<svg viewBox="0 0 24 24"><circle cx="12" cy="5.5" r="3.2" fill="
 const HOURGLASS = '<svg viewBox="0 0 16 22"><path d="M2 1h12M2 21h12M3 1c0 6 5 7 5 10S3 15 3 21M13 1c0 6-5 7-5 10s5 4 5 10" fill="none" stroke="currentColor" stroke-width="2"/></svg>';
 const NO_POWER = '<svg viewBox="0 0 24 24"><path d="M13 2L5 13h6l-2 9 8-11h-6z" fill="currentColor"/><path d="M3 3l18 18" stroke="#c8452f" stroke-width="2.6"/></svg>';
 
+/** Gleiter-HUD (M3 8.1): Geschwindigkeit, Boost, MG-Hitze, HP; Fadenkreuz in Konvergenzentfernung, Lenkpunkt der Maus. */
+export interface GliderHud {
+  speed: number; speedMax: number; boosting: boolean; boost: number; heat: number; overheated: boolean; hp: number;
+  /** Fadenkreuz (px) oder null; warm = Gegner im Zielhilfe-Kegel */
+  reticle: { x: number; y: number } | null; warm: boolean;
+  /** Lenkpunkt (px vom Bildmittelpunkt) oder null */
+  steer: { x: number; y: number } | null;
+}
+
 export interface HudState {
-  mode: 'foot' | 'turret';
+  mode: 'foot' | 'turret' | 'glider';
   fuel: number; heat: number; overheated: boolean; turretStarved: boolean;
   score: number; barrel?: { x: number; y: number } | null; gamepad: boolean; touch: boolean;
+  /** Beschriftung des Zählers oben rechts: „Treffer“ (Übungsballons) bzw. „Räuber besiegt:“ (Mission läuft) */
+  scoreLabel: string;
+  /** Angriff läuft (Touch: Gürtel halbtransparent) */
+  attack: boolean;
   energy: { stored: number; capacity: number; netSmoothed: number; starved: boolean; wind: number };
   time: { step: 'slow' | 'normal' | 'fast'; display: number; sinceChange: number; reserve: number; reserveMax: number; denied: boolean };
   belt: { slots: readonly (BeltSlot | null)[]; selected: number; stackLimit: number };
@@ -38,10 +51,17 @@ export interface WorldLabel {
   hp: number; repairing: boolean;
   /** Pylon ohne Strom */
   noPower: boolean;
+  /** M3: Turm mit ausgeschalteter Automatik (Zahnrad) */
+  autoOff: boolean;
 }
 
+/** Richtungsmarker am Bildrand für Gegner außerhalb des Sichtfelds (Spezifikation 9). */
+export interface EdgeMarker { visible: boolean; x: number; y: number; angle: number; kind: 'swarm' | 'bomber' | 'group' }
+/** Lebensleiste über einem Bomber in Bildschirmkoordinaten. */
+export interface EnemyBar { visible: boolean; x: number; y: number; ratio: number }
+
 export function newWorldLabel(): WorldLabel {
-  return { visible: false, x: 0, y: 0, mark: null, selected: false, touched: false, occupiedType: null, progress: -1, paused: false, hp: -1, repairing: false, noPower: false };
+  return { visible: false, x: 0, y: 0, mark: null, selected: false, touched: false, occupiedType: null, progress: -1, paused: false, hp: -1, repairing: false, noPower: false, autoOff: false };
 }
 
 const $ = (id: string) => document.getElementById(id)!;
@@ -58,6 +78,8 @@ export class Hud {
   private crosshair = $('crosshair');
   private barrelMark = $('barrel-mark');
   private score = $('score');
+  private scoreLabel = $('score-label');
+  private beltTouchTimer = 0;
   private hitmark = $('hitmark');
   private backend = $('backend');
   private energyFill = $('energy-fill');
@@ -93,10 +115,43 @@ export class Hud {
   private infoSig = '';
   private lastTimeStep = '';
   private timeHintTimer: number = TUNING.ui.timeHintTime;
+  private heartMedal = $('heart-medal');
+  private heartText = $('heart-text');
+  private waveLine = $('wave-line');
+  private markersEl = $('markers');
+  private ehpEl = $('ehp');
+  private panel = $('panel');
+  private panelTitle = this.panel.querySelector('.pn-title') as HTMLElement;
+  private panelStats = this.panel.querySelector('.pn-stats') as HTMLElement;
+  private panelKeys = this.panel.querySelector('.pn-keys') as HTMLElement;
+  private panelBtns = Array.from(this.panel.querySelectorAll('.pn-btn')) as HTMLElement[];
+  private markerEls: { el: HTMLElement; shown: boolean; kind: string; sig: string }[] = [];
+  private barEls: { el: HTMLElement; fill: HTMLElement; shown: boolean; sig: string }[] = [];
+  private heartSig = '';
+  private waveSig = '';
+  private panelSig = '';
+  private killMark = false;
+  private ghSpeed = $('gh-speed');
+  private ghArc = this.ghSpeed.querySelector('.gh-arc') as SVGPathElement;
+  private ghV = this.ghSpeed.querySelector('.gh-v') as SVGTextElement;
+  private ghBoost = $('gh-boost');
+  private ghHeat = $('gh-heat');
+  private ghHp = $('gh-hp');
+  private ghBoostFill = this.ghBoost.querySelector('i') as HTMLElement;
+  private ghHeatFill = this.ghHeat.querySelector('i') as HTMLElement;
+  private ghHpFill = this.ghHp.querySelector('i') as HTMLElement;
+  private reticle = $('glider-reticle');
+  private steerDot = $('glider-steer');
+  private ghSig = '';
+  /** Touch/Maus wählt einen Knopf der Sieg-/Niederlage-Tafel */
+  onPanelButton: ((index: number) => void) | null = null;
   /** Touch/Maus tippt auf eine Menüzeile */
   onMenuRow: ((index: number) => void) | null = null;
 
   constructor() {
+    document.documentElement.style.setProperty('--slot-touch', `${TUNING.belt.slotPxTouch}px`);
+    // Berührung macht den (im Angriff halbtransparenten) Gürtel kurz voll sichtbar – Capture, weil die Plätze selbst stoppen
+    this.beltEl.addEventListener('pointerdown', () => { this.beltTouchTimer = TUNING.belt.touchFullTime; }, { capture: true });
     for (let i = 0; i < TUNING.belt.slotsMax; i++) {
       const el = document.createElement('div');
       el.className = 'slot empty';
@@ -110,7 +165,7 @@ export class Hud {
       root.className = 'wlabel';
       root.innerHTML = `<div class="mark"><b>${i + 1}</b><i></i></div>
         <div class="ring"><svg viewBox="0 0 36 36"><circle cx="18" cy="18" r="15" class="bg"/><circle cx="18" cy="18" r="15" class="fg" pathLength="100"/></svg><span class="glass">${HOURGLASS}</span></div>
-        <div class="hp"><div></div></div><div class="nopower">${NO_POWER}</div>`;
+        <div class="hp"><div></div></div><div class="nopower">${NO_POWER}</div><div class="gear" title="Automatik aus">⚙</div>`;
       this.labelsEl.appendChild(root);
       this.labelEls.push({
         root, mark: root.querySelector('.mark')!, icon: root.querySelector('.mark i')!,
@@ -124,7 +179,100 @@ export class Hud {
       const row = (e.target as HTMLElement).closest('.bm-row') as HTMLElement | null;
       if (row) this.onMenuRow?.(Number(row.dataset.i));
     });
+    for (let i = 0; i < TUNING.combat.markers; i++) {
+      const el = document.createElement('div');
+      el.className = 'mk';
+      el.innerHTML = '<i></i><b></b>';
+      this.markersEl.appendChild(el);
+      this.markerEls.push({ el, shown: false, kind: '', sig: '' });
+    }
+    for (let i = 0; i < TUNING.combat.maxEnemies; i++) {
+      const el = document.createElement('div');
+      el.className = 'eb';
+      el.innerHTML = '<div></div>';
+      this.ehpEl.appendChild(el);
+      this.barEls.push({ el, fill: el.firstElementChild as HTMLElement, shown: false, sig: '' });
+    }
+    this.panel.addEventListener('pointerdown', (e) => {
+      e.preventDefault(); e.stopPropagation();
+      const b = (e.target as HTMLElement).closest('.pn-btn') as HTMLElement | null;
+      if (b) this.onPanelButton?.(Number(b.dataset.i));
+    });
   }
+
+  /** Herz-Medaillon: Anteil 0..1, Prozenttext, Farbe, Treffer-Blitz, Warnzustand. */
+  setHeart(ratio: number, text: string, color: string, flash: boolean, low: boolean) {
+    const sig = `${Math.round(ratio * 200)}|${text}|${color}|${flash}|${low}`;
+    if (sig === this.heartSig) return;
+    this.heartSig = sig;
+    this.heartMedal.style.setProperty('--hp', (Math.max(0, Math.min(1, ratio)) * 100).toFixed(1));
+    this.heartMedal.style.setProperty('--hc', color);
+    this.heartMedal.classList.toggle('flash', flash);
+    this.heartMedal.classList.toggle('low', low);
+    this.heartText.textContent = text;
+  }
+  get heartTextValue() { return this.heartText.textContent ?? ''; }
+
+  /** Wellen-Zeile unter der Energieleiste; cls '' | 'warn' | 'won'. */
+  setWave(text: string, cls: '' | 'warn' | 'won') {
+    const sig = text + '|' + cls;
+    if (sig === this.waveSig) return;
+    this.waveSig = sig;
+    this.waveLine.textContent = text;
+    this.waveLine.className = cls;
+  }
+  get waveText() { return this.waveLine.textContent ?? ''; }
+
+  /** Richtungsmarker setzen; gibt die Anzahl sichtbarer Marker zurück. */
+  setMarkers(list: readonly EdgeMarker[]) {
+    let n = 0;
+    for (let i = 0; i < this.markerEls.length; i++) {
+      const m = list[i], el = this.markerEls[i];
+      const vis = !!m && m.visible;
+      if (vis !== el.shown) { el.shown = vis; el.el.style.display = vis ? 'block' : 'none'; }
+      if (!vis) continue;
+      n++;
+      if (m.kind !== el.kind) { el.kind = m.kind; el.el.className = 'mk ' + m.kind; }
+      const sig = `${Math.round(m.x)},${Math.round(m.y)},${Math.round(m.angle * 50)}`;
+      if (sig !== el.sig) { el.sig = sig; el.el.style.transform = `translate(${Math.round(m.x)}px, ${Math.round(m.y)}px) rotate(${m.angle.toFixed(2)}rad)`; }
+    }
+    return n;
+  }
+
+  /** Bomber-Lebensleisten. */
+  setEnemyBars(list: readonly EnemyBar[]) {
+    for (let i = 0; i < this.barEls.length; i++) {
+      const b = list[i], el = this.barEls[i];
+      const vis = !!b && b.visible;
+      if (vis !== el.shown) { el.shown = vis; el.el.style.display = vis ? 'block' : 'none'; }
+      if (!vis) continue;
+      const sig = `${Math.round(b.x)},${Math.round(b.y)},${Math.round(b.ratio * 100)}`;
+      if (sig === el.sig) continue;
+      el.sig = sig;
+      el.el.style.transform = `translate(${Math.round(b.x)}px, ${Math.round(b.y)}px)`;
+      el.fill.style.transform = `scaleX(${Math.max(0, b.ratio).toFixed(2)})`;
+    }
+  }
+
+  /** Sieg-/Niederlage-Tafel; null schließt sie. */
+  setPanel(p: { title: string; stats: string; buttons: [string, string]; selected: number; armed: boolean; keys: string } | null) {
+    const sig = p ? JSON.stringify(p) : '';
+    if (sig === this.panelSig) return;
+    this.panelSig = sig;
+    this.panel.classList.toggle('open', !!p);
+    this.root.classList.toggle('overlay', !!p);
+    if (!p) return;
+    this.panelTitle.textContent = p.title;
+    this.panelStats.innerHTML = p.stats;
+    this.panelKeys.innerHTML = p.keys;
+    this.panelBtns.forEach((b, i) => {
+      b.textContent = p.buttons[i];
+      b.classList.toggle('sel', i === p.selected && !(p.armed && i === 1));
+      b.classList.toggle('armed', p.armed && i === 1);
+    });
+  }
+  get panelOpen() { return this.panel.classList.contains('open'); }
+  get panelTitleText() { return this.panel.classList.contains('open') ? this.panelTitle.textContent ?? '' : ''; }
 
   /** Gürtelplatz-Element (Touch-Tippen wird vom Spiel verdrahtet). */
   slotElement(i: number) { return this.slotEls[i]; }
@@ -168,9 +316,12 @@ export class Hud {
       this.barrelMark.style.opacity = '1';
       this.barrelMark.style.transform = `translate(${s.barrel.x}px, ${s.barrel.y}px)`;
     } else this.barrelMark.style.opacity = '0';
-    this.score.textContent = String(s.score);
+    const sc = String(s.score);
+    if (this.score.textContent !== sc) this.score.textContent = sc;
+    if (this.scoreLabel.textContent !== s.scoreLabel) this.scoreLabel.textContent = s.scoreLabel;
     this.hitTimer = Math.max(0, this.hitTimer - dt);
-    this.hitmark.style.opacity = this.hitTimer > 0 ? String(this.hitTimer / 0.25) : '0';
+    this.hitmark.style.opacity = this.hitTimer > 0 ? String(Math.min(1, this.hitTimer / TUNING.combat.hitMarkTime)) : '0';
+    if (this.hitTimer <= 0 && this.killMark) { this.killMark = false; this.hitmark.classList.remove('kill'); }
 
     // Energie
     const e = s.energy;
@@ -231,8 +382,15 @@ export class Hud {
     this.pulseTimer = Math.max(0, this.pulseTimer - dt);
     this.slotEls.forEach((el, i) => el.classList.toggle('pulse', this.pulseTimer > 0 && i === this.pulseSlot));
     const beltVisible = s.mode === 'foot' || s.viewOpen;
-    this.beltEl.style.opacity = !beltVisible ? '0' : s.viewOpen || s.touch || this.beltIdle < TUNING.belt.dimAfter ? '1' : String(TUNING.belt.dimOpacity);
+    this.beltTouchTimer = Math.max(0, this.beltTouchTimer - dt);
+    let bo = '1';
+    if (!beltVisible) bo = '0';
+    else if (s.touch) { if (s.attack && !s.viewOpen && this.beltTouchTimer <= 0) bo = String(TUNING.belt.attackOpacityTouch); }
+    else if (!s.viewOpen && this.beltIdle >= TUNING.belt.dimAfter) bo = String(TUNING.belt.dimOpacity);
+    if (this.beltEl.style.opacity !== bo) this.beltEl.style.opacity = bo;
     this.beltEl.classList.toggle('hidden', !beltVisible);
+    // Touch: im Turm und im Gleiter ganz aus (Nachbesserung M3)
+    this.beltEl.classList.toggle('gone', s.touch && !beltVisible);
     const bh = s.gamepad && beltVisible && !s.viewOpen ? '<kbd>←</kbd><kbd>→</kbd> · <kbd>X</kbd> Bauen' : '';
     if (this.beltHint.innerHTML !== bh) this.beltHint.innerHTML = bh;
 
@@ -259,7 +417,7 @@ export class Hud {
   setMenu(head: MenuHeader, rows: readonly MenuRow[], hovered: number, glutArmed: boolean, shakeRow: string | null, anim: number, touch: boolean) {
     const hp = head.progress === null ? `<div class="bm-hp"><div style="transform:scaleX(${head.maxHp ? head.hp / head.maxHp : 0})"></div><span>HP ${head.hp} / ${head.maxHp}</span></div>` : '';
     const prog = head.progress !== null ? `<div class="bm-line">Bau ${Math.round(head.progress * 100)} %${head.paused ? ' · <em>pausiert</em>' : ''}</div>` : '';
-    const html = `<div class="bm-title">${head.title} <small>${head.variant} · Sockel ${head.socket + 1}</small></div>${hp}${prog}<div class="bm-line">${head.rate}</div>${head.pylon ? `<div class="bm-line">Schild ${head.pylon}</div>` : ''}`;
+    const html = `<div class="bm-title">${head.title} <small>${head.sub ?? `${head.variant} · Sockel ${head.socket + 1}`}</small></div>${hp}${prog}<div class="bm-line">${head.rate}</div>${head.pylon ? `<div class="bm-line">Schild ${head.pylon}</div>` : ''}`;
     const rowsHtml = rows.map((r, i) => {
       const armed = glutArmed && r.glutLoss && i === hovered;
       const cls = ['bm-row', i === hovered ? 'hov' : '', r.enabled ? '' : 'off', armed ? 'armed' : '', shakeRow === r.id ? 'shake' : ''].join(' ');
@@ -286,7 +444,7 @@ export class Hud {
       if (!l.visible) return;
       const x = Math.round(l.x * 2) / 2, y = Math.round(l.y * 2) / 2;
       if (x !== el.lx || y !== el.ly) { el.lx = x; el.ly = y; el.root.style.transform = `translate(${x}px, ${y}px)`; }
-      const sig = `${l.mark}|${l.selected}|${l.touched}|${l.occupiedType}|${l.progress >= 0}|${l.paused}|${l.hp >= 0}|${l.repairing}|${l.noPower}`;
+      const sig = `${l.mark}|${l.selected}|${l.touched}|${l.occupiedType}|${l.progress >= 0}|${l.paused}|${l.hp >= 0}|${l.repairing}|${l.noPower}|${l.autoOff}`;
       if (sig !== el.last) {
         el.last = sig;
         el.mark.style.display = l.mark ? '' : 'none';
@@ -297,11 +455,46 @@ export class Hud {
         el.hp.style.display = l.hp >= 0 ? '' : 'none';
         el.hp.classList.toggle('repairing', l.repairing);
         (el.root.querySelector('.nopower') as HTMLElement).style.display = l.noPower ? '' : 'none';
+        (el.root.querySelector('.gear') as HTMLElement).style.display = l.autoOff ? 'block' : 'none';
       }
       if (l.progress >= 0) { const v = Math.round(l.progress * 1000); if (v !== el.lprog) { el.lprog = v; el.ring.style.strokeDasharray = `${(v / 10).toFixed(1)} 100`; } }
       if (l.hp >= 0) { const v = Math.round(l.hp * 1000); if (v !== el.lhp) { el.lhp = v; el.hpFill.style.transform = `scaleX(${(v / 1000).toFixed(3)})`; } }
     });
   }
 
-  showHit() { this.hitTimer = 0.25; }
+  /** Gleiter-HUD; null = ausblenden (Fadenkreuz/Lenkpunkt). Schreibt nur bei Änderung. */
+  setGlider(g: GliderHud | null) {
+    if (!g) {
+      if (this.ghSig !== '') { this.ghSig = ''; this.reticle.style.opacity = '0'; this.steerDot.style.opacity = '0'; }
+      return;
+    }
+    const v = Math.round(g.speed);
+    const sig = `${v}|${g.boosting}|${Math.round(g.boost * 100)}|${Math.round(g.heat * 100)}|${g.overheated}|${Math.round(g.hp * 100)}|${Math.round(g.speed / g.speedMax * 100)}`;
+    if (sig !== this.ghSig) {
+      this.ghSig = sig;
+      this.ghV.textContent = String(v);
+      this.ghArc.style.strokeDasharray = `${Math.min(100, Math.max(0, g.speed / g.speedMax * 100)).toFixed(1)} 100`;
+      this.ghSpeed.classList.toggle('boost', g.boosting);
+      this.ghBoostFill.style.transform = `scaleX(${g.boost.toFixed(3)})`;
+      this.ghBoost.classList.toggle('on', g.boosting);
+      this.ghHeatFill.style.transform = `scaleX(${g.heat.toFixed(3)})`;
+      this.ghHeat.classList.toggle('over', g.overheated);
+      this.ghHpFill.style.transform = `scaleX(${Math.max(0, g.hp).toFixed(3)})`;
+      this.ghHp.classList.toggle('low', g.hp < TUNING.glider.smokeBelow);
+    }
+    if (g.reticle) {
+      this.reticle.style.opacity = '1';
+      this.reticle.style.transform = `translate(${g.reticle.x.toFixed(1)}px, ${g.reticle.y.toFixed(1)}px)`;
+      this.reticle.classList.toggle('warm', g.warm);
+    } else this.reticle.style.opacity = '0';
+    if (g.steer) {
+      this.steerDot.style.opacity = '0.9';
+      this.steerDot.style.transform = `translate(${g.steer.x.toFixed(1)}px, ${g.steer.y.toFixed(1)}px)`;
+    } else this.steerDot.style.opacity = '0';
+  }
+
+  showHit(kill = false) {
+    if (kill) { this.killMark = true; this.hitmark.classList.add('kill'); this.hitTimer = TUNING.combat.killMarkTime; }
+    else if (!this.killMark) this.hitTimer = TUNING.combat.hitMarkTime;
+  }
 }

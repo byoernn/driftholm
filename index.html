@@ -17,34 +17,50 @@
 <div id="hud">
   <div id="labels"></div>
   <div id="energy">
+    <div id="heart-medal" title="Herzstein"><svg viewBox="0 0 48 48"><circle cx="24" cy="24" r="22" class="hm-rim"/><circle cx="24" cy="24" r="18" class="hm-bg"/><circle cx="24" cy="24" r="18" class="hm-ring" pathLength="100"/><path class="hm-stone" d="M24 12l7 6-2 11-5 6-5-6-2-11z"/></svg><span id="heart-text">100 %</span></div>
     <div id="wind-pennant" title="Wind"><svg viewBox="0 0 40 24" width="40" height="24"><line x1="3" y1="2" x2="3" y2="23" stroke="#5a3a24" stroke-width="2.4" stroke-linecap="round"/><path class="flag" d="M4 3 Q16 1 22 6 Q30 9 38 7 L33 11 L38 15 Q28 15 22 13 Q14 10 4 13 Z" fill="#efe4cc" stroke="#8a4a32" stroke-width="1"/><path class="flag" d="M4 3 Q10 2 12 4 L12 12 Q8 11 4 13 Z" fill="#c8452f" opacity=".85"/></svg></div>
     <div id="energy-bar"><div id="energy-fill"></div><span id="energy-text">60 / 100</span></div>
     <span id="energy-net">+0,5/s</span>
     <div id="time-display"><svg viewBox="0 0 16 22" width="14" height="20"><path d="M2 1h12M2 21h12M3 1c0 6 5 7 5 10S3 15 3 21M13 1c0 6-5 7-5 10s5 4 5 10" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><path class="sand" d="M5 18h6l-3-4z" fill="currentColor"/></svg><span id="time-label">1×</span><span id="time-reserve" title="Zeitreserve"><i></i></span></div>
+    <div id="wave-line"></div>
   </div>
   <div id="time-hint"></div>
+  <div id="markers"></div>
+  <div id="ehp"></div>
   <div id="belt"></div>
   <div id="belt-hint"></div>
   <div id="view-info"></div>
   <div id="view-cursor"></div>
   <div id="bmenu"><div class="bm-head"></div><div class="bm-rows"></div></div>
+  <div id="panel"><div class="pn-title"></div><div class="pn-stats"></div><div class="pn-btns"><button class="pn-btn" data-i="0"></button><button class="pn-btn" data-i="1"></button></div><div class="pn-keys"></div></div>
   <div id="toast"></div>
   <div id="hold-ring"></div>
   <div id="crosshair"></div>
+  <div id="glider-reticle"></div>
+  <div id="glider-steer"></div>
+  <div id="glider-hud">
+    <svg id="gh-speed" viewBox="0 0 80 48"><path class="gh-arc-bg" d="M8 44 A32 32 0 0 1 72 44"/><path class="gh-arc" d="M8 44 A32 32 0 0 1 72 44" pathLength="100"/><text x="40" y="38" class="gh-v">24</text><text x="40" y="46" class="gh-u">m/s</text></svg>
+    <div class="gh-bars">
+      <div class="gh-bar" id="gh-boost"><i></i><span>Boost</span></div>
+      <div class="gh-bar" id="gh-heat"><i></i><span>MG</span></div>
+      <div class="gh-bar" id="gh-hp"><i></i><span>Gleiter</span></div>
+    </div>
+  </div>
   <div id="barrel-mark"></div>
   <div id="hitmark">✕</div>
   <div id="fuel"><div id="fuel-fill"></div></div>
   <div id="heat"><div id="heat-fill"></div><span>Hitze</span></div>
-  <div id="score-box">Treffer <span id="score">0</span></div>
+  <div id="score-box"><span id="score-label">Treffer</span> <span id="score">0</span></div>
   <div id="hint"></div>
   <div id="backend"></div>
 </div>
 <div id="start">
   <h1>Driftholm</h1>
-  <p>Prototyp M2 – Aufbau: Relikte finden, Sockel bebauen, Energie</p>
+  <p>Prototyp M3 – Kampf: Verteidige den Herzstein gegen die Himmelsräuber</p>
   <button><span class="desk">Klicken zum Spielen</span><span class="mob">Tippen zum Spielen</span></button>
   <p class="small desk">1–5 / B Bauen · E Benutzen (halten: Gebäude) · T Zeitlupe · G Schnell<br>Gamepad: Start oder A · Esc gibt die Maus frei · P / Start pausiert</p>
   <p class="small mob">Links: Stick zum Laufen (ganz raus = Sprint) · Rechts: wischen zum Umschauen<br>Sprung halten = Jetpack</p>
+  <button id="opt-invert" type="button">Gleiter: Nicken umkehren – aus</button>
   <p class="rotate mob">↻ Für das beste Erlebnis das Handy quer halten</p>
 </div>
 <div id="error"></div>

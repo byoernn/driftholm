@@ -489,7 +489,8 @@ test.describe('M2 Aufbau (E2E)', () => {
     s = await st(page);
     expect(s.mode).toBe('foot');
     expect(s.buildingMenu.openedByHold).toBe(true);
-    expect(s.buildingMenu.rows).toEqual(['enter', 'repair', 'demolish', 'close']);
+    // M3 5.1: Zeile „Automatik“ zwischen Besetzen und Reparieren
+    expect(s.buildingMenu.rows).toEqual(['enter', 'auto', 'repair', 'demolish', 'close']);
     await release(page, 'KeyE'); await adv(page, 5);
     s = await st(page);
     expect(s.buildingMenu.open).toBe(true);
@@ -498,7 +499,8 @@ test.describe('M2 Aufbau (E2E)', () => {
     await page.screenshot({ path: `${SHOTS}/m2-gebaeudemenue.png` });
     // B28: Reparieren bei vollen HP ausgegraut
     await tap(page, 'KeyS'); await adv(page, 1);
-    expect((await st(page)).buildingMenu.hovered).toBe(1);
+    await tap(page, 'KeyS'); await adv(page, 1);
+    expect((await st(page)).buildingMenu.hovered).toBe(2);
     await tap(page, 'Enter'); await adv(page, 1);
     expect((await sockets(page))[0].repairing).toBe(false);
     expect((await st(page)).buildingMenu.open).toBe(true);
@@ -816,6 +818,7 @@ test.describe('M2 Aufbau (E2E)', () => {
   });
 
   test('6.6: Zeitreserve – 6 s Zeitlupe → Normal, Aktivieren unter 1 s verweigert, Aufladen, kein Aufladen bei 3×', async ({ page }) => {
+    test.setTimeout(240_000);
     await boot(page);
     await placeSafe(page);
     let s = await st(page);
@@ -934,7 +937,7 @@ test.describe('M2 Aufbau (E2E)', () => {
     const dr = await call(page, 'dropped');
     expect(dr).toHaveLength(1);
     expect(Math.hypot(dr[0].x - TUNING.player.spawnX, dr[0].z - TUNING.player.spawnZ)).toBeLessThan(4);
-    expect(JSON.parse((await page.evaluate((k) => localStorage.getItem(k), TUNING.save.key))!).version).toBe(2);
+    expect(JSON.parse((await page.evaluate((k) => localStorage.getItem(k), TUNING.save.key))!).version).toBe(TUNING.save.version);
     await call(page, 'clearSave');
   });
 

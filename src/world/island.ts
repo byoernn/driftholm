@@ -6,6 +6,9 @@ export interface IslandData {
   /** Geometrie für den Physik-Collider (Weltkoordinaten relativ zur Insel) */
   colliderVertices: Float32Array;
   colliderIndices: Uint32Array;
+  /** Felskegel der Unterseite (Randring + Schichten) – nur für Gleiter-Kollision, nicht für die Figur */
+  rockVertices: Float32Array;
+  rockIndices: Uint32Array;
   /** Höhe der Oberfläche an (x,z), für Platzierung von Objekten */
   heightAt: (x: number, z: number) => number;
   /** Randradius der Oberseite in Richtung a (atan2(z, x), lokal) */
@@ -114,7 +117,11 @@ export function createIsland(seed: number, radius: number, opts: { plateau?: num
   const colliderVertices = new Float32Array(pos.slice(0, topVertexCount * 3));
   const colliderIndices = new Uint32Array(idx.slice(0, topIndexCount));
 
-  return { group, colliderVertices, colliderIndices, heightAt, edge, radius };
+  // Felskegel: ab dem Randring, Indizes auf diesen Ausschnitt umgerechnet
+  const rockVertices = new Float32Array(pos.slice(edgeRing * 3));
+  const rockIndices = new Uint32Array(idx.slice(topIndexCount).map((i) => i - edgeRing));
+
+  return { group, colliderVertices, colliderIndices, rockVertices, rockIndices, heightAt, edge, radius };
 }
 
 /** Deko: Bäume, Felsen, hängende Wurzeln, Wasserfall. */

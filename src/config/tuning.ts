@@ -145,6 +145,10 @@ export const TUNING = {
     recoilDistance: 0.25,
     recoilReturn: 6,
     aimSensitivity: 0.0018,
+    /** M3: Schaden je Geschosstreffer (bemannt wie automatisch) */
+    damage: 10,
+    /** M3: Zielhilfe bemannt mit Gamepad/Touch – Geschosse werden in diesem Kegel zum nächsten Gegner gelenkt (Grad) */
+    aimAssistDeg: 2,
   },
   targets: {
     count: 7,
@@ -168,6 +172,8 @@ export const TUNING = {
     aimSensitivity: 0.0034,
     /** Anteil der Bildschirmbreite links, der den Stick startet */
     stickZone: 0.45,
+    /** M3: Stick im Gleiter – Auslenkung × Faktor (ganz ausgelenkt = volle Rate) */
+    gliderSensitivity: 1,
   },
   /**
    * M2 – Aufbau (docs/specs/M2-aufbau.md). Nur Daten; Logik liegt in den Systemen.
@@ -379,14 +385,24 @@ export const TUNING = {
       pylon: {
         cost: 50, buildTime: 10, hp: 200,
         drain: 1.0,
-        /** Kuppelradius um den Pylon (m); Wirkung gegen Schaden ab M3 */
-        radius: 12,
-        /** Schaden, den die Kuppel in M3 abfängt (Anteil) – nur vorgemerkt */
+        /**
+         * Kuppelradius um den Pylon (m). M3: 15 statt 12, damit ein Pylon auf Sockel 3/6 (14 m von der Mitte) den Herzstein deckt
+         * (Spezifikation M3 5.3). Glut × 1,3 = 19,5 m.
+         */
+        radius: 15,
+        /** Schaden an Zielen, deren Mittelpunkt in einer eingeschalteten, versorgten Kuppel liegt, wird um diesen Anteil verringert */
         absorb: 0.6,
+        /** Energie je abgefangenem HP, dem nächstgelegenen deckenden Pylon belastet */
+        absorbCost: 0.05,
         /** Kuppel: Grund-Deckkraft, Atmen (Amplitude, Hz), Kristall-Drehung (°/s) */
         domeOpacity: 0.16,
         domeBreathAmp: 0.05,
+        /** M3: Aufhellen der Kuppel bei abgefangenem Schaden (Deckkraft-Zuschlag, Abklingen je s) */
+        domeFlashOpacity: 0.22,
+        domeFlashDecay: 4,
         domeBreathHz: 0.25,
+        /** Kuppel ist ein flaches Halbellipsoid: Höhe = Radius × domeHeight (Darstellung und Durchtritt) */
+        domeHeight: 0.62,
         crystalSpinDegPerSec: 50,
         /** Nur auf diesen Sockeln baubar (Kraftlinien-Sockel); null = überall */
         onlySockets: [3, 6] as readonly number[] | null,
@@ -406,7 +422,11 @@ export const TUNING = {
     stackSteps: [3, 5, 9] as readonly number[],
     /** Kantenlänge eines Platzes in der Leiste (px) */
     slotPx: 60,
-    slotPxTouch: 48,
+    /** Touch (Nachbesserung M3): Platz 40 px (≈ 70 % Fläche von 48 px, Tippziel ≥ 40 px), direkt unter Energie-/Wellenzeile;
+     *  im Turm und im Gleiter ausgeblendet; im Angriff halbtransparent, nach Berührung so lange voll (s, Echtzeit) */
+    slotPxTouch: 40,
+    attackOpacityTouch: 0.75,
+    touchFullTime: 2,
     /** Hinweis „Gürtel voll“ höchstens so oft (s, Echtzeit) */
     fullToastCooldown: 3,
     /** Abgelegtes Relikt: erst aufsammelbar, nachdem die Figur den Aufsammelradius verlassen hat und mindestens so lange vergangen ist (s) */
@@ -454,6 +474,30 @@ export const TUNING = {
     creakMinSpeed: 0.1,
     /** Generator-Brummen: volle Lautstärke am Gebäude, linear leiser bis zu dieser Entfernung (m) */
     humRange: 30,
+    /** M3 (Spezifikation 8.2): gleichzeitig höchstens so viele Effekt-Stimmen; älteste wird verworfen */
+    maxVoices: 24,
+    /** Signalhorn: Stöße, Dauer je Stoß (s), Abstand (s), Frequenzen (Hz), Tiefpass (Hz), Anschwellen (s) */
+    hornBlasts: 3,
+    hornBlastTime: 1.2,
+    hornGap: 0.35,
+    hornHz: [110, 116] as readonly number[],
+    hornLowpass: 900,
+    hornAttack: 0.3,
+    /** Kampftrommel: Tempo, Lautstärke, Akzent jede n-te Zählzeit, Ausklang nach Wellenende (s) */
+    drumBpm: 96,
+    drumGain: 0.12,
+    drumAccentEvery: 4,
+    drumFadeOut: 4,
+    /** Hörweiten (m) */
+    swarmerRange: 80,
+    bomberRange: 150,
+    boltRange: 60,
+    explosionRange: 220,
+    /** Gleiter: Propeller-Grundton bei 0 bzw. Boost-Geschwindigkeit (Hz), Lautstärke; Fahrtwind-Zuschlag zum Wind-Ambiente */
+    propHzMin: 55,
+    propHzMax: 150,
+    propGain: 0.07,
+    gliderWindGain: 0.22,
   },
   /** Zeitsteuerung (Spezifikation 6) */
   time: {
@@ -490,7 +534,11 @@ export const TUNING = {
       /** Obergrenzen für Fortschritt/Speicherstand (Review R2): Kapazität höchstens maxCap s, Aufladerate höchstens regenCap s/s */
       maxCap: 30,
       regenCap: 2,
+      /** M3: Abschuss-Bonus auf die Reserve (s), gedeckelt durch die Kapazität */
+      killBonus: { swarmer: 0.25, bomber: 1.0 },
     },
+    /** M3: Hinweis „Im Kampf kein Schnellvorlauf“ höchstens so oft (s, Echtzeit) */
+    fastDeniedHintCooldown: 3,
   },
   relics: {
     /** Aufsammeln: horizontal bzw. vertikal zur Spielermitte */
@@ -538,9 +586,12 @@ export const TUNING = {
     yOffset: -4,
   },
   save: {
-    /** Spezifikation 9: Schlüssel bleibt, Format-Version 2 (Gürtel, abgelegte Relikte, Reparatur); Version 1 wird migriert */
+    /**
+     * Schlüssel bleibt. Format-Version 3 (M3: Mission, Herzstein, Turm-Automatik, Gleiter, Wellen-Checkpoint);
+     * Version 2 (Gürtel, abgelegte Relikte, Reparatur) und 1 werden migriert.
+     */
     key: 'driftholm.save.v1',
-    version: 2,
+    version: 3,
     /** Migration v1: überzählige Relikt-Arten werden im Kreis mit diesem Radius um den Spawnpunkt abgelegt (m) */
     migrateDropRadius: 3,
     /**
@@ -548,8 +599,395 @@ export const TUNING = {
      * (gespeicherte + Überlauf beim Laden/Migration). = belt.slotsMax × max(belt.stackSteps) = 8 × 9; Rest verfällt.
      */
     maxDropped: 72,
+    /** Härtung: Missionsstatistik (Abschüsse, entkommen, verloren) höchstens so groß */
+    maxStat: 1e6,
     /** zusätzlich zu ereignisbasiertem Speichern */
     autosaveInterval: 10,
+  },
+  /** M3 – Kampf (docs/specs/M3-kampf.md). Herzstein in der Inselmitte (Spezifikation 2). */
+  heart: {
+    hp: 800,
+    /** Außerhalb einer Welle (calm/won) sinkt der Herzstein nie unter diese HP (keine Niederlage ohne Welle) */
+    minHpOutsideWave: 1,
+    /** Collider-Zylinder ab Boden (m) */
+    radius: 1.4,
+    height: 3.2,
+    /** Deko hält diesen Abstand zur Mitte */
+    clearRadius: 4,
+    /** Reparatur: HP/s und Energie je HP (voll von 0: 40 E in 32 s) */
+    repairHpPerSec: 25,
+    repairCostPerHp: 0.05,
+    /** Risse erscheinen unter diesen Anteilen (Stufe 1..3) */
+    crackStages: [0.66, 0.33, 0.15] as readonly number[],
+    /** Unter diesem Anteil: Knarzen der Insel, Mini-Shake, HUD-Rahmen pulsiert */
+    lowWarn: 0.25,
+    lowCreakInterval: 4,
+    lowShake: 0.05,
+    /** dumpfer Doppelschlag unter lowWarn (s) */
+    lowThumpInterval: 1.5,
+    /** Stein schwebt über der Wiege (m), Drehung (°/s), Puls bei vollen HP / bei 0 HP (Hz) */
+    floatHeight: 0.4,
+    spinDegPerSec: 12,
+    pulseHzFull: 0.5,
+    pulseHzEmpty: 1.6,
+    colorFull: '#ffc84a',
+    colorMid: '#ff8a3c',
+    colorLow: '#c8452f',
+    /** weißer Lichtblitz bei Treffer (s) */
+    hitFlash: 0.1,
+    /** Blitz des Herz-Medaillons im HUD (s, Echtzeit) */
+    medalFlash: 0.2,
+  },
+  /** Himmelsräuber (Spezifikation 3). Winkel in Grad, Zeiten in s (Simulationszeit). */
+  enemies: {
+    swarmer: {
+      /** Trefferkugel 1,1 m = Rumpf + Flügelansatz (Spezifikation 9.5) */
+      hp: 30, speed: 16, turnDeg: 140, hitRadius: 1.1,
+      boltInterval: 1.5, boltDamage: 6, fireRange: 30, fireConeDeg: 20,
+      /** Formation: Abstand (m); Kreisen beginnt so weit vor dem Ziel (m, horizontal) */
+      formation: 4, circleStart: 60,
+      /** Kreisbahn um das Ziel: Radius und Höhe über Zieloberkante (m); Bahn wird innen gewählt, damit Schwenks im Band bleiben */
+      circleMin: 14, circleMax: 22, circleUpMin: 4, circleUpMax: 10,
+      /** Bahnradius wird so weit innerhalb des Bands gewählt (m) */
+      circleInset: 2,
+      /** Radialkorrektur: Kurs neigt sich um atan(gain · Abweichung) zur Bahn */
+      circleGain: 0.6,
+      /** Kursschwenks (Ausweichen) */
+      jinkInterval: 1.2, jinkJitter: 0.4, jinkDeg: 25,
+      /** Schwenks nur, solange die Bahnabweichung kleiner ist (m) */
+      jinkBand: 2,
+      /** Anflug-Weben: Kurs pendelt sinusförmig um den Formationskurs (± Grad), Periode je Schwärmer zufällig (s) */
+      weaveDeg: 25, weavePeriodMin: 1.6, weavePeriodMax: 2.6,
+      /** Ausweichen unter Feuer: Spielergeschoss näher als threatRadius (m) → Bedrohung threatMemory s; Reaktion sofort,
+       *  danach Sperre evadeInterval ± evadeJitter s (Anflug: Webrichtung umkehren; Kreisen: neuer Schwenk + neue Bahnhöhe) */
+      threatRadius: 6, threatMemory: 0.5, evadeInterval: 0.9, evadeJitter: 0.3,
+      /** Gleiter-Aggro: Reichweite (m), Wahrscheinlichkeit je Prüfung, Prüfabstand (s) */
+      gliderAggroRange: 40, gliderAggroChance: 0.3, gliderAggroCheck: 3,
+      /** Bolzen auf den Gleiter (Nachbesserung M3): Anteil des vollen Vorhalts, Zielfehler (Kegel, Grad) –
+       *  6 Verfolger zerstören einen geradeaus fliegenden Gleiter in ≈ 25–40 s, kurvend/boostend deutlich später */
+      gliderLead: { leadFactor: 0.7, scatterDeg: 4 },
+      loot: 2,
+      length: 2.2,
+    },
+    bomber: {
+      /** HP 480 und Bombe 50 aus der Balance-Messung (Spezifikation 9.5): passiv mit 2 Türmen ≈ ein Überflug je Bomber */
+      hp: 480, speed: 6, turnDeg: 25, hitRadius: 2.5,
+      /** Flughöhe über Herzstein-Oberkante (m) */
+      altitude: 28,
+      /** Abwurf, wenn der vorhergesagte Aufschlagpunkt so nah am Herzstein liegt (m, horizontal) */
+      dropWindow: 3,
+      bombsPerPass: 3, bombsTotal: 6, bombSpacing: 0.35,
+      /** Bombenschacht glüht nach einem Abwurf bombSpacing × bayGlowFactor s */
+      bayGlowFactor: 1.5,
+      /** nach dem Überflug so weit weiterfliegen, dann wenden (m) */
+      overshoot: 60,
+      /** Kreisen der Anflugphase beginnt in dieser Entfernung (m, horizontal) – ab dann Bombenlauf */
+      runStart: 90,
+      /** verschwindet beim Abflug in dieser Entfernung (m) und zählt als entkommen */
+      escapeRange: 260,
+      loot: 10,
+      length: 7,
+    },
+    bomb: {
+      radius: 0.6, damage: 50,
+      /** Abwurf so weit unter der Bombermitte (m) */
+      dropOffset: 1.2,
+      /** voller Schaden bis fullRadius Abstand zur Collider-Oberfläche, linear auf falloffMin bei falloffRadius, darüber 0 */
+      fullRadius: 1.5, falloffRadius: 4.0, falloffMin: 0.3,
+      gravity: 24,
+      /** Bomben unter dieser Höhe verfallen (ins Nichts gefallen) */
+      killY: -120,
+    },
+    /** Feindbolzen; muzzle = Abstand der Mündung vor der Nase (m) */
+    bolt: { speed: 45, life: 3, muzzle: 1.2 },
+    /** Aufblitzen bei Treffer (s) */
+    hitFlash: 0.08,
+    /** Höhenregler zielt so weit über die Mindesthöhe (m); Abflug steigt so weit über die Bomber-Flughöhe (m) */
+    groundMargin: 0.5,
+    leaveClimb: 10,
+    /** höchste Steig-/Sinkrate (m/s) und Höhenregler (1/s) */
+    climbRate: 6,
+    climbGain: 1.5,
+    /** Mindestabstand über Gelände (m); Bodenstrahl voraus mit dieser Frequenz (Hz), Vorausschau (s) */
+    minClearance: 3,
+    groundProbeHz: 4,
+    groundLookahead: 0.6,
+    /** Gegner außerhalb dieser Entfernung (m) werden entfernt (Sicherheitsnetz) */
+    despawnRange: 600,
+  },
+  /** Wellen der Mission „Erste Wacht“ (Spezifikation 4). Richtung = Polarwinkel, AUS dem die Gruppe kommt. */
+  waves: {
+    calmFirst: 150,
+    calmBetween: 90,
+    warningTime: 15,
+    attackTimeout: 180,
+    spawnDistance: 220,
+    spawnMinHeight: 18,
+    spawnMaxHeight: 45,
+    /** Gruppenhöhe wird so weit innen gewählt, dass die Formation in [min, max] bleibt (m) */
+    spawnHeightJitter: 2,
+    list: [
+      { groups: [{ t: 0, dir: 200, swarmers: 4, bombers: 0 }], reward: { kind: 'energy', amount: 30 } },
+      { groups: [{ t: 0, dir: 60, swarmers: 6, bombers: 0 }, { t: 8, dir: 60, swarmers: 0, bombers: 1 }], reward: { kind: 'relic', key: 'generator:glut' } },
+      {
+        groups: [{ t: 0, dir: 300, swarmers: 4, bombers: 0 }, { t: 0, dir: 120, swarmers: 4, bombers: 0 }, { t: 10, dir: 300, swarmers: 0, bombers: 1 }, { t: 10, dir: 120, swarmers: 0, bombers: 1 }],
+        reward: { kind: 'reserve', amount: 2 },
+      },
+      { groups: [{ t: 0, dir: 20, swarmers: 5, bombers: 1 }, { t: 20, dir: 200, swarmers: 5, bombers: 2 }], reward: { kind: 'relic', key: 'turret:crystal' } },
+      {
+        groups: [{ t: 0, dir: 90, swarmers: 6, bombers: 1 }, { t: 15, dir: 250, swarmers: 6, bombers: 2 }, { t: 35, dir: 160, swarmers: 2, bombers: 1 }],
+        reward: { kind: 'relic', key: 'pylon:glut' },
+      },
+    ] as readonly WaveDef[],
+  },
+  mission: {
+    id: 'm1',
+    /** seedbarer RNG (Kursschwenks, Höhe, Aggro, Streuung) */
+    seed: 1,
+    /** Schwierigkeit nur als Multiplikatoren (Menü ab M4); Vorschlag „leicht“: 0,7 / 0,7 / 1,3 */
+    difficulty: { enemyHp: 1.0, enemyDamage: 1.0, calmMul: 1.0 },
+    /** Relikt-Belohnungen schweben so weit neben dem Herzstein (m), Winkel je Welle = wave · step + offset (Grad) */
+    rewardDistance: 2.5,
+    rewardAngleStepDeg: 72,
+    rewardAngleOffsetDeg: 15,
+    /** Niederlage-Sequenz: Dauer (s, Echtzeit), Zeitfaktor, Kamerafahrt (s), Shake */
+    defeatTime: 2.5,
+    defeatScale: 0.3,
+    defeatCamTime: 0.6,
+    defeatShake: 0.4,
+    /** Totale des Herzsteins: Abstand und Höhe der Kamera (m) */
+    defeatCamDistance: 20,
+    defeatCamHeight: 11,
+  },
+  /** Kampf: Grenzen, Automatik-Türme, Rückmeldung (Spezifikation 5, 8, 12) */
+  combat: {
+    maxEnemies: 24,
+    maxEnemyShots: 64,
+    maxBombs: 24,
+    maxPlayerShots: 200,
+    maxParticles: 300,
+    maxParticlesTouch: 150,
+    /** Baustellen haben HP = Fortschritt × max HP, mindestens so viel (M3 3.4) */
+    minSiteHp: 20,
+    autoTurret: {
+      range: 75,
+      /** Zielwahl-Takt (s) – je Turm versetzt */
+      retarget: 0.25,
+      /** Vorrang Bomber, sobald ein Bomber so nah am Herzstein ist (m, horizontal) */
+      bomberPriorityRange: 45,
+      /** gleichverteilte Streuung (Kegel, Grad) */
+      spreadDeg: 1.2,
+      /** Feuerfreigabe bei Zielfehler unter (Grad) */
+      fireErrorDeg: 3,
+      /** Vorsteuerung: Anteil der geschätzten Winkelrate des Zielpunkts, der der Drehung aufgeschaltet wird (0 = aus, 1 = voll) */
+      feedForward: 1,
+      /** Schussabstand = turret.fireInterval × intervalMul */
+      intervalMul: 2,
+      energyPerShot: 0.25,
+    },
+    /** Hit-Stop bei Bomber-Abschuss (s, Echtzeit) */
+    hitStop: 0.04,
+    /** Treffermarker (s, Echtzeit), Abschuss-Marker */
+    hitMarkTime: 0.15,
+    killMarkTime: 0.35,
+    /** Gebäude-HP-Leiste nach Treffer so lange sichtbar (s, Echtzeit) */
+    hpBarAfterHit: 3,
+    /** Richtungs-Marker: höchstens so viele, Abstand zum Bildrand (px), Touch-Abstand zu Bedienelementen (px) */
+    markers: 8,
+    markerMargin: 44,
+    markerTouchClear: 56,
+    /** Gegner-HP-Leiste über Bombern bis zu dieser Entfernung (m) */
+    enemyHpRange: 120,
+    /** Explosion: Partikel je Schwärmer / Bomber / Bombe, Lebensdauer (s) */
+    burstSwarmer: 14,
+    burstBomber: 34,
+    burstBomb: 12,
+    particleLife: 0.9,
+    /** Kamera-Shake bei Bombeneinschlag in der Nähe; fällt bis shakeBombRange (Bombe) bzw. shakeBomberRange (Bomber-Abschuss) m auf 0 */
+    shakeBomb: 0.25,
+    shakeBombRange: 60,
+    shakeBomberRange: 120,
+    /** Partikel je Ereignis (Anzahl, Geschwindigkeit m/s) */
+    fx: {
+      hit: { n: 4, speed: 6 }, boltImpact: { n: 3, speed: 5 },
+      killFire: { swarmerSpeed: 9, bomberSpeed: 14 }, killCold: { swarmer: 4, bomber: 8, speed: 6 },
+      bombFire: { speed: 10 }, bombWood: { n: 6, speed: 7 }, buildingWood: { n: 14, speed: 8, up: 1.5 },
+    },
+    /** Gruppen-Pfeil der Vorwarnung zielt auf diese Höhe (m); Bedienelemente (Touch) für Marker so oft neu vermessen (s, Echtzeit) */
+    groupMarkerHeight: 30,
+    markerBlockerInterval: 0.5,
+    /** HP-Leiste so hoch über dem Bomber (m) */
+    enemyBarLift: 3.2,
+    /** Durchtritt eines Bolzens/einer Bombe durch eine Kuppel (M3 5.3): warmer Ring (s, Echtzeit), Durchmesser (m), Pool */
+    domeRingTime: 0.3,
+    domeRingSize: 2.4,
+    domeRings: 16,
+    /** Lichtstreifen am Horizont in der Vorwarnung: Entfernung (m) */
+    warnStreakDistance: 260,
+  },
+  /** Gleiter (Spezifikation 6). Winkel in Grad, Zeiten in s (Simulationszeit, Kamera in Echtzeit). */
+  glider: {
+    hp: 120,
+    /** Trefferkugel gegen Feindbolzen (m) */
+    hitRadius: 1.5,
+    /** Startsteg: Richtung (Grad), Fußpunkt edge − inset (m), Länge, Breite, Deko-Abstand */
+    padAngleDeg: 345,
+    padInset: 2.5,
+    padLength: 6,
+    padWidth: 1.2,
+    padClearRadius: 5,
+    /** Liegeplatz: Gleitermitte so weit vom Fußpunkt entlang des Stegs (m), Höhe der Gleitermitte über den Planken (m) */
+    dockOffset: 1.8,
+    rideHeight: 0.7,
+    /** Besteigen: Abstand Figur ↔ Gleiter (m, horizontal) und Höhenunterschied */
+    boardRange: 3.0,
+    boardMaxHeight: 2.0,
+    /** Startlauf: wartet den Kamerawechsel ab (s), dauert launchTime s, hebt mit launchPitchDeg ab (Steigrate des Nickens °/s) */
+    boardCamTime: 0.35,
+    launchTime: 1.5,
+    launchPitchDeg: 10,
+    launchPitchRateDeg: 40,
+    /** Geschwindigkeiten (m/s) */
+    speedMin: 14,
+    speedCruise: 24,
+    speedMax: 34,
+    speedBoost: 46,
+    /** Zielgeschwindigkeit ändert sich mit throttle × throttleAccel (m/s²); v folgt mit speedFollow (m/s²), im Boost mit boostFollow */
+    throttleAccel: 10,
+    speedFollow: 8,
+    /** Ergänzung: Übergeschwindigkeit (nach Boost, Sturzflug über dem Ziel) baut sich nur mit speedDrag ab – sonst hebt
+     *  speedFollow den Schwerkraft-Tausch fast auf und der Sturzflug beschleunigt kaum (m/s²) */
+    speedDrag: 3,
+    /** Ergänzung: Boost zieht schneller an, damit er sich wie ein Schub anfühlt (Spezifikation nennt nur 8 m/s² allgemein) */
+    boostFollow: 16,
+    /** Schwerkraft-Tausch v += −gravityExchange · sin(pitch) · h */
+    gravityExchange: 9,
+    /** Nickrate bei voller Auslenkung, Nickgrenze; Kurvenlage-Ziel, Gierrate bei voller Lage; Zeitkonstante der Kurvenlage */
+    pitchRateDeg: 75,
+    pitchMaxDeg: 70,
+    bankMaxDeg: 50,
+    yawRateDeg: 70,
+    bankTau: 0.15,
+    /** Auto-Level ohne Eingabe: 'normal' | 'strong' | 'off'; Zeitkonstanten (s); bei 'off' geht nur die Lage mit offBankTau zurück */
+    autoLevel: 'normal' as AutoLevel,
+    autoLevelTau: { normal: 0.6, strong: 0.25 },
+    autoLevelOffBankTau: 2,
+    /** Eingaben darunter gelten als „keine Eingabe“ (Auto-Level greift) */
+    steerDeadzone: 0.05,
+    /** Nicken umkehren (Flugsimulator-Gewohnheit); im Pausemenü umschaltbar */
+    invertPitch: false,
+    /** Boost: Vorrat (s), Aufladen (s je s) nach rechargeDelay s ohne Boost */
+    boostTime: 3,
+    boostRegen: 1 / 3,
+    boostRegenDelay: 1,
+    /** unter diesem HP-Anteil raucht der Gleiter; Rauch-Takt (s) */
+    smokeBelow: 0.3,
+    smokeInterval: 0.12,
+    /** Kollision: Kugel r, Schaden, Nase hoch, Steuerung gedämpft (s, Faktor), Mindestabstand zweier Aufprall-Schäden (s) */
+    collisionRadius: 1.2,
+    collisionDamage: 15,
+    collisionNoseUpDeg: 15,
+    collisionDampTime: 0.4,
+    collisionDampFactor: 0.25,
+    collisionCooldown: 0.4,
+    /** Flugraum um die Heimatinsel: Radius (m), Höhe relativ zum Herzstein-Fuß; Warnwind dreht mit boundsTurnDeg °/s zurück */
+    boundsRadius: 320,
+    boundsMinY: -60,
+    boundsMaxY: 140,
+    boundsTurnDeg: 60,
+    /** Nickwinkel, auf den der Warnwind an Ober-/Untergrenze drückt (Grad); harte Grenze so weit außerhalb (m) */
+    boundsPitchDeg: 15,
+    boundsHardMargin: 4,
+    /** Warnwind legt den Gleiter mit diesem Anteil der vollen Kurvenlage in die Rückkehrkurve */
+    boundsBankFactor: 0.6,
+    /** Aufprall: Abstand vor der Oberfläche (m), Herausschieben bei Start im Hindernis (m) */
+    collisionBackoff: 0.02,
+    collisionPushOut: 0.05,
+    /** Verfolgerkamera: hinter/über dem Gleiter, Blickpunkt voraus (m), Federschärfe (Echtzeit), FOV, Boost-FOV, Nachziehen je m/s (s) */
+    camBack: 9,
+    camUp: 2.6,
+    camLookAhead: 20,
+    camSharpness: 6,
+    camSpeedLag: 0.05,
+    /** Kamera rollt so stark mit der Kurvenlage mit (Anteil) */
+    camRoll: 0.25,
+    fov: 68,
+    boostFovDeg: 8,
+    /** Windlinien ab dieser Geschwindigkeit (m/s), Anzahl */
+    windLinesFrom: 30,
+    windLines: 36,
+    shakePerHit: 0.15,
+    /** Bord-MG (Spezifikation 6.3) */
+    gun: {
+      interval: 0.09,
+      damage: 6,
+      speed: 180,
+      life: 1.6,
+      /** Läufe treffen sich so weit voraus (m) */
+      convergence: 60,
+      heatPerShot: 0.025,
+      coolDelay: 0.3,
+      coolPerSec: 0.8,
+      overheatRecover: 0.35,
+      /** Zielhilfe-Kegel (Grad): Gamepad/Touch, Maus */
+      aimAssistDeg: 4,
+      aimAssistDegMouse: 1.5,
+      /** Lage der Läufe relativ zur Gleitermitte (m): seitlich, voraus, unten */
+      barrelSide: 0.55,
+      barrelForward: 1.3,
+      barrelDown: 0.25,
+    },
+    /** Autopilot (Spezifikation 6.4): Tor vor dem Steg (Abstand vom Stegende, Höhe über den Planken), Torradius, Vorausschau, Lenkverstärkung */
+    autopilot: {
+      cancelInput: 0.5,
+      gateDistance: 45,
+      gateHeight: 6,
+      gateRadius: 18,
+      lookahead: 14,
+      steerGain: 2.5,
+      /** Abbremsen im Endanflug (m/s²); Ausrollen auf der Schiene (s); Wendung am Liegeplatz (s) */
+      finalDecel: 8,
+      rolloutTime: 2,
+      turnTime: 1,
+      /** Aufsetzen nur bei so kleiner Abweichung von der Stegachse (m), sonst Durchstarten */
+      snapLateral: 3,
+      snapVertical: 3,
+      /** Kollisionen sind im Endanflug ab so nah am Stegende aus (m) */
+      noCollideNear: 10,
+      /** Endanflug abbrechen und neu anfliegen, wenn weiter als Tor + reapproachGateRadii × Torradius entfernt */
+      reapproachGateRadii: 3,
+      /** Aussteigen: Figur so weit seitlich der Stegachse, so weit vom Fußpunkt nach außen (m) */
+      exitSide: 1.8,
+      exitAlong: 0.5,
+    },
+    /** Abspringen: höchstens so hoch über Grund (m); Figur erscheint so weit unter dem Gleiter mit diesem Anteil seiner Geschwindigkeit */
+    bailMaxHeight: 20,
+    bailDrop: 1.5,
+    bailSpeedFactor: 0.5,
+    /** Zerstörung: Figur wird mit dieser Aufwärtsgeschwindigkeit ausgeworfen (m/s) */
+    ejectUpSpeed: 6,
+    /** Nachbau am Steg: Energie und Dauer bei vollem Speicher (wie Bau, M2 3.3 Schritt 4) */
+    rebuildCost: 30,
+    rebuildTime: 20,
+    /** Beschädigter Gleiter am Steg repariert sich selbst (Nachbesserung M3): HP/s, Energie je HP (Reparatur-Energieregel, ohne Energie Pause) */
+    dockRepairHpPerSec: 6,
+    dockRepairCostPerHp: 0.1,
+    /** Hinweis „wird nachgebaut“ bis boardRange + padHintExtra vom Gleiter (m) */
+    padHintExtra: 2,
+    /** Rückmeldung: Aufprall (Holzsplitter), Zerstörung (Feuer, Holz, Shake; Explosionsklang höchstens so fern wie destroySoundDist m) */
+    fx: {
+      bump: { n: 8, speed: 6 }, destroyFire: { speed: 12 }, destroyWood: { n: 14, speed: 9 }, destroyShake: 0.6, destroySoundDist: 10,
+      smoke: { n: 1, speed: 1.5, up: 0.2 },
+    },
+    /** Startsteg: Lampe blinkt beim Start (Wechsel je s), Windsack pendelt (rad/s, Ausschlag rad bei vollem Wind) */
+    padLampToggles: 6,
+    sockSwayRate: 2.3,
+    sockSwayAmp: 0.12,
+    /** Lenkpunkt der Maus im HUD: volle Auslenkung = so viele px */
+    steerDotPx: 60,
+    /** Maus als virtueller Stick: so viele px = volle Auslenkung, Zentrieren mit Zeitkonstante (s) */
+    mouseStickPx: 160,
+    mouseStickTau: 0.35,
   },
   render: {
     maxPixelRatio: 2,
@@ -565,3 +1003,14 @@ export const TUNING = {
 } as const;
 
 export type Tuning = typeof TUNING;
+
+/** Auto-Level des Gleiters (Spezifikation M3 6.2) */
+export type AutoLevel = 'normal' | 'strong' | 'off';
+
+/** Welle der Mission (Spezifikation M3 4.2): Gruppen mit Zeitversatz (s nach Angriffsbeginn), Richtung (Grad) und Inhalt. */
+export interface WaveGroupDef { t: number; dir: number; swarmers: number; bombers: number }
+export type WaveReward =
+  | { kind: 'energy'; amount: number }
+  | { kind: 'relic'; key: string }
+  | { kind: 'reserve'; amount: number };
+export interface WaveDef { groups: readonly WaveGroupDef[]; reward: WaveReward }

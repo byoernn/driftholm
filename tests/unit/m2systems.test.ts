@@ -196,7 +196,7 @@ describe('Spielstand v2 (B54, B55)', () => {
     expect(sim.dropped.map((d) => d.key).sort()).toEqual([...new Array(9).fill('turret:crystal'), 'turret:glut'].sort());
     for (const d of sim.dropped) expect(Math.hypot(d.x - TUNING.player.spawnX, d.z - TUNING.player.spawnZ)).toBeCloseTo(TUNING.save.migrateDropRadius, 6);
     saveTo(store, sim, 2);
-    expect(JSON.parse(store.getItem(TUNING.save.key)!).version).toBe(2);
+    expect(JSON.parse(store.getItem(TUNING.save.key)!).version).toBe(TUNING.save.version);
     expect(migrateV1({ version: 1, inventory: { kaputt: 1 } }, () => 0)).toBeNull();
   });
   it('kaputtes JSON oder andere Version → frischer Start mit Warnung', () => {
@@ -378,7 +378,7 @@ describe('Gebäudemenü (B25, B28, B30)', () => {
     const sim = new BaseSim();
     sim.build(2, 'windmill', 'crystal', { instant: true });
     expect(menuRows(sim.sockets[2], sim).map((r) => r.id)).toEqual(['repair', 'demolish', 'close']);
-    expect(menuRows(sim.sockets[0], sim).map((r) => r.id)).toEqual(['enter', 'repair', 'demolish', 'close']);
+    expect(menuRows(sim.sockets[0], sim).map((r) => r.id)).toEqual(['enter', 'auto', 'repair', 'demolish', 'close']);
     sim.addRelic('pylon:crystal');
     sim.build(3, 'pylon', 'crystal', { instant: true });
     expect(menuRows(sim.sockets[3], sim).map((r) => r.id)).toEqual(['toggle', 'repair', 'demolish', 'close']);
@@ -399,7 +399,7 @@ describe('Gebäudemenü (B25, B28, B30)', () => {
     expect(m.shakeRow).toBe('repair');
     sim.damage(0, 100);
     sim.repair(0);
-    expect(menuRows(sim.sockets[0], sim)[1].reason).toMatch(/Wird repariert – 67 %/);
+    expect(menuRows(sim.sockets[0], sim).find((r) => r.id === 'repair')!.reason).toMatch(/Wird repariert – 67 %/);
   });
   it('B30: Glut-Abriss: zwei Bestätigungen innerhalb 3 s Echtzeit', () => {
     const sim = new BaseSim();
