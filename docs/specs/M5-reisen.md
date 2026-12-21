@@ -1,0 +1,866 @@
+# M5 – Reisen: die Insel legt ab
+
+**Ziel:** Driftholm wird zum **Schiff**. Nach einer Mission legt die Insel ab und fährt über eine kleine **Himmelskarte** zum
+nächsten Wegpunkt. Die Fahrt ist **kurz und spielbar** (60–120 s bei 1×): Wolken und ferne Inseln ziehen vorbei, man läuft, baut
+und baut Kniffe aus wie in jeder Ruhe. Unterwegs passiert **ein Ereignis je Teilstück** – ein **Wrack** zum Bergen, ein
+**Händler** zum Tauschen oder ein **Hinterhalt**. Die Fahrt kostet **Energie**, aber nie den Weg: ist der Speicher leer, treibt
+die Insel langsamer weiter. **Mission 3 „Schleierpass“** bringt das neue Element dieses Meilensteins: **Fahrt unter Beschuss** –
+die Insel fährt *während* der Wellen, und der **Fahrthebel** verteilt die Energie zwischen Antrieb und Abwehr.
+
+**Auftrag des Leads (verbindlich):**
+- Himmelskarte als eigene Ansicht (Desktop, Gamepad, Touch quer ab 640×360, Tippfelder ≥ 40 px); 5–7 Wegpunkte als verzweigter
+  Pfad; Mission 1 und 2 werden Wegpunkte; mindestens eine neue Mission 3 mit neuem Element (kein Klon einer bekannten Mission).
+- Fahrt spielbar und kurz, Zeitskala 0,3/1/3 gilt; Kosten aus der Energie mit klarer Entscheidung, keine Falle.
+- Zufallsereignisse deterministisch per Seed: mindestens Wrack (Bergen per Gleiter oder Jetpack), Händler (Relikt ↔ Energie /
+  Kniff-Material), Hinterhalt (kleine Welle, bestehender Kampf und Vorrang). Häufigkeit/Belohnung gegen die M4-Balance;
+  Messziele für den Harness.
+- Speicher: neue Version, Migration aus v4, Checkpoint in Fahrt und Ereignissen, kein Fortschrittsverlust.
+- Karte ersetzt das bisherige „nächste Mission“. **Tastenbelegungs-Menü ist nicht Teil von M5.**
+
+Baut auf M2 (Gürtel, Relikte, Bauen), M3 (Wellen, Gleiter, Checkpoint), M3.1 (Kreise, Vorrang) und M4 (Kniffe, Werkbank, Truhe,
+Missionsfolge, Speicher v4) auf. Alle Werte sind Vorschläge für `src/config/tuning.ts` (neuer Block `travel`; Ergänzungen in
+`missions`, `progress.kniffe`, `save`, `render`). Einheiten wie bisher: Energie **E**, Zeiten s **Simulationszeit** (sofern nicht
+„Echtzeit“ steht), Winkel Grad, Polarwinkel `atan2(z, x)`, Strecken in m.
+
+---
+
+## 1. Umfang
+
+### 1.1 Drin
+1. **Himmelskarte** (Kap. 3): eine Ansicht, 6 Wegpunkte (einer gesperrt als Ausblick), 6 Teilstücke, verzweigt. Geöffnet über das
+   Herzstein-Menü (Steuerpult an der Herzstein-Wiege) und die Sieg-Tafel.
+2. **Fahrt** (4): Ablegen, Fahren, Anlegen; die Welt zieht an der Insel vorbei; Antrieb im Kreis **Wartung**; Grundfahrt ohne
+   Energie; freie Bewegung, Bauen, Werkbank, Gleiter.
+3. **Ankerplatz** (4.5): Die Nachbarinsel ist nicht mehr fest – jeder Wegpunkt bringt seine eigene Ankerinsel mit (Mooszahn ist
+   die Ankerinsel des ersten Wegpunkts).
+4. **Ereignisse** (5–8): Fahrplan je Spielstand aus einem Seed; Wrack (Bergegut an Deck, Treibgut in der Luft per **Fanghaken**
+   des Gleiters), Händler (Tausch-Tafel), Hinterhalt (Nebenwelle mit **Plünderung** statt Niederlage).
+5. **Kniff „Zugsegel“** (5.4): neue Kniff-Art, 2 Stufen, senkt die Fahrtkosten – aus dem ersten Wrack und aus Mission 3.
+6. **Mission 3 „Schleierpass“** (9): Passage-Mission; Wellen nach Fahrzeit, Torwelle nach Strecke; **Fahrthebel** (Treiben /
+   Fahrt / Volle Fahrt) als neues Bedienelement.
+7. **Missionsfolge über die Karte** (10): Sieg-Tafel „Zur Himmelskarte“, Herzstein-Zeile „Himmelskarte“ statt „Sturmkante
+   beginnen“; Ankunft an einem Missions-Wegpunkt beginnt die Mission.
+8. **Speicher Version 5** (11): Reise, Fahrt, Ereignis-Zustand, Migration aus v4, Checkpoints.
+9. Debug-API, Harness-Erweiterungen, Messziele V1–V15, E2E inkl. Touch.
+
+### 1.2 Bewusst nicht drin – mit Begründung
+| Kandidat | Warum nicht jetzt |
+|---|---|
+| Tastenbelegungs-Menü | Lead-Vorgabe: eigener Meilenstein. Neue Aktionen (`driveNext`, Karte) werden wie bisher als Aktionen in `src/input` angelegt, damit das Menü sie später ohne Umbau aufnimmt. |
+| Insel bewegt sich physikalisch (Rapier-Körper, Neigen in Kurven) | Die Heimatinsel bleibt das **Bezugssystem** (Ursprung, feste Collider). Eine bewegte Insel würde Figur-Controller, Gleiter-Landung, Gegner-Anflug und alle M2–M4-Messungen berühren. Bewegung wird durch die **vorbeiziehende Welt** gezeigt (4.3) – das wirkt gleich und kostet nichts. |
+| Mehr als eine Region, Missionen 4–10 | Die Karte ist datengetrieben (`travel.nodes/legs`); der gesperrte Wegpunkt „Sturmgürtel“ zeigt, dass es weitergeht. Inhalte folgen in eigenen Paketen. |
+| Entermannschaft, Figuren-Verwundbarkeit, Hangar | wie M4 1.2 – eigenes Kampf-Paket. Der Hinterhalt nutzt nur vorhandene Gegner. |
+| Wiederholbare Ereignisse (Farmen) | Ereignisse nur bei der **ersten** Befahrung eines Teilstücks (5.2). Sonst ließe sich Energie/Relikte endlos erfahren und die M4-Balance kippen. |
+| Freies Steuern der Insel (Kurs mit dem Stick) | Säule 3 „wenig Verwaltung“: Die Entscheidung liegt in der Route und im Fahrthebel, nicht im Lenken. |
+
+---
+
+## 2. Spielablauf im Überblick
+
+```
+ [A Mooszahn] Mission 1 „Erste Wacht“ ──► Sieg ──► Himmelskarte
+      │                                   (B oder C wählen, Kosten und Gegend sehen)
+      ├── Teilstück A–B (Wolkenbank) ──► [B Lichtbank]  Rast, 1 Relikt ──┐
+      │                                     │ B–C (Querweg)              ├── B–D / C–D ──► [D Sturmkante] Mission 2
+      └── Teilstück A–C (Grat) ────────► [C Gratwacht] Rast, 1 Relikt ──┘
+                                                                         [D] ──── Passage D–E = Mission 3 „Schleierpass“ ───► [E Stille Bucht]
+                                                                                                                            └── E–F gesperrt: [F Sturmgürtel] „folgt“
+```
+- Bis zur Sturmkante fährt man **2 oder 3 Teilstücke** (A–B–D, A–C–D, A–B–C–D, A–C–B–D) und erlebt 2–3 Ereignisse.
+- Zurückfahren ist immer erlaubt (z. B. nach Mooszahn, um vergessene Relikte zu holen) – kostet Fahrtenergie, bringt aber **kein
+  neues Ereignis** auf schon befahrenen Teilstücken.
+- Ein Rhythmus aus **Ruhe → Ausflug → Gefecht → Heimkehr** (ESSENCE 6.4) entsteht jetzt auch zwischen den Missionen.
+
+---
+
+## 3. Himmelskarte (`TUNING.travel.map`)
+
+### 3.1 Öffnen und Rolle
+- **Steuerpult an der Herzstein-Wiege** (kein Sockel, kein eigener Interaktionspunkt): Messing-Steuerrad mit Kartentisch, an der
+  Wiege angebaut (Holz, Messing, Segeltuch – ART-DIRECTION 4). Begründung: Der Herzstein ist von überall in der Inselmitte
+  erreichbar und hat schon ein Menü; ein zweiter Ort würde auf dem Handy einen weiteren Kontextknopf kosten.
+- **Herzstein-Menü** neu: `['repair', 'workbench', 'map', 'close']`. Die Zeile `mission` aus M4 8.3 entfällt.
+  - `map` heißt je nach Zustand: „Himmelskarte“ (angelegt), „Fahrt: Lichtbank · 62 %“ (unterwegs, Karte nur ansehen),
+    **„Weiterfahren“** (`continue`, während Wrack/Händler – startet ohne Karte die Weiterfahrt, 6.5/7.4).
+- **Sieg-Tafel** jeder Mission: Knöpfe **„Zur Himmelskarte“** (vorausgewählt), „Weiter bauen“, „Mission neu beginnen“
+  (ersetzt „Weiter: Sturmkante“).
+- Die Karte ist eine **Tafel über dem laufenden Spiel**: Die Simulation läuft weiter (wie Werkbank-Tafel), Zeitschalter wirkt.
+  Während die Karte offen ist, zeichnet die 3D-Szene auf Touch-Geräten nur jedes 2. Bild (`render.mapFrameSkip` 2).
+
+### 3.2 Aussehen (eigen)
+- Holzrahmen wie die übrigen Tafeln (M2 5.5), darin **gezeichnete Karte auf Segeltuch**: tintenblaue Linien, ockerfarbene
+  Wolkenbänke als Schraffur, Windrose mit Driftholm-Herz in der Mitte. Keine Anlehnung an Karten bestehender Spiele.
+- **Wegpunkte** als Messingnieten (Ø 18 px Desktop, 22 px Touch; Tippfeld ≥ 44 px) mit Symbol:
+  Anker = hier liegt die Insel · gekreuzte Bolzen = Mission (gewonnen: mit Lorbeer-Ring) · Zeltdach = Rast · Torbogen = Passage ·
+  Schloss = gesperrt. Besuchte Wegpunkte gefüllt, unbesuchte hohl.
+- **Teilstücke** als gestrichelte Tintenlinien; befahrene durchgezogen. Auf der Mitte jedes unbefahrenen Teilstücks ein
+  **Gegend-Zeichen** (Wolkenbank = Treibgut-Feder, Grat = Laterne + Bolzen) – die Art des Ereignisses bleibt bis zur Fahrt verborgen,
+  die Gegend gibt die Wahrscheinlichkeit an (5.1). Nach der Fahrt steht dort das Symbol des erlebten Ereignisses.
+- Unterwegs: kleines Inselsymbol auf der Linie an der aktuellen Strecke, Ereignis-Punkt als Kringel.
+- Offene Relikte eines Wegpunkts (nicht geborgen): Zahl am Wegpunkt („2 Relikte“), damit nichts vergessen wird.
+
+### 3.3 Bedienung
+
+| | Maus/Tastatur | Gamepad | Touch |
+|---|---|---|---|
+| Wegpunkt wählen | Klick auf Wegpunkt; A/D bzw. ←/→ (und W/S) wechseln zwischen **erreichbaren** Nachbarn | Steuerkreuz / linker Stick | **Tipp** auf Wegpunkt |
+| Ablegen | Knopf „Ablegen“ klicken, E / Enter | A | Knopf „Ablegen“ (≥ 48 px hoch) |
+| Schließen | Esc / Backspace / Rechtsklick, ✕ | B | ✕ oben rechts (≥ 40 × 40 px) |
+
+- Wählbar sind nur Nachbarn des aktuellen Wegpunkts über ein offenes Teilstück. Ein Tipp auf einen nicht erreichbaren Wegpunkt
+  zeigt seine Karte ohne Knopf („Nicht direkt erreichbar“).
+- **Zwei Schritte bis zur Abfahrt** (wählen, „Ablegen“). Bei Passage/Mission erscheint im Infofeld der Hinweis „Die Mission
+  beginnt mit dem Ablegen“, der Knopf heißt dann „Mission beginnen“ (kein dritter Bestätigungsschritt – der Text ist die Warnung).
+- Ablegen ist **gesperrt** (Knopf grau, Grund im Infofeld) wenn: eine Mission läuft (`calm/warning/attack` – „Erst die Mission
+  abschließen“), die Figur nicht auf der Heimatinsel ist („Erst auf die eigene Insel zurück“), eine Fahrt läuft („Unterwegs“).
+- Die Karte ist auch im Kampf und unterwegs **ansehbar**.
+
+### 3.4 Infofeld (Inhalt je gewähltem Wegpunkt)
+„**Lichtbank** · Rast · 1 Relikt“ / „640 m · ≈ 1:20 · ≈ 80 E“ / „Speicher 140 E“ / „Wolkenbank: ruhige Luft, Treibgut gesichtet“.
+- Reicht der Speicher nicht (Speicher + erwartete Einnahme der Fahrt < Kosten), steht in Bernstein: „Speicher reicht für ≈ 60 % –
+  danach Grundfahrt (langsamer, ≈ 1:55)“. **Kein Sperren** – die Insel kommt immer an (4.2).
+- Mission: „**Sturmkante** · Mission 2 · 6 Wellen · Ankunft beginnt die Ruhe (2:30)“.
+- Zahlen kommen aus derselben Rechnung wie die Fahrt (`voyage.estimate(leg)`), Rundung auf 5 E und 5 s.
+
+### 3.5 Layout
+- **Desktop/Gamepad** (≥ 960 px): Tafel 80 % der Breite, max. 960 × 560 px, Karte links (70 %), Infofeld rechts.
+- **Touch 640×360:** Tafel randlos (Ränder 8 px, Sicherheitsabstand Notch `env(safe-area-inset-*)`), Karte links **≥ 380 × 300 px**,
+  Infofeld rechts ≥ 210 px breit; „Ablegen“ unten im Infofeld 48 px hoch, volle Infofeld-Breite. Wegpunkte so angeordnet, dass der
+  kleinste Abstand zweier Wegpunkt-Mittelpunkte ≥ 56 px ist (Kartenkoordinaten in `travel.nodes[].map` 0–100 × 0–60 werden auf die
+  Kartenfläche skaliert). HUD (Gürtel, Weiche, Medaillon, Stick-Zone) ist bei offener Karte ausgeblendet; Toasts erscheinen über
+  der Tafel (oben Mitte).
+- **844×390 / 863×360:** wie 640, Karte breiter.
+
+---
+
+## 4. Die Fahrt (`TUNING.travel.drive`, `travel.visual`)
+
+### 4.1 Ablauf eines Teilstücks
+| Abschnitt | Dauer / Strecke | Was passiert |
+|---|---|---|
+| **Ablegen** | `undockTime` 8 s, Insel beschleunigt in `accelTime` 6 s | Ankerinsel löst sich und treibt zurück (4.5), Taue-Knarzen, Windfahnen drehen in den Fahrtwind |
+| **Fahrt** | Strecke `leg.length` (480–800 m) mit Stufen-Geschwindigkeit | Welt zieht vorbei; bei `eventAt` (35–65 % der Strecke, aus dem Fahrplan) **dreht die Insel bei** (Bremsen 6 s) – Ereignis (5–8) – danach geht es weiter |
+| **Anlegen** | Bremsen `decelTime` 6 s, `dockTime` 8 s | Neue Ankerinsel kommt aus der Ferne, legt sich an den Ankerplatz; Glocke + Toast „Lichtbank erreicht“; Speichern |
+
+Nominale Fahrzeit bei Stufe „Fahrt“ (8 m/s, voll versorgt): A–B 80 s, A–C 90 s, B–C 60 s, B–D 100 s, C–D 75 s (+ Ab-/Anlegen ≈ 14 s,
+sie zählen nicht zur Strecke). Mit Zeitskala 3× (erlaubt, solange keine Gegner aktiv sind; M3 7) schrumpft das auf 20–35 s
+Echtzeit – wer warten will, wartet kurz; wer auf der Insel etwas zu tun hat, hat Zeit.
+
+### 4.2 Antrieb und Kosten – die Entscheidung
+- Der **Antrieb** ist ein Verbraucher im Kreis **Wartung** (M3.1 2), ausdrücklicher Auftrag (läuft also auch im Kampf, mit dem
+  Rang des Kreises). Bedarf je Stufe:
+
+| Stufe | Geschwindigkeit voll versorgt | Bedarf | Kosten je 100 m |
+|---|---|---|---|
+| **Treiben** (`drift`) | 4 m/s | 0 E/s | 0 E |
+| **Fahrt** (`cruise`, Standard) | 8 m/s | 1,0 E/s | 12,5 E |
+| **Volle Fahrt** (`full`) | 12 m/s | 2,5 E/s | 20,8 E |
+
+- **Geschwindigkeit** = `drift.speed + (stufe.speed − drift.speed) · Versorgung` (Versorgung 0…1 = Zuteilung / Bedarf, geglättet
+  wie die Kreise, `demandSmoothing`). Bei leerem Speicher teilt sich der Antrieb mit Bau/Reparatur/Werkbank die Einnahme (M3.1 4.2)
+  und fährt mindestens mit Grundfahrt 4 m/s. **Die Insel bleibt nie stehen** – außer beim Beidrehen für ein Ereignis.
+- Teilstück-Kosten bei „Fahrt“: A–B 80 E, A–C 90 E, B–C 60 E, B–D 100 E, C–D 75 E; mit Zugsegel 1/2 (5.4) × 0,8 / × 0,6.
+  Bezug: Eine M1-Ende-Insel nimmt in Ruhe ≈ 4,5–5,5 E/s ein (Grund 0,5 + 2 Generatoren + 2 Windräder), eine Fahrt also ≈ 20 % der
+  Einnahme derselben Zeit (Messziel V2).
+- **Die Entscheidungen:** (1) **Route** – kurz/billig oder lang mit anderer Gegend; (2) **Wann ablegen** – erst Herzstein reparieren,
+  Kniff ausbauen, bauen, oder sofort; (3) unterwegs **was mit der Energie** – sie fließt in Antrieb, Werkbank und Bau zugleich;
+  (4) ab Mission 3 der **Fahrthebel** (Treiben spart, Volle Fahrt eilt). Keine Entscheidung führt in eine Sackgasse: Kosten werden
+  laufend gezogen (wie ein Bau), nie vorab; „Energie sperrt nie“ (M2 5.3).
+- **Fahrthebel** ist ab dem Start von Mission 3 freigeschaltet (`drive.unlockMission` `'m3'`) und gilt danach auch auf normalen
+  Fahrten. Vorher fährt die Insel immer mit „Fahrt“ (kein Bedienelement, kein Erklärbedarf vor seinem Auftritt).
+
+### 4.3 Die Welt zieht vorbei (Darstellung, ohne Physik)
+Die Heimatinsel bleibt im Ursprung; bewegt wird alles andere entgegen dem **Kurs** (Polarwinkel `leg.heading`, nur Darstellung):
+- **Wolken:** die vorhandene Instanz-Wolkenschicht (`sky.ts`, eine InstancedMesh) bekommt eine Verschiebung `offset += −v · dt ·
+  visual.cloudScrollMul` mit Umlauf in einem Kasten von `cloudWrap` 1200 m – kein neuer Draw Call.
+- **Ferne Inseln:** `farIslands.count` 6 Instanzen aus `variants` 3 vorgebauten, vereinfachten Inselformen (aus `createIsland` mit
+  wenig Segmenten, eine zusammengeführte Geometrie je Variante, **keine Collider, keine Schatten**), seitlich 150–600 m, Höhe
+  −60…+40 m, erscheinen hinter dem Fernnebel (`fadeIn` 500 m) und verschwinden hinter der Insel. ≤ 3 Draw Calls.
+- **Fahrtwind:** Windlinien-Partikel aus dem bestehenden Pool (`streaks.count` 40, Touch 20) nur bei v > `streaks.minSpeed` 6 m/s.
+  Windräder und Windfahnen drehen sich in den **scheinbaren Wind** (Mittel aus `wind.fromDeg` und Fahrtwind, Gewicht
+  `apparentWindMix` 0,5) – nur Darstellung; die **Erzeugung bleibt unverändert** (Balance).
+- **Klang:** Windrauschen-Pegel steigt mit v (`audio`-Parameter `travelWindGain`), Taue knarzen beim Ablegen/Anlegen, Glocke bei
+  Ankunft. Keine Kamera-Bewegung durch die Fahrt (Übelkeit am Handy); Sonne und Licht bleiben fest.
+- **Mission 3:** zusätzlich Felsnadeln, die aus dem Wolkenmeer **unter** der Insel ragen (Spitzen ≤ −20 m relativ zur Inselkante,
+  seitlich 90–160 m – kreuzen keine Gegnerbahn) und zwei **Torfelsen** am Ende (9.6).
+
+### 4.4 Was der Spieler unterwegs darf
+Alles wie in Ruhe: laufen, springen, Jetpack, bauen, abreißen, Werkbank, Truhe, Gleiter fliegen (der Gleiter fliegt im Bezugssystem
+der Insel – er „fährt mit“), Zeitlupe/Schnell. Kampfsysteme ruhen bis zu einem Hinterhalt. Der Herzstein kann außerhalb von Wellen
+nicht unter `minHpOutsideWave` fallen (M3, unverändert).
+
+### 4.5 Ankerplatz statt fester Nachbarinsel
+- Es gibt **einen** Ankerplatz (Richtung `anchor.angleDeg` 135°, wie Mooszahn heute). An ihm liegt je Wegpunkt dessen
+  **Ankerinsel** (`travel.nodes[].anchor`: Seed, Radius, Tiefe, Kantenabstand, Höhe). A = Mooszahn mit den heutigen Werten
+  (`neighborIsland`, Relikte N1–N3, Fund K2) – bitgleich zum bisherigen Spiel, solange man nicht ablegt.
+- **Ablegen:** Ankerinsel bewegt sich als kinematischer Körper weg (Figur darauf wird mitgenommen), ab `anchor.colliderDrop` 40 m
+  Kantenabstand werden ihre Collider entfernt, ab 400 m wird sie entsorgt (Geometrie freigeben). **Anlegen:** neue Ankerinsel wird
+  bei 400 m aufgebaut (Geometrie, Deko, Relikte), Collider ab 40 m, Endlage nach `dockTime`. Immer höchstens **eine** Ankerinsel
+  (+ während des Übergangs die alte als reine Darstellung).
+- Relikte und Funde einer Ankerinsel liegen in deren lokalen Koordinaten und wandern mit. IDs bleiben stabil (`N1`…`N3`, `K2`; neu
+  `B1`, `C1`); geborgene stehen weiter in `collected`/`progress.found`.
+- Ereignisse nutzen denselben Platz: Wrack und Händler legen dort an (6, 7), weil er während der Fahrt frei ist.
+
+---
+
+## 5. Ereignisse und Fahrplan (`TUNING.travel.legs`, `travel.plan`)
+
+### 5.1 Teilstücke
+
+| ID | von–nach | Länge | Kurs (Darstellung) | Gegend (Kartenzeichen, Text) | Ereignis-Lose (Gewicht) |
+|---|---|---|---|---|---|
+| `A-B` | Mooszahn – Lichtbank | 640 m | 20° | Wolkenbank „ruhige Luft, Treibgut gesichtet“ | Wrack 3 · Stille 1 |
+| `A-C` | Mooszahn – Gratwacht | 720 m | 340° | Grat „Handelsroute, Räuber gesichtet“ | Händler 2 · Hinterhalt 2 |
+| `B-C` | Lichtbank – Gratwacht | 480 m | 270° | Querwind „wechselhaft“ | Wrack 1 · Händler 1 · Hinterhalt 1 |
+| `B-D` | Lichtbank – Sturmkante | 800 m | 350° | Grat „Räuber gesichtet“ | Hinterhalt 2 · Händler 1 · Wrack 1 |
+| `C-D` | Gratwacht – Sturmkante | 600 m | 30° | Wolkenbank „Treibgut gesichtet“ | Wrack 2 · Händler 1 |
+| `D-E` | Sturmkante – Stille Bucht | 1800 m | 0° | Passage **Mission 3** (9) | – (eigene Wellen) |
+| `E-F` | Stille Bucht – Sturmgürtel | – | – | gesperrt „folgt“ | – |
+
+„Stille“ = kein Ereignis, nur Fahrt (bewusst: Atempause, ESSENCE 6.4).
+
+### 5.2 Fahrplan (deterministisch)
+- Beim **frischen Spielstand** wird `voyage.seed` gezogen (32 Bit, `Math.random` einmalig; im Testmodus `travel.plan.testSeed` 1
+  bzw. Debug `setVoyageSeed`) und gespeichert. Daraus entsteht der **Fahrplan**: je Teilstück Ereignisart, `eventAt`
+  (gleichverteilt in `[eventAtMin 0,35, eventAtMax 0,65]`) und Ereignis-Seed (Inhalte, Positionen, Richtungen).
+- **Regeln, gegen die der Plan geprüft wird** (alle vier einfachen Wege A→D: A-B-D, A-C-D, A-B-C-D, A-C-B-D):
+  1. jeder Weg hat **≥ 1 Wrack** (Bergen ist das Herz des Reisens),
+  2. jeder Weg hat **≤ 1 Hinterhalt** (vor der Sturmkante kein Zermürben),
+  3. jede der drei Arten kommt im Plan **mindestens einmal** vor (wer die Karte erkundet, sieht alles).
+- Verletzt ein Zug die Regeln, wird mit demselben RNG neu gezogen (höchstens `plan.maxTries` 32); danach Rückfall-Plan
+  `plan.fallback`: A-B Wrack, A-C Händler, B-C Hinterhalt, B-D Wrack, C-D Wrack (erfüllt alle Regeln). Der Plan wird **gespeichert**
+  (nicht bei jedem Laden neu berechnet), damit Tuning-Änderungen laufende Spielstände nicht umwürfeln.
+- **Nur die erste Befahrung** eines Teilstücks (gleich in welcher Richtung) hat ein Ereignis. Danach ist es „befahren“.
+- Inhalte (Relikt-Arten, Positionen, Hinterhalt-Richtung) kommen aus dem Ereignis-Seed (`mulberry32(seed ^ hash(legId))`), sind
+  also für denselben Spielstand stabil – auch nach Laden mitten im Ereignis.
+
+### 5.3 Beidrehen und Weiterfahren
+- Bei `eventAt` bremst die Insel in 6 s auf 0 („Insel dreht bei“, Glocke ×2), der Antrieb zieht nichts mehr (`held`), Toast nennt
+  das Ereignis. Wrack/Händler legen in `dockTime` 8 s am Ankerplatz an. Hinterhalt beginnt sofort mit der Vorwarnung.
+- **Weiterfahren** (Wrack, Händler) nur auf Wunsch des Spielers: Herzstein-Zeile „Weiterfahren“, beim Händler zusätzlich die letzte
+  Zeile der Tausch-Tafel. Kein Zeitdruck, kein automatisches Ablegen (keine Falle für jemanden, der gerade auf dem Wrack steht).
+- Beim Hinterhalt geht es nach Wellenende **automatisch** nach `ambush.resumeDelay` 5 s weiter (Toast „Weiterfahrt“).
+
+### 5.4 Kniff „Zugsegel“ (`progress.kniffe.sail`)
+| ID | Name | Stufen | Kosten | Dauer | Wirkung je Stufe | Quelle |
+|---|---|---|---|---|---|---|
+| `sail` | Zugsegel | 2 | 30 / 50 E | 8 / 10 s | Antriebs-Bedarf × (1 − 0,2 · Stufen) – also 0,8 / 0,6 | Stufe 1: Treibgut des **ersten** Wracks; Stufe 2: Torwelle Mission 3 |
+
+Gilt für alle Stufen und auch in Mission 3. Sichtbar: zusätzliches Rahsegel am Steuerpult. Werkbank-Kopf „ausgebaut x/12 Stufen“.
+Findet ein Spielstand kein Wrack mehr (alle Wege befahren, Wrack verpasst), gibt der Händler die Rolle als Tausch an (7.2) – der
+Kniff ist nie unerreichbar.
+
+---
+
+## 6. Wrack (`TUNING.travel.wreck`)
+
+### 6.1 Idee
+Ein zerschelltes Lastenfloß – zersplitterte Planken, ein zerrissenes Ballonsegel, verstreute Kisten mit Messingbeschlägen
+(eigene Form, Handwerk-Fantasy) – treibt an. **Zwei Wege zum Bergen:** an Deck per **Sprung + Jetpack** (wie der Weg nach Mooszahn)
+und in der Luft per **Gleiter** (Treibgut, nur fliegend erreichbar). Beides belohnt die Kernfähigkeiten aus M1/M3 ohne neues
+Steuerschema.
+
+### 6.2 Werte und Aufbau
+- Wrack-Insel: `createIsland(seed, radius 6, { plateau 0.6, depth 6 })` plus Planken-Deko, Kantenabstand `edgeGap` **10 m**, Höhe
+  `yOffset` −3 m (Mooszahn: 12 m / −4 m, bewährt mit Jetpack-Gipfel +15 m).
+- **Bergegut an Deck:** `deckCount` 2 Kisten, aufsammeln wie Relikte (≤ 1,2 m horizontal, ≤ 2,0 m vertikal), Inhalt je ein
+  Glut-Relikt aus `deckPool` `['windmill:glut', 'generator:glut', 'turret:glut', 'pylon:glut']` (2 verschiedene). Gürtel voll →
+  Überlauf wie M4 (Truhe, sonst federt die Kiste zurück und bleibt liegen).
+- **Treibgut:** `driftCount` 2 schwebende Bündel (Kiste unter kleinem Segeltuch-Schirm), Lichtsäule wie Relikte, aber sichtbar bis
+  `beamRange` 220 m. Lage: Abstand zur Inselmitte `[40, 75]` m, Höhe `[−8, +22]` m relativ zur Inselkante, Winkel innerhalb
+  ± `driftSectorDeg` 70° um den Ankerplatz, Mindestabstand untereinander 15 m, nie in Gleiter-Start- und Landebahn (± 20° um
+  `glider.padAngleDeg`). Inhalt: **erstes Wrack des Spielstands**: Kniff-Rolle `sail` + 1 Glut-Relikt; jedes weitere Wrack:
+  2 Glut-Relikte.
+- **Fanghaken (neu, Gleiter):** passiv. Kommt die Gleitermitte einem Treibgut näher als `snagRadius` **3,5 m**, hängt es sich an
+  (Seil-Klack, Toast „Treibgut am Haken (1/2)“), höchstens `snagMax` 2. Abgeliefert wird bei der **Landung am Steg** (auch per
+  Autopilot) – in den Gürtel / die Truhe / sonst abgelegt am Steg. Wird der Gleiter zerstört, segelt das Treibgut in `snagReturn`
+  4 s an seinen Platz zurück (nie verloren, solange das Wrack da ist). Kein Fanghaken ohne Wrack (nur Treibgut ist fangbar).
+- Der Gleiter selbst bleibt unverändert (Werte, Bolzen, Autopilot, M3 6).
+
+### 6.3 Weiterfahren
+Herzstein-Zeile „Weiterfahren“. Liegt noch Bergegut/Treibgut draußen, kommt einmal die Rückfrage-Zeile „Noch 2 Bergegüter
+draußen – trotzdem weiterfahren?“ (Bestätigen/Zurück). Nicht geborgenes Gut ist danach weg (bewusste Entscheidung, angekündigt).
+Hängt Treibgut am fliegenden Gleiter, bleibt es am Haken und wird bei der Landung abgeliefert. Steht die Figur auf dem Wrack, ist
+„Weiterfahren“ ausgegraut („Erst auf die eigene Insel zurück“).
+
+### 6.4 Rechnung (Wert eines Wracks)
+4 Glut-Relikte (bzw. 3 + Zugsegel). Glut-Relikte sind stark, aber einmalig (M2), und brauchen einen der 8 Sockel – ihr Wert liegt
+im **Ersatz** eines Kristall-Gebäudes oder im **Verkauf** beim Händler (35 E, 7.2): 4 × 35 = 140 E Gegenwert ≈ die Kosten von
+1,5 Teilstücken. Wrack und Händler greifen ineinander: Bergen lohnt sich auch für Spieler mit voller Insel.
+
+---
+
+## 7. Händler (`TUNING.travel.trader`)
+
+### 7.1 Idee
+Ein kleines Krämerfloß mit Laternenkranz und Flickenballon legt **direkt an der Inselkante** am Ankerplatz an (Planke, `dockGap`
+0,6 m). Gehandelt wird von der Kante aus: in Reichweite `interactRange` 3 m des Planken-Endpunkts erscheint der Kontextknopf
+„Handeln“ (E / Y / Tippen). Kein Sprung, kein Absturzrisiko – Komfort am Handy.
+
+### 7.2 Tausch-Tafel
+Holztafel wie die Werkbank (gleiche Form, Position, Bedienung, Zeilen ≥ 48 px Touch). Kopf: „Krämerfloß · Speicher 140 E“.
+Zeilen (höchstens 6 sichtbar, sonst „Weitere (n) …“):
+
+| Zeile | Inhalt | Regel |
+|---|---|---|
+| **Verkaufen** (je Relikt-Art im Gürtel/Truhe eine Zeile) | „Glut-Windrad (2) → +35 E“ | Kristall `sellCrystal` 20 E, Glut `sellGlut` 35 E; je Tipp 1 Stück; je Besuch höchstens `sellMax` 3 Stück. Energie über `credit` (gedeckelt durch Kapazität – ist der Speicher voll, ist die Zeile grau „Speicher voll“, nichts verfällt) |
+| **Kaufen** (1 Angebot) | „Glut-Geschützturm ← 60 E“ | Art aus `buyPool` per Ereignis-Seed, Preis `buyGlut` 60 E, einmal je Besuch; Gürtel und Truhe voll → grau „Kein Platz“. Zahlung sofort aus dem Speicher (Handel ist kein Auftrag); zu wenig Energie → grau „Zu wenig Energie“ |
+| **Fertigteil** (Kniff-Material) | „Fertigteil: Gürtelöse 2/3 sofort fertig ← 1 Relikt“ | nur wenn ein Kniff `learned > done` hat (der billigste); Preis 1 beliebiges Relikt, das im zweiten Schritt gewählt wird (Zeilen wie Verkaufen, „… geben“). Der Ausbau ist sofort fertig, ohne Energie und Zeit; läuft gerade ein Auftrag desselben Kniffs, wird er mit voller Erstattung von `drawn` beendet. Einmal je Besuch |
+| ersatzweise **Kniff-Rolle** | „Kniff-Rolle: Zugsegel ← 1 Relikt“ | statt Fertigteil, wenn `sail` noch nicht gelernt und kein Fertigteil möglich |
+| **Weiterfahren** | „Leb wohl – weiterfahren“ | schließt die Tafel und startet die Weiterfahrt (5.3) |
+| Schließen | | Tafel zu, Händler bleibt |
+
+- **Kein Kreislauf:** Kaufpreis ≥ `noLoopFactor` 1,6 × Verkaufspreis derselben Variante (60 ≥ 1,6 × 35). Höchstens 105 E Gewinn je
+  Besuch (Messziel V6).
+- Jeder Handel speichert sofort (11.3). Steht man im Gürtel-Platzmangel, nimmt die Truhe auf (M4).
+
+---
+
+## 8. Hinterhalt (`TUNING.travel.ambush`)
+
+### 8.1 Ablauf
+- Die Insel dreht bei, sofort **Vorwarnung** `warningTime` **10 s** (statt 15: die Insel ist unterwegs ohnehin „wach“; der Vorrang
+  ist sichtbar im Toast „Hinterhalt! · Vorrang: Abwehr [V]“), dann **Angriff**. Alle Kampfregeln gelten unverändert: Kreise und
+  Vorrang (M3.1), Kuppeln hochfahren, Werkbank und Auto-Wartung `held`, Zeitschnell → Normal, Zeitlupe/Reserve, Abschuss-Beute.
+- **Nebenwelle** statt Mission: `sim.mission` bleibt (Phase `won` der letzten Mission); die Phasenmaschine läuft für die Dauer des
+  Hinterhalts mit `side = { kind: 'ambush' }` durch `warning → attack` und kehrt danach nach `won` zurück. `wavesDone`,
+  `missionsWon`, `missionStart` bleiben unberührt.
+- **Gruppen** (Richtungen relativ, + Drehung `dirOffset` ∈ {0, 90, 180, 270}° aus dem Ereignis-Seed):
+
+| t | Richtung | Inhalt |
+|---|---|---|
+| 0 s | 300° | 6 Schwärmer |
+| 15 s | 60° | 4 Schwärmer + 1 Bomber |
+
+  gesamt 10 S + 1 B, Härte 1, `attackTimeout` 120 s. (Zum Vergleich: M1 Welle 4 = 10 S + 3 B.)
+- **Belohnung** bei Sieg: +30 E und 1 Glut-Relikt aus `rewardPool` (neben dem Herzstein abgelegt wie Wellen-Relikte).
+
+### 8.2 Plünderung statt Niederlage
+Fällt der Herzstein im Hinterhalt auf **`plunderAt` 20 %** seiner HP, ist der Hinterhalt **verloren, aber nicht die Reise**:
+Die Räuber greifen `plunderShare` **40 %** des Speichers ab (sichtbarer Energie-Funkenstrom vom Herz zu den Gegnern), drehen ab
+(zählen als entkommen) und die Fahrt geht weiter. Keine Belohnung. Der Herzstein sinkt im Hinterhalt nie unter `plunderAt`.
+Toast: „Die Räuber plündern 56 E und drehen ab“. Begründung: Ein Fehlschlag zwischen zwei Missionen soll spürbar sein, aber
+keinen Missionsstand und keine Bauten kosten (GDD 5: Frust vermeiden).
+
+### 8.3 Checkpoint
+Beim Beginn der Vorwarnung wird wie bei Wellen ein Checkpoint geschrieben (11.3). Neuladen im Hinterhalt beginnt ihn erneut ab
+der Vorwarnung mit dem Stand von damals; es gibt kein „Welle wiederholen“ (es gibt keine Niederlage).
+
+---
+
+## 9. Mission 3 „Schleierpass“ – Fahrt unter Beschuss (`TUNING.missions.m3`)
+
+### 9.1 Das neue Element und warum
+**Die Insel fährt während der Wellen, und der Spieler entscheidet, wohin die Energie fließt: Antrieb oder Abwehr.** Wellen kommen
+nach **Fahrzeit**; wer schnell fährt, ist früher durch und begegnet weniger Wellen, geht aber mit leerem Speicher ans Tor. Wer
+treibt, kämpft öfter, erbeutet mehr und kommt mit vollem Speicher an. Am besten fährt, wer im **Rhythmus** schaltet: Volle Fahrt
+in den Ruhestücken, Treiben/Abwehr im Gefecht.
+- Es ist **kein neues System**, sondern die Verbindung zweier vorhandener: Antrieb im Kreis Wartung (4.2) + Vorrang (M3.1). Neu ist
+  nur der **Fahrthebel** als Bedienelement. Das passt zu Säule 1 („die Insel ist dein Schiff“) und zum Wunsch nach Missionsvielfalt
+  („nicht nur Abschießen“, ESSENCE 6.4).
+- **Kein Klon:** Begleitschutz-, Ausbruch- und Durchbruchsmissionen sind allgemeine Genre-Muster. Unsere Eigenheit ist die
+  Kopplung *Fahrtstufe ↔ Wellenzahl ↔ Energie der Abwehr* über eine einzige Ressource; uns ist keine Mission bekannt, die das so löst.
+- Abgelehnte Alternativen: neue Gegnerart (Entermannschaft braucht Figuren-HP, siehe 1.2), Wetter-Mechanik (Sicht-/Nebel-Effekte
+  sind am Handy frustrierend und teuer), Begleitschutz einer zweiten Insel (zweiter Herzstein = doppelte Verwaltung).
+
+### 9.2 Ablauf
+1. Nach dem Sieg an der Sturmkante liegt die Insel an D; Vorbereitung **ohne Zeitlimit**. Auf der Karte führt nur `D-E` weiter
+   (Torbogen-Symbol, „Mission 3 · Fahrt unter Beschuss · ≈ 3–7 min“).
+2. **„Mission beginnen“** = Ablegen. `missionStart` wird **vorher** geschrieben (Stand an D, angelegt). Fahrthebel wird
+   freigeschaltet; einmaliger Hinweis (Toast 5 s Echtzeit): „Fahrthebel [C]: Treiben spart, Volle Fahrt eilt – Wartung vor gibt dem
+   Antrieb Vorrang“.
+3. **Fahrt** über `length` 1800 m mit Hebel-Stufe; Antriebs-Bedarf im Pass × `passWindMul` **2** („Gegenwind im Pass“): Fahrt 2,0,
+   Volle Fahrt 5,0 E/s.
+4. **Wellen nach Fahrzeit** (`at`, s seit dem Ablegen; Vorwarnung 15 s vorher). Läuft eine Welle noch, wenn die nächste fällig ist,
+   wartet diese bis Wellenende + `minGap` 10 s (nie zwei Wellen zugleich).
+5. **Tor bei `gateAt` 1700 m:** Die Insel hält zwischen den Torfelsen (bremst 6 s). Eine laufende Welle wird zu Ende gekämpft,
+   **noch nicht begonnene Wellen entfallen** („Die Verfolger fallen zurück“), dann **Torwelle** (immer). Danach die letzten 100 m,
+   Ankunft an E → **Sieg**.
+6. Herzstein auf 0 → Niederlage wie M3 („Welle wiederholen“ = Checkpoint mit Strecke, „Mission neu beginnen“ = `missionStart`).
+
+### 9.3 Wellen
+
+| Welle | `at` | Gruppen (t · Richtung · Inhalt) | gesamt | Härte | Belohnung |
+|---|---|---|---|---|---|
+| 1 | 40 s | 0 s · 180° · 8 S | 8 S | 1 | +20 E |
+| 2 | 110 s | 0 s · 150° · 6 S; 10 s · 210° · 4 S + 1 B | 10 S, 1 B | 1 | +20 E |
+| 3 | 180 s | 0 s · 120° · 8 S + 1 B; 15 s · 240° · 6 S + 1 B | 14 S, 2 B | 1 | Relikt **Glut-Geschützturm** |
+| 4 | 250 s | 0 s · 90° · 8 S + 1 B; 15 s · 270° · 8 S + 1 B | 16 S, 2 B | 1,15 | +30 E |
+| 5 | 320 s | 0 s · 180° · 10 S + 2 B; 20 s · 60° · 6 S + 1 B | 16 S, 3 B | 1,15 | Relikt **Glut-Schildpylon** |
+| **Tor** | bei 1700 m | 0 s · 0° · 6 S + 2 B; 15 s · 330° · 4 S + 2 B; 30 s · 30° · 6 S | 16 S, 4 B | 1,2 | Kniff `sail` · Relikt **Glut-Generator** + Sieg |
+
+Richtung: Kurs der Passage ist 0° (Darstellung); 180° = von hinten (Verfolger), 0° = von vorn (Torwache). Gegner-Pool 24 wie M4.
+
+**Rechnung (voll versorgt, ohne Beidrehen):** Ankunft am Tor bei Treiben 425 s (alle 5 Wellen + Tor), Fahrt 213 s (W1–W3 + Tor),
+Volle Fahrt 142 s (W1–W2 + Tor). Im Gefecht bekommt der Antrieb bei Vorrang Abwehr nur den Wartungsanteil (Rang 3, Schwelle 35 %,
+Gewicht 1) und fällt Richtung Grundfahrt – die Zahlen streuen deshalb nach Spielweise (Messziele V8–V12). Wer schnell fährt,
+verpasst die Relikte von W3/W5 (bewusst: „wer langsam fährt, erbeutet mehr“).
+
+### 9.4 Fahrthebel – Bedienung
+
+| | Maus/Tastatur | Gamepad | Touch |
+|---|---|---|---|
+| Stufe weiterschalten (Treiben → Fahrt → Volle Fahrt → Treiben) | **C** | **R3** (`Pad11`) | Hebel-Knopf (≥ 40 × 40 px) |
+| Stufe direkt | Klick auf Hebel-Symbol (freier Mauszeiger) | – | – |
+
+- Neue Aktion `driveNext` (`KeyC`, `Pad11`, `TouchDrive`) in `src/input`; wirkt in allen Modi (zu Fuß, Turm, Gleiter, Bauansicht),
+  nicht in Pause/Tafeln – wie der Vorrang. Nur sichtbar/aktiv, wenn freigeschaltet **und** die Insel fährt oder fahrbereit ist.
+- **HUD:** kleiner Messing-Hebel mit drei Kerben rechts neben der Vorrang-Weiche (Desktop: an der Energieleiste, 28 px; Touch: in
+  der Reihe der Weiche unter dem Zeitschalter, oben links, mit ≥ 6 px Abstand zur Weiche). Stellung und Versorgung: Hebel-Kerbe +
+  Zustandspunkt wie bei der Weiche (hell = versorgt, bernstein = gedrosselt).
+- Rückmeldung: Hebel-Klack, Toast 1,2 s Echtzeit „Volle Fahrt“; Fahrtwind-Pegel folgt der Geschwindigkeit.
+- In der Wellen-Zeile während der Passage: „Schleierpass · 1040/1800 m · Welle 3 in 0:24“ (Touch ohne Namen).
+- In der **Zeitlupe** klappt die Weiche auf (M3.1 4.7); dort steht zusätzlich „Antrieb: 54 % · 6,2 m/s · Tor in 1:52“.
+- Die Wartungs-Zeile der Weiche trägt während einer Fahrt ein kleines Segel-Zeichen (Antrieb gehört zur Wartung) – so ist ohne
+  Erklärung lesbar, dass „Wartung vor“ den Antrieb bevorzugt.
+
+### 9.5 Speicher und Checkpoints der Passage
+Checkpoint je Vorwarnung mit Strecke, Hebel-Stufe, Welle; „Welle wiederholen“ setzt dorthin zurück. Speichern in Ruhe-Stücken
+wie überall (Strecke ± 0,1 m). `missionStart` = angelegt an D vor dem Ablegen.
+
+### 9.6 Ankunft und Ausblick
+Nach der Torwelle öffnen sich die Torfelsen optisch (Wolkenschleier zieht auf, warmes Licht), Ankunft an der **Stillen Bucht**:
+Ankerinsel mit Wasserfall, keine Relikte. Sieg-Tafel „Durch den Schleier“. Danach freies Spiel; die Karte zeigt E–F gesperrt
+(„Sturmgürtel – folgt“).
+
+---
+
+## 10. Wegpunkte und Missionsfolge (`TUNING.travel.nodes`)
+
+| ID | Name | Art | Kartenlage (0–100 × 0–60) | Ankerinsel | Inhalt |
+|---|---|---|---|---|---|
+| `A` | Mooszahn | Mission `m1` | (10, 30) | bisherige `neighborIsland` | Relikte N1–N3, Fund K2 (unverändert) |
+| `B` | Lichtbank | Rast | (32, 14) | Seed 57, r 8, Tiefe 10, Kante 12 m, Höhe −3 m | Relikt **B1** `windmill:crystal` (r 3, 40°) |
+| `C` | Gratwacht | Rast | (32, 46) | Seed 63, r 9, Tiefe 12, Kante 12 m, Höhe −5 m | Relikt **C1** `generator:crystal` (r 4, 200°) |
+| `D` | Sturmkante | Mission `m2` | (56, 30) | Seed 71, r 10, Tiefe 24 (Felsturm), Kante 14 m, Höhe −2 m | – |
+| `E` | Stille Bucht | Rast (Ziel) | (82, 30) | Seed 83, r 11, Tiefe 14, Kante 12 m, Höhe −4 m | – |
+| `F` | Sturmgürtel | gesperrt | (96, 12) | – | „folgt“ |
+
+- **Neues Spiel:** Insel an A, Mission 1 wie bisher (Ruhe 150 s). **M1 bleibt bitgleich** (Messziel V1).
+- **Sieg M1:** „Zur Himmelskarte“ öffnet die Karte (A angelegt, B/C wählbar).
+- **Ankunft an D** (erstmals, `m2` nicht gewonnen): Mission 2 beginnt sofort mit Ruhe 150 s, `missionStart` = Stand bei Ankunft.
+  Das Infofeld hat das vorher angekündigt. Toast „Sturmkante erreicht – Räuber in 2:30“.
+- **Sieg M2:** Karte → `D-E` (Mission 3). **Sieg M3:** freies Spiel an E.
+- **Rast-Relikte** B1/C1 sind Kristall-Ökonomie-Relikte (zweites Windrad/zweiter Generator als Ersatz) – stärken die Sturmkante kaum,
+  weil die 8 Sockel die Grenze sind (Messziel V7).
+- **„Mission neu beginnen“**: M1 → frischer Stand **inklusive Reise an A**, aber mit **demselben Seed und Fahrplan**, damit „neu
+  beginnen“ kein Würfeln nach besseren Ereignissen ist. M2/M3 → `missionStart` (enthält die Reise an D).
+- `missions.order` wird `['m1', 'm2', 'm3']`; `nextMission()` wird nur noch für Texte genutzt; die Folge bestimmt die Karte.
+
+---
+
+## 11. Speicherstand (Version 5)
+
+### 11.1 Format
+Schlüssel bleibt `driftholm.save.v1`. **Version 5** = Version 4 plus:
+```json
+{
+  "version": 5,
+  "voyage": {
+    "seed": 2874019311,
+    "plan": { "A-B": { "kind": "wreck", "at": 0.47, "seed": 912 }, "A-C": { "kind": "trader", "at": 0.52, "seed": 77 }, "…": {} },
+    "node": "B",
+    "visited": ["A", "B"],
+    "legsDone": ["A-B"],
+    "wrecksSeen": 1,
+    "drive": "cruise",
+    "driveUnlocked": false,
+    "trip": {
+      "leg": "B-D", "dir": 1, "dist": 312.4, "drawn": 40.2, "status": "event",
+      "event": { "kind": "wreck", "taken": ["deck0", "drift1"], "hooked": [] }
+    }
+  },
+  "missionId": "m2",
+  "missionsWon": ["m1"]
+}
+```
+- `trip.status`: `undocking | sailing | event | docking`; `event.kind` `wreck | trader | ambush | calm`; Wrack: `taken` (geborgene
+  Teile), `hooked` (am Haken – wird beim Laden **zurück an den Platz** gelegt, der Gleiter steht nach dem Laden am Steg, M3 10);
+  Händler: `{ sold: n, bought: bool, part: bool }`; Hinterhalt: nur im Checkpoint (unten).
+- Passage (Mission 3): `trip.leg = 'D-E'`, zusätzlich in `mission` die Felder `passage: { dist, nextWave, gateDone }`.
+- **Abgeleitet, nicht gespeichert:** Geschwindigkeit, Versorgung, Ankerinsel-Lage (aus `node`/`trip`), Ferninseln, Wolkenversatz.
+
+### 11.2 Laden mitten in der Fahrt
+- `sailing`: Insel fährt bei `dist` weiter (keine Ankerinsel; Welt-Darstellung neu verteilt), Beschleunigung 6 s aus dem Stand
+  (Laden ist ein Halt).
+- `undocking`/`docking`: wird als `sailing` am Anfang bzw. als angelegt am Ziel behandelt (Übergänge sind kurz und ohne Inhalt).
+- `event` Wrack/Händler: Wrack/Floß liegt bereits angelegt am Ankerplatz, geborgene Teile fehlen, Angebote wie gespeichert.
+- Hinterhalt/Passage im Kampf: Checkpoint (11.3).
+
+### 11.3 Wann gespeichert wird (zusätzlich zu M4 12)
+Ablegen (vorher), alle `autosaveInterval` 10 s unterwegs, Beidrehen (Ereignisbeginn), jedes geborgene Teil (auch Abliefern vom
+Haken), jeder Handel, Weiterfahren, Anlegen. **Checkpoints:** Beginn der Vorwarnung eines Hinterhalts und jeder Passagen-Welle
+(vollständiger Stand inkl. `voyage`, wie M3 10). Funde und geborgene Teile werden wie M4 11.3.4 F6 sofort auch in Checkpoint und
+`missionStart` eingetragen (nichts Erworbenes geht durch „Welle wiederholen“ verloren).
+
+### 11.4 Migration v4 → v5
+| v4-Stand | v5 |
+|---|---|
+| `missionId 'm1'` (beliebige Phase) | `node 'A'`, `visited ['A']`, `trip null` |
+| `missionId 'm2'`, M2 läuft oder gewonnen | `node 'D'`, `visited ['A', 'D']`, `legsDone []` (kein Ereignis wurde erlebt; alle Teilstücke bleiben „unbefahren“ und haben ihr Ereignis noch, falls man zurückfährt) |
+| Mooszahn-Relikte N1–N3/K2 nicht geborgen und `node 'D'` | bleiben an A (Karte zeigt „n Relikte“); kein Verlust |
+| `checkpoint`/`missionStart` | rekursiv mit derselben Regel migriert |
+| immer | neuer `seed`, Plan berechnet, `drive 'cruise'`, `driveUnlocked false`, `wrecksSeen 0`, Kniff `sail` 0 |
+
+### 11.5 Härtung
+`node`/`visited`/`legsDone` nur bekannte IDs, `node` ∈ `visited`; `plan` muss die Regeln 5.2 erfüllen, sonst neu aus `seed`;
+`trip.dist` ∈ [0, Länge], `drawn` ≥ 0; `trip.leg` muss am Knoten hängen; unbekannte `event.kind` → `calm`; `taken` nur bekannte
+Teil-IDs; `sold` ≤ `sellMax`; `passage.dist` geklemmt; `trip` während einer laufenden Mission (außer Passage) verworfen.
+`?test` startet frisch, speichert nicht (außer `?save`) – unverändert.
+
+---
+
+## 12. Werte für `tuning.ts`
+
+| Pfad | Wert | Bedeutung |
+|---|---|---|
+| `travel.map` | `{ widthMax: 960, heightMax: 560, mapShare: 0.7, nodePx: 18, nodePxTouch: 22, nodeHitPx: 44, minNodeGapPx: 56, confirmHeightPx: 48, roundEnergy: 5, roundTime: 5 }` | 3.2–3.5 |
+| `render.mapFrameSkip` | 2 (nur Touch) | 3.1 |
+| `travel.nodes` | Tabelle 10 (`id, name, kind, map: {x, y}, mission?, anchor?, relics?`) | Wegpunkte |
+| `travel.legs` | Tabelle 5.1 (`id, a, b, length, heading, region, pool, mission?, locked?`) | Teilstücke |
+| `travel.regions` | `{ cloudbank: { label: 'Wolkenbank', hint: 'ruhige Luft, Treibgut gesichtet' }, ridge: {…}, crosswind: {…}, passage: {…} }` | Gegend-Texte |
+| `travel.plan` | `{ eventAtMin: 0.35, eventAtMax: 0.65, maxTries: 32, testSeed: 1, fallback: { 'A-B': 'wreck', 'A-C': 'trader', 'B-C': 'ambush', 'B-D': 'wreck', 'C-D': 'wreck' }, maxAmbushPerPath: 1, minWreckPerPath: 1 }` | 5.2 |
+| `travel.drive` | `{ drift: { speed: 4, rate: 0 }, cruise: { speed: 8, rate: 1.0 }, full: { speed: 12, rate: 2.5 }, default: 'cruise', accelTime: 6, decelTime: 6, unlockMission: 'm3', circle: 'maintenance' }` | 4.2 |
+| `travel.dock` | `{ undockTime: 8, dockTime: 8, colliderDrop: 40, spawnDistance: 400, angleDeg: 135 }` | 4.5 |
+| `travel.visual` | `{ cloudScrollMul: 1.0, cloudWrap: 1200, farIslands: { count: 6, variants: 3, lateral: [150, 600], height: [-60, 40], fadeIn: 500 }, streaks: { count: 40, countTouch: 20, minSpeed: 6 }, apparentWindMix: 0.5, needles: { count: 10, lateral: [90, 160], topBelow: -20 } }` | 4.3 |
+| `audio.travelWindGain` | `{ min: 0, max: 0.35, atSpeed: 12 }` | 4.3 |
+| `travel.wreck` | `{ radius: 6, plateau: 0.6, depth: 6, edgeGap: 10, yOffset: -3, deckCount: 2, deckPool: ['windmill:glut', 'generator:glut', 'turret:glut', 'pylon:glut'], driftCount: 2, driftDist: [40, 75], driftHeight: [-8, 22], driftSectorDeg: 70, driftMinGap: 15, padClearDeg: 20, beamRange: 220, firstWreckKniff: 'sail' }` | 6.2 |
+| `glider.snag` | `{ radius: 3.5, max: 2, returnTime: 4 }` | Fanghaken |
+| `travel.trader` | `{ dockGap: 0.6, interactRange: 3, sellCrystal: 20, sellGlut: 35, sellMax: 3, buyPool: ['turret:glut', 'pylon:glut', 'generator:glut', 'windmill:glut'], buyGlut: 60, partPrice: 1, noLoopFactor: 1.6, maxRows: 6 }` | 7.2 |
+| `travel.ambush` | `{ warningTime: 10, attackTimeout: 120, groups: [{ t: 0, dir: 300, swarmers: 6, bombers: 0 }, { t: 15, dir: 60, swarmers: 4, bombers: 1 }], dirOffsets: [0, 90, 180, 270], rewards: [{ kind: 'energy', amount: 30 }], rewardPool: ['turret:glut', 'pylon:glut', 'windmill:glut'], plunderAt: 0.2, plunderShare: 0.4, resumeDelay: 5 }` | 8 |
+| `progress.kniffe.sail` | `{ name: 'Zugsegel', levels: 2, cost: [30, 50], time: [8, 10], rateCut: 0.2 }` | 5.4 |
+| `missions.order` | `['m1', 'm2', 'm3']` | |
+| `missions.m3` | `{ name: 'Schleierpass', victoryTitle: 'Durch den Schleier', length: 1800, gateAt: 1700, passWindMul: 2, minGap: 10, warningTime: 15, attackTimeout: 180, driveHintTime: 5, list: […9.3 mit at], gate: {…9.3} }` | 9 |
+| `missions.m1/m2.victoryTitle` | unverändert | |
+| `save.version` | **5** | 11 |
+| `save.maxDropped` | 144 (unverändert) | |
+
+Typen: `MissionId = 'm1' | 'm2' | 'm3'`, `KniffId` + `'sail'`, `WaveDef.at?`, `TravelEventKind = 'wreck' | 'trader' | 'ambush' |
+'calm'`, `DriveStage = 'drift' | 'cruise' | 'full'`, `NodeId`, `LegId`.
+
+### 12.1 Stellschrauben bei der Messung (in dieser Reihenfolge)
+1. Mission 3: `passWindMul` (1,5–2,5), `full.rate` (2–3), Bomber in W4/W5/Tor (±1), Tor-Härte (1,1–1,3), `at` der Wellen (± 20 s).
+2. Hinterhalt: Gruppengröße (± 2 S), Bomber 0–2, `plunderAt` (0,15–0,3).
+3. Teilstück-Kosten: `cruise.rate` (0,7–1,3) bzw. Längen, nur wenn V2 verfehlt wird.
+4. Händler-Preise nur bei V6/V7-Verfehlung; Wrack-Inhalt (Glut → Kristall) nur bei V7-Verfehlung.
+
+---
+
+## 13. Balance-Messplan (`npm run balance`, `tests/sim`)
+
+### 13.1 Harness-Erweiterungen (`tests/sim/harness.ts`)
+- **Reise-Modul DOM-frei** (`src/systems/voyage.ts`): Plan, Strecke, Antrieb als Wartungsverbraucher, Ereignis-Zustände – vom
+  Spiel und vom Harness gemeinsam genutzt (wie `autoTurret.ts`, `hailTower.ts`).
+- `Scenario.leg: LegId` (Fahrt simulieren: Einnahme, Bedarf, Strecke, Zeit), `Scenario.event: 'ambush'` (Nebenwelle 8.1 mit
+  Plünderregel), `Scenario.mission: 'm3'` (Passage mit Strecke, Tor, Hebel).
+- Bot-Regeln Hebel: `fixed:drift|cruise|full`; **`rhythm`** (Volle Fahrt, solange kein Gegner der laufenden Welle lebt und keine
+  Vorwarnung läuft; ab Vorwarnung bis Wellenende Treiben); `dash` (Volle Fahrt + Vorrang Wartung durchgehend). Vorrang-Regel wie M4
+  `active` (sofern nicht anders angegeben); Herz-Reparatur in jeder Ruhe; `kniffPolicy: 'afterHeart'`; `rebuildInCalm`.
+- Inseln: **„M1-Ende-Insel“** = Sockel 0/1 Turm (Kristall), 2 Kristall-Turm, 3 Glut-Pylon, 4 Kristall-Generator, 5 Glut-Generator,
+  6 Kristall-Windrad, 7 Glut-Windrad; Kniffe `beltSlot` 1, `reserve` 1, `stack` 1. **„M3-Insel“** = Standard-Insel M2 (M4 11.2) + alle
+  M4-Kniffe fertig + `sail` 1; Start mit vollem Speicher.
+- Ergebnisfelder neu: `trip { time, drawn, minStored, avgSupply }`, `ambush { won, plundered, heartLoss, plunderE }`, `passage
+  { arriveTime, gateTime, wavesFaced, wavesSkipped, lootE, rewardsTaken, driveSupplyByPhase }`.
+
+### 13.2 Messziele (Seeds 1–10, sofern nicht anders angegeben)
+
+| # | Szenario | Ziel |
+|---|---|---|
+| V1 | **Regression M1:** M3.1/M4-Szenarien mit Mission 1 | **bitgleich** zu M4 11.3.3 (Reisen ändert M1 nicht) |
+| V2 | Teilstücke A–B…C–D bei „Fahrt“, M1-Ende-Insel, Speicher 50 % | Kosten je Teilstück ≤ **35 %** der Einnahme derselben Zeit; Ankunft ≤ 1,1 × nominal; Speicher nie 0 |
+| V3 | wie V2, Speicher 0, nur Grundstrom (alle Erzeuger zerstört) | Ankunft in ≤ **2,2 × nominal** in 10/10 (Grundfahrt trägt; keine Sackgasse) |
+| V4 | Hinterhalt, M1-Ende-Insel, aktiver Bot (Turm 0 bemannt), Speicher 60 % | Sieg (keine Plünderung) **10/10**; Herzverlust Ø **5–20 %**; Dauer Ø ≤ 90 s; Speicher am Ende ≥ 25 % |
+| V5 | Hinterhalt passiv (nur Automatik, Vorrang fest Abwehr) | Plünderung in **2–6/10** (spürbar, nicht sicher); Herz nie < 20 % (Regel) |
+| V6 | Händler: alle Angebots-Kombinationen | Kaufpreis ≥ 1,6 × Verkaufspreis je Variante; Energiegewinn je Besuch ≤ 105 E; kein Zustand mit negativem Bestand |
+| V7 | **Reisebeute gegen M2** (M4 S3, Regel `active`): a) „keine Beute“, b) „maximale Beute“ (Sockel 0/1 Glut-Turm statt Kristall, `sail` 1, Startspeicher +105 E) | a) unverändert zu M4 (10/10, Herz 73 % ± 2); b) 10/10, Herz ≤ **82 %** (höchstens +9 Pp – die Sturmkante bleibt fordernd) |
+| V8 | **M3 Rhythmus** (`rhythm`, M3-Insel) | Sieg **10/10**, Herz am Ende Ø **45–75 %**, Ankunft Ø 200–320 s |
+| V9 | M3 feste Stufen (`fixed:drift`, `fixed:cruise`, `fixed:full`, Vorrang `active`) | beste feste Stufe ≤ Rhythmus **− 10 Pp** Herz **oder** ≥ 2 Siege weniger (der Hebel ist eine Entscheidung, keine Einstellung) |
+| V10 | M3 `dash` (Volle Fahrt + Wartung vor) | Sieg **≤ 7/10** (Wagnis, nicht dominant) und Ankunft Ø ≤ 180 s |
+| V11 | M3 `fixed:drift` | Sieg ≥ **8/10** (sicherer Weg bleibt gangbar); Beute-Energie (Abschüsse + Belohnungen) ≥ **1,5 ×** `dash` |
+| V12 | M3 passiv (Automatik, keine Reparatur, `fixed:cruise`) | verloren in ≥ 7/10 (Mission verlangt Spiel) |
+| V13 | M3 Speicher 0 und keine Erzeuger ab Torwelle-Beginn | keine Sackgasse: Torwelle endet (Sieg oder Timeout), Ankunft folgt in 10/10 |
+| V14 | **Fahrplan**, Seeds 1–1000 | Regeln 5.2 in **100 %**; jede Art ≥ 1× je Plan; Anteil je Teilstück und Art innerhalb ± 8 Pp der Los-Gewichte (nach Regelprüfung, Info-Tabelle); Rückfall-Plan in ≤ 1 % |
+| V15 | Leistung: M3 Torwelle (bis 24 Gegner) bei voller Fahrt-Darstellung, `advanceQuiet` | Spiel-Tick ohne Zeichnen ≤ **1,5 ms** Ø; zusätzliche Draw Calls der Fahrt ≤ 6; Smartphone ≥ 45 FPS bei 1× (Playtest) |
+
+Ergebnisse trägt der Engineer wie M4 11.3 als Abschnitt 13.3 ein. Regressionen in `tests/unit/m5balance.test.ts`: V1 (Auszug),
+V3, V4, V7a, V8, V14.
+
+---
+
+## 14. Debug-API (`window.__driftholm`, Ergänzungen)
+
+| Aufruf | Rückgabe / Wirkung |
+|---|---|
+| `state().voyage` | `{ seed, node, visited, legsDone, plan, drive, driveUnlocked, trip: { leg, dir, dist, length, speed, supply, demand, status, event } \| null, anchor: { node, x, z, colliders: bool } }` |
+| `state().map` | `{ open, selected, reachable: [id], nodes: [{ id, x, y, w, h (Bildschirm-Rechteck) }], confirm: { x, y, w, h, enabled, reason }, estimate: { length, time, cost, coverage } }` |
+| `state().wreck` | `{ parts: [{ id, kind: 'deck' \| 'drift', x, y, z, key, taken, hooked }], gap }` |
+| `state().trader` | `{ open, rows: [{ kind, label, enabled, reason }], sold, bought, part }` |
+| `state().mission.passage` | `{ dist, gateAt, length, nextWave, nextAt, gateDone, skipped }` |
+| `setVoyageSeed(n)` | Plan aus Seed neu (nur frischer Stand / Test) |
+| `voyagePlan(seed)` | Plan berechnen ohne Wirkung (Unit/E2E) |
+| `travelTo(node, { instant?, event? })` | Fahrt starten; `instant` springt zur Ankunft; `event` erzwingt Art für dieses Teilstück |
+| `advanceTrip(m)` | Strecke um m vorrücken (springt bis vor `eventAt`, nicht darüber hinaus) |
+| `forceEvent(kind)` | aktuelles Teilstück: Ereignis jetzt |
+| `setDrive(stage)` | Hebel |
+| `mapOpen()`, `mapTap(node)`, `mapConfirm()`, `mapClose()` | Karte wie Tippen |
+| `snagDrift(i)` | Treibgut i an den Haken (ohne Flug) |
+| `traderOpen()`, `traderTap(row)` | Tausch-Tafel |
+| `continueTrip()` | wie „Weiterfahren“ |
+| Touch | `press('TouchDrive')`; Karte über `mapTap` mit Bildschirm-Rechtecken prüfbar |
+
+---
+
+## 15. Abgleich mit dem Original
+
+**Grundsatz (PO, wie M4 14):** Beschrieben werden nur **allgemeine Genre-Mechaniken**. Keine Namen, Figuren, Orte, Levels,
+Begriffe, Grafik, Musik oder UI des Vorbilds. Alle Begriffe hier (Himmelskarte, Ankerplatz, Steuerpult, Fahrthebel, Zugsegel,
+Krämerfloß, Fanghaken, Plünderung, Mooszahn, Lichtbank, Gratwacht, Sturmkante, Schleierpass, Stille Bucht, Sturmgürtel) sind eigen.
+
+**Quellenlage:** Neue Suchen (Dez. 2026) lieferten keine Auszüge zur Reise-Mechanik des Vorbilds; die Seiten selbst waren nicht
+abrufbar. Es gelten die Befunde aus `docs/ESSENCE.md` (Abschnitte 4, 5) mit deren Markierungen. **Vieles ist unbekannt.**
+
+| Mechanik (allgemein) | Vorbild / Genre | Driftholm übernimmt | Driftholm ändert – warum |
+|---|---|---|---|
+| Die eigene Insel als bewegliche Basis | Kern der Prämisse: Man steuert eine eigene Insel als mobile Basis und navigiert durch den Himmel **[gesichert, ESSENCE Eckdaten/5]**; *wie* gesteuert wurde (frei, per Ziel, per Gebäude) ist **unbekannt** | Insel fährt zu Zielen, Spieler bleibt währenddessen als Figur auf ihr | Zielwahl auf einer Karte statt freiem Lenken (Säule 3, Handy-Bedienung); die Welt zieht vorbei, die Insel bleibt physikalisch fest (Leistung, Stabilität) |
+| Ruhe → Ausflug → Gefecht | Rhythmus aus Treiben/Bauen und Ausbrüchen; die Insel hält für Ausflüge auf fremde Inseln (u. a. per Jetpack) **[gesichert, ESSENCE 4]** | Beidrehen für Ereignisse; Ausflug per Jetpack auf das Wrack | zusätzlich Bergen **per Gleiter** (Fanghaken), damit beide Fortbewegungsarten zählen |
+| Kampagnen-/Missionsstruktur | Missionen nacheinander; Kritik: **repetitiv** **[gesichert, ESSENCE 4]**; ob es eine Karte mit Verzweigung gab: **unbekannt** | Missionen an Orten einer Reise | verzweigte Karte mit sichtbaren Kosten und Gegend-Hinweisen; jede Mission bringt ein neues Element (M3: Fahrt unter Beschuss) – direkte Antwort auf „repetitiv“ |
+| Zufallsereignisse unterwegs | Im Vorbild **nicht belegt**; Genre-üblich in Reise-/Roguelike-Spielen (Begegnungen zwischen Knoten) | Begegnungen auf Teilstücken | **deterministisch je Spielstand**, nur bei Erstbefahrung, mit Regeln (≥ 1 Wrack, ≤ 1 Hinterhalt je Weg) – keine Pechsträhne, kein Farmen; Plünderung statt Niederlage |
+| Handel | Im Vorbild **unbekannt**; Genre-üblich | Tausch gegen die eine Ressource | kein zweites Geld: Relikte ↔ Energie ↔ Kniff-Fortschritt; Kreislauf-Sperre über Preisabstand |
+| Bewegung kostet Ressource | Im Vorbild **unbekannt** | Antrieb aus der Energie | laufender Verbrauch im Kreis Wartung (bestehende Regeln), **Grundfahrt ohne Energie** – nie gestrandet (GDD 5: Frust vermeiden) |
+| Kämpfen während der Fahrt | Im Vorbild **unbekannt** (Quellen beschreiben Kämpfe auf/um Inseln, nicht ob während der Fahrt) | – | eigene Mission „Fahrt unter Beschuss“ mit Fahrthebel; Kopplung an den Vorrang aus M3.1 |
+
+Übernommen werden nur Mechaniken; Formen, Symbole, Kartenbild, Klänge, Begriffe und HUD sind eigen (ESSENCE 6.5, ART-DIRECTION).
+
+---
+
+## 16. Auswirkung auf bestehenden Code
+
+| Datei | Änderung |
+|---|---|
+| `src/config/tuning.ts` | Kap. 12; Typen `MissionId` + `m3`, `KniffId` + `sail`, `DriveStage`, `NodeId`, `LegId`, `TravelEventKind`, `WaveDef.at?` |
+| **neu** `src/systems/voyage.ts` | Plan (Seed, Regeln, Rückfall), Knoten/Teilstücke, Fahrt-Zustand, Antrieb (Bedarf je Stufe, Versorgung → Geschwindigkeit), Ereignis-Zustände Wrack/Händler/Hinterhalt, Schätzung fürs Infofeld – DOM-frei, Unit-testbar |
+| `src/systems/base.ts` | Antrieb als Verbraucher im Kreis Wartung (ausdrücklich, `held` beim Beidrehen); `MissionData.side` (Nebenwelle), Plünder-Grenze für den Herzstein |
+| `src/systems/mission.ts` | `m3`-Passage (Wellen nach `at`, Warteschlange `minGap`, Tor nach Strecke, Wellen entfallen), Nebenwelle `startSide(def)` mit Rückkehr nach `won`, Plünderung; `missionWaves/missionCalm/missionName` für `m3` |
+| `src/systems/progress.ts` | Kniff `sail`; `KNIFF_IDS` + `sail`; Fertigteil (`completeNext()` mit Erstattung) |
+| `src/systems/glider.ts` | Fanghaken (passiv, `snag`), Ereignis `snagged`, Abliefern bei `landed`, Rückkehr bei Zerstörung |
+| `src/systems/buildingMenu.ts` | Herzstein-Zeilen `map`/`continue`; Tausch-Tafel (gleiche Komponente wie Werkbank-Tafel); Karte als Tafel |
+| `src/systems/save.ts` | Version 5, `voyage`, `passage`, Migration v4 (rekursiv für Checkpoint/Startstand), Härtung 11.5 |
+| `src/input/input.ts`, `touch.ts` | `driveNext` (`KeyC`, `Pad11`, `TouchDrive`), Karten-Aktionen über bestehende `menu*`/`confirm`/`cancel`, Tippen auf Wegpunkte |
+| `src/ui/hud.ts`, `src/style.css` | Himmelskarte (DOM/SVG), Infofeld, Fahrthebel neben der Weiche, Wellen-Zeile mit Fahrt/Strecke, Segel-Zeichen an der Wartung, Sieg-Tafel-Knöpfe |
+| `src/world/sky.ts` | Wolkenversatz mit Umlauf |
+| **neu** `src/world/voyageView.ts` | Ankerplatz (Ankerinsel bauen/bewegen/entsorgen), Ferninseln, Felsnadeln/Torfelsen, Wrack, Krämerfloß, Treibgut, Steuerpult |
+| `src/world/island.ts` | vereinfachte Fern-Variante (wenig Segmente, ohne Collider-Daten) |
+| `src/audio/audio.ts` | Fahrtwind-Pegel, Taue, Ankunftsglocke, Seil-Klack, Hebel-Klack, Plünder-Klang |
+| `src/main.ts` | Nachbarinsel → Ankerplatz (bisheriger Mooszahn-Aufbau wird zur Ankerinsel von A), Kartenfluss, Debug-API 14, Missionsfolge über die Karte |
+| `tests/sim/harness.ts` | 13.1 |
+| Tests | M4 G3 (Herzstein-Zeilen), G37/G39 (Sieg-Tafel-Knöpfe, „Weiter: Sturmkante“ → „Zur Himmelskarte“), T8 (Missionsfolge über `travelTo('D', { instant: true })`), Werkbank-Kopf x/12 |
+
+---
+
+## 17. Abnahmekriterien
+
+`?test&webgl`, `setVoyageSeed(1)`, `setSeed(1)`, Zeiten Simulationszeit, sofern nicht anders angegeben.
+
+**Karte**
+
+| ID | Kriterium | Sollwert |
+|---|---|---|
+| R1 | Frischer Stand: `voyage.node 'A'`, `visited ['A']`, Plan erfüllt 5.2; Herzstein-Menü `['repair', 'workbench', 'map', 'close']`; `map` in M1-Ruhe öffnet die Karte, „Ablegen“ grau mit Grund „Erst die Mission abschließen“ | ja |
+| R2 | Sieg M1: Sieg-Tafel drei Knöpfe, „Zur Himmelskarte“ vorausgewählt → Karte offen, `reachable` = `['B', 'C']`, F gesperrt sichtbar | ja |
+| R3 | Infofeld A→B: 640 m, Zeit ≈ 1:20 ± 5 s, Kosten ≈ 80 ± 5 E, Gegend-Text; bei Speicher 0 Bernstein-Hinweis mit Abdeckung und Grundfahrt-Zeit, Knopf **aktiv** | ja |
+| R4 | Wahl per Tastatur (A/D), Gamepad (Steuerkreuz), Klick und Tippen ergibt denselben `selected`; nur erreichbare Nachbarn mit Knopf; Esc/B/✕ schließt | ja |
+| R5 | Figur auf Mooszahn: Knopf grau „Erst auf die eigene Insel zurück“; zurück auf der Heimatinsel: aktiv | ja |
+| R6 | Nach einer Fahrt: Teilstück durchgezogen mit Ereignis-Symbol; Wegpunkt mit offenen Relikten zeigt die Anzahl | ja |
+| R7 | Karte offen: Simulation läuft (Energie ändert sich, Zeitschalter wirkt), HUD-Gürtel/Weiche ausgeblendet; Touch: Szene zeichnet jedes 2. Bild | ja |
+
+**Fahrt**
+
+| ID | Kriterium | Sollwert |
+|---|---|---|
+| R8 | A–B mit Ereignis `calm` erzwungen, voller Speicher: Strecke 640 m in 80 s ± 2 s (ohne Ab-/Anlegen); Antriebs-Bedarf 1,0 ± 0,05 E/s im Kreis Wartung (`circles.maintenance.users` ≥ 1); gezogene Energie 80 ± 3 E | ja |
+| R9 | Speicher 0, nur Grundstrom: Insel fährt nie langsamer als 4,0 m/s − 1 %, kommt an; Bau läuft parallel weiter (beide teilen die Einnahme) | ja |
+| R10 | Ablegen: Mooszahn bewegt sich weg, Collider ab 40 m entfernt (`anchor.colliders false`), Mesh ab 400 m entsorgt; Ankunft B: Ankerinsel mit Relikt B1, Collider ab 40 m, Endlage Kante 12 ± 0,3 m | ja |
+| R11 | Unterwegs: Laufen, Bauen, Werkbank-Auftrag, Gleiterstart und -landung funktionieren; Zeitschnell erlaubt (3×) und verkürzt die Echtzeit entsprechend | ja |
+| R12 | Darstellung: Wolkenversatz wächst mit v, Ferninseln ziehen vorbei (≤ 6 Instanzen, keine Collider), Windlinien nur > 6 m/s; Windrad-Erzeugung unverändert (± 0) gegenüber Stillstand | ja |
+| R13 | Zurückfahren B→A: kein Ereignis (`plan` ignoriert befahrene Teilstücke), Kosten wie hin | ja |
+
+**Ereignisse allgemein**
+
+| ID | Kriterium | Sollwert |
+|---|---|---|
+| R14 | `voyagePlan(s)` für s = 1…1000: alle Regeln 5.2 erfüllt; gleicher Seed → gleicher Plan (bitgleich); Plan überlebt Speichern/Laden unverändert | ja |
+| R15 | Beidrehen bei `eventAt` ± 1 m; Antrieb `held` (0 E/s); Toast mit Ereignisart; Speichern | ja |
+| R16 | Nur Erstbefahrung: zweites Befahren desselben Teilstücks (beide Richtungen) ohne Ereignis | ja |
+
+**Wrack**
+
+| ID | Kriterium | Sollwert |
+|---|---|---|
+| R17 | Wrack legt an: Kante 10 ± 0,3 m, Höhe −3 ± 0,2 m; 2 Deck-Kisten, 2 Treibgut im erlaubten Raum (Abstand 40–75 m, Höhe −8…+22 m, ± 70° um Ankerplatz, ≥ 15 m voneinander, nicht in ± 20° um den Steg) | ja |
+| R18 | Bot-Skript Anlauf + Sprung + Jetpack vom Inselrand erreicht das Wrack 10/10, Rückweg 10/10 | ja |
+| R19 | Deck-Kiste aufsammeln → Glut-Relikt im Gürtel (bzw. Truhe), Speichern; Inhalte 2 verschiedene aus `deckPool` | ja |
+| R20 | Fanghaken: Gleiter fliegt ≤ 3,5 m an Treibgut → `hooked`; > 3,6 m → nicht; höchstens 2; Landung am Steg (auch Autopilot) liefert ab; Gleiter zerstört → Treibgut nach 4,0 s ± 1 Frame zurück am Platz | ja |
+| R21 | Erstes Wrack: ein Treibgut enthält Kniff-Rolle `sail` (→ `learned.sail` 1), `wrecksSeen` 1; zweites Wrack: kein `sail` | ja |
+| R22 | „Weiterfahren“ mit offenem Gut → Rückfrage; Bestätigen → Wrack treibt ab, Fahrt geht weiter; Figur auf dem Wrack → Zeile grau | ja |
+
+**Händler**
+
+| ID | Kriterium | Sollwert |
+|---|---|---|
+| R23 | Floß an der Kante (Spalt 0,6 ± 0,1 m); Kontextknopf „Handeln“ ≤ 3 m vom Planken-Ende, sonst nicht | ja |
+| R24 | Verkaufen: Kristall +20 E, Glut +35 E, 1 Stück je Tipp, nach 3 Stück alle Verkaufszeilen grau; Speicher voll → Zeile grau „Speicher voll“, kein Relikt verschwindet | ja |
+| R25 | Kaufen: −60 E, Relikt im Gürtel/Truhe; zu wenig Energie oder kein Platz → grau mit Grund; nur einmal | ja |
+| R26 | Fertigteil: billigster Kniff mit `learned > done` sofort fertig, 1 gewähltes Relikt weg, Energie unverändert; laufender Auftrag desselben Kniffs → `drawn` voll zurück; ohne lernbaren Kniff und ohne `sail` → statt dessen Zeile „Kniff-Rolle: Zugsegel“ | ja |
+| R27 | „Leb wohl – weiterfahren“ startet die Fahrt; jeder Handel speichert (`?test&save`, Neuladen mitten im Handel: Angebote wie vorher) | ja |
+
+**Hinterhalt**
+
+| ID | Kriterium | Sollwert |
+|---|---|---|
+| R28 | Beidrehen → Vorwarnung 10 s ± 1 Frame → Angriff; Gruppen laut 8.1 (Anzahl, Typ, Zeitversatz ± 1 Frame, Richtung inkl. `dirOffset` ± 5°); `mission.wavesDone`, `missionsWon`, `missionStart` unverändert | ja |
+| R29 | Im Hinterhalt: Werkbank-Auftrag `held`, Zeitschnell → Normal, Vorrang wirkt, Checkpoint geschrieben | ja |
+| R30 | Sieg: +30 E, 1 Glut-Relikt am Herzstein, nach 5 s Weiterfahrt automatisch | ja |
+| R31 | `damageHeart` bis 20 %: Hinterhalt endet sofort, Herz bleibt ≥ 20 %, Speicher −40 % ± 0,5 E, Gegner drehen ab, keine Belohnung, Fahrt geht weiter; Phase wieder `won` | ja |
+| R32 | Neuladen im Angriff → Stand vom Vorwarnungsbeginn, Hinterhalt beginnt erneut | ja |
+
+**Mission 3**
+
+| ID | Kriterium | Sollwert |
+|---|---|---|
+| R33 | Nach Sieg M2: Karte bietet nur `D-E` mit „Mission beginnen“; Bestätigen schreibt `missionStart` (angelegt an D), dann Ablegen; Hebel freigeschaltet, Hinweis-Toast 1× | ja |
+| R34 | Hebel: C / R3 / Touch-Knopf schalten drift → cruise → full → drift; Toast; wirkt zu Fuß, im Turm, im Gleiter, in der Bauansicht; nicht in Pause/Tafeln | ja |
+| R35 | Antriebs-Bedarf in der Passage: Fahrt 2,0 / Volle Fahrt 5,0 E/s (± 2 %), mit `sail` 1 × 0,8; Geschwindigkeit = 4 + (Stufe − 4) · Versorgung ± 0,05 m/s | ja |
+| R36 | Wellen beginnen bei `at` (Vorwarnung 15 s vorher) ± 1 Frame; fällige Welle wartet, bis die laufende endet + 10 s | ja |
+| R37 | Bei 1700 m ± 1 m: Insel hält; laufende Welle läuft zu Ende, nicht begonnene entfallen (`skipped`), Torwelle beginnt (Gruppen laut 9.3); danach Ankunft bei 1800 m → `won`, Sieg-Tafel „Durch den Schleier“ mit drei Knöpfen | ja |
+| R38 | `setDrive('full')` voll versorgt ab Start: Wellen 1–2 + Tor, `skipped` = [3, 4, 5]; `setDrive('drift')`: alle 5 + Tor | ja |
+| R39 | Belohnungen laut 9.3; Torwelle → `learned.sail` +1 | ja |
+| R40 | Niederlage → „Welle wiederholen“ setzt Strecke, Hebel, Welle vom Checkpoint (Strecke ± 0,1 m); „Mission neu beginnen“ → angelegt an D, Stand = `missionStart` | ja |
+
+**Missionsfolge, Speicher**
+
+| ID | Kriterium | Sollwert |
+|---|---|---|
+| R41 | Erste Ankunft an D: Mission 2 beginnt mit Ruhe 150 s, `missionStart` = Stand bei Ankunft; zweite Ankunft (M2 gewonnen): keine Mission | ja |
+| R42 | „Mission neu beginnen“ in M1 nach einer Reise: frischer Stand an A mit **demselben** Seed/Plan | ja |
+| R43 | v5 speichern/laden in jedem `trip.status` und Ereignis (11.2): Strecke ± 0,1 m, `drawn` ± 0,1 E, Wrack-Teile, Händler-Zähler; Treibgut am Haken liegt nach dem Laden wieder an seinem Platz | ja |
+| R44 | Migration v4: `m1` → A; `m2` (läuft) → D mit M2-Stand, Mooszahn-Relikte an A erhalten; `checkpoint`/`missionStart` migriert; keine Bauten/Gürtel/Truhe/Kniffe verloren | ja |
+| R45 | Härtung (11.5): fremde Knoten, `dist` 99999, Plan regelwidrig, `sold` 50, `trip` mitten in M2 → begrenzt/verworfen, kein Fehler | ja |
+
+**Touch**
+
+| ID | Kriterium | Sollwert |
+|---|---|---|
+| R46 | **640×360** Karte: Kartenfläche ≥ 380 × 300 px, jeder Wegpunkt-Tippbereich ≥ 44 px, Abstand der Wegpunkt-Mittelpunkte ≥ 56 px, „Ablegen“ ≥ 48 px hoch, ✕ ≥ 40 × 40 px; keine Überlappung von Kartenfläche, Infofeld, ✕ und Notch-Sicherheitsrand (Bounding-Box) | ja |
+| R47 | 844×390 und 863×360: gleiche Prüfungen | ja |
+| R48 | Ein Tipp auf einen Wegpunkt wählt ihn (kein Doppeltipp nötig); ein Tipp auf „Ablegen“ fährt los: Abfahrt mit **2 Tipps** ab offener Karte | ja |
+| R49 | Fahrthebel-Knopf ≥ 40 × 40 px, ≥ 6 px zur Weiche, keine Überlappung mit Zeitschalter, Pause, Medaillon, Gürtel (auch eingeklappt/aufgeklappt, M4 G16), Randmarkern; in Turm/Gleiter 80 % Deckkraft wie die Weiche; Tipp fängt die Berührung ab (kein Stick) | ja |
+| R50 | Tausch-Tafel und Herzstein-Zeile „Weiterfahren“: Zeilen ≥ 48 px, Tafel überlappt ✕ und Kontextknopf nicht; Gürtel bei offener Tafel ausgeblendet | ja |
+| R51 | Kontextknopf „Handeln“ erscheint am Planken-Ende und nur dort; Wrack-Rückfrage als Tafel-Zeilen ≥ 48 px | ja |
+
+**Regression, Leistung, Gefühl**
+
+| ID | Kriterium | Sollwert |
+|---|---|---|
+| R52 | Regression: M1 A1–A16, M2 B1–B62, M3 C1–C61, M3.1 E1–E34, M4 G1–G48 (G3, G37, G39, T8 angepasst) bestanden | ja |
+| R53 | Balance V1, V3, V4, V7a, V8, V14 erfüllt (Unit `m5balance`); V2, V5, V6, V7b, V9–V13 erfüllt oder Abweichung mit Begründung in 13.3 | ja / Messung |
+| R54 | Leistung V15 | Messung / Playtest |
+| R55 | Spielgefühl: Fahrt wirkt wie Fahrt (nicht wie Ladebildschirm); Ereignisse sind ohne Erklärung lesbar; der Fahrthebel ist eine echte Wahl; Karte am Handy treffsicher | Playtest |
+
+---
+
+## 18. Testplan
+
+### 18.1 Unit (`tests/unit/`)
+- `voyage.test.ts`: Plan-Regeln (1000 Seeds), Rückfall, Determinismus, Erstbefahrung, Schätzung (Zeit/Kosten/Abdeckung), Antrieb
+  Versorgung → Geschwindigkeit, Grundfahrt, Zugsegel-Faktor, Beidrehen/Weiterfahren-Zustände.
+- `trader.test.ts`: Preise, `sellMax`, Kreislauf-Sperre, Fertigteil mit/ohne laufenden Auftrag, Rollen-Ersatz.
+- `ambush.test.ts`: Nebenwelle ändert Missionsdaten nicht, Plünder-Grenze, Rückkehr nach `won`.
+- `passage.test.ts`: `at`-Zeitplan, `minGap`, Tor bei 1700 m, entfallende Wellen, Belohnungen, Checkpoint-Inhalt.
+- `save.test.ts`: v5 rund, Migration v4 (Tabelle 11.4), Härtung 11.5, Treibgut am Haken.
+- `m5balance.test.ts`: V1-Auszug, V3, V4, V7a, V8, V14.
+
+### 18.2 Sim (`npm run balance -- tests/sim/m5.test.ts`)
+V1–V15 laut 13.2, Ergebnistabelle in 13.3 (vorher/nachher wie M4).
+
+### 18.3 E2E (`tests/e2e/m5.spec.ts`, `tests/e2e/m5-touch.spec.ts`)
+
+| # | Ablauf | Kriterien |
+|---|---|---|
+| T1 | M1 per `startWave(5)` + `killAllEnemies` gewinnen → Sieg-Tafel → Karte → B wählen → Infofeld prüfen → Ablegen | R1–R4 |
+| T2 | Fahrt A–B mit `travelTo('B', { event: 'calm' })`, `advance` bis Ankunft; Energie/Zeit; Ankerinsel-Wechsel; B1 aufsammeln | R8, R10, R12 |
+| T3 | Speicher 0, Erzeuger zerstört → Fahrt kommt an; parallel Bau | R9 |
+| T4 | Wrack erzwingen: Jetpack-Skript zum Wrack und zurück, Deck-Kisten, `snagDrift` + Gleiter-Landung, echter Flug durch ein Treibgut (Autopilot-Kurs aus Debug), Gleiter zerstören → Rückkehr; Weiterfahren mit Rückfrage | R17–R22 |
+| T5 | Händler erzwingen: Handeln, alle Zeilenarten, Grenzen, Speichern/Neuladen mitten im Handel | R23–R27 |
+| T6 | Hinterhalt erzwingen: Gruppen, Sieg; zweiter Lauf `damageHeart` → Plünderung; Neuladen im Angriff | R28–R32 |
+| T7 | Plan-Determinismus im Browser (`voyagePlan` gleich Node-Ergebnis für Seeds 1–50); Rückfahrt ohne Ereignis | R13–R16 |
+| T8 | Missionsfolge: `travelTo('D', { instant: true })` → M2-Ruhe; M2 gewinnen → Karte → `D-E` → Passage mit `setDrive('full')` und `'drift'`, Tor, Sieg; Niederlage → Welle wiederholen / neu beginnen | R33–R41 |
+| T9 | Speicher: v5 in jedem Status, v4-Stände (`m1`, `m2` laufend, `m2` gewonnen), manipulierte Stände | R42–R45 |
+| **Touch** | | |
+| TT1 | 640×360 (`hasTouch`): Karte öffnen über Medaillon → Menü → Himmelskarte; Bounding-Box-Prüfung; `mapTap('B')` + Tipp auf „Ablegen“ | R46, R48 |
+| TT2 | 844×390, 863×360: wie TT1 | R47 |
+| TT3 | Passage: Hebel-Knopf in Fuß/Turm/Gleiter, Bounding-Box gegen Weiche, Zeitschalter, Gürtel (eingeklappt, aufgeklappt, kompakt im Kampf), Randmarker | R49 |
+| TT4 | Händler: Kontextknopf, Tafel-Zeilen, Gürtel ausgeblendet; Wrack-Rückfrage | R50, R51 |
+| TT5 | Screenshots `tests/e2e/screenshots/m5-*` (Karte, Fahrt, Wrack, Händler, Hinterhalt, Passage am Tor) je Größe für den Playtest | R55 |
+
+---
+
+## 19. Risiken
+
+| Risiko | Wirkung | Gegenmaßnahme |
+|---|---|---|
+| Nachbarinsel → Ankerplatz berührt viel Code in `main.ts` (Collider, Relikte, Funde, Deko, Debug `neighborIsland`) | Regressionen M2/M4 (N1–N3, K2, Mooszahn-Tests) | Etappe 1 baut zuerst den Ankerplatz **ohne Fahrt** um: A muss bitgleich zum heutigen Mooszahn stehen (Debug `neighborIsland()` liefert dieselben Werte), erst dann Fahrt |
+| „Insel bewegt sich nicht wirklich“ fühlt sich falsch an | Fahrt wirkt wie Kulisse | Parallaxe aus drei Ebenen (Wolken unten/oben, Ferninseln, Windlinien), scheinbarer Wind an Windrädern, Ablegen/Anlegen der Ankerinsel als sichtbarer Beweis; Playtest R55 |
+| Leistung am Handy: zweite Insel beim Anlegen + alte beim Ablegen, Ferninseln | Ruckler beim Inselwechsel | Ankerinsel-Aufbau verteilt über mehrere Bilder (Geometrie, dann Deko, dann Collider), Ferninseln vorgebaut beim Start, ohne Schatten; V15 früh auf dem Pixel 7 messen |
+| Fahrplan-Regeln zu eng/zu weit | immer dieselben Ereignisse bzw. Pechsträhnen | V14 misst Verteilung; Regeln und Lose sind Daten |
+| Glut-Relikte aus Wrack/Händler/Hinterhalt machen die Sturmkante leicht | M4-Balance kippt | Sockel-Grenze, V7b mit Obergrenze +9 Pp; Stellschraube 12.1/4 (Wrack-Inhalt teilweise Kristall) |
+| Mission 3: eine Hebel-Stellung dominiert | keine Entscheidung | V9/V10/V11 mit Ober- und Untergrenzen, Stellschrauben `passWindMul`, `full.rate`, Tor-Stärke |
+| Nebenwelle in der Phasenmaschine (Hinterhalt) verwechselt Missionsdaten | falsche `wavesDone`/Sieg | eigener `side`-Zweig, Unit `ambush.test.ts` prüft Unverändertheit; Checkpoint-Pfad wie M3 |
+| Touch-Platz oben links (Zeitschalter, Weiche, + Hebel) bei 640×360 | Überlappung, Fehltipps | Hebel nur sichtbar, wenn freigeschaltet und relevant; Bounding-Box-Prüfung R49; Ausweichplan: Hebel als vierter Eintrag *in* der aufgeklappten Weiche |
+| Migration v4 → v5 bei laufender Sturmkante | verlorene Mooszahn-Relikte | bleiben an A, Karte zeigt sie (R44) |
+| Umfang | Verzug | Etappen 20 – jede für sich spielbar und testbar |
+
+---
+
+## 20. Umsetzungs-Etappen (für einen Entwickler-Agenten, 3 Runden)
+
+**Etappe 1 – Karte, Fahrt, Ankerplatz (spielbare Reise ohne Ereignisse)**
+- Tuning-Blöcke `travel.map/nodes/legs/regions/drive/dock/visual`, Typen; `voyage.ts` (Knoten, Teilstücke, Fahrt-Zustand, Antrieb,
+  Schätzung; Plan zunächst nur `calm`).
+- Ankerplatz-Umbau (Mooszahn als Ankerinsel von A, bitgleich), Ab-/Anlegen, Ankerinseln B–E mit B1/C1.
+- Fahrt-Darstellung (Wolkenversatz, Ferninseln, Windlinien, scheinbarer Wind, Klang).
+- Himmelskarte (Desktop/Gamepad/Touch), Herzstein-Zeile `map`, Sieg-Tafel „Zur Himmelskarte“, Ankunft an D startet M2.
+- Speicher v5 (ohne Ereignis-Felder), Migration v4, Debug-API (Karte, Fahrt), Unit `voyage`/`save`, E2E T1–T3, TT1–TT2, R1–R13,
+  R41–R47, Messziele V1–V3.
+
+**Etappe 2 – Ereignisse**
+- Fahrplan mit Seed, Regeln, Rückfall (V14); Beidrehen/Weiterfahren.
+- Wrack (Insel, Deck-Kisten, Treibgut, **Fanghaken** im Gleiter), Kniff `sail`.
+- Händler (Floß, Kontextknopf, Tausch-Tafel inkl. Fertigteil/Rolle).
+- Hinterhalt (Nebenwelle, Plünderung, Checkpoint).
+- Speicher-Felder der Ereignisse, Debug-API, Harness `leg`/`ambush`, Unit `trader`/`ambush`, E2E T4–T7, TT4; R14–R32; V4–V7.
+
+**Etappe 3 – Mission 3 „Schleierpass“**
+- `missions.m3`, Passage in `mission.ts` (Zeitplan, `minGap`, Tor, entfallende Wellen), `passWindMul`.
+- Fahrthebel: Aktion `driveNext`, HUD (Desktop + Touch neben der Weiche), Segel-Zeichen, Wellen-Zeile mit Strecke, Zeitlupen-Zeile.
+- Felsnadeln, Torfelsen, Stille Bucht; Sieg-Tafel.
+- Checkpoint/`missionStart` der Passage, Harness `m3` mit Bot-Regeln, Messung V8–V13 und V15, Ergebnisse in 13.3;
+  E2E T8–T9, TT3, TT5; R33–R40, R48–R55.
+
+Jede Etappe endet mit grünem `npm run typecheck`, `npm test`, `npm run test:e2e` und einem spielbaren Stand.
+
+---
+
+## 21. Offene Fragen an den Product Owner (Standard ist entschieden)
+
+1. **Ankunft an der Sturmkante startet sofort die Ruhe** – oder soll man an D erst „Mission beginnen“ wählen? Standard: sofort,
+   vorher im Infofeld angekündigt (ein Schritt weniger am Handy).
+2. **Ereignis nur bei Erstbefahrung** – einverstanden, oder sollen spätere Fahrten eine kleine Chance auf Händler haben? Standard:
+   nur erste Befahrung (kein Farmen).
+3. **Plünderung statt Niederlage im Hinterhalt** (40 % Speicher) – zu mild/zu hart? Standard: 40 %.
+4. **Karte nur über Herzstein-Menü und Sieg-Tafel** – reicht das, oder wünschst du einen eigenen Karten-Knopf im HUD? Standard:
+   kein HUD-Knopf (Platz oben links ist knapp).
+5. **Fahrthebel erst ab Mission 3** – oder schon ab der ersten Fahrt? Standard: ab Mission 3 (neues Element dort einführen).
+6. **Mission 3 Länge** ≈ 3–7 min je nach Spielweise – passend für eine Handy-Sitzung? Standard: ja.
+7. **Wrack-Treibgut nur per Gleiter** – oder sollen auch Jetpack-Wege zu einzelnen Teilen führen? Standard: Deck = Jetpack,
+   Treibgut = Gleiter (beide Fähigkeiten zählen).
+8. **Gesperrter Ausblick „Sturmgürtel“** auf der Karte – Vorfreude oder Enttäuschung, solange nichts folgt? Standard: sichtbar.
