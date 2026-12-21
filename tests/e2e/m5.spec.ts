@@ -275,6 +275,15 @@ test.describe('M5 Reisen – Etappe 1 (Desktop/Gamepad)', () => {
     await advQ(page, 60 * 11);
     expect((await call(page, 'build', 4, 'windmill', 'crystal', { instant: true, free: true }))).toBeTruthy();
     await adv(page, 2);
+    // R11: Gleiter starten und per Autopilot wieder am Steg landen (der Gleiter fliegt im Bezugssystem der Insel)
+    expect(await call(page, 'gliderBoard')).toBe(true);
+    expect(await advUntil(page, "s.glider.state === 'flying'", 400)).toBeGreaterThan(0);
+    await advQ(page, 180);
+    expect(await call(page, 'gliderHome')).toBe(true);
+    const landed = await advUntil(page, "s.mode === 'foot' && s.glider.state === 'docked'", 60 * 90, 10);
+    log('T2b Gleiter gelandet nach Frames', landed);
+    expect(landed).toBeGreaterThan(0);
+    expect((await st(page)).voyage.trip).not.toBeNull();
     // Zeitschnell: 3 Simulationssekunden je Echtzeit-Sekunde
     await tap(page, 'KeyG');
     let s = await st(page);
