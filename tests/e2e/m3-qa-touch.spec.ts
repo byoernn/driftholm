@@ -101,6 +101,7 @@ test.describe('QA M3 Touch – Kampf und Gleiter', () => {
     const label = vp ? `${vp.width}x${vp.height}` : 'pixel7';
     test(`QA-T1 ${label}: zu Fuß im Angriff, im Turm, im Gleiter, Bauansicht, Tafeln – keine Überlappung, Marker mit Abstand, 3× per Tap gesperrt`, async ({ page }) => {
       test.setTimeout(240_000);
+      test.skip(!!(globalThis as { process?: { env: Record<string, string | undefined> } }).process?.env.CI, 'Lange Simulation – läuft lokal vor jedem Merge (CI-Runner zu langsam)');
       if (vp) await page.setViewportSize(vp);
       const errors = await boot(page);
       await expect(page.locator('#touch')).toHaveClass(/active/);

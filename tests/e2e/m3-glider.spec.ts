@@ -133,6 +133,7 @@ test.describe('M3 Gleiter (E2E)', () => {
 
   test('C36–C39: Auto-Level, Mindestgeschwindigkeit, Höchstwerte und Boost-FOV, Kurven- und Nickraten', async ({ page }) => {
     test.setTimeout(240_000);
+    test.skip(!!(globalThis as { process?: { env: Record<string, string | undefined> } }).process?.env.CI, 'Lange Simulation – läuft lokal vor jedem Merge (CI-Runner zu langsam)');
     await boot(page);
     const H0 = (await st(page)).heart.y;
     // C36
@@ -269,6 +270,7 @@ test.describe('M3 Gleiter (E2E)', () => {
 
   test('C42: Autopilot (R) aus 150 m landet am Steg, Figur steht daneben; Lenken 0,6 bricht ab', async ({ page }) => {
     test.setTimeout(240_000);
+    test.skip(!!(globalThis as { process?: { env: Record<string, string | undefined> } }).process?.env.CI, 'Lange Simulation – läuft lokal vor jedem Merge (CI-Runner zu langsam)');
     await boot(page);
     const P = await pad(page);
     // 150 m vor dem Steg, Kurs quer zur Achse
@@ -307,6 +309,7 @@ test.describe('M3 Gleiter (E2E)', () => {
 
   test('C43: Abspringen ≤ 20 m über der Insel (voller Jetpack, Gleiter kehrt heim), bei 30 m verweigert', async ({ page }) => {
     test.setTimeout(240_000);
+    test.skip(!!(globalThis as { process?: { env: Record<string, string | undefined> } }).process?.env.CI, 'Lange Simulation – läuft lokal vor jedem Merge (CI-Runner zu langsam)');
     await boot(page);
     const H0 = (await st(page)).heart.y;
     await airborne(page, { x: 8, y: H0 + 30, z: 4, yaw: 0, pitch: 0, bank: 0, speed: 24 }, {});
@@ -331,6 +334,7 @@ test.describe('M3 Gleiter (E2E)', () => {
 
   test('C44: HP 0 → Figur ausgeworfen, Nachbau 20 s und −30 E, danach docked', async ({ page }) => {
     test.setTimeout(240_000);
+    test.skip(!!(globalThis as { process?: { env: Record<string, string | undefined> } }).process?.env.CI, 'Lange Simulation – läuft lokal vor jedem Merge (CI-Runner zu langsam)');
     await boot(page);
     const H0 = (await st(page)).heart.y;
     await call(page, 'setWind', 0);

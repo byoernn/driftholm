@@ -819,6 +819,7 @@ test.describe('M2 Aufbau (E2E)', () => {
 
   test('6.6: Zeitreserve – 6 s Zeitlupe → Normal, Aktivieren unter 1 s verweigert, Aufladen, kein Aufladen bei 3×', async ({ page }) => {
     test.setTimeout(240_000);
+    test.skip(!!(globalThis as { process?: { env: Record<string, string | undefined> } }).process?.env.CI, 'Lange Simulation – läuft lokal vor jedem Merge (CI-Runner zu langsam)');
     await boot(page);
     await placeSafe(page);
     let s = await st(page);

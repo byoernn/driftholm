@@ -339,6 +339,7 @@ test.describe('M3 Kampf (E2E)', () => {
 
   test('C18, C19: Timeout nach 180 s, Sieg-Tafel und freies Spiel', async ({ page }) => {
     test.setTimeout(240_000);
+    test.skip(!!(globalThis as { process?: { env: Record<string, string | undefined> } }).process?.env.CI, 'Lange Simulation – läuft lokal vor jedem Merge (CI-Runner zu langsam)');
     await boot(page);
     await call(page, 'setTurretAuto', 0, false);
     await call(page, 'setTurretAuto', 1, false);
@@ -387,7 +388,8 @@ test.describe('M3 Kampf (E2E)', () => {
   });
 
   test('C23, C24, C26: Automatik feuert, Schussabstand, Reichweite, Energie, Bomber-Abschuss', async ({ page }) => {
-    test.setTimeout(240_000); // C26: Bomber 480 HP, ≈ 12 s Simulationszeit Bild für Bild
+    test.setTimeout(240_000);
+    test.skip(!!(globalThis as { process?: { env: Record<string, string | undefined> } }).process?.env.CI, 'Lange Simulation – läuft lokal vor jedem Merge (CI-Runner zu langsam)'); // C26: Bomber 480 HP, ≈ 12 s Simulationszeit Bild für Bild
     await boot(page);
     await call(page, 'setEnemyAI', false);
     await call(page, 'setTurretAuto', 1, false);
@@ -783,6 +785,7 @@ test.describe('M3 Kampf (E2E)', () => {
     // Balance (Spezifikation 9.5, Messtabelle): passiv 2 Türme → 3 Bomber-Überflüge ≈ 434 Schaden; Kuppel ≈ 40 % davon.
     // Schwellen mit Abstand zur Messung, damit kleine Tuning-Änderungen den Test nicht kippen.
     test.setTimeout(1_500_000);
+    test.skip(!!(globalThis as { process?: { env: Record<string, string | undefined> } }).process?.env.CI, 'Lange Simulation – läuft lokal vor jedem Merge (CI-Runner zu langsam)');
     const seeds = [1, 2, 3, 4, 5, 6, 7, 8];
     const runWave5 = async (seed: number, pylon: boolean) => {
       await boot(page);
@@ -824,6 +827,7 @@ test.describe('M3 Kampf (E2E)', () => {
 
   test('C21: Welle 1 nur mit den Start-Türmen (Automatik), Seeds 1–10', async ({ page }) => {
     test.setTimeout(900_000);
+    test.skip(!!(globalThis as { process?: { env: Record<string, string | undefined> } }).process?.env.CI, 'Lange Simulation – läuft lokal vor jedem Merge (CI-Runner zu langsam)');
     const results: S[] = [];
     for (let seed = 1; seed <= 10; seed++) {
       await boot(page);

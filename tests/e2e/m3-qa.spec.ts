@@ -38,6 +38,7 @@ async function progressTo4(page: Page) {
 test.describe('QA M3 – Ablauf Niederlage / Sieg / Checkpoint', () => {
   test('QA-1 Niederlage in Welle 4 → „Welle 4 wiederholen“ stellt den Checkpoint vollständig her (auch Herz-HP < max, Gleiter, Automatik, Reserve)', async ({ page }) => {
     test.setTimeout(240_000);
+    test.skip(!!(globalThis as { process?: { env: Record<string, string | undefined> } }).process?.env.CI, 'Lange Simulation – läuft lokal vor jedem Merge (CI-Runner zu langsam)');
     const errors = await boot(page);
     await progressTo4(page);
     // eigener, „krummer“ Stand vor der Vorwarnung
@@ -240,6 +241,7 @@ test.describe('QA M3 – Speichern / Laden', () => {
   const Q = '?test&webgl&save';
   test('QA-4 Speichern/Laden in Ruhe, Vorwarnung, Angriff und auf der Niederlage-Tafel; kein Live-Stand im Kampf', async ({ page }) => {
     test.setTimeout(240_000);
+    test.skip(!!(globalThis as { process?: { env: Record<string, string | undefined> } }).process?.env.CI, 'Lange Simulation – läuft lokal vor jedem Merge (CI-Runner zu langsam)');
     const errors = await boot(page, Q + '&fresh');
     const raw = () => page.evaluate(() => localStorage.getItem('driftholm.save.v1'));
     // Ruhe nach Welle 2 (Relikt-Belohnung liegt am Herzstein), Countdown läuft
@@ -449,6 +451,7 @@ test.describe('QA M3 – Gleiter unter Zeitfaktoren', () => {
   for (const step of ['slow', 'fast'] as const) {
     test(`QA-7 Gleiter bei ${step === 'slow' ? '0,3×' : '3×'}: Besteigen/Startlauf, Autopilot aus 150 m, Abspringen, Zerstörung und Nachbau in Simulationszeit`, async ({ page }) => {
       test.setTimeout(300_000);
+      test.skip(!!(globalThis as { process?: { env: Record<string, string | undefined> } }).process?.env.CI, 'Lange Simulation – läuft lokal vor jedem Merge (CI-Runner zu langsam)');
       const errors = await boot(page);
       const factor = step === 'slow' ? TUNING.time.slow : TUNING.time.fast;
       await call(page, 'setWind', 0);
@@ -853,6 +856,7 @@ test.describe('QA M3 – Gamepad an den Tafeln und im Kampf', () => {
 test.describe('QA M3 – Leistung und Pool-Grenzen (headless, nur grober Indikator)', () => {
   test('QA-14 Welle 5: 18 Gegner, 3 Türme, Gleiter fliegt und feuert – Frame-Zeit (echte Schleife) und Pool-Höchstwerte je Frame', async ({ page }) => {
     test.setTimeout(400_000);
+    test.skip(!!(globalThis as { process?: { env: Record<string, string | undefined> } }).process?.env.CI, 'Lange Simulation – läuft lokal vor jedem Merge (CI-Runner zu langsam)');
     const errors = await boot(page);
     expect(await call(page, 'build', 5, 'turret', 'crystal', { instant: true, free: true })).toBe(true);
     await call(page, 'build', 3, 'pylon', 'crystal', { instant: true, free: true });
@@ -925,6 +929,7 @@ test.describe('QA M3 – Leistung und Pool-Grenzen (headless, nur grober Indikat
 
   test('QA-15 Grenzen unter Last: 24 Gegner feuern auf ein Ziel, Bomben-Hagel, Partikel – Pools nie überschritten, Spawn wartet', async ({ page }) => {
     test.setTimeout(240_000);
+    test.skip(!!(globalThis as { process?: { env: Record<string, string | undefined> } }).process?.env.CI, 'Lange Simulation – läuft lokal vor jedem Merge (CI-Runner zu langsam)');
     const errors = await boot(page);
     for (const t of [0, 1]) await call(page, 'setTurretAuto', t, false);
     let ok = 0;

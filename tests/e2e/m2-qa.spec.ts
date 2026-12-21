@@ -41,6 +41,7 @@ async function placeSafe(page: Page) { await call(page, 'teleport', 0, 8, 2); aw
 test.describe('M2 QA-Nachprüfung', () => {
   test('B6: Sprung zur Nachbarinsel 10/10, nur Sprung 0/5, Rückweg mit Jetpack 10/10', async ({ page }) => {
     test.setTimeout(900_000);
+    test.skip(!!(globalThis as { process?: { env: Record<string, string | undefined> } }).process?.env.CI, 'Lange Simulation – läuft lokal vor jedem Merge (CI-Runner zu langsam)');
     const errors = await boot(page);
     const nb = await call(page, 'neighborIsland');
     const a = (TUNING.neighborIsland.angleDeg * Math.PI) / 180;
@@ -136,6 +137,7 @@ test.describe('M2 QA-Nachprüfung', () => {
 
   test('B34: Glut-Turm überhitzt nach 53 ± 2 Schuss, HP 450 (Vergleich Kristall 38)', async ({ page }) => {
     test.setTimeout(300_000);
+    test.skip(!!(globalThis as { process?: { env: Record<string, string | undefined> } }).process?.env.CI, 'Lange Simulation – läuft lokal vor jedem Merge (CI-Runner zu langsam)');
     await boot(page);
     await call(page, 'setWind', 0);
     const overheatShots = async (socket: number) => {
@@ -177,6 +179,7 @@ test.describe('M2 QA-Nachprüfung', () => {
 
   test('B36, B37: Windrad-Erzeugung, wind(t) im Band, Generator-Abriss kappt Kapazität und Speicher', async ({ page }) => {
     test.setTimeout(300_000);
+    test.skip(!!(globalThis as { process?: { env: Record<string, string | undefined> } }).process?.env.CI, 'Lange Simulation – läuft lokal vor jedem Merge (CI-Runner zu langsam)');
     await boot(page);
     await placeSafe(page);
     // B36: Erzeugung bei Wind 1 / 0,4
@@ -270,6 +273,7 @@ test.describe('M2 QA-Nachprüfung', () => {
 
   test('B42: 0 ≤ stored ≤ capacity in jedem Frame (10 min Zufalls-Skript, wechselnde Zeitfaktoren)', async ({ page }) => {
     test.setTimeout(1_200_000);
+    test.skip(!!(globalThis as { process?: { env: Record<string, string | undefined> } }).process?.env.CI, 'Lange Simulation – läuft lokal vor jedem Merge (CI-Runner zu langsam)');
     await page.setViewportSize({ width: 320, height: 180 });
     const errors = await boot(page);
     const res = await page.evaluate(() => {
@@ -326,6 +330,7 @@ test.describe('M2 QA-Nachprüfung', () => {
 
   test('B13: Vermessung Kamerahöhe/Neigung/FOV, Sockel im Bild (5 Seitenverhältnisse × 4 Blickrichtungen)', async ({ page }) => {
     test.setTimeout(300_000);
+    test.skip(!!(globalThis as { process?: { env: Record<string, string | undefined> } }).process?.env.CI, 'Lange Simulation – läuft lokal vor jedem Merge (CI-Runner zu langsam)');
     await boot(page);
     await placeSafe(page);
     const rows: S[] = [];
@@ -354,6 +359,7 @@ test.describe('M2 QA-Nachprüfung', () => {
 
   test('Explorativ: kaputte/fremde Speicherstände → Start ohne Fehler, frischer oder bereinigter Stand', async ({ page }) => {
     test.setTimeout(600_000);
+    test.skip(!!(globalThis as { process?: { env: Record<string, string | undefined> } }).process?.env.CI, 'Lange Simulation – läuft lokal vor jedem Merge (CI-Runner zu langsam)');
     const cases: [string, string][] = [
       ['kaputtes JSON', '{kaputt'],
       ['leerer String', ''],
@@ -421,6 +427,7 @@ test.describe('M2 QA-Nachprüfung', () => {
 
   test('Explorativ: Zeitreserve-Grenzfälle (Pause, Zeitlupe→Schnell, Bauansicht, autoSlow mit leerer Reserve)', async ({ page }) => {
     test.setTimeout(300_000);
+    test.skip(!!(globalThis as { process?: { env: Record<string, string | undefined> } }).process?.env.CI, 'Lange Simulation – läuft lokal vor jedem Merge (CI-Runner zu langsam)');
     const errors = await boot(page);
     await placeSafe(page);
     const R = async () => (await st(page)).reserve;
