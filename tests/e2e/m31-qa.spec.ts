@@ -108,6 +108,17 @@ function analyse(r: RunLog) {
   }
   return out;
 }
+/** Nachbesserung 2 (F1): angezeigte Rang-1-Zahl steigt in aufeinanderfolgenden Proben (0,5 s) nie */
+function noCountdownJump(r: RunLog) {
+  let lastN = Infinity, lastT = -1;
+  for (const q of r.samples) {
+    const m = q.eta.match(/(\d+):(\d\d)/);
+    if (!m) { lastN = Infinity; continue; }
+    const n = +m[1] * 60 + +m[2];
+    if (q.t - lastT <= 0.5 + 1e-6) expect(n, `Zahl bei ${q.t} s`).toBeLessThanOrEqual(lastN);
+    lastN = n; lastT = q.t;
+  }
+}
 /** Welle läuft (Kampf), Gegner ohne KI, Mission angehalten */
 async function combatCalm(page: Page, wave = 1) {
   await call(page, 'startWave', wave, { skipWarning: true });
@@ -152,6 +163,8 @@ test.describe('QA M3.1 – Vorwarnung, Ticken, Toasts in echten Wellen', () => {
     log('QA31-1 Proben während Stufe 2 (alle 0,5 s)', r.samples);
     expect(r.phase).toBe('won');
     expect(r.tickNoWarn, 'Ticken nur bei Stufe 2').toBe(0);
+    noCountdownJump(r);
+    for (const c of CIRC) expect(a[c].warnEp, `Stufe-2-Einsätze ${c}`).toBeLessThanOrEqual(1);
     // Ticken ≈ 2 Hz während der Warnzeit (Summe aller Kreise ist eine Obergrenze – das Ticken ist eins für alle)
     const warnAny = Math.max(...CIRC.map((c) => a[c].warnS));
     expect(r.ticks).toBeLessThanOrEqual(Math.ceil(CIRC.reduce((s, c) => s + a[c].warnS, 0) * PR.tickHz) + CIRC.reduce((s, c) => s + a[c].warnEp, 0) + 1);
@@ -196,7 +209,11 @@ test.describe('QA M3.1 – Vorwarnung, Ticken, Toasts in echten Wellen', () => {
     expect(r.tickNoWarn).toBe(0);
     const throttles = CIRC.reduce((s, c) => s + a[c].throttles, 0);
     expect(throttles, 'Szenario drosselt').toBeGreaterThan(0);
-    for (const c of CIRC) for (const l of a[c].leads) expect(l, `Vorlauf Stufe 2 vor Drosselung ${c}`).toBeGreaterThanOrEqual(6);
+    // erste Drosselung je Kreis mit Stufe-2-Vorlauf; danach tickt Stufe 2 dieses Kreises bis Wellenende nicht mehr (F2 – der
+    // gedrosselte Zustand ist sichtbar)
+    for (const c of CIRC) if (a[c].leads.length) expect(a[c].leads[0], `Vorlauf Stufe 2 vor Drosselung ${c}`).toBeGreaterThanOrEqual(6);
+    for (const c of CIRC) expect(a[c].warnEp, `Stufe-2-Einsätze ${c}`).toBeLessThanOrEqual(1);
+    noCountdownJump(r);
     // Toasts: Vorwarnungs-Toast nennt den Vorrang, Drossel-Toast je Kreis 1×, Hinweis 1×
     const texts = r.toasts.map((q) => q.text);
     expect(texts.some((t) => t === 'Räuber im Anflug · Vorrang: Abwehr [V]')).toBe(true);
@@ -295,7 +312,6 @@ test.describe('QA M3.1 – Pause, Tafeln, Checkpoint', () => {
 
   test('QA31-5 Niederlage während der Vorwarnung: Ticken endet mit der Sequenz, kein „Energie war knapp“; Wiederholen stellt Vorrang des Checkpoints her', async ({ page }) => {
     test.setTimeout(150_000);
-    test.fail(true, 'Befund F4: Hinweis „[T] Zeitlupe · [V] Vorrang wechseln“ der verlorenen Welle erscheint nach „Welle wiederholen“');
     await audioProbe(page);
     const errors = await boot(page);
     await call(page, 'setAutoMaintenance', true);
@@ -356,11 +372,11 @@ test.describe('QA M3.1 – Pause, Tafeln, Checkpoint', () => {
     log('QA31-5 nach Wiederholen: Phase / Vorrang / Toasts', [s.mission.phase, s.energy.priority, toasts]);
     expect(s.mission.phase).toBe('warning');
     expect(toasts.some((t) => t.startsWith('Energie war knapp'))).toBe(false);
-    // Checkpoint = Stand bei Beginn der Vorwarnung: Schild (die Umstellung in der Vorwarnung geht verloren)
+    // Vorrang = zuletzt gewählte Stellung (Nachbesserung 2, F3): zuletzt Schild (V in der Vorwarnung → Wartung, danach Schild)
     expect(s.energy.priority).toBe('shield');
     expect(toasts.some((t) => t === 'Räuber im Anflug · Vorrang: Schild [V]')).toBe(true);
     expect(errors).toEqual([]);
-    // zuletzt (bekannter Befund F4, test.fail): veraltete Kampf-Hinweise der verlorenen Welle gehören nicht in die neue Vorwarnung
+    // F4 (behoben in Nachbesserung 2): veraltete Kampf-Hinweise der verlorenen Welle gehören nicht in die neue Vorwarnung
     expect(afterRetry.some((t) => t.includes('gedrosselt') || t.includes('Zeitlupe'))).toBe(false);
   });
 
@@ -401,12 +417,15 @@ test.describe('QA M3.1 – Pause, Tafeln, Checkpoint', () => {
     log('QA31-6 Schuld nach Treffer (credit Schild) / frei', [s.energy.circles.shield.credit.toFixed(3), s.energy.free.toFixed(3)]);
     const live = await raw();
     log('QA31-6 Speicher im Angriff: Vorrang / Phase-Feld', [live.priority, live.mission?.phase]);
+    // Vorrang ist eine Spielerentscheidung (Nachbesserung 2, F3): der gespeicherte Checkpoint trägt die zuletzt gewählte Stellung
+    expect(live.checkpoint.priority).toBe('shield');
+    expect(live.mission?.phase).toBe('warning');
     // Neuladen (pagehide) → Welle beginnt erneut beim Checkpoint
     await reload(page, Q);
     s = await st(page);
     log('QA31-6 nach Neuladen: Phase / Vorrang / E / Kredite', [s.mission.phase, s.energy.priority, s.energy.stored.toFixed(2), CIRC.map((c) => s.energy.circles[c].credit)]);
     expect(s.mission.phase).toBe('warning');
-    expect(s.energy.priority).toBe('maintenance');
+    expect(s.energy.priority).toBe('shield');
     for (const c of CIRC) expect(s.energy.circles[c].credit).toBe(0);
     expect(Number.isFinite(s.energy.stored)).toBe(true);
     expect(s.energy.stored).toBeGreaterThanOrEqual(0);
@@ -493,8 +512,10 @@ test.describe('QA M3.1 – Bedienung', () => {
         const c = CIRC[['Abwehr', 'Schild', 'Wartung'].indexOf(name)];
         const k = s.energy.circles[c];
         const m = t.match(/drosselt in (\d+):(\d\d)/);
-        if (m) expect(Math.abs(+m[1] * 60 + +m[2] - k.eta)).toBeLessThanOrEqual(1.1);
+        // angezeigte Zahl = geglättete Stufe-2-Zahl (shown, aufgerundet; Nachbesserung 2, F1/F7)
+        if (m) { expect(k.warn).toBe(true); expect(Math.abs(+m[1] * 60 + +m[2] - Math.ceil(k.shown - 1e-9))).toBeLessThanOrEqual(1); }
         else if (/kein Bedarf/.test(t)) expect(k.demand).toBeLessThanOrEqual(PR.demandMin + 1e-9);
+        else if (/wird knapp/.test(t)) expect(k.pre || k.warn).toBe(true);
         else { const pc = t.match(/(\d+) %/); expect(pc, t).not.toBeNull(); expect(Math.abs(+pc![1] - k.supply * 100)).toBeLessThanOrEqual(1); }
         if (k.pre && !m) log(`QA31-8 ${name}: Stufe 1 aktiv, Liste ohne Prognose`, t);
       }

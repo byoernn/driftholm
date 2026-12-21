@@ -75,7 +75,11 @@ function longBuild(sim: BaseSim, socket = 2) {
 describe('M3.1 Vorrang und Schwellen (E1)', () => {
   it('E1: Standard Abwehr vor; Schwellen 0 / 30 / 70 E bei Kapazität 200; Schild vor bzw. Wartung vor', () => {
     const { sim } = setup({ gen: true });
+    // alle drei Kreise mit Verbrauchern (Nachbesserung 2, L4): Türme (vorgebaut), eingeschaltete Kuppel, laufende Reparatur
+    sim.build(3, 'pylon', 'crystal', { instant: true, free: true });
+    sim.damage(0, 50); sim.repair(0);
     sim.step(H);
+    expect(sim.circles.map((k) => k.users)).toEqual([true, true, true]);
     expect(sim.priority).toBe('defense');
     expect(sim.capacity).toBe(200);
     const fl = () => Object.fromEntries(sim.circles.map((k) => [k.circle, sim.floorOf(k.circle)]));
@@ -230,6 +234,7 @@ describe('M3.1 Verteilung (E3–E9)', () => {
   });
   it('E10 (Logik): Schild vor, Speicher 20 E (< 30) → Abwehr darf nicht zahlen (Notbetrieb), Grund „Schild“; Abwehr vor → zahlt', () => {
     const { sim } = setup({ gen: true });
+    sim.build(3, 'pylon', 'crystal', { instant: true, free: true });
     sim.setEnergy(20);
     sim.setPriority('shield');
     sim.step(H);

@@ -35,6 +35,12 @@ test.describe('M3.1 Energie-Vorrang (Desktop/Gamepad)', () => {
     // Kapazität 200 (Generator), Kampf
     expect(await call(page, 'build', 6, 'generator', 'crystal', { instant: true, free: true })).toBe(true);
     await combatCalm(page);
+    // alle Kreise mit Verbrauchern (Nachbesserung 2, L4: sonst rücken die übrigen auf): Kuppel an, wartender Auftrag
+    expect(await call(page, 'build', 3, 'pylon', 'crystal', { instant: true, free: true })).toBe(true);
+    // wartender automatischer Reparaturauftrag (Gleiter bleibt für den Modus-Test heil)
+    await call(page, 'setAutoMaintenance', true);
+    await call(page, 'damage', 1, 250);
+    await adv(page, 2);
     const s0 = await st(page);
     expect(s0.energy.capacity).toBe(200);
     expect(s0.energy.priority).toBe('defense');
@@ -97,6 +103,8 @@ test.describe('M3.1 Energie-Vorrang (Desktop/Gamepad)', () => {
     // Kapazität 100: Abwehr-Schwelle bei Schild vor 15 E; Wind 0 → Einnahme nur Grundstrom (Abwehr-Anteil 0,17 E/s < ein Schuss je 1,5 s)
     await call(page, 'setWind', 0);
     await combatCalm(page);
+    // eingeschaltete Kuppel: sonst hat Schild keine Verbraucher und die Abwehr rückt auf Rang 1 (Nachbesserung 2, L4)
+    await call(page, 'build', 3, 'pylon', 'crystal', { instant: true, free: true });
     await call(page, 'setPriority', 'shield');
     await enterTurret(page, 0);
     await call(page, 'setEnergy', 10);
@@ -106,8 +114,9 @@ test.describe('M3.1 Energie-Vorrang (Desktop/Gamepad)', () => {
     log('E10 Schild vor: heat / stored', [s.hud.heat, s.energy.stored.toFixed(2)]);
     expect(s.turret.starved).toBe(true);
     expect(s.hud.heat).toBe('Notbetrieb – Schild hat Vorrang');
-    // Speicher bleibt für den Schild (Notbetrieb kostet nichts)
-    expect(s.energy.stored).toBeGreaterThan(9.9);
+    // Speicher bleibt für den Schild (Notbetrieb kostet nichts): Abnahme höchstens die Grundlast der überladenen Kuppel (0,5 s)
+    const PY = TUNING.build.buildings.pylon;
+    expect(10 - s.energy.stored).toBeLessThanOrEqual(PY.drain * PY.boostDrainMul * 0.5 + 0.05);
     await call(page, 'setPriority', 'defense');
     const e0 = (await st(page)).energy.stored;
     await adv(page, 30);
@@ -249,11 +258,12 @@ test.describe('M3.1 Energie-Vorrang (Desktop/Gamepad)', () => {
     await call(page, 'setEnergy', 72);
     const toasts: string[] = [];
     let hint = '', hintFrames = 0;
-    for (let i = 0; i < 6 * 60; i++) {
-      await adv(page, 1);
+    // der Hinweis zählt ab dem tatsächlichen Anzeigen (nach dem Drossel-Toast, Nachbesserung 2 F4) – daher bis 12 s
+    for (let i = 0; i < 12 * 60; i += 2) {
+      await adv(page, 2);
       const s = await st(page);
       if (s.hud.toast && !toasts.includes(s.hud.toast)) toasts.push(s.hud.toast);
-      if (s.hud.priority.hint) { hint = s.hud.priority.hint; hintFrames++; }
+      if (s.hud.priority.hint) { hint = s.hud.priority.hint; hintFrames += 2; }
       if (i > 60 && !s.hud.priority.hint && hint) break;
     }
     const s = await st(page);
@@ -310,7 +320,8 @@ test.describe('M3.1 Energie-Vorrang (Desktop/Gamepad)', () => {
     const txt = await page.locator('#prio').innerText();
     log('E18 aufgeklappt', txt.replace(/\s+/g, ' '));
     expect(txt).toMatch(/Abwehr: (kein Bedarf|\d+ %)/);
-    expect(txt).toMatch(/Schild (drosselt in 0:\d\d|: \d+ %)/);
+    // Stufe 2 mit gemessener Prognose → „drosselt in“; sonst Stufe 1/Textform „wird knapp“ (Nachbesserung 2, F1/F7)
+    expect(txt).toMatch(/Schild( drosselt in 0:\d\d|: \d+ %|: wird knapp)/);
     expect(txt).toMatch(/Wartung: (kein Bedarf|\d+ %)/);
     await page.screenshot({ path: `${SHOTS}/m31-e18-zeitlupe.png` });
     // Reserve-Verbrauch mit und ohne Umschalten gleich
@@ -332,6 +343,9 @@ test.describe('M3.1 Energie-Vorrang (Desktop/Gamepad)', () => {
     const errors = await boot(page);
     await call(page, 'build', 6, 'generator', 'crystal', { instant: true, free: true });
     await combatCalm(page);
+    // Kerben nur für Kreise mit Verbrauchern (Nachbesserung 2, L4): Kuppel an, wartender Gleiter-Nachbau (kein Gleiterflug im Test)
+    await call(page, 'build', 3, 'pylon', 'crystal', { instant: true, free: true });
+    expect(await call(page, 'gliderDestroy')).toBe(true); // Nachbau wartet: Auftrag des Kreises Wartung
     await adv(page, 30);
     const check = async (want: Record<string, number>) => {
       const p = (await st(page)).hud.priority;
@@ -346,6 +360,14 @@ test.describe('M3.1 Energie-Vorrang (Desktop/Gamepad)', () => {
     await adv(page, Math.ceil(PR.notchMoveTime * 60) + 4);
     const b = await check({ defense: PR.floors[1], maintenance: PR.floors[2] });
     log('E19 Kerben vorher / nachher', [a, b]);
+    // L4: Kuppel aus → Schild ohne Verbraucher, keine Kerbe; Wartung rückt auf Rang 2 (15 %)
+    await call(page, 'togglePylon', 3);
+    await adv(page, Math.ceil(PR.notchMoveTime * 60) + 4);
+    await page.waitForTimeout(PR.notchMoveTime * 1000 + 150); // CSS-Übergang läuft in Echtzeit
+    await check({ maintenance: PR.floors[1] });
+    expect((await st(page)).energy.circles.shield.active).toBe(false);
+    await call(page, 'togglePylon', 3);
+    await adv(page, Math.ceil(PR.notchMoveTime * 60) + 4);
     const rr = await call(page, 'hudRects');
     for (const k of ['prioDefense', 'prioShield', 'prioMaint']) { expect(rr[k].visible).toBe(true); expect(rr[k].w).toBeGreaterThanOrEqual(26); }
     await page.screenshot({ path: `${SHOTS}/m31-e19-desktop.png` });
@@ -518,6 +540,77 @@ async function prioRects(page: Page) {
     return { btns, prio: pb, over, W: innerWidth, H: innerHeight, opacity: getComputedStyle(prio).opacity };
   }, OTHERS);
 }
+
+test.describe('M3.1 Nachbesserung 2', () => {
+  test('F5: Gleiter-Hinweis sofort beim Einsteigen (verdrängter Toast kommt danach), Gerät-Schlüssel erst beim Anzeigen, beim Aussteigen weg', async ({ page }) => {
+    test.setTimeout(120_000);
+    const errors = await boot(page);
+    await page.evaluate(() => localStorage.removeItem('driftholm.hint.gliderPitch'));
+    // sichtbarer Toast vor dem Einsteigen
+    await call(page, 'build', 3, 'pylon', 'crystal', { instant: true, free: true });
+    await adv(page, 1);
+    expect((await st(page)).hud.toast).toBe('Bau fertig: Schildpylon');
+    expect(await page.evaluate(() => localStorage.getItem('driftholm.hint.gliderPitch'))).toBeNull();
+    expect(await call(page, 'gliderBoard')).toBe(true);
+    await adv(page, 1);
+    expect((await st(page)).hud.toast).toBe('Maus hoch = Nase runter · umstellbar im Pausemenü');
+    expect(await page.evaluate(() => localStorage.getItem('driftholm.hint.gliderPitch'))).toBe('1');
+    // aussteigen, solange der Hinweis noch steht: Hinweis verschwindet, der verdrängte Toast kommt danach
+    await advUntil(page, "s.glider.state === 'flying'", 400);
+    await call(page, 'gliderExit');
+    const seen: string[] = [];
+    for (let i = 0; i < 20; i++) { await adv(page, 6); const t = (await st(page)).hud.toast; if (t && !seen.includes(t)) seen.push(t); }
+    log('F5 nach dem Aussteigen', seen);
+    expect(seen.some((t) => t.includes('Nase'))).toBe(false);
+    expect(seen).toContain('Bau fertig: Schildpylon');
+    expect(errors).toEqual([]);
+  });
+
+  test('F6: Vorwarnungs-Toast „Räuber im Anflug · Vorrang“ steht vor anderen wartenden Toasts', async ({ page }) => {
+    test.setTimeout(120_000);
+    const errors = await boot(page);
+    await call(page, 'setAutoMaintenance', true);
+    await call(page, 'build', 3, 'pylon', 'crystal', { instant: true, free: true });
+    await adv(page, 1);
+    // Herz-Erinnerung reiht sich hinter den sichtbaren Toast
+    await call(page, 'setHeartHp', TUNING.heart.hp - 100);
+    await adv(page, 2);
+    await call(page, 'setPriority', 'maintenance');
+    await call(page, 'startWave', 1);
+    const seen: string[] = [];
+    for (let i = 0; i < 80; i++) { await adv(page, 6); const t = (await st(page)).hud.toast; if (t && !seen.includes(t)) seen.push(t); }
+    log('F6 Reihenfolge', seen);
+    const iWarn = seen.indexOf('Räuber im Anflug · Vorrang: Wartung [V]');
+    const iHeart = seen.findIndex((t) => t.startsWith('Herzstein beschädigt'));
+    expect(iWarn).toBeGreaterThanOrEqual(0);
+    expect(iHeart).toBeGreaterThan(iWarn);
+    expect(errors).toEqual([]);
+  });
+
+  test('L4: Schild vor ohne Kuppel – Abwehr Rang 1 (Schwelle 0, keine Kerben), Liste nach Rang mit Schild „kein Bedarf“', async ({ page }) => {
+    const errors = await boot(page);
+    await call(page, 'build', 6, 'generator', 'crystal', { instant: true, free: true });
+    await combatCalm(page);
+    await call(page, 'setPriority', 'shield');
+    await call(page, 'setEnergy', 16);
+    await adv(page, 10);
+    const s = await st(page);
+    expect(s.energy.circles.shield.users).toBe(false);
+    expect(s.energy.circles.defense.rank).toBe(1);
+    expect(s.energy.circles.defense.floor).toBe(0);
+    expect(s.hud.priority.notches.length).toBe(0);
+    // Zeitlupe: Liste nach Rang (Abwehr oben), Schild „kein Bedarf“
+    await call(page, 'setReserve', 8);
+    await tap(page, 'KeyT');
+    await adv(page, 20);
+    const txt = (await page.locator('#prio').innerText()).replace(/\s+/g, ' ');
+    log('L4 Liste', txt);
+    expect(txt).toMatch(/Schild: kein Bedarf/);
+    const order = await page.evaluate(() => [...document.querySelectorAll('#prio .pl')].sort((a, b) => a.getBoundingClientRect().y - b.getBoundingClientRect().y).map((el) => (el as HTMLElement).innerText.split(/[: ]/)[0]));
+    expect(order[0]).toBe('Abwehr');
+    expect(errors).toEqual([]);
+  });
+});
 
 test.describe('M3.1 Touch-Weiche', () => {
   test.use(phone);

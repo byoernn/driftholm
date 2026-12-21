@@ -235,6 +235,9 @@ test.describe('QA M3.1 – Touch-Weiche gegen alle HUD-Elemente', () => {
     for (let i = 0; i < 100; i++) { await adv(page, 6); const t = (await st(page)).hud.toast; if (t && !toasts.includes(t)) toasts.push(t); }
     log('QA31-T3 Toasts Vorwarnung', toasts);
     expect(toasts).toContain('Räuber im Anflug · Vorrang: Wartung');
+    // F5/F6 (Nachbesserung 2): Gleiter-Hinweis gilt nur im Gleiter; die Vorwarnung kommt vor anderen wartenden Toasts
+    expect(toasts.some((t) => t.includes('Nase'))).toBe(false);
+    expect(toasts.indexOf('Räuber im Anflug · Vorrang: Wartung')).toBeLessThanOrEqual(1);
     await call(page, 'setMissionPhase', 'attack');
     await call(page, 'setEnemyAI', false);
     await call(page, 'killAllEnemies');

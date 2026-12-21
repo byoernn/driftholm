@@ -32,7 +32,7 @@ export interface PrioCircleHud {
   state: 'full' | 'throttled' | 'idle';
   /** Vorwarnung Stufe 2 (Ticken) bzw. Stufe 1 (still, nur Kerbe) */
   warn: boolean; pre: boolean; held: number;
-  /** Versorgung 0..100 (%) und Prognose (s) oder −1 */
+  /** Versorgung 0..100 (%) und angezeigte Prognose (s, geglättet, nur Stufe 2 mit gemessener Prognose) oder −1 */
   pct: number; eta: number;
 }
 export interface PrioHud {
@@ -328,8 +328,10 @@ export class Hud {
       // Liste (Zeitlupe) nach Rang sortiert: Vorrang oben
       if (c.rank !== b.rank) { b.rank = c.rank; b.label.style.order = String(c.rank); }
       if (p.expanded) {
-        const etaS = c.state === 'full' && c.eta >= 0 ? Math.floor(c.eta) : -1;
-        const tk = key + 128 * (etaS + 1) + 128 * 100000 * (c.pct + 1) + 128 * 100000 * 1000 * c.held;
+        // einheitlich aufgerundet wie der Rang-1-Text (F7)
+        const etaS = c.state === 'full' && c.eta >= 0 ? Math.max(0, Math.ceil(c.eta - 1e-9)) : -1;
+        const short = c.state === 'full' && etaS < 0 && (c.warn || c.pre);
+        const tk = key + 128 * (etaS + 1) + 128 * 100000 * (c.pct + 1) + 128 * 100000 * 1000 * c.held + (short ? 0.5 : 0) + (c.pre ? 0.25 : 0);
         if (tk !== b.textKey) {
           b.textKey = tk;
           const name = CIRCLE_NAMES[c.circle];
@@ -337,6 +339,8 @@ export class Hud {
           if (c.state === 'idle') text = `${name}: kein Bedarf`;
           else if (c.state === 'throttled') text = `${name}: ${c.pct} %`;
           else if (etaS >= 0) text = `${name} drosselt in ${Math.floor(etaS / 60)}:${String(etaS % 60).padStart(2, '0')}`;
+          // Stufe 1 (Kerbe gelb) bzw. Stufe 2 ohne verlässliche Zahl: der Grund fürs Gelb, ohne Zahl (F7)
+          else if (short) text = `${name}: wird knapp`;
           else text = `${name}: ${c.pct} %`;
           if (c.held > 0) text += ` · ${c.held} wartet`;
           b.label.textContent = text;
@@ -475,6 +479,8 @@ export class Hud {
     this.toastEl.classList.add('show');
     this.toastTimer = time;
   }
+  /** Sichtbaren Toast sofort ausblenden (z. B. Gleiter-Hinweis beim Aussteigen). */
+  hideToast() { this.toastTimer = 0; this.toastEl.classList.remove('show'); }
   get toastVisible() { return this.toastTimer > 0; }
   get toastText() { return this.toastTimer > 0 ? this.toastEl.textContent ?? '' : ''; }
 

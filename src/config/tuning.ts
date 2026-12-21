@@ -219,9 +219,13 @@ export const TUNING = {
        * (Mittel über mindestens warnAvgMinT s Sim) und dem Dauerverbrauch (Kuppeln, Wartung). Anflug bzw. laufende Salve zählen
        * nur, wenn ein Gegner in ≤ warnArriveMax s eintrifft und die erschienenen Gegner mehr als Reserve / warnNeedMargin brauchen:
        * Bedarf = Trefferpunkte · Abnahme des Speichers je abgebautem Trefferpunkt im Kampf (Vorgabe warnNeedPerHp E/TP für die
-       * ersten warnNeedPriorHp TP). Nach einer Drosselung tickt Stufe 2 erst wieder ab Schwelle + warnRearm (Anteil der Kapazität).
+       * ersten warnNeedPriorHp TP). Nach einer Drosselung tickt Stufe 2 desselben Kreises bis zum Wellenende nicht mehr (außer
+       * nach einem Vorrang-Wechsel; Nachbesserung 2, F2).
+       * Angezeigte Zahl (F1): nur aus der gemessenen Prognose, fällt höchstens 1 s je s, steigt nie; weicht die Prognose um mehr
+       * als warnShowJump s ab (gemessen höher oder Salven-Prognose tiefer), wechselt die Anzeige bis zum Ende der Stufe-2-Phase auf
+       * die Textform („wird knapp“).
        */
-      warnAvgMinT: 10, warnArriveMax: 8, warnNeedPerHp: 0.15, warnNeedPriorHp: 200, warnNeedMargin: 0.5, warnRearm: 0.05,
+      warnAvgMinT: 10, warnArriveMax: 8, warnNeedPerHp: 0.15, warnNeedPriorHp: 200, warnNeedMargin: 0.5, warnShowJump: 5,
       /** Glättung des Kuppel-Versorgungsgrads (s): Anstieg; Abfall (Nachklingen, M3.1 Nachtrag) */
       supplySmoothing: 0.5,
       supplyFall: 1.5,

@@ -98,8 +98,22 @@ export interface CircleState {
   /** Prognose Stufe 1 (s Sim) oder null: pessimistisch mit gehaltenem Schussbedarf und Anflug */
   etaPre: number | null;
   preClearT: number;
-  /** Stufe 2 scharf (nach einer Drosselung erst wieder über Schwelle + warnRearm) */
+  /** Stufe 2 scharf (nach einer Drosselung in einer Welle erst wieder nach einem Vorrang-Wechsel bzw. in der nächsten Welle) */
   rearm: boolean;
+  /**
+   * Nachbesserung 2 (L4): Kreis hat Verbraucher (Schild: eingeschaltete Kuppel; Wartung: laufender/wartender Auftrag; Abwehr:
+   * Turm). Kreise ohne Verbraucher zählen bei der Rangvergabe für Schwellen nicht – die übrigen rücken auf.
+   */
+  users: boolean;
+  /**
+   * Nachbesserung 2 (F1): angezeigte Countdown-Zahl (s Sim) während Stufe 2 oder null = Textform („wird knapp“). Nur aus der
+   * gemessenen Prognose (Kampf-Mittel/Dauerverbrauch, etaMeasured), fällt höchstens 1 s je s und steigt nie.
+   */
+  shown: number | null;
+  /** Countdown in dieser Stufe-2-Phase auf Textform festgelegt (Prognose stieg um mehr als warnShowJump) */
+  shownLock: boolean;
+  /** Stufe-2-Prognose nur aus gemessener Bilanz (Kampf-Mittel, Dauerverbrauch) – ohne Anflug-/Salven-Zweig */
+  etaMeasured: number | null;
   /** zweckgebundenes Guthaben (E, Teil von stored) */
   credit: number;
   /** wartende automatische Aufträge */
@@ -110,7 +124,7 @@ export interface CircleState {
 }
 
 const newCircle = (circle: EnergyCircle): CircleState => ({
-  circle, rank: 1, floor: 0, demand: 0, got: 0, supply: 1, throttled: false, active: false, warn: false, eta: null, clearT: 0, pre: false, etaPre: null, preClearT: 0, rearm: true, credit: 0, held: 0, req: 0, paid: 0,
+  circle, rank: 1, floor: 0, demand: 0, got: 0, supply: 1, throttled: false, active: false, warn: false, eta: null, clearT: 0, pre: false, etaPre: null, preClearT: 0, rearm: true, users: true, shown: null, shownLock: false, etaMeasured: null, credit: 0, held: 0, req: 0, paid: 0,
 });
 
 export function freshMission(): MissionData {
@@ -316,16 +330,31 @@ export class BaseSim {
   /** Kampf = Mission in warning/attack (Schwellen, Halten, Kuppeln scharf). */
   get inCombat(): boolean { const p = this.mission.phase; return p === 'warning' || p === 'attack'; }
 
-  /** Rang (1..3) eines Kreises nach Vorrang: Vorrang zuerst, die übrigen in fester Reihenfolge. */
-  rankOf(c: EnergyCircle): number {
-    if (c === this.priority) return 1;
-    let r = 2;
-    for (const o of TUNING.energy.priority.order) {
-      if (o === c) return r;
-      if (o !== this.priority) r++;
+  /**
+   * Rang (1..3) eines Kreises nach Vorrang: Vorrang zuerst, die übrigen in fester Reihenfolge. Nachbesserung 2 (L4): Kreise ohne
+   * Verbraucher (circle.users) zählen nicht – sie stehen hinten, die übrigen rücken auf (sonst hielte „Schild vor“ ohne Kuppel
+   * die Abwehr an der 15-%-Schwelle fest). Zwischengespeichert in updateRanks (je Schritt und bei Vorrang-Wechsel).
+   */
+  rankOf(c: EnergyCircle): number { return this.ranks[CIRCLES.indexOf(c)]; }
+  private readonly ranks = [1, 2, 3];
+  /** Reihenfolge nach Vorrang ohne Rücksicht auf Verbraucher (Spezifikation 4.1), je Stellung vorberechnet */
+  private static readonly nominal: Record<EnergyCircle, number[]> = Object.fromEntries(CIRCLES.map((p) =>
+    [p, [p, ...TUNING.energy.priority.order.filter((o) => o !== p)].map((c) => CIRCLES.indexOf(c))])) as Record<EnergyCircle, number[]>;
+  /** Hat der Kreis Verbraucher? (Schild: eingeschaltete Kuppel; Wartung: laufender oder wartender Auftrag; Abwehr: Turm) */
+  private computeUsers() {
+    let d = false, sh = false, m = false;
+    for (const s of this.sockets) {
+      if (s.state === 'ready' && s.type === 'turret') d = true;
+      else if (s.state === 'ready' && s.type === 'pylon' && s.on) sh = true;
+      if ((s.state === 'building' && !s.free) || (s.state === 'ready' && s.repairing)) m = true;
     }
-    return 3;
+    const g = this.glider;
+    if (this.heartRepairing || g.state === 'rebuilding' || (g.state === 'docked' && this.gliderAtPad && g.hp < TUNING.glider.hp)) m = true;
+    const cs = this.circles, r = this.lastReq;
+    // wer im letzten Schritt Energie angefordert hat, hat offensichtlich einen Verbraucher (auch ohne Gebäude, z. B. Tests)
+    cs[0].users = d || r[0]; cs[1].users = sh || r[1]; cs[2].users = m || r[2];
   }
+  private readonly lastReq = [false, false, false];
   circle(c: EnergyCircle): CircleState { return this.circles[CIRCLES.indexOf(c)]; }
   /** Schwelle eines Kreises in E: nur im Kampf (in Ruhe ziehen alle bis 0). */
   floorOf(c: EnergyCircle): number {
@@ -371,6 +400,9 @@ export class BaseSim {
     // neue Schwellen: Vorwarnung Stufe 2 wieder scharf (die Lage ist neu, Spezifikation 6.4.2)
     if (c !== this.priority) for (const k of this.circles) k.rearm = true;
     this.priority = c;
+    // Nachbesserung 2 (F3): Vorrang ist eine Spielerentscheidung, kein Weltzustand – der Checkpoint übernimmt die zuletzt gewählte
+    // Stellung („Welle wiederholen“, Neuladen im Kampf)
+    if (this.checkpoint) this.checkpoint.priority = c;
     this.updateRanks();
     return true;
   }
@@ -381,11 +413,15 @@ export class BaseSim {
     return this.priority;
   }
   private updateRanks() {
+    this.computeUsers();
+    const ord = BaseSim.nominal[this.priority];
+    let r = 1;
+    for (let pass = 0; pass < 2; pass++) for (const i of ord) if (this.circles[i].users === (pass === 0)) this.ranks[i] = r++;
     for (const k of this.circles) { k.rank = this.rankOf(k.circle); k.floor = this.floorOf(k.circle); }
   }
   private resetCircles() {
     for (const k of this.circles) {
-      k.demand = 0; k.got = 0; k.supply = 1; k.throttled = false; k.active = false; k.warn = false; k.eta = null; k.clearT = 0; k.pre = false; k.etaPre = null; k.preClearT = 0; k.rearm = true; k.credit = 0; k.held = 0; k.req = 0; k.paid = 0;
+      k.demand = 0; k.got = 0; k.supply = 1; k.throttled = false; k.active = false; k.warn = false; k.eta = null; k.clearT = 0; k.pre = false; k.etaPre = null; k.preClearT = 0; k.rearm = true; k.shown = null; k.shownLock = false; k.etaMeasured = null; k.credit = 0; k.held = 0; k.req = 0; k.paid = 0;
     }
     this.updateRanks();
   }
@@ -891,10 +927,12 @@ export class BaseSim {
       const H0 = PR.warnNeedPriorHp;
       this.nearNeed = this.stepThreatNear * Math.max(0, this.fightDrop + PR.warnNeedPerHp * H0) / (this.hpRemoved + H0);
     }
+    for (let i = 0; i < 3; i++) this.lastReq[i] = this.circles[i].req > 0;
     for (const c of this.circles) {
       c.demand += (c.req / h - c.demand) * k;
       c.got += (c.paid / h - c.got) * k;
-      if (c.demand < 1e-9) c.demand = 0;
+      // ohne Verbraucher (L4) kein Bedarf: kein Nachklingen der Glättung (sonst „gedrosselt“ einer gerade ausgeschalteten Kuppel)
+      if (c.demand < 1e-9 || (!c.users && c.req <= 0)) c.demand = 0;
       if (c.got < 1e-9) c.got = 0;
       // Guthaben ohne Verbraucher löst sich auf (sonst bliebe Energie zweckgebunden liegen); Schuld bleibt bis zur Tilgung
       if (c.demand <= PR.demandMin && c.credit > 0) c.credit = 0;
@@ -927,7 +965,7 @@ export class BaseSim {
       if (active && !c.active) { this.events.push({ kind: 'circleThrottled', circle: c.circle, rank: c.rank }); this.combatThrottled = true; }
       if (!c.throttled) c.active = false; else if (active) c.active = true;
       // Prognose und Vorwarnung in zwei Stufen (je mit Hysterese)
-      let eta: number | null = null, etaPre: number | null = null;
+      let eta: number | null = null, etaPre: number | null = null, measured: number | null = null;
       if (combat && hasDemand && !c.throttled) {
         const m = Math.max(0, free - floor);
         // Stufe 1: pessimistischste der drei Abnahmen
@@ -941,6 +979,8 @@ export class BaseSim {
         let steady = -this.income;
         for (let i = 1; i < 3; i++) if (cs[i].floor <= floor + 1e-9) steady += cs[i].demand;
         if (steady > minDrain) eta = Math.min(eta ?? Infinity, m / steady);
+        // gemessene Prognose (Grundlage der angezeigten Zahl, F1) – ohne den Anflug-/Salven-Zweig
+        measured = eta;
         // (Schüsse ziehen nur bis zur Schwelle der Abwehr – liegt sie über der von c, zählt die Salve für c nicht)
         // (laufende Vorwarnung: Ankunftsgrenze um die Hysterese warnEtaClear − warnEta weiter, kein Flackern an der Grenze)
         const soon = arrive <= PR.warnArriveMax + (c.warn ? PR.warnEtaClear - PR.warnEta : 0);
@@ -948,9 +988,14 @@ export class BaseSim {
       }
       c.eta = eta;
       c.etaPre = etaPre;
-      if (!combat || c.throttled) { c.warn = c.pre = false; c.clearT = c.preClearT = 0; c.rearm = !combat; continue; }
-      // nach einer Drosselung tickt Stufe 2 erst wieder, wenn der Speicher warnRearm über der Schwelle war (kein Dauerticken an der Schwelle)
-      if (!c.rearm && free > floor + PR.warnRearm * cap) c.rearm = true;
+      c.etaMeasured = measured;
+      if (!combat || c.throttled) {
+        c.warn = c.pre = false; c.clearT = c.preClearT = 0; c.shown = null; c.shownLock = false;
+        // Nachbesserung 2 (F2): nach einer Drosselung (mit Bedarf) tickt Stufe 2 dieses Kreises bis zum Wellenende nicht mehr –
+        // der gedrosselte Zustand ist sichtbar (bernstein); nur ein Vorrang-Wechsel macht wieder scharf (setPriority)
+        if (!combat) c.rearm = true; else if (c.active) c.rearm = false;
+        continue;
+      }
       if (!c.warn) {
         if (c.rearm && eta !== null && eta <= PR.warnEta) { c.warn = true; c.clearT = 0; this.events.push({ kind: 'circleWarn', circle: c.circle, rank: c.rank, eta }); }
       } else if (eta === null || eta > PR.warnEtaClear) {
@@ -963,7 +1008,28 @@ export class BaseSim {
         c.preClearT += h;
         if (c.preClearT >= PR.warnClearHold) { c.pre = false; c.preClearT = 0; }
       } else c.preClearT = 0;
+      this.updateShown(c, h);
     }
+  }
+
+  /**
+   * Nachbesserung 2 (F1): angezeigte Countdown-Zahl. Nur, solange Stufe 2 läuft und die gemessene Prognose (etaMeasured,
+   * Kampf-Mittel/Dauerverbrauch) sie trägt; stammt Stufe 2 aus dem Anflug-/Salven-Zweig (gemessen > warnEta oder die
+   * Stufe-2-Prognose liegt mehr als warnShowJump darunter) → Textform. Geglättet: fällt höchstens 1 s je s, steigt nie. Weicht die
+   * Prognose um mehr als warnShowJump von der Zahl ab (gemessen höher, z. B. Beute; oder Stufe-2-Prognose tiefer, z. B. Salve),
+   * bleibt es bis zum Ende dieser Stufe-2-Phase bei der Textform – kein Countdown, der zurückspringt oder zu spät abläuft.
+   */
+  private updateShown(c: CircleState, h: number) {
+    if (!c.warn) { c.shown = null; c.shownLock = false; return; }
+    if (c.shownLock) return;
+    const m = c.etaMeasured, eta = c.eta;
+    const J = TUNING.energy.priority.warnShowJump;
+    if (c.shown === null) {
+      if (m !== null && m <= TUNING.energy.priority.warnEta && (eta === null || eta >= m - J)) c.shown = Math.max(0, m);
+      return;
+    }
+    if (m === null || m > c.shown + J || (eta !== null && eta < c.shown - J)) { c.shown = null; c.shownLock = true; return; }
+    c.shown = Math.max(0, Math.min(c.shown, Math.max(m, c.shown - h)));
   }
 
   /**

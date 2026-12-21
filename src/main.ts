@@ -212,6 +212,12 @@ async function boot() {
     if (!force && sim.mission.phase !== 'calm' && sim.mission.phase !== 'won') return false;
     return saveTo(store, sim, Date.now());
   };
+  /** Im Kampf: Speicher = Checkpoint (wie beim Vorwarnungsbeginn geschrieben), z. B. nach einem Vorrang-Wechsel (F3). */
+  const saveCheckpoint = () => {
+    const cp = sim.checkpoint;
+    if (!store || !cp) return false;
+    try { store.setItem(TUNING.save.key, JSON.stringify({ ...cp, checkpoint: cp })); return true; } catch { return false; }
+  };
   const doLoad = () => {
     if (!store) return 'none';
     const r = loadFrom(store, sim, (m) => console.warn(m));
@@ -406,13 +412,17 @@ async function boot() {
   };
   /** M3.1 8: Erst-Hinweis zur Nick-Richtung beim ersten Gleiterstart je Gerät */
   const PITCH_HINT_KEY = 'driftholm.hint.gliderPitch';
+  /**
+   * Nachbesserung 2 (F5): sofort beim Einsteigen (vor der Warteschlange; ein gerade sichtbarer Toast kommt danach), nur solange
+   * man im Gleiter sitzt (beim Aussteigen ausgeblendet, aus der Warteschlange verworfen); der Gerät-Schlüssel wird erst beim
+   * tatsächlichen Anzeigen gesetzt.
+   */
+  let pitchHintText = '';
   const gliderPitchHint = () => {
-    try {
-      if (localStorage.getItem(PITCH_HINT_KEY)) return;
-      localStorage.setItem(PITCH_HINT_KEY, '1');
-    } catch { return; }
+    try { if (localStorage.getItem(PITCH_HINT_KEY)) return; } catch { return; }
     const stick = input.usingTouch || input.usingGamepad ? 'Stick' : 'Maus';
-    queueToast(`${stick} hoch = Nase ${glider.invertPitch ? 'runter' : 'hoch'} · umstellbar im Pausemenü`, GL.pitchHintTime);
+    pitchHintText = `${stick} hoch = Nase ${glider.invertPitch ? 'runter' : 'hoch'} · umstellbar im Pausemenü`;
+    toastNow({ text: pitchHintText, time: GL.pitchHintTime, when: () => mode === 'glider', onShow: () => { try { localStorage.setItem(PITCH_HINT_KEY, '1'); } catch { /* ohne Speicher */ } } });
   };
   const enterGlider = (): boolean => {
     if (!glider.board()) return false;
@@ -430,6 +440,9 @@ async function boot() {
   const leaveGlider = (at: { x: number; y: number; z: number } | null, vel: { x: number; y: number; z: number } | null) => {
     glider.dismount();
     mode = 'foot';
+    // Gleiter-Hinweis gilt nur im Gleiter (F5)
+    if (pitchHintText && hud.toastText === pitchHintText) hud.hideToast();
+    for (let i = toastQueue.length - 1; i >= 0; i--) if (toastQueue[i].when && !toastQueue[i].when!()) toastQueue.splice(i, 1);
     rig.startTransition();
     player.mesh.visible = true;
     const A = GL.autopilot;
@@ -617,6 +630,9 @@ async function boot() {
   const PRI = TUNING.energy.priority;
   /** Hinweis „[T] Zeitlupe · [V] Vorrang“ schon gezeigt (einmal je Mission) */
   let prioHintShown = false;
+  /** Hinweis wartet in der Toast-Warteschlange (noch nicht gezeigt) – Markierung des Eintrags */
+  const PRIO_HINT_TAG = 'prioHint';
+  const prioHintQueued = () => toastQueue.some((q) => q.tag === PRIO_HINT_TAG);
   let prioHintText = '';
   let prioHintUntil = -1;
   /** Drossel-Toast je Kreis und Welle, Klang-Sperre je Kreis (Echtzeit) */
@@ -634,10 +650,10 @@ async function boot() {
     sfx.leverClack();
     const text = `Vorrang: ${CIRCLE_NAMES[sim.priority]}`;
     for (let i = toastQueue.length - 1; i >= 0; i--) if (toastQueue[i].text.startsWith('Vorrang: ')) toastQueue.splice(i, 1);
-    const cur = hud.toastText;
-    if (cur && !cur.startsWith('Vorrang: ')) toastQueue.unshift({ text: cur, time: TUNING.ui.toastTime, calm: cur === toastShown.text && toastShown.calm });
-    hud.toast(text, PRI.switchToastTime);
+    toastNow({ text, time: PRI.switchToastTime }, (cur) => !cur.startsWith('Vorrang: '));
     saveDirty = true;
+    // im Kampf gilt im Speicher der Checkpoint (doSave schreibt dort nicht): Stellung dort nachtragen (F3, Neuladen im Kampf)
+    if (store && saveEnabled && sim.checkpoint && sim.mission.phase !== 'calm' && sim.mission.phase !== 'won') saveCheckpoint();
   };
   const setPriority = (c: EnergyCircle) => { sim.setPriority(c); announcePriority(); };
   /** V / View weiterschalten, Symbol antippen/anklicken wählt direkt – in allen Modi, nicht in Pause/Tafeln (Aufrufer). */
@@ -666,11 +682,10 @@ async function boot() {
     if (realClock - prioSoundAt[i] >= PRI.soundCooldown) { prioSoundAt[i] = realClock; sfx.throttle(i, e.kind === 'circleThrottled'); }
     if (e.kind !== 'circleThrottled') return;
     if (!prioToasted[i]) { prioToasted[i] = true; queueToast(throttleText(e.circle, e.rank)); }
-    if (!prioHintShown) {
-      prioHintShown = true;
-      prioHintText = input.usingTouch ? 'Zeitlupe · Symbol antippen' : input.usingGamepad ? '[↑] Zeitlupe · [View] Vorrang wechseln' : '[T] Zeitlupe · [V] Vorrang wechseln';
-      prioHintUntil = realClock + PRI.hintTime;
-      queueToast(prioHintText, PRI.hintTime);
+    if (!prioHintShown && !prioHintQueued()) {
+      // „einmal je Mission“ gilt erst als verbraucht, wenn der Hinweis tatsächlich zu sehen war (F4)
+      const text = input.usingTouch ? 'Zeitlupe · Symbol antippen' : input.usingGamepad ? '[↑] Zeitlupe · [View] Vorrang wechseln' : '[T] Zeitlupe · [V] Vorrang wechseln';
+      queueToast(text, PRI.hintTime, false, { tag: PRIO_HINT_TAG, when: () => sim.inCombat, onShow: () => { prioHintShown = true; prioHintText = text; prioHintUntil = realClock + PRI.hintTime; } });
     }
   };
 
@@ -916,12 +931,50 @@ async function boot() {
   const hpShow: number[] = sim.sockets.map(() => 0);
   /** Zweiter Toast nach dem ersten (Wellenende → Belohnung) */
   /** calm: gehört zur beginnenden Ruhe (überlebt das Wellenende); sonst Kampf-Hinweis, der mit dem Wellenende veraltet */
-  const toastQueue: { text: string; time: number; calm?: boolean }[] = [];
-  /** zuletzt von queueToast direkt gezeigter Toast (Echtzeit) – das Wellenende stellt ihn hinten an, statt ihn zu überschreiben */
-  const toastShown = { text: '', time: 0, at: -1, calm: false };
-  const queueToast = (t: string, time: number = TUNING.ui.toastTime, calm = false) => {
-    if (!hud.toastVisible && toastQueue.length === 0) { hud.toast(t, time); toastShown.text = t; toastShown.time = time; toastShown.at = realClock; toastShown.calm = calm; }
-    else toastQueue.push({ text: t, time, calm });
+  /**
+   * Eintrag der Toast-Warteschlange. when: nur zeigen, solange wahr (sonst beim Drankommen verworfen); onShow: läuft erst beim
+   * tatsächlichen Anzeigen („einmal je Mission/Gerät“ gilt erst dann als verbraucht – Nachbesserung 2, F4/F5).
+   */
+  type QueuedToast = { text: string; time: number; calm?: boolean; tag?: string; when?: () => boolean; onShow?: () => void };
+  const toastQueue: QueuedToast[] = [];
+  /** zuletzt aus der Warteschlange bzw. von queueToast gezeigter Toast (Echtzeit) – das Wellenende stellt ihn hinten an, statt ihn zu überschreiben */
+  const toastShown: { text: string; time: number; at: number; calm: boolean; entry: QueuedToast | null } = { text: '', time: 0, at: -1, calm: false, entry: null };
+  const showToast = (q: QueuedToast) => {
+    hud.toast(q.text, q.time);
+    toastShown.text = q.text; toastShown.time = q.time; toastShown.at = realClock; toastShown.calm = !!q.calm; toastShown.entry = q;
+    q.onShow?.();
+  };
+  /** front: vor die übrigen wartenden Toasts (Vorwarnung mit Vorrang, F6) */
+  const queueToast = (t: string, time: number = TUNING.ui.toastTime, calm = false, opt: { front?: boolean; tag?: string; when?: () => boolean; onShow?: () => void } = {}) => {
+    const q: QueuedToast = { text: t, time, calm, tag: opt.tag, when: opt.when, onShow: opt.onShow };
+    if (!hud.toastVisible && toastQueue.length === 0) showToast(q);
+    else if (opt.front) toastQueue.unshift(q);
+    else toastQueue.push(q);
+  };
+  /** Nächsten gültigen Toast zeigen, sobald keiner sichtbar ist. */
+  const pumpToasts = () => {
+    while (!hud.toastVisible && toastQueue.length) {
+      const q = toastQueue.shift()!;
+      if (q.when && !q.when()) continue;
+      showToast(q);
+    }
+  };
+  /**
+   * Sofort zeigen; ein gerade sichtbarer anderer Toast geht nicht verloren, sondern rückt an den Anfang der Warteschlange
+   * (mit seinen Bedingungen) und kommt danach noch einmal.
+   */
+  const toastNow = (q: QueuedToast, keepIf: (cur: string) => boolean = () => true) => {
+    const cur = hud.toastText;
+    if (cur && keepIf(cur)) {
+      const e = toastShown.entry && toastShown.entry.text === cur ? toastShown.entry : { text: cur, time: TUNING.ui.toastTime, calm: false };
+      toastQueue.unshift({ text: e.text, time: TUNING.ui.toastTime, calm: e.calm, when: e.when });
+    }
+    showToast(q);
+  };
+  /** Kampf-Hinweise der Warteschlange verwerfen (Wellenende, Niederlage/„Welle wiederholen“, F4) – nur Ruhe-Hinweise bleiben. */
+  const dropCombatToasts = () => {
+    const keep = toastQueue.splice(0).filter((q) => q.calm);
+    toastQueue.push(...keep);
   };
   const autoRuns: AutoTurretRun[] = newAutoRuns(sim.sockets.length);
   const spreadRng = new Rng(TUNING.mission.seed + 101);
@@ -1027,7 +1080,8 @@ async function boot() {
           hud.toast('Angriff naht! Zeit normal');
         }
         // M3.1 4.6: Vorrang im Vorwarnungs-Toast (niemand geht mit vergessenem „Wartung vor“ in die Welle)
-        queueToast(`Räuber im Anflug · Vorrang: ${CIRCLE_NAMES[sim.priority]}${prioKey()}`);
+        // vor allen anderen wartenden Toasts (F6)
+        queueToast(`Räuber im Anflug · Vorrang: ${CIRCLE_NAMES[sim.priority]}${prioKey()}`, TUNING.ui.toastTime, false, { front: true });
         prioToasted.fill(false);
         heartReminded = false;
         sfx.hornBlast();
@@ -1074,6 +1128,8 @@ async function boot() {
   const startDefeat = () => {
     if (defeatTimer >= 0) return;
     defeatTimer = 0;
+    // wartende Kampf-Hinweise der verlorenen Welle sind veraltet (F4)
+    dropCombatToasts();
     // Gegner schweben nur noch und feuern nicht (Nachbesserung M3); Statistik ist ab 'lost' eingefroren
     aiBeforeDefeat = combat.aiEnabled;
     combat.aiEnabled = false;
@@ -1101,6 +1157,8 @@ async function boot() {
     const wave = Math.min(mission.wavesTotal, sim.mission.wavesDone + 1);
     combat.clearAll();
     combatView.clearParticles();
+    // „Welle wiederholen“: veraltete Kampf-Toasts verwerfen (F4)
+    dropCombatToasts();
     let ok = false;
     if (cp && applySave(sim, cp, true)) { sim.checkpoint = cp; ok = true; }
     else {
@@ -1133,6 +1191,7 @@ async function boot() {
     rig.yaw = 0;
     for (let i = 0; i < hpShow.length; i++) hpShow[i] = 0;
     prioHintShown = false; prioToasted.fill(false); heartReminded = false;
+    toastQueue.length = 0;
     if (store && saveEnabled) saveTo(store, sim, Date.now());
     hud.toast(START_TOAST);
   };
@@ -1613,7 +1672,7 @@ async function boot() {
       if (menu.open && menu.socket !== HEART_MENU && sim.sockets[menu.socket].state === 'empty') closeMenu();
       // Niederlage-Sequenz (Echtzeit), danach Tafel
       if (defeatTimer >= 0) { defeatTimer += dt; if (defeatTimer >= TUNING.mission.defeatTime - 1e-9) endDefeat(); }
-      if (!hud.toastVisible && toastQueue.length) { const q = toastQueue.shift()!; hud.toast(q.text, q.time); }
+      pumpToasts();
       heartWarnings(dt);
       if (live) energyCues(dt);
 
@@ -1903,8 +1962,10 @@ async function boot() {
       c.state = k.demand <= PRI.demandMin ? 'idle' : k.throttled ? 'throttled' : 'full';
       c.warn = k.warn; c.pre = k.pre; c.held = k.held;
       c.pct = Math.round(k.supply * 100);
-      c.eta = k.eta ?? -1;
-      ph.notch[k.circle] = k.rank > 1 ? PRI.floors[k.rank - 1] : 0;
+      // angezeigte Zahl nur aus der gemessenen, geglätteten Prognose (F1); sonst „wird knapp“ (Stufe 1 oder Stufe 2 ohne Zahl, F7)
+      c.eta = k.warn && k.shown !== null ? k.shown : -1;
+      // Kerbe nur für Kreise mit Verbrauchern (L4: ohne Verbraucher zählt ein Kreis bei den Schwellen nicht)
+      ph.notch[k.circle] = k.rank > 1 && k.users ? PRI.floors[k.rank - 1] : 0;
       if (k.active) anyActive = true;
     }
     // stärkster Verbraucher vor der Bilanz, solange ein Kreis gedrosselt ist
@@ -1912,9 +1973,10 @@ async function boot() {
     for (let i = 0; i < 3; i++) if (sim.circles[i].got > sGot) { sGot = sim.circles[i].got; strongest = i; }
     ph.flow = anyActive && strongest >= 0 ? CIRCLES[strongest] : null;
     hud.setPriority(ph, dt);
-    // Rang-1-Vorwarnung: „Speicher leer in 0:08“
-    const r1 = sim.circle(sim.priority);
-    hud.setPrioEta(r1.warn && r1.eta !== null && !ph.expanded ? `Speicher leer in ${mss(r1.eta)}` : '');
+    // Rang-1-Vorwarnung: „Speicher leer in 0:08“ (Rang 1 nach Verbrauchern, L4); ohne gemessene Prognose nur „Abwehr wird knapp“ (F1)
+    let r1 = sim.circles[0];
+    for (const k of sim.circles) if (k.rank === 1) r1 = k;
+    hud.setPrioEta(r1.warn && !ph.expanded ? (r1.shown !== null ? `Speicher leer in ${mss(r1.shown)}` : `${CIRCLE_NAMES[r1.circle]} wird knapp`) : '');
     hud.setHeartWrench(heartReminderOn());
     if (view.open) {
       const info = viewInfoHtml();
@@ -2018,6 +2080,7 @@ async function boot() {
           priority: sim.priority, free: sim.freeStored, autoMaintenance: sim.autoMaintenance, calmRules: sim.calmRules,
           circles: Object.fromEntries(sim.circles.map((k) => [k.circle, {
             rank: k.rank, floor: k.floor, demand: k.demand, got: k.got, supply: k.supply, throttled: k.throttled, active: k.active, warn: k.warn, eta: k.eta, pre: k.pre, etaPre: k.etaPre, credit: k.credit, held: k.held,
+            users: k.users, shown: k.shown, etaMeasured: k.etaMeasured, rearm: k.rearm,
           }])),
           pylons: sim.sockets.filter((q) => q.state === 'ready' && q.type === 'pylon').map((q) => ({ socket: q.id, on: q.on, supply: q.supply, spin: q.spin, absorbEff: sim.absorbEff(q) })),
           shieldBoost: sim.boost,

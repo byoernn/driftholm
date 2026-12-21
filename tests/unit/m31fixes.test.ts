@@ -282,37 +282,39 @@ describe('Lead A + Finding 9: Vorwarnung vor teuren Salven ≥ 8 s, ohne Flacker
     expect(warnT).toBeGreaterThan(0);
     expect(warnT).toBeLessThan(firstShot);
   });
-  it('Zweistufig (6.4.2): nach einer Drosselung tickt Stufe 2 erst wieder über Schwelle + warnRearm; Vorrang-Wechsel macht sie scharf', () => {
+  it('Nachbesserung 2 (F2): nach einer Drosselung tickt Stufe 2 dieses Kreises bis zum Wellenende nicht mehr; Vorrang-Wechsel macht scharf', () => {
     const { sim } = setup();
     sim.windOverride = 0;
     const cap = sim.capacity, floor = PR.floors[2] * cap;
     let maint = 6;
-    const tick = () => { sim.beginStep(H); sim.draw('maintenance', maint * H); sim.endStep(H); drain(sim); };
+    const evs: SimEvent[] = [];
+    const tick = () => { sim.beginStep(H); sim.draw('maintenance', maint * H); sim.endStep(H); evs.push(...drain(sim)); };
     sim.setEnergy(floor + 10);
     for (let i = 0; i < Math.round(8 / H) && !sim.circle('maintenance').throttled; i++) tick();
-    expect(sim.circle('maintenance').throttled).toBe(true);
-    // knapp über der Erholungs-Schwelle (Hysterese), aber unter Schwelle + warnRearm: Drosselung endet, Stufe 2 bleibt still
-    sim.setEnergy(floor + (PR.warnHysteresis + 0.01) * cap);
-    maint = 3;
-    tick(); tick();
+    expect(sim.circle('maintenance').active).toBe(true);
     const k = sim.circle('maintenance');
-    expect(k.throttled).toBe(false);
+    // Speicher weit über Schwelle (früher: ab Schwelle + 5 % wieder scharf) und erneut fallend → kein Ticken, nur Stufe 1
+    sim.setEnergy(floor + 0.4 * cap);
+    maint = 8;
+    evs.length = 0;
+    for (let i = 0; i < Math.round(4 / H); i++) { tick(); expect(k.throttled).toBe(false); expect(k.warn).toBe(false); }
     expect(k.rearm).toBe(false);
-    for (let i = 0; i < 20; i++) tick();
-    expect(k.warn).toBe(false);
     expect(k.pre).toBe(true);
-    // über Schwelle + warnRearm: wieder scharf
-    sim.setEnergy(floor + (PR.warnRearm + 0.01) * cap);
-    tick();
-    expect(k.rearm).toBe(true);
-    // Vorrang-Wechsel: neue Schwellen, sofort scharf
-    k.rearm = false;
+    expect(evs.some((e) => e.kind === 'circleWarn')).toBe(false);
+    // Vorrang-Wechsel (Spielerentscheidung): neue Lage, Stufe 2 wieder scharf
     sim.setPriority('maintenance');
+    expect(k.rearm).toBe(true);
+    // nächste Welle: wieder scharf
+    k.rearm = false;
+    sim.mission.phase = 'calm'; sim.step(H);
+    sim.mission.phase = 'attack'; sim.step(H);
     expect(k.rearm).toBe(true);
   });
   it('Hysterese: Bedarf setzt kurz (1 s) aus → Vorwarnung bleibt (kein zweites circleWarn); erst nach warnClearHold aus', () => {
     const { sim } = setup();
     sim.windOverride = 0;
+    // Kuppel an: Schild hat Verbraucher, Wartung bleibt Rang 3 (Nachbesserung 2, L4)
+    sim.build(3, 'pylon', 'crystal', { instant: true, free: true });
     sim.setEnergy(40);
     let on = true;
     const evs: SimEvent[] = [];
