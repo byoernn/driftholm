@@ -595,6 +595,35 @@ Gemessen mit `npm run balance` (Seeds 1–10) bzw. `tests/sim/m5.test.ts`; Insel
 | V2 | A–B 80,0 s / 80 E, A–C 90,0 s / 90 E, B–C 60,0 s / 60 E, B–D 100,0 s / 100 E, C–D 75,0 s / 75 E (je × 1,000 nominal); Kosten 16,4–16,8 % der Einnahme derselben Zeit (≈ 6,1 E/s); Speicher min 184 E (Start 50 % = 184 E, wird nie angegriffen) | ≤ 35 %, ≤ 1,1 ×, nie 0 ✓ |
 | V3 | nur Grundstrom (0,5 E/s), Türme/Pylon bleiben stehen: Versorgung Ø 0,17, v min 4,67 m/s, Ankunft × 1,71 nominal auf allen Teilstücken (10/10, beide Richtungen) | ≤ 2,2 × ✓ |
 
+### 13.4 Ergebnisse (Etappe 2: V1, V4–V7, V14)
+
+Gemessen mit `npm run balance -- tests/sim/m5.test.ts` (Seeds 1–10; V14 Seeds 1–1000). Harness neu: `ambush: true` (Nebenwelle wie
+im Spiel nach `ambushSetup(seed)`, Mission vorher gewonnen), `calmRules`, `energyAdd`; Ergebnisfeld `ambush { outcome, time,
+plunderE }`. Hinterhalt-Insel = „M1-Ende“ (13.1), Speicher 60 % = 180 E.
+
+| # | Ergebnis | Ziel |
+|---|---|---|
+| V1 | Alle Messzeilen von `m31.test.ts`, `m4.test.ts`, `sweep.test.ts` (226 Zeilen, sortiert verglichen) **zeichengleich** zu vor Etappe 2; Räuber des Hinterhalts (Welle 100) zählen nie in die Missions-Statistik | bitgleich ✓ |
+| V4 | aktiv (Turm 0 bemannt, Regel `active`): **Sieg 10/10**, Dauer Ø 43,6 s (43–45 s), Speicher am Ende 100 % (Erzeuger füllen nach); **Herzverlust 0 %** in 10/10 | Sieg ✓, Dauer ✓, Speicher ✓; Herzverlust **5–20 % verfehlt** (s. u.) |
+| V5 | passiv (nur Automatik, Vorrang fest Abwehr): Sieg 10/10, Herz 100 %, **Plünderung 0/10** | 2–6/10 **verfehlt** (s. u.); Herz ≥ 20 % ✓ |
+| V6 | Angebote nur Glut (`buyPool`); Glut: Kauf 60 E / Verkauf 35 E = **× 1,71**; Kristall wird nur verkauft (20 E); Gewinn je Besuch max **105 E** (3 × Glut); Kauf → Rückverkauf −25 E; Verkauf nur aus Gürtel/Truhe (`takeRelic` nimmt nie mehr als vorhanden) | ≥ 1,6 ×, ≤ 105 E, nie negativ ✓ |
+| V7 | a) M4 S3 ohne Beute: 10/10, Herz Ø **72,5 %**; b) Sockel 0/1 Glut-Turm, `sail` 1, +105 E: 10/10, Herz Ø **73,3 %** (+0,8 Pp) | a) 73 ± 2 ✓; b) ≤ 82 % ✓ |
+| V14 | Regeln 5.2 **1000/1000**, jede Art ≥ 1× **1000/1000**, Rückfall **0/1000** (mit `maxTries` 128; bei 32 waren es 22/1000 = 2,2 %) | ✓ |
+
+V14 Info-Tabelle (Anteil nach Regelprüfung / Los-Gewicht): A–B Wrack 89 % / 75 %, Stille 11 % / 25 %; A–C Händler 60 % / 50 %,
+Hinterhalt 40 % / 50 %; B–C Wrack 57 % / 33 %, Händler 21 % / 33 %, Hinterhalt 22 % / 33 %; B–D Hinterhalt 38 % / 50 %, Händler
+20 % / 25 %, Wrack 43 % / 25 %; C–D Wrack **100 %** / 67 %. Die ± 8 Pp sind mit diesen Losen und Regeln nicht erreichbar: Der Weg
+A–C → C–D braucht ein Wrack, A–C hat keins im Los, also ist C–D immer Wrack; „jede Art ≥ 1×“ und „≤ 1 Hinterhalt je Weg“ ziehen
+die übrigen Anteile mit. Das ist nur Info (13.2); Stellschraube wären die Lose (z. B. A–C mit Wrack-Los), nicht die Regeln.
+
+**V4/V5 – Abweichung mit Begründung:** Die M1-Ende-Insel (3 Türme, Glut-Pylon) wehrt 10 S + 1 B ab, bevor ein Räuber das Herz
+trifft. Gegenprobe: dieselbe Insel gegen **M1 Welle 5** (14 S + 4 B) ebenfalls 0 Herzschaden in 5/5; selbst die Stellschraube am
+Anschlag (8 S / 6 S + 2 B) bringt aktiv 0 % und passiv 3/10 Bomben-Treffer (−7 % Herz), aber keine Plünderung; die Start-Insel
+(nur Sockel 0/1) gewinnt passiv ebenfalls ohne Herzschaden (Gebäude nehmen den Schaden). Herzverlust 5–20 % und 2–6/10
+Plünderungen sind mit den erlaubten Stellschrauben (12.1/2) nicht erreichbar; die Werte bleiben wie spezifiziert (der Hinterhalt
+kostet Gebäude-HP 46–92 und Energie für die Abwehr). Vorschlag an den Designer: Hinterhalt-Härte über `hpMul` oder einen eigenen
+Bomber-Anteil neu festlegen (Etappe 3).
+
 
 ---
 
@@ -925,3 +954,63 @@ und Entscheidungen:
 Offen für Etappe 2: Ereignisse (Wrack, Händler, Hinterhalt) inkl. Beidrehen (`held` ist vorbereitet), Fahrplan mit Los-Gewichten und
 Regeln 5.2 (Etappe 1 prüft nur Struktur/`eventAt`), Kniff `sail` (`rateMul` vorbereitet), Ereignis-Symbole auf befahrenen Teilstücken (jetzt: Linie
 durchgezogen, Gegend-Zeichen bleibt).
+
+## 23. Umsetzungsnotizen Etappe 2 (Gameplay-Engineer)
+
+Umgesetzt: Fahrplan mit Losen und Regeln 5.2 (R14–R16), Beidrehen/`held`, Wrack (R17–R22), Händler (R23–R27), Hinterhalt
+(R28–R32), Ereignis-Symbole auf befahrenen Teilstücken, Speicher v5 mit Ereignis-Zuständen, Debug-API, R50/R51, Lead-Playtest L1/L2;
+Unit `voyage`/`trader`/`ambush`/`m5save`/`m5balance`, Harness `ambush`, E2E T4–T7 + R18 (`m5-events.spec.ts`), TT4
+(`m5-events-touch.spec.ts`). Ergebnisse V1, V4–V7, V14 in 13.4. Abweichungen und Entscheidungen:
+
+1. **Fahrplan:** Die Zeitpunkte `at` kommen wie in Etappe 1 aus dem Seed (bitgleich), die Arten aus einem eigenen Zufallsstrom
+   (Lose je Teilstück, bis `maxTries` Würfe, dann `fallback`). `maxTries` **128** statt 32: Mit 32 griff der Rückfall in 2,2 % der
+   Seeds (Ziel ≤ 1 %), mit 128 in 0 %. Pläne, die schon mit ≤ 32 Würfen gelangen, sind unverändert. Die Verteilung weicht
+   strukturbedingt von den Losen ab (C–D immer Wrack, 13.4) – nur Info.
+2. **Beidrehen:** Bremsen (`heaveTime` 6 s, linear, die Strecke läuft weiter) und Anlegen des Besuchers (`dock.dockTime` 8 s, aus
+   `plan.approach` 120 m in Kursrichtung) laufen **gleichzeitig**; nach 8 s „liegt an“ (Toast). Antrieb `held` (0 E/s) während des
+   ganzen Ereignisses. Beidrehen-Toast wird **sofort** gezeigt (nicht hinter wartenden Toasts), dazu zwei Glockenschläge.
+   Weiterfahren: der Besucher bleibt in Gegenrichtung zurück und verschwindet ab `spawnDistance`.
+3. **„Weiterfahren“** steht im Herzstein-Menü vor „Himmelskarte“ (nur Wrack/Händler; Hinterhalt fährt nach `resumeDelay` 5 s von
+   selbst weiter). Grau mit Grund: „Erst auf die eigene Insel zurück“ (Figur auf dem Wrack), „Legt noch an“. Die **Wrack-Rückfrage**
+   ersetzt die Zeilen durch „Trotzdem weiterfahren“ (Unterzeile „Noch n Bergegüter draußen“) und „Zurück“ – kürzer als der Text in
+   6.3, damit er bei 640 px in eine 48-px-Zeile passt.
+4. **Wrack:** eigene Insel aus `createIsland` je Ereignis-Seed mit Trimesh-Collider (an, solange es anliegt), Rippen/Mast als Deko.
+   Deck-Kisten werden wie Relikte im Vorbeigehen aufgesammelt (Gürtel, sonst Truhe); sind beide voll, bleibt die Kiste liegen, bis
+   die Figur den Radius verlässt und wiederkommt. Treibgut: Lichtsäule + Bündel; Fanghaken nur fliegend und nur solange das Wrack
+   anliegt; Ablieferung beim Landen/Andocken am Steg (auch Autopilot), spätestens bei der Ankunft am Ziel; sind Gürtel und Truhe
+   voll, wird es am Steg abgelegt (Hinweis). Gleiter zerstört → Teile segeln in `returnTime` 4 s an ihren Platz zurück (Bogen).
+   R18 per Bot (Anlauf, Sprung, Jetpack, über dem Ziel loslassen; wartet wie ein Spieler auf vollen Treibstoff): 10/10 hin, 10/10
+   zurück.
+5. **Händler:** Floß mit Ballon an der Kante (Spalt 0,6 m), Kontextknopf „Handeln“ ≤ 3 m vom Planken-Ende (Touch: Kontextknopf,
+   Desktop: E). Tafel im Gebäudemenü-Rahmen (Kennung `TRADER`), Zeilen zweizeilig (Relikt-Name / „verkaufen → +20 E“, „kaufen ←
+   60 E“, „sofort fertig ← 1 Relikt“), sonst brechen sie bei 640 px um. Fertigteil/Kniff-Rolle in zwei Schritten (Zeile → Relikt
+   wählen, „Zurück“). Jeder Handel speichert sofort. Gürtel bei offener Tafel ausgeblendet (auch Desktop, R50). Das Kauf-Angebot
+   ist nur Glut (`buyPool`); Kristall wird nur verkauft.
+6. **Hinterhalt:** Nebenwelle `sim.mission.side` (Welle 100). Vorwarnungs-Toast sofort und vorn; Checkpoint beim Beginn der
+   Vorwarnung; Herz-Klemme auf `plunderAt` im Schadens-Pfad; Plünderung mit Funkenstrom (1,5 s) und Toast; Räuber zählen nie in die
+   Missions-Statistik (auch Abschüsse im Schritt des Siegs). Belohnungs-Relikt neben dem Herzstein bei 200°.
+7. **L1 (Toast über der Karte):** Bei offener Himmelskarte werden Toasts **zurückgehalten** (höchstens 4) und nach dem Schließen
+   nachgeholt. Dringendes (Vorwarnung einer Welle, Hinterhalt) erscheint als **Hinweisband oben im Infofeld** (6 s, gelb mit rotem
+   Rand); so verdeckt nichts den Kartenrand und die Warnung bleibt sichtbar. **L2:** Infofeld-Titel = Name (eine Zeile, Ellipse),
+   darunter klein „Art · n Relikte“ (`MapInfo.sub`).
+8. **Karte:** befahrene Teilstücke zeigen das Symbol ihres Plan-Ereignisses (Wrack, Floß, gekreuzte Bolzen; Stille: Strich) in
+   Rotbraun statt des Gegend-Zeichens. Unterwegs/beigedreht steht im Infofeld „Beigedreht · Wrack“ usw.
+9. **Speicher v5:** `trip.event` mit `kind, phase, first, taken, sold, bought, part, outcome`; Härtung: unbekannte Art → Stille,
+   `taken` nur gültige Teil-IDs ohne Doppelte, `sold` auf `sellMax` geklemmt, `hooked` wird nie geladen (Treibgut liegt wieder am
+   Platz). Laden mitten im Ereignis: Wrack liegt wieder an (genommene Teile fehlen), Händler mit seinen Zählern, Hinterhalt aus dem
+   Checkpoint ab der Vorwarnung (mit Lage/Belohnung). **Abweichung:** Geborgenes und Gehandeltes wird nicht in `missionStart`
+   nachgetragen – „Mission neu beginnen“ nach einer Fahrt setzt auf den Stand bei Missionsbeginn zurück (wie bisher alle Fortschritte
+   seit dem Start).
+10. **Zugsegel:** wirkt als `rateMul` (× 0,8 je Stufe) auf Bedarf, Schätzung und Infofeld; Kniff-Rolle aus dem ersten Wrack lernt
+    Stufe 1 (Herzstein-/Werkbank-Zeilen wie andere Kniffe). **Nicht umgesetzt:** sichtbares Segel am Modell (nur Wirkung).
+11. **Debug-API neu:** `forceEvent(kind)`, `setDrive(stage)`, `snagDrift(i)`, `traderOpen()`, `traderTap(row)`,
+    `continueTrip({ confirm })` (→ `'confirm'` bei Rückfrage), `heartMenuOpen()`, `heartTap(row)`, `voyagePlan(seed?)`;
+    `state().wreck { parts[], gap, outside, confirm }`, `state().trader { open, near, rows[], sold, bought, part, offer, gap, plank,
+    raft }`, `state().mission.side`, `state().hud.heldToasts / mapAlert`.
+12. **Leistung** (SwiftShader, `advanceQuiet`, Ø je Tick, gemessen neben laufender E2E-Suite): Wrack angelegt 0,20 ms, Hinterhalt
+    mit 11 Räubern 0,29 ms. Keine Allokationen je Schritt in Ereignis-Logik (Teile-Suche ohne Rückruf, Tafel-Zeilen nur bei
+    Änderung der Signatur).
+
+Offen für Etappe 3: Mission 3 „Schleierpass“ mit Fahrthebel (Bedienelement; `setDrive` existiert nur als Debug), Härte des
+Hinterhalts (V4 Herzverlust 0 %, V5 keine Plünderung – 13.4, Entscheidung Designer), sichtbares Zugsegel, R29-Teil „Werkbank
+`held` im Hinterhalt“ nur über die bestehende Kampf-Logik (kein eigener E2E-Schritt).
