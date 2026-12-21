@@ -4,7 +4,7 @@ import { TUNING, type EnergyCircle, type MissionId, type WaveReward } from './co
 import { isTouchDevice, TOUCH_CODES, type TouchContext } from './input/touch';
 import { BELT_ACTIONS, Input, requestPointerLockSafe, type Action } from './input/input';
 import { FOOT_QUERY_GROUPS, ROCK_GROUPS } from './core/physicsGroups';
-import { createIsland, decorateIsland, type IslandData } from './world/island';
+import { ISLAND_RIM_Y, createIsland, decorateIsland, type IslandData } from './world/island';
 import { createSky } from './world/sky';
 import { Player } from './player/player';
 import type { Turret } from './turret/turret';
@@ -81,7 +81,8 @@ async function boot() {
   const world = new RAPIER.World({ x: 0, y: TUNING.physics.gravity, z: 0 });
 
   // Heimatinsel
-  const island = createIsland(3, 30, { plateau: 1.6, depth: 34 });
+  // M4 K1 (QA-Nachbesserung): Felskerbe über der Felsnase – dort ragt der Felskegel nicht über den Rand
+  const island = createIsland(3, 30, { plateau: 1.6, depth: 34, notches: TUNING.progress.finds.flatMap((f) => (f.ledge && f.island === 'home' ? [{ deg: f.ledge.deg, halfDeg: f.ledge.notchHalfDeg }] : [])) });
   scene.add(island.group);
   const islandCollider = world.createCollider(RAPIER.ColliderDesc.trimesh(island.colliderVertices, island.colliderIndices));
   // Felskegel: nur für den Gleiter fest (M3 6.4)
@@ -118,16 +119,23 @@ async function boot() {
 
   // M4 2.5: Kniff-Funde – K1 auf einer Felsnase unter dem Inselrand, K2 im Schatten eines Moosfelsens auf Mooszahn
   const PF = TUNING.progress;
-  const findLedges: { x: number; top: number; z: number; radius: number; thickness: number }[] = [];
+  const findLedges: { x: number; top: number; z: number; radius: number; thickness: number; wall: { x: number; z: number; yaw: number; hx: number; hy: number; hz: number; y: number } }[] = [];
   const findPoints = PF.finds.map((f) => {
     const a = f.deg * DEG;
     if (f.ledge) {
+      // QA-Nachbesserung 11.3.4: Wand (Außenfläche am weitesten Randpunkt) + Scheibe, die inset m in der Wand steckt
       const L = f.ledge, la = L.deg * DEG;
       const e = island.edge(la);
       const ri = e - PF.findLayout.rimInset;
       const rim = island.heightAt(Math.cos(la) * ri, Math.sin(la) * ri);
-      const x = Math.cos(la) * (e + L.out), z = Math.sin(la) * (e + L.out), top = rim - L.below;
-      findLedges.push({ x, top, z, radius: L.radius, thickness: L.thickness });
+      const halfW = L.radius + L.wallMargin;
+      const face = island.rimReach(la, halfW);
+      const rc = face + L.radius - L.inset;
+      const x = Math.cos(la) * rc, z = Math.sin(la) * rc, top = rim - L.below;
+      const bottom = top - L.thickness, wr = face - L.wallThickness / 2;
+      const wallTop = ISLAND_RIM_Y - L.wallTopDrop;
+      const wall = { x: Math.cos(la) * wr, z: Math.sin(la) * wr, yaw: -la, hx: L.wallThickness / 2, hy: (wallTop - bottom) / 2, hz: halfW, y: (wallTop + bottom) / 2 };
+      findLedges.push({ x, top, z, radius: L.radius, thickness: L.thickness, wall });
       return { id: f.id, x, y: top + PF.scroll.floatHeight, z, kniff: f.kniff };
     }
     const home = f.island === 'home';
@@ -136,7 +144,11 @@ async function boot() {
     const ground = home ? island.heightAt(x, z) : nbHeightAt(x, z);
     return { id: f.id, x, y: ground + PF.scroll.floatHeight, z, kniff: f.kniff };
   });
-  for (const L of findLedges) world.createCollider(RAPIER.ColliderDesc.cylinder(L.thickness / 2, L.radius).setTranslation(L.x, L.top - L.thickness / 2, L.z));
+  for (const L of findLedges) {
+    world.createCollider(RAPIER.ColliderDesc.cylinder(L.thickness / 2, L.radius).setTranslation(L.x, L.top - L.thickness / 2, L.z));
+    const W = L.wall;
+    world.createCollider(RAPIER.ColliderDesc.cuboid(W.hx, W.hy, W.hz).setTranslation(W.x, W.y, W.z).setRotation({ x: 0, y: Math.sin(W.yaw / 2), z: 0, w: Math.cos(W.yaw / 2) }));
+  }
 
   const sim = new BaseSim();
   sim.groundAt = island.heightAt;
@@ -161,7 +173,7 @@ async function boot() {
     ...nbFinds.map((f) => ({ x: Math.cos(f.deg * DEG) * (f.r + FL.clearOffset), z: Math.sin(f.deg * DEG) * (f.r + FL.clearOffset), r: FL.clearRadius })),
   ], { count: 9, roots: 12, crowns });
   const findsView = new KniffFindsView(scene, findPoints);
-  for (const L of findLedges) findsView.addLedge(L.x, L.top, L.z, L.radius, L.thickness);
+  for (const L of findLedges) { findsView.addLedge(L.x, L.top, L.z, L.radius, L.thickness); findsView.addWall(L.wall); }
   for (const f of nbFinds) {
     // Moosfels weiter außen, die Rolle liegt in seinem Schatten (Sonne kommt von außen); Collider = Darstellung (ein Radius)
     const a = f.deg * DEG, rx = nbPos.x + Math.cos(a) * (f.r + FL.rockOffset), rz = nbPos.z + Math.sin(a) * (f.r + FL.rockOffset);
@@ -1048,7 +1060,8 @@ async function boot() {
       }
       case 'relicOverflow': hint('Gürtel voll – Relikt am Sockel abgelegt', 0); saveDirty = true; break;
       case 'beltFull':
-        hint(e.reason === 'stack' ? 'Stapel voll – Relikt verbauen oder ablegen' : 'Gürtel voll – Relikt verbauen oder ablegen', TUNING.belt.fullToastCooldown);
+        // QA F7c: steht ein Truhenhaus, ist auch die Truhe voll (sonst wäre das Relikt als Funke hingeflogen)
+        hint(`${e.reason === 'stack' ? 'Stapel voll' : 'Gürtel voll'}${e.vaultFull ? ' und Truhe voll' : ''} – Relikt verbauen oder ablegen`, TUNING.belt.fullToastCooldown);
         break;
       case 'dropped': sfx.plop(); saveDirty = true; break;
       case 'pylonAutoOff': sfx.deny(); hint('Schild abgeschaltet – keine Energie', 0); saveDirty = true; break;
@@ -1060,7 +1073,11 @@ async function boot() {
         if (e.source === 'find') { sfx.kniffFound(); toastNow({ text: `Kniff gefunden: ${kniffName(e.id)}`, time: TUNING.progress.learnToastTime, calm: true }); if (!benchToasted) benchSkipCalm = true; }
         else if (e.source === 'wave') benchSkipCalm = true; // Toast kommt mit dem Wellenende
         else if (e.source === 'debug') queueToast(`Kniff gelernt: ${kniffName(e.id)} – an der Werkbank ausbauen`, TUNING.progress.learnToastTime, true);
-        saveDirty = true; break;
+        saveDirty = true;
+        // QA F6 / 12 „Speichern bei Kniff gefunden“: im Kampf schreibt doSave nicht – der Fund steht schon im Checkpoint
+        // (BaseSim.collectFind), also den Checkpoint sofort speichern (Insel, Energie, Welle bleiben die vom Vorwarnungsbeginn)
+        if (e.source === 'find' && store && saveEnabled && sim.checkpoint && sim.mission.phase !== 'calm' && sim.mission.phase !== 'won') saveCheckpoint();
+        break;
       case 'kniffDone': {
         sfx.bell();
         queueToast(`Ausbau fertig: ${kniffName(e.id)} – ${sim.progress.resultText(e.id)}`, TUNING.ui.toastTime, true);
@@ -1284,7 +1301,8 @@ async function boot() {
         const rt = rewardText(e.rewards);
         if (rt) toastQueue.push({ text: `Belohnung: ${rt}`, time: TUNING.ui.toastTime });
         // M4 2.3: Wellen-Kniffe sind schon gelernt – je Kniff ein Toast hinter „Welle n überstanden“
-        for (const r of e.rewards) if (r.kind === 'kniff') toastQueue.push({ text: `Kniff gelernt: ${kniffName(r.id)} – an der Werkbank ausbauen`, time: TUNING.progress.learnToastTime });
+        // QA F7e: nur Kniffe, die wirklich eine Stufe gaben (nicht bei schon voller Stufe)
+        for (const id of e.learned) toastQueue.push({ text: `Kniff gelernt: ${kniffName(id)} – an der Werkbank ausbauen`, time: TUNING.progress.learnToastTime });
         toastQueue.push(...pending);
         sfx.hornBlast(1, true);
         sfx.setDrums(false);
@@ -1412,7 +1430,10 @@ async function boot() {
     combat.clearAll();
     combatView.clearParticles();
     combatView.setWarning([]);
+    // QA F6: Funde sind dauerhafte Erkundungsfunde – auch der frische Neubeginn behält sie (Stufe gelernt, nicht ausgebaut)
+    const keptFinds = [...sim.progress.found];
     sim.reset();
+    sim.keepFinds(keptFinds);
     mission.reset();
     mission.paused = false;
     targets.setEnabled(true);
@@ -1426,6 +1447,8 @@ async function boot() {
     for (let i = 0; i < hpShow.length; i++) hpShow[i] = 0;
     prioHintShown = false; prioToasted.fill(false); heartReminded = false;
     benchToasted = false; benchSkipCalm = false;
+    // QA F5: ein Neubeginn ist ein neuer Missionsdurchlauf – die Hinweise „einmal je Mission“ kommen wieder
+    stormHintShown = false; fatigueToasted = false;
     toastQueue.length = 0;
     if (store && saveEnabled) saveTo(store, sim, Date.now());
     hud.toast(START_TOAST);
@@ -2064,9 +2087,12 @@ async function boot() {
   /** Herz-Erinnerung (Toast einmal je Ruhephase) und Ticken der Vorwarnung (Echtzeit) */
   const energyCues = (dt: number) => {
     // M4 Nachbesserung B1: erste Ermüdung der Überladung je Mission erklären (Kuppel-Leuchten sinkt gleichzeitig)
-    if (!fatigueToasted && sim.inCombat && sim.boostStamina < 1) {
+    if (!fatigueToasted && sim.inCombat && sim.boostStamina < 1 && sim.hasActiveDome()) {
       fatigueToasted = true;
-      queueToast(`Überladung ermüdet – kurz Abwehr vor${prioKey()}, dann ist sie wieder frisch`);
+      // QA F7d: Touch nennt die Bedienung (Vorrang-Symbol oben links), Desktop/Gamepad die Taste
+      queueToast(input.usingTouch
+        ? 'Überladung ermüdet – Vorrang-Symbol oben links tippen: kurz Abwehr vor, dann ist sie wieder frisch'
+        : `Überladung ermüdet – kurz Abwehr vor${prioKey()}, dann ist sie wieder frisch`);
     }
     // M4 2.4: einmal je Ruhephase „Werkbank: n Kniffe bereit“ (nicht in der ersten Ruhe nach „Kniff gelernt“)
     if (benchHammerOn() && !benchToasted && sim.mission.phase !== 'warning') {
@@ -2420,7 +2446,9 @@ async function boot() {
         workbench: {
           open: menu.open && menu.socket === WORKBENCH,
           rows: menu.open && menu.socket === WORKBENCH ? menuRowsCache.map((r) => {
-            const lvl = r.kniff ? sim.progress.done[r.kniff] + 1 : 0;
+            // QA F7b: Stufe der Zeile wie in workbenchRows (läuft ein Auftrag desselben Kniffs, ist es die Stufe danach)
+            const j = sim.progress.job;
+            const lvl = r.kniff ? sim.progress.done[r.kniff] + 1 + (r.id === 'kniff' && j && j.id === r.kniff ? 1 : 0) : 0;
             return { id: r.kniff ?? r.id, row: r.id, level: lvl, cost: r.kniff && r.id === 'kniff' ? kniffCost(r.kniff, lvl) : 0, time: r.kniff && r.id === 'kniff' ? kniffTime(r.kniff, lvl) : 0, disabled: !r.enabled, reason: r.reason, label: r.label };
           }) : [],
           hovered: menu.hovered, hammer: benchHammerOn(),

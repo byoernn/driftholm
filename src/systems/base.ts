@@ -2,7 +2,7 @@ import { TUNING, type EnergyCircle, type KniffId } from '../config/tuning';
 import { windAt } from './wind';
 import { Belt } from './belt';
 import { socketBlocked } from './geometry';
-import { Progress, kniffCost, kniffTime } from './progress';
+import { Progress, kniffCost, kniffTime, recordFindIn } from './progress';
 import { Vault } from './vault';
 import { allowedOnSocket, atMaxCount, buildingStats, relicKey, typeCount, type BuildingType, type RelicKey, type Variant } from './types';
 
@@ -146,7 +146,7 @@ export type SimEvent =
   | { kind: 'relicOverflow'; key: RelicKey; socket: number }
   | { kind: 'collected'; id: string; key: RelicKey }
   | { kind: 'pickedUp'; key: RelicKey }
-  | { kind: 'beltFull'; key: RelicKey; spawn: string | null; reason: 'stack' | 'slots' }
+  | { kind: 'beltFull'; key: RelicKey; spawn: string | null; reason: 'stack' | 'slots'; /** QA F7c: Truhenhaus steht, aber die Truhe nimmt nichts mehr an */ vaultFull: boolean }
   | { kind: 'dropped'; key: RelicKey }
   /** Schildpylon bei leerem Speicher automatisch abgeschaltet (Spezifikation 3.3) */
   | { kind: 'pylonAutoOff'; socket: number }
@@ -535,6 +535,11 @@ export class BaseSim {
    * damit Bomben, die beim Zurückschalten noch fallen, gedämpft werden und Hin-und-her-Tippen nichts bringt.
    */
   get shieldBoost(): boolean { return this.inCombat && this.priority === 'shield'; }
+  /** QA F4: Steht mindestens eine fertige, eingeschaltete Kuppel (Schildpylon)? Nur dann wirkt die Überladung. */
+  hasActiveDome(): boolean {
+    for (const s of this.sockets) if (s.state === 'ready' && s.type === 'pylon' && s.on) return true;
+    return false;
+  }
   /** Grundlast einer eingeschalteten Kuppel im Kampf (E/s), inkl. Überladung. */
   pylonDrain(): number {
     const P = TUNING.build.buildings.pylon;
@@ -687,7 +692,24 @@ export class BaseSim {
     if (!f || this.progress.found.includes(id)) return false;
     this.progress.found.push(id);
     if (this.learnKniff(f.kniff, 1, 'find') === 0) this.events.push({ kind: 'kniffLearned', id: f.kniff, source: 'find' });
+    // QA F6: dauerhafter Erkundungsfund – auch im Kampf-Checkpoint und im Missions-Startstand nachtragen (nur Fund + Stufe),
+    // damit Neuladen, „Welle wiederholen“ und „Mission neu beginnen“ ihn nicht entziehen
+    recordFindIn(this.checkpoint, id, f.kniff);
+    recordFindIn(this.missionStart, id, f.kniff);
     return true;
+  }
+
+  /**
+   * QA F6: Funde nach einem frischen Neubeginn (Mission 1) erhalten: je Fund-ID, die noch fehlt, `found` + eine gelernte Stufe
+   * (still, ohne Toast). Ausgebaut wird neu an der Werkbank.
+   */
+  keepFinds(ids: readonly string[]) {
+    for (const id of ids) {
+      const f = TUNING.progress.finds.find((q) => q.id === id);
+      if (!f || this.progress.found.includes(id)) continue;
+      this.progress.found.push(id);
+      this.progress.learn(f.kniff, 1);
+    }
   }
 
   // ---------- M4: Truhenhaus ----------
@@ -815,8 +837,9 @@ export class BaseSim {
     let want = 0;
     const rest = this.calmRules && !combat;
     this.boost = this.shieldBoost ? Math.min(1, this.boost + h / P.boostUp) : Math.max(0, this.boost - h / P.boostDown);
-    // B1: Dauerbetrieb ermüdet die Überladung, ohne Überladung erholt sie sich
-    if (this.shieldBoost) this.boostStrain = Math.min(P.fatigueHold + P.fatigueFade, this.boostStrain + h * this.boost);
+    // B1: Dauerbetrieb ermüdet die Überladung, ohne Überladung erholt sie sich. QA F4: Last nur, wenn eine Kuppel steht und
+    // eingeschaltet ist – ohne Kuppel wirkt keine Überladung, also auch keine Ermüdung (und kein Hinweis).
+    if (this.shieldBoost && this.hasActiveDome()) this.boostStrain = Math.min(P.fatigueHold + P.fatigueFade, this.boostStrain + h * this.boost);
     else if (this.boostStrain > 0) this.boostStrain = Math.max(0, this.boostStrain - h * P.fatigueRecover);
     const drain = this.pylonDrain();
     for (const s of this.sockets) {
@@ -1469,7 +1492,7 @@ export class BaseSim {
     if (!this.belt.canAdd(key)) {
       const sp = this.spawns.find((p) => p.id === id);
       if (sp && this.toVault(key, sp.x, sp.y, sp.z)) { this.collected.add(id); this.events.push({ kind: 'collected', id, key }); return 'ok'; }
-      this.events.push({ kind: 'beltFull', key, spawn: id, reason: this.belt.fullReason(key) ?? 'slots' });
+      this.events.push({ kind: 'beltFull', key, spawn: id, reason: this.belt.fullReason(key) ?? 'slots', vaultFull: this.vaultSocket() >= 0 });
       return 'full';
     }
     this.collected.add(id);
@@ -1496,7 +1519,7 @@ export class BaseSim {
       if (!this.droppedPickable(d)) continue;
       if (!this.belt.canAdd(d.key)) {
         if (this.toVault(d.key, d.x, d.y, d.z)) { this.dropped.splice(i, 1); n++; continue; }
-        this.events.push({ kind: 'beltFull', key: d.key, spawn: null, reason: this.belt.fullReason(d.key) ?? 'slots' });
+        this.events.push({ kind: 'beltFull', key: d.key, spawn: null, reason: this.belt.fullReason(d.key) ?? 'slots', vaultFull: this.vaultSocket() >= 0 });
         continue;
       }
       this.belt.add(d.key, 1);

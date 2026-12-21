@@ -69,6 +69,28 @@ export class KniffFindsView {
     this.scene.add(m, cap);
   }
 
+  /**
+   * M4 K1 (QA-Nachbesserung): Felswand der Kerbe über der Felsnase – Quader (Halbmaße hx radial, hy, hz seitlich), um die
+   * Hochachse gedreht (yaw), leicht unregelmäßig in der Farbe des Felskegels.
+   */
+  addWall(w: { x: number; y: number; z: number; yaw: number; hx: number; hy: number; hz: number }) {
+    const geo = new THREE.BoxGeometry(w.hx * 2, w.hy * 2, w.hz * 2, 1, 5, 4);
+    const pos = geo.attributes.position as THREE.BufferAttribute;
+    for (let i = 0; i < pos.count; i++) {
+      const x = pos.getX(i), y = pos.getY(i), z = pos.getZ(i);
+      // Außenfläche zerklüftet (nur nach innen, damit die Wand nie über den Collider hinaussteht), unten schmaler zulaufend
+      if (x > 0) pos.setX(i, x - 0.1 * (1 + Math.sin(y * 2.3 + z * 1.7) * Math.cos(z * 0.9 - y)));
+      const t = (w.hy - y) / (2 * w.hy);
+      pos.setZ(i, z * (1 - 0.25 * t * t));
+    }
+    geo.computeVertexNormals();
+    const m = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color: '#7a6250', flatShading: true, roughness: 0.95 }));
+    m.position.set(w.x, w.y, w.z);
+    m.rotation.y = w.yaw;
+    m.castShadow = true; m.receiveShadow = true;
+    this.scene.add(m);
+  }
+
   /** Großer Moosfels (Schattenspender neben K2). */
   addMossRock(x: number, y: number, z: number, size: number) {
     const geo = new THREE.DodecahedronGeometry(size, 0);

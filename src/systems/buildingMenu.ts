@@ -130,7 +130,7 @@ export function workbenchRows(p: Progress, combat: boolean, page = 0): MenuRow[]
     const level = p.done[id] + 1 + (j && j.id === id ? 1 : 0);
     const reason = combat && TUNING.progress.holdInCombat ? 'Werkbank ruht im Kampf' : j ? 'Werkbank belegt' : '';
     rows.push({
-      id: 'kniff', label: `${kniffName(id)} ${level}/${kniffLevels(id)}`, sub: `${p.effectText(id)} · ${kniffCost(id, level)} E · ${kniffTime(id, level)} s`,
+      id: 'kniff', label: `${kniffName(id)} ${level}/${kniffLevels(id)}`, sub: `${p.effectText(id, level)} · ${kniffCost(id, level)} E · ${kniffTime(id, level)} s`,
       enabled: reason === '', reason, glutLoss: false, kniff: id,
     });
   }

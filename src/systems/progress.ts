@@ -141,11 +141,12 @@ export class Progress {
   get generatorCapacity(): number { return TUNING.progress.kniffe.generator.capacity * this.done.generator; }
 
   /** Wirkung einer Stufe als kurzer Text (Werkbank-Zeile) – Werte aus TUNING (Review R3). */
-  effectText(id: KniffId): string {
+  effectText(id: KniffId, level = this.done[id] + 1): string {
     const K = TUNING.progress.kniffe;
     switch (id) {
       case 'beltSlot': return '+1 Gürtelplatz';
-      case 'stack': return `Stapel bis ${TUNING.belt.stackSteps[Math.min(TUNING.belt.stackSteps.length - 1, this.done.stack + 1)]}`;
+      // QA F7b: Wirkung der Stufe `level` (bei laufendem Auftrag Stufe 1 zeigt die Zeile Stufe 2: „Stapel bis 9“)
+      case 'stack': return `Stapel bis ${TUNING.belt.stackSteps[Math.min(TUNING.belt.stackSteps.length - 1, level)]}`;
       case 'reserve': return `Zeitreserve +${deNum(K.reserve.perLevel)} s`;
       case 'regen': return `Aufladen +${deNum(K.regen.perLevel)} s/s`;
       case 'windmill': return `Windräder × ${deNum(K.windmill.mul)}`;
@@ -198,4 +199,21 @@ export class Progress {
       for (const f of r.found) if (typeof f === 'string' && ids.includes(f) && !this.found.includes(f)) this.found.push(f);
     }
   }
+}
+
+/**
+ * QA F6: Ein Fund ist ein dauerhafter Erkundungsfund. In einem gespeicherten Teilstand (Kampf-Checkpoint, Missions-Startstand)
+ * den Fund `findId` nachtragen: `found` + eine gelernte Stufe von `kniff` (höchstens `levels`). Alles andere (Insel, Energie,
+ * Welle, Auftrag) bleibt unverändert. Ohne Wirkung, wenn der Stand fehlt, keinen Fortschritt trägt oder den Fund schon hat.
+ */
+export function recordFindIn(raw: Record<string, unknown> | null, findId: string, kniff: KniffId): void {
+  const p = raw?.progress as { learned?: Record<string, unknown>; found?: unknown } | undefined;
+  if (!p || typeof p !== 'object') return;
+  const found = Array.isArray(p.found) ? p.found : (p.found = []) as unknown[];
+  if (found.includes(findId)) return;
+  found.push(findId);
+  const learned = p.learned && typeof p.learned === 'object' ? p.learned : (p.learned = {});
+  const v = learned[kniff];
+  const n = typeof v === 'number' && Number.isFinite(v) ? Math.max(0, Math.floor(v)) : 0;
+  learned[kniff] = Math.min(kniffLevels(kniff), n + 1);
 }

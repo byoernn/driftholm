@@ -1,4 +1,4 @@
-import { TUNING, type MissionId, type WaveDef, type WaveReward } from '../config/tuning';
+import { TUNING, type KniffId, type MissionId, type WaveDef, type WaveReward } from '../config/tuning';
 import { DEG } from '../core/math';
 import type { BaseSim, MissionPhase } from './base';
 import { parseRelicKey, type RelicKey } from './types';
@@ -13,7 +13,7 @@ export type MissionEvent =
   | { kind: 'warning'; wave: number }
   | { kind: 'attack'; wave: number }
   | { kind: 'spawn'; wave: number; type: EnemyType; id: number; group: number }
-  | { kind: 'waveEnd'; wave: number; rewards: readonly WaveReward[]; timeout: boolean }
+  | { kind: 'waveEnd'; wave: number; rewards: readonly WaveReward[]; timeout: boolean; /** QA F7e: Kniffe dieser Welle, die wirklich eine Stufe gaben */ learned: readonly KniffId[] }
   | { kind: 'won' }
   | { kind: 'lost'; wave: number };
 
@@ -264,10 +264,11 @@ export class Mission {
     const d = this.sim.mission;
     const wave = d.wavesDone + 1;
     const rewards = this.waves[d.wavesDone].rewards;
-    for (const r of rewards) applyReward(this.sim, r, wave);
+    const learned: KniffId[] = [];
+    for (const r of rewards) if (applyReward(this.sim, r, wave) > 0 && r.kind === 'kniff') learned.push(r.id);
     d.wavesDone = wave;
     this.clearRun();
-    this.events.push({ kind: 'waveEnd', wave, rewards, timeout });
+    this.events.push({ kind: 'waveEnd', wave, rewards, timeout, learned });
     if (d.wavesDone >= this.waves.length) {
       d.phase = 'won'; d.timer = 0;
       if (!this.sim.missionsWon.includes(d.id)) this.sim.missionsWon.push(d.id);
@@ -283,10 +284,10 @@ export class Mission {
  * Winkel, mehrere Relikte einer Welle versetzt, sofort aufsammelbar), Kniff (sofort gelernt). `reserve` (M3) gibt es nur noch für
  * alte Daten: lernt den Kniff Uhrfeder.
  */
-export function applyReward(sim: BaseSim, r: WaveReward, wave: number) {
+export function applyReward(sim: BaseSim, r: WaveReward, wave: number): number {
   if (r.kind === 'energy') sim.credit(r.amount);
-  else if (r.kind === 'reserve') sim.learnKniff('reserve', 1, 'wave');
-  else if (r.kind === 'kniff') sim.learnKniff(r.id, 1, 'wave');
+  else if (r.kind === 'reserve') return sim.learnKniff('reserve', 1, 'wave');
+  else if (r.kind === 'kniff') return sim.learnKniff(r.id, 1, 'wave');
   else if (parseRelicKey(r.key)) {
     const M = TUNING.mission;
     // zweites Relikt derselben Welle (W5: Pylon + Truhenhaus) um einen halben Winkelschritt versetzt
@@ -298,4 +299,5 @@ export function applyReward(sim: BaseSim, r: WaveReward, wave: number) {
     // Boden voll (save.maxDropped): das älteste normale abgelegte Relikt weicht, die Belohnung geht nie verloren
     sim.pushDropped({ key: r.key as RelicKey, x, y: sim.groundAt(x, z) + TUNING.relics.floatHeight, z, age: TUNING.belt.dropPickupDelay, left: true, reward: true, rewardWave: wave });
   }
+  return 0;
 }

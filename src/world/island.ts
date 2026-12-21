@@ -14,7 +14,16 @@ export interface IslandData {
   /** Randradius der Oberseite in Richtung a (atan2(z, x), lokal) */
   edge: (a: number) => number;
   radius: number;
+  /**
+   * Weitester Punkt des Oberseiten-Rands (Randring-Polygon) in Richtung `a`, gemessen als Projektion auf diese Richtung, über alle
+   * Randpunkte, deren seitlicher Abstand zur Richtung höchstens `halfWidth` m ist (plus je ein Nachbarpunkt). Eine senkrechte
+   * Wand mit der Außenfläche in diesem Abstand verdeckt den Rand dort vollständig (M4 K1).
+   */
+  rimReach: (a: number, halfWidth: number) => number;
 }
+
+/** Höhe des äußersten Oberseiten-Rings (lokal) – der Rand der Insel */
+export const ISLAND_RIM_Y = 0.1;
 
 const GRASS_A = new THREE.Color('#7fae4f');
 const GRASS_B = new THREE.Color('#a9c35a');
@@ -27,7 +36,7 @@ const ROCK_C = new THREE.Color('#b08a68');
  * Prozedurale schwebende Insel: welliges Plateau oben, zerklüfteter Felskegel unten.
  * Flat Shading + Vertex-Farben für einen handgemachten, stilisierten Look.
  */
-export function createIsland(seed: number, radius: number, opts: { plateau?: number; depth?: number } = {}): IslandData {
+export function createIsland(seed: number, radius: number, opts: { plateau?: number; depth?: number; notches?: readonly { deg: number; halfDeg: number }[] } = {}): IslandData {
   const noise = makeNoise2D(seed);
   const r = rng(seed + 7);
   const plateau = opts.plateau ?? 1.4;
@@ -54,7 +63,7 @@ export function createIsland(seed: number, radius: number, opts: { plateau?: num
       const a = (j / segs) * Math.PI * 2;
       const rr = (i / rings) * edge(a);
       const x = Math.cos(a) * rr, z = Math.sin(a) * rr;
-      const y = i === rings ? 0.1 : heightAt(x, z);
+      const y = i === rings ? ISLAND_RIM_Y : heightAt(x, z);
       pos.push(x, y, z);
       const t = fbm(noise, x * 0.15 + 50, z * 0.15, 2);
       c.copy(GRASS_A).lerp(GRASS_B, t);
@@ -75,6 +84,11 @@ export function createIsland(seed: number, radius: number, opts: { plateau?: num
   const topIndexCount = idx.length;
 
   // Unterseite: Felskegel mit Schichten, endet in einer Spitze
+  const notches = opts.notches ?? [];
+  const inNotch = (a: number) => notches.some((n) => {
+    const d = Math.abs(((a - n.deg * Math.PI / 180) % (Math.PI * 2) + Math.PI * 3) % (Math.PI * 2) - Math.PI);
+    return d <= n.halfDeg * Math.PI / 180;
+  });
   const layers = 9;
   const edgeRing = ringStart(rings);
   let prev = edgeRing;
@@ -85,7 +99,9 @@ export function createIsland(seed: number, radius: number, opts: { plateau?: num
       const a = (j / segs) * Math.PI * 2;
       const shrink = Math.pow(1 - t, 1.35);
       const jag = 0.75 + 0.5 * noise(j * 0.9 + L * 3.1, L * 1.7);
-      const rr = edge(a) * shrink * (L === layers ? 0 : jag) + (L === layers ? 0 : 0.3);
+      let rr = edge(a) * shrink * (L === layers ? 0 : jag) + (L === layers ? 0 : 0.3);
+      // Kerbe (M4 K1): im Winkelfenster ragt der Felskegel nicht über den Rand hinaus
+      if (notches.length && inNotch(a)) rr = Math.min(rr, edge(a));
       const y = -depth * t - (r() * 0.6) * depth * 0.08;
       pos.push(Math.cos(a) * rr, y, Math.sin(a) * rr);
       const band = (Math.sin(y * 1.6) * 0.5 + 0.5);
@@ -121,7 +137,25 @@ export function createIsland(seed: number, radius: number, opts: { plateau?: num
   const rockVertices = new Float32Array(pos.slice(edgeRing * 3));
   const rockIndices = new Uint32Array(idx.slice(topIndexCount).map((i) => i - edgeRing));
 
-  return { group, colliderVertices, colliderIndices, rockVertices, rockIndices, heightAt, edge, radius };
+  const rimReach = (a0: number, halfWidth: number) => {
+    const ux = Math.cos(a0), uz = Math.sin(a0);
+    let best = 0;
+    for (let j = 0; j < segs; j++) {
+      // Nachbarpunkte mitnehmen: die Sehne zu ihnen kann ins Fenster reichen
+      let near = false;
+      for (let k = -1; k <= 1 && !near; k++) {
+        const a = (((j + k) % segs + segs) % segs / segs) * Math.PI * 2, e = edge(a);
+        const px = Math.cos(a) * e, pz = Math.sin(a) * e;
+        near = px * ux + pz * uz > 0 && Math.abs(-px * uz + pz * ux) <= halfWidth;
+      }
+      if (!near) continue;
+      const a = (j / segs) * Math.PI * 2, e = edge(a);
+      best = Math.max(best, Math.cos(a) * e * ux + Math.sin(a) * e * uz);
+    }
+    return best;
+  };
+
+  return { group, colliderVertices, colliderIndices, rockVertices, rockIndices, heightAt, edge, radius, rimReach };
 }
 
 /** Deko: Bäume, Felsen, hängende Wurzeln, Wasserfall. */

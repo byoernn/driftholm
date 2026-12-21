@@ -32,16 +32,20 @@ async function collectToasts(page: Page, frames: number): Promise<string[]> {
 const yawTo = (fromX: number, fromZ: number, toX: number, toZ: number) => Math.atan2(-(toX - fromX), -(toZ - fromZ)); // Vorwärts = (−sin, −cos)
 
 test.describe('QA M4 – Funde K1/K2 mit echter Eingabe', () => {
-  test('QA4-1 K1: von der Kante bei 170° hinunter – Landung auf der Felsnase je nach Anlauf (F1), Aufsammeln, Rückweg in vier Varianten (F2)', async ({ page }) => {
-    test.setTimeout(150_000);
+  test('QA4-1 K1: von der Kante bei 170° hinunter – jeder Anlauf landet auf der Felsnase (F1), Aufsammeln, Rückweg „Space + W sofort“ ≤ 4 s mit ≥ 30 % Treibstoff (F2)', async ({ page }) => {
+    test.setTimeout(180_000);
     const errors = await boot(page);
     const k1 = (await call(page, 'finds')).find((f: S) => f.id === 'K1');
-    const a = (PF.finds[0].ledge!.deg * Math.PI) / 180;
+    const L = PF.finds[0].ledge!;
+    const a = (L.deg * Math.PI) / 180;
     const edge = await call(page, 'homeEdge', a);
     const out = { x: Math.cos(a), z: Math.sin(a) };
-    const results: Record<string, unknown> = {};
-    // Anlauf aus 4 m innerhalb der Kante, Blick nach außen; Varianten: W gehalten / W an der Kante losgelassen / Sprung an der Kante
-    for (const variant of ['W gehalten', 'W los nach dem Abgang', 'S nach dem Abgang (Gegensteuern)']) {
+    const ledgeR = Math.hypot(k1.x, k1.z), face = ledgeR - L.radius + L.inset;
+    // Nachbesserung 11.3.4: die begehbare Nase liegt ganz außerhalb des Inselrands (Wand-Außenfläche ≥ Rand)
+    expect(face).toBeGreaterThanOrEqual(edge - 1e-6);
+    const results: Record<string, S> = {};
+    // Anlauf aus 4 m innerhalb der Kante, Blick nach außen, W gehalten bis zum Abgang; danach je Variante
+    for (const variant of ['W gehalten', 'W los nach dem Abgang', 'S kurz (leichtes Gegensteuern)', 'S gehalten (Gegensteuern)']) {
       await call(page, 'teleport', out.x * (edge - 4), 6, out.z * (edge - 4));
       await adv(page, 60);
       expect((await st(page)).player.dead).toBe(false);
@@ -49,14 +53,16 @@ test.describe('QA M4 – Funde K1/K2 mit echter Eingabe', () => {
       await adv(page, 2);
       await press(page, 'KeyW');
       let s = await st(page);
-      for (let i = 0; i < 200 && Math.hypot(s.player.x, s.player.z) < edge + 0.1 && s.player.y > k1.y + 4; i++) { await adv(page, 1); s = await st(page); }
+      // Abgang = kein Boden mehr unter den Füßen hinter dem Rand (die Wandkrone gehört noch zur Kante)
+      for (let i = 0; i < 200 && (s.player.grounded || Math.hypot(s.player.x, s.player.z) < edge) && s.player.y > k1.y + 4; i++) { await adv(page, 1); s = await st(page); }
       const leftAt = Math.hypot(s.player.x, s.player.z);
       const vOut = s.player.vx * out.x + s.player.vz * out.z;
-      if (variant.startsWith('W los') || variant.startsWith('S')) await release(page, 'KeyW');
+      if (variant !== 'W gehalten') await release(page, 'KeyW');
       if (variant.startsWith('S')) await press(page, 'KeyS');
       let landed: S = null, minY = 1e9, rAtLedge = -1;
       for (let i = 0; i < 90; i++) {
         await adv(page, 2);
+        if (variant.startsWith('S kurz') && i === 4) await release(page, 'KeyS'); // ≈ 0,15 s Gegensteuern
         s = await st(page);
         if (rAtLedge < 0 && s.player.y < k1.y + 0.5) rAtLedge = Math.hypot(s.player.x, s.player.z);
         minY = Math.min(minY, s.player.y);
@@ -65,80 +71,98 @@ test.describe('QA M4 – Funde K1/K2 mit echter Eingabe', () => {
       }
       await release(page, 'KeyW'); await release(page, 'KeyS');
       results[variant] = { leftAt: leftAt.toFixed(2), vOut: vOut.toFixed(1), rAtLedge: rAtLedge.toFixed(1), ...(landed ? { landed: true, r: Math.hypot(landed.x, landed.z).toFixed(2), dy: (landed.y - k1.y).toFixed(2) } : { landed: false, minYBelowLedge: (k1.y - minY).toFixed(1) }) };
-      await advUntil(page, '!s.player.dead && s.player.grounded && s.player.y > 0', 900); // Respawn abwarten
-      await adv(page, 30);
+      if (!landed) { await advUntil(page, '!s.player.dead && s.player.grounded && s.player.y > 0', 900); await adv(page, 30); } // Respawn abwarten
     }
-    log('QA4-1 Landung auf der Felsnase', { edge: edge.toFixed(2), ledgeR: Math.hypot(k1.x, k1.z).toFixed(2), results });
-    // Loslassen nach dem Abgang trifft die Felsnase; mit gehaltenem W fliegt man knapp darüber hinaus (F1, nur protokolliert)
-    expect((results['W los nach dem Abgang'] as S).landed).toBe(true);
-    // Rückweg: drei Spielweisen von zwei Standorten (natürlicher Landepunkt nach „W los“ bzw. innere Hälfte der Felsnase)
-    const ledgeR = Math.hypot(k1.x, k1.z), below = PF.finds[0].ledge!.below;
+    log('QA4-1 Landung auf der Felsnase', { edge: edge.toFixed(2), face: face.toFixed(2), ledgeR: ledgeR.toFixed(2), outer: (ledgeR + L.radius).toFixed(2), results });
+    for (const v of Object.keys(results)) expect(results[v].landed, v).toBe(true);
+    // Rückweg: Treibstoff voll, Blick zur Inselmitte; Space + W sofort bzw. erst senkrecht über Randhöhe, dann W – Space jeweils
+    // los, sobald man über der Insel ist
     const tryReturn = async (startR: number, strategy: 'hoch dann W' | 'Space + W sofort') => {
       await call(page, 'teleport', out.x * startR, k1.y + 1.5, out.z * startR);
       await adv(page, 90);
-      await advUntil(page, 's.player.fuel >= 0.999 && s.player.grounded', 900); // Treibstoff voll
+      await advUntil(page, 's.player.fuel >= 0.999 && s.player.grounded', 900);
       let s = await st(page);
       expect(s.player.grounded).toBe(true);
       await call(page, 'setCameraYaw', yawTo(s.player.x, s.player.z, 0, 0));
       await press(page, 'Space');
       if (strategy === 'Space + W sofort') await press(page, 'KeyW');
-      let home = -1, maxUp = -1e9, ceiling = 0;
-      for (let i = 0; i < 48 && home < 0; i++) {
-        await adv(page, 15);
+      let home = -1, maxUp = -1e9, spaceDown = true, wDown = strategy === 'Space + W sofort', fuelHome = -1;
+      for (let i = 0; i < 48 * 15 && home < 0; i++) {
+        await adv(page, 1);
         s = await st(page);
+        const r = Math.hypot(s.player.x, s.player.z);
         maxUp = Math.max(maxUp, s.player.y - k1.y);
-        if (s.player.jetpack && Math.abs(s.player.vy) < 0.05 && s.player.y - k1.y < below) ceiling++;
-        if (strategy === 'hoch dann W' && s.player.y > k1.y + below + 3) { await release(page, 'Space'); await press(page, 'KeyW'); }
-        if (s.player.grounded && Math.hypot(s.player.x, s.player.z) < edge - 1) home = i;
-        if (s.player.grounded && s.player.fuel < 0.05 && i > 4) break;
+        if (strategy === 'hoch dann W' && !wDown && s.player.y > k1.y + L.below + 1) { wDown = true; await press(page, 'KeyW'); }
+        if (spaceDown && r < edge - 0.5) { await release(page, 'Space'); spaceDown = false; }
+        if (s.player.grounded && r < edge - 1) { home = i; fuelHome = s.player.fuel; }
+        if (s.player.dead || (s.player.grounded && s.player.fuel < 0.05 && i > 60)) break;
       }
       await release(page, 'Space'); await release(page, 'KeyW');
       await advUntil(page, '!s.player.dead && s.player.grounded', 900);
-      return { home: home >= 0, s: home >= 0 ? (home * 0.25).toFixed(2) : '-', maxUp: maxUp.toFixed(1), ceilingSteps: ceiling, fuel: s.player.fuel.toFixed(2) };
+      return { home: home >= 0, t: home >= 0 ? home / 60 : 99, maxUp: maxUp.toFixed(1), fuel: fuelHome };
     };
-    const landR = Number((results['W los nach dem Abgang'] as S).r);
+    const landR = Number(results['W gehalten'].r);
     const ret = {
-      'Landepunkt, hoch dann W': await tryReturn(landR, 'hoch dann W'),
-      'Landepunkt, Space + W sofort': await tryReturn(landR, 'Space + W sofort'),
-      'Außenrand, hoch dann W': await tryReturn(ledgeR + 1.4, 'hoch dann W'),
-      'innere Hälfte, hoch dann W': await tryReturn(ledgeR - PF.finds[0].ledge!.radius + 0.6, 'hoch dann W'),
+      'Landepunkt (W gehalten), Space + W sofort': await tryReturn(landR, 'Space + W sofort'),
+      'Wandfuß, Space + W sofort': await tryReturn(face + 0.45, 'Space + W sofort'),
+      'Außenrand, Space + W sofort': await tryReturn(ledgeR + L.radius - 0.6, 'Space + W sofort'),
+      'Außenrand, hoch dann W': await tryReturn(ledgeR + L.radius - 0.6, 'hoch dann W'),
     };
     log('QA4-1 Rückweg', { landR, ledgeR: ledgeR.toFixed(2), ret });
     expect((await st(page)).progress.found).toContain('K1');
-    // Außenrand: der Weg aus T4 trägt immer
-    expect(ret['Außenrand, hoch dann W'].home).toBe(true);
+    for (const [k, v] of Object.entries(ret)) {
+      expect(v.home, k).toBe(true);
+      if (k.includes('Space + W sofort')) {
+        expect(v.t, k).toBeLessThanOrEqual(4);
+        expect(v.fuel, k).toBeGreaterThanOrEqual(0.3);
+      }
+    }
     expect(errors).toEqual([]);
   });
 
-  test('QA4-1b K1 (F3): von der inneren Hälfte der Felsnase stößt das Jetpack an den Felsüberhang – kein Rückweg ohne erst nach außen zu gehen', async ({ page }) => {
-    test.fail(true, 'F3: Felsnase liegt zur Hälfte unter dem Felsüberhang der Insel – Jetpack stößt nach ≈ 4,5 m an die Unterseite, Treibstoff leer');
-    test.setTimeout(90_000);
+  test('QA4-1b K1 (F3): von jeder Stelle der Felsnase steigt das Jetpack senkrecht frei über die Randhöhe, dann W zurück', async ({ page }) => {
+    test.setTimeout(120_000);
     const errors = await boot(page);
     const k1 = (await call(page, 'finds')).find((f: S) => f.id === 'K1');
     const L = PF.finds[0].ledge!;
     const a = (L.deg * Math.PI) / 180;
     const edge = await call(page, 'homeEdge', a);
-    const out = { x: Math.cos(a), z: Math.sin(a) };
-    const r = Math.hypot(k1.x, k1.z) - L.radius + 0.6; // innere Hälfte (auf der Felsnase, 0,6 m vom Innenrand)
-    await call(page, 'teleport', out.x * r, k1.y + 1.5, out.z * r);
-    await adv(page, 90);
-    expect((await st(page)).player.grounded).toBe(true);
-    await call(page, 'setCameraYaw', yawTo(out.x, out.z, 0, 0));
-    await press(page, 'Space');
-    let maxUp = -1e9, home = false;
-    for (let i = 0; i < 40 && !home; i++) {
-      await adv(page, 15);
-      const s = await st(page);
-      maxUp = Math.max(maxUp, s.player.y - k1.y);
-      if (s.player.y > k1.y + L.below + 3) { await release(page, 'Space'); await press(page, 'KeyW'); }
-      home = s.player.grounded && Math.hypot(s.player.x, s.player.z) < edge - 1;
+    const out = { x: Math.cos(a), z: Math.sin(a) }, side = { x: -Math.sin(a), z: Math.cos(a) };
+    const ledgeR = Math.hypot(k1.x, k1.z), face = ledgeR - L.radius + L.inset;
+    // Stellen: Wandfuß Mitte und seitlich, Mitte, Außenrand (Abstand zur Wand ≥ Kapselradius)
+    const spots: Record<string, [number, number]> = { 'Wandfuß Mitte': [face + 0.45, 0], 'Wandfuß links': [face + 0.6, -1.3], 'Wandfuß rechts': [face + 0.6, 1.3], Mitte: [ledgeR, 0], Außenrand: [ledgeR + L.radius - 0.6, 0] };
+    const res: Record<string, S> = {};
+    for (const [name, [r, t]] of Object.entries(spots)) {
+      await call(page, 'teleport', out.x * r + side.x * t, k1.y + 1.5, out.z * r + side.z * t);
+      await adv(page, 90);
+      await advUntil(page, 's.player.fuel >= 0.999 && s.player.grounded', 900);
+      expect((await st(page)).player.grounded, name).toBe(true);
+      await call(page, 'setCameraYaw', yawTo(out.x, out.z, 0, 0));
+      await press(page, 'Space');
+      // senkrecht hoch (nur Space); über Randhöhe zusätzlich W, Space los, sobald man über der Insel ist
+      let maxUp = -1e9, home = false, ceiling = 0, fwd = false, spaceDown = true;
+      for (let i = 0; i < 40 * 15 && !home; i++) {
+        await adv(page, 1);
+        const s = await st(page);
+        const rr = Math.hypot(s.player.x, s.player.z);
+        maxUp = Math.max(maxUp, s.player.y - k1.y);
+        if (s.player.jetpack && Math.abs(s.player.vy) < 0.05 && s.player.y - k1.y < L.below) ceiling++;
+        if (!fwd && s.player.y > k1.y + L.below + 1) { fwd = true; await press(page, 'KeyW'); }
+        if (spaceDown && rr < edge - 0.5) { spaceDown = false; await release(page, 'Space'); }
+        home = s.player.grounded && rr < edge - 1;
+        if (s.player.dead) break;
+      }
+      await release(page, 'Space'); await release(page, 'KeyW');
+      await advUntil(page, '!s.player.dead && s.player.grounded', 900);
+      res[name] = { maxUp: maxUp.toFixed(1), ceiling, home };
     }
-    await release(page, 'Space'); await release(page, 'KeyW');
-    log('QA4-1b innere Hälfte', { r: r.toFixed(2), edge: edge.toFixed(2), maxUp: maxUp.toFixed(1), home });
+    log('QA4-1b Felsnase überall frei', { face: face.toFixed(2), edge: edge.toFixed(2), res });
+    for (const [name, v] of Object.entries(res)) {
+      expect(v.ceiling, name).toBe(0);
+      expect(v.home, name).toBe(true);
+    }
     await page.screenshot({ path: `${SHOTS}/m4qa-k1-ueberhang.png` });
     expect(errors).toEqual([]);
-    // Erwartet (2.5 „Rückweg mit Jetpack bequem“): über die Randhöhe hinaus und zurück auf die Insel
-    expect(home).toBe(true);
   });
 
   test('QA4-2 K2: Gleiter-Abspringen über dem Mooszahn verweigert, Jetpack-Sprung hinüber, zu Fuß zur Rolle (Klingeln), Aufsammeln, Neuladen; Rückweg per Jetpack', async ({ page }) => {
@@ -283,8 +307,7 @@ test.describe('QA M4 – Überladung ermüdet (B1)', () => {
     expect(errors).toEqual([]);
   });
 
-  test('QA4-3b „Überladung ermüdet“ kommt nach „Mission neu beginnen“ in Mission 1 nicht wieder (F5)', async ({ page }) => {
-    test.fail(true, 'F5: restartMission (Mission 1) setzt fatigueToasted/stormHintShown nicht zurück – nur resetRunState (Mission 2) tut es');
+  test('QA4-3b „Überladung ermüdet“ kommt nach „Mission neu beginnen“ in Mission 1 wieder (F5)', async ({ page }) => {
     test.setTimeout(120_000);
     const errors = await boot(page);
     const domeAndShield = async () => {
@@ -318,7 +341,6 @@ test.describe('QA M4 – Überladung ermüdet (B1)', () => {
   });
 
   test('QA4-4 Schild vor ohne Kuppel: keine Überladung, kein „Überladung ermüdet“-Toast (F4)', async ({ page }) => {
-    test.fail(true, 'F4: shieldBoost/boostStrain zählen auch ohne Kuppel – Toast „Überladung ermüdet“ ohne Schildpylon');
     test.setTimeout(90_000);
     const errors = await boot(page);
     await call(page, 'setPriority', 'shield');
@@ -329,6 +351,8 @@ test.describe('QA M4 – Überladung ermüdet (B1)', () => {
     log('QA4-4 ohne Kuppel', { toasts: t, stam: s.energy.boostStamina, strain: s.energy.boostStrain, pylons: s.energy.pylons.length });
     expect(s.energy.pylons.length).toBe(0);
     expect(t.filter((x) => x.startsWith('Überladung ermüdet'))).toEqual([]);
+    expect(s.energy.boostStrain).toBe(0);
+    expect(s.energy.boostStamina).toBe(1);
     expect(errors).toEqual([]);
   });
 });
@@ -443,8 +467,7 @@ test.describe('QA M4 – Fortschritts-Sicherheit', () => {
     expect(errors).toEqual([]);
   });
 
-  test('QA4-5b Fund im Kampf: nach Neuladen (Checkpoint) ist der Kniff wieder ungelernt (F6)', async ({ page }) => {
-    test.fail(true, 'F6: im Kampf speichert nur der Checkpoint – 12 „Speichern bei Kniff gefunden“ greift nicht, Fund geht beim Neuladen verloren');
+  test('QA4-5b Fund im Kampf bleibt: Neuladen (Checkpoint), „Welle wiederholen“ und „Mission neu beginnen“ entziehen den Kniff nicht (F6)', async ({ page }) => {
     test.setTimeout(90_000);
     const errors = await boot(page, SAVEQ + '&fresh');
     await call(page, 'startWave', 1);
@@ -457,6 +480,30 @@ test.describe('QA M4 – Fortschritts-Sicherheit', () => {
     expect(errors).toEqual([]);
     expect(s.progress.found).toContain('K2');
     expect(s.progress.learned.regen).toBe(1);
+    // Rest des Checkpoints unverändert: Vorwarnung derselben Welle
+    expect(s.mission.phase).toBe('warning');
+    expect(s.mission.wave).toBe(1);
+    expect((await call(page, 'finds')).find((f: S) => f.id === 'K2').found).toBe(true);
+    // Niederlage → „Welle wiederholen“ → Kniff bleibt; „Mission neu beginnen“ (Mission 1, frisch) → Kniff bleibt
+    await advUntil(page, "s.mission.phase === 'attack'", 60 * 40, 10);
+    await call(page, 'setMissionPhase', 'lost');
+    await advUntil(page, "s.hud.overlay === 'defeat'", 60 * 10, 10);
+    expect(await call(page, 'defeatChoice', 'retry')).toBe(true);
+    await adv(page, 10);
+    let t = await st(page);
+    expect([t.progress.found, t.progress.learned.regen]).toEqual([['K2'], 1]);
+    await advUntil(page, "s.mission.phase === 'attack'", 60 * 40, 10);
+    await call(page, 'setMissionPhase', 'lost');
+    await advUntil(page, "s.hud.overlay === 'defeat'", 60 * 10, 10);
+    expect(await call(page, 'defeatChoice', 'restart')).toBe(true);
+    await adv(page, 10);
+    t = await st(page);
+    expect(t.mission.wavesDone).toBe(0);
+    expect([t.progress.found, t.progress.learned.regen, t.progress.done.regen]).toEqual([['K2'], 1, 0]);
+    await playerReload(page);
+    t = await st(page);
+    expect([t.progress.found, t.progress.learned.regen]).toEqual([['K2'], 1]);
+    expect(errors).toEqual([]);
   });
 
   test('QA4-6 Mission 2: Start, Neuladen im Angriff, Niederlage → „Mission neu beginnen“ (Startstand), Neuladen danach, Sieg und Neuladen', async ({ page }) => {
@@ -586,7 +633,8 @@ test.describe('QA M4 – Fortschritts-Sicherheit', () => {
     s = await st(page);
     log('QA4-7 Wellen-Kniff bei vollen Stufen', { toasts: t, learned: s.progress.learned.beltSlot });
     expect(s.progress.learned.beltSlot).toBe(K.levels);
-    // Nit F7e: der Toast „Kniff gelernt“ erscheint auch, wenn nichts mehr zu lernen ist (im normalen Spiel nicht erreichbar) – nur protokolliert
+    // F7e: kein „Kniff gelernt“, wenn die Stufen schon voll sind
+    expect(t.filter((x) => x.startsWith('Kniff gelernt'))).toEqual([]);
     expect(errors).toEqual([]);
   });
 
@@ -691,6 +739,11 @@ test.describe('QA M4 – Gebäude, Texte, Randfälle, Gamepad', () => {
     expect(texts.mitAuftrag).toMatch(/Fassung 1\/2 – \d+ %/);
     expect(texts.mitAuftrag).toContain('Werkbank belegt');
     expect(texts.mitAuftrag).toContain('Fassung 2/2');
+    // F7b: ausgegraute Zeilen zeigen Wirkung, Kosten und Dauer (Fassung 2/2: Stufe 2) – auch in der Debug-Zeile
+    expect(texts.mitAuftrag).toContain(`Werkbank belegt · Stapel bis ${TUNING.belt.stackSteps[2]} · ${K.stack.cost[1]} E · ${K.stack.time[1]} s`);
+    expect(texts.mitAuftrag).toContain(`Werkbank belegt · +1 Gürtelplatz · ${K.beltSlot.cost[0]} E · ${K.beltSlot.time[0]} s`);
+    const st2 = (await st(page)).workbench.rows.find((r: S) => r.id === 'stack' && r.row === 'kniff');
+    expect([st2.level, st2.cost]).toEqual([2, K.stack.cost[1]]);
     await tap(page, 'Escape'); await adv(page, 10);
     // Herzstein-Menü: Werkbank-Zeile mit laufendem Auftrag
     await tap(page, 'KeyE'); await adv(page, 6);
@@ -760,6 +813,8 @@ test.describe('QA M4 – Gebäude, Texte, Randfälle, Gamepad', () => {
     log('QA4-10 Gürtel+Truhe voll', { relic: `${r1.building}:${r1.variant}`, toasts: t0, hint: await page.locator('#hint').textContent(), flights: s.vault.flights, collected: (await call(page, 'relics')).find((r: S) => r.id === r1.id).collected });
     expect((await call(page, 'relics')).find((r: S) => r.id === r1.id).collected).toBe(false);
     expect(s.vault.flights).toBe(0);
+    // F7c: der Hinweis nennt auch die volle Truhe
+    expect(t0.some((x) => x.startsWith('Gürtel voll und Truhe voll'))).toBe(true);
     // Werkbank bei 0 E: Start geht, Fortschritt mit Grundstrom
     await call(page, 'teleport', 0, 4, 6);
     await adv(page, 60);

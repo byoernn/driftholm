@@ -562,9 +562,17 @@ export const TUNING = {
       /** Werkbock neben der Wiege (Welt-m relativ zur Inselmitte), Fortschrittsring über dem Herzstein (sichtbar bis ringRange m) */
       prop: { x: 2.3, z: -1.2, yawDeg: 35 }, ringRange: 40, ringLift: 0.9, ringRadius: 1.0, ringSegments: 24,
     },
-    /** Fundorte: K1 Felsnase unter dem Heimatinselrand (Winkel, Abstand über den Rand hinaus, Tiefe unter Randhöhe, Radius) */
+    /**
+     * Fundorte. K1 (QA-Nachbesserung 11.3.4): Felsnase in einer **Felskerbe** unter dem Heimatinselrand bei `deg`. Die Kerbe ist
+     * eine senkrechte Felswand (Dicke `wallThickness`, seitlich `wallMargin` breiter als die Nase, Krone `wallTopDrop` m unter
+     * der Randhöhe, damit sie von oben unter dem Gras verschwindet), deren Außenfläche genau am weitesten Punkt des Inselrands
+     * liegt – darüber ragt nichts (der Felskegel ist dort bis `notchHalfDeg` beidseits auf den Rand
+     * zurückgenommen). Die Scheibe (Radius `radius`, Oberseite `below` m unter Randhöhe) steckt `inset` m in der Wand; begehbar ist
+     * nur der Teil außerhalb. Begründung der Maße: Lauf mit gehaltenem W über die Kante landet ≈ 3,7 m hinter der Wand, Gegensteuern
+     * (S) drückt gegen die Wand und rutscht auf die Nase; „Space + W“ steigt an der Wand entlang über den Rand.
+     */
     finds: [
-      { id: 'K1', island: 'home', ledge: { deg: 170, out: 1.0, below: 6, radius: 2.2, thickness: 1.4 }, r: 0, deg: 170, kniff: 'beltSlot' },
+      { id: 'K1', island: 'home', ledge: { deg: 170, below: 6, radius: 3.2, inset: 0.7, thickness: 1.4, wallThickness: 0.7, wallMargin: 0.4, wallTopDrop: 0.3, notchHalfDeg: 14 }, r: 0, deg: 170, kniff: 'beltSlot' },
       { id: 'K2', island: 'neighbor', ledge: null, r: 9, deg: 300, kniff: 'regen' },
     ] as readonly KniffFindDef[],
     /** Kniff-Rolle: Schwebehöhe, Wippen (m, Hz), Klingeln ab Entfernung (m) alle chimeInterval s */
@@ -1277,7 +1285,7 @@ export type KniffId = 'beltSlot' | 'stack' | 'reserve' | 'regen' | 'windmill' | 
 export type MissionId = 'm1' | 'm2';
 export interface KniffFindDef {
   id: string; island: 'home' | 'neighbor';
-  ledge: { deg: number; out: number; below: number; radius: number; thickness: number } | null;
+  ledge: { deg: number; below: number; radius: number; inset: number; thickness: number; wallThickness: number; wallMargin: number; wallTopDrop: number; notchHalfDeg: number } | null;
   r: number; deg: number; kniff: KniffId;
 }
 export type WaveReward =

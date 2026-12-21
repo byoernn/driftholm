@@ -747,7 +747,7 @@ export class Hud {
     const rowsHtml = rows.map((r, i) => {
       const armed = glutArmed && r.glutLoss && i === hovered;
       const cls = ['bm-row', i === hovered ? 'hov' : '', r.enabled ? '' : 'off', armed ? 'armed' : '', shakeRow === r.id ? 'shake' : ''].join(' ');
-      const sub = armed ? (r.id === 'mission' ? 'Wellen kommen – nochmal bestätigen' : 'Glut geht verloren – nochmal bestätigen') : r.enabled ? r.sub : r.reason;
+      const sub = armed ? (r.id === 'mission' ? 'Wellen kommen – nochmal bestätigen' : 'Glut geht verloren – nochmal bestätigen') : r.enabled ? r.sub : r.id === 'kniff' && r.sub ? `${r.reason} · ${r.sub}` : r.reason;
       return `<div class="${cls}" data-i="${i}" data-id="${r.id}"><span>${r.label}</span><small>${sub}</small></div>`;
     }).join('');
     const sig = html + rowsHtml + touch;

@@ -264,7 +264,7 @@ function rafSample(page: Page) {
 test.describe('QA M4 – Touch: Hinweise und Leistung', () => {
   test.use(phone);
 
-  test('QA4-T3 Pixel 7: Sturmkante-Hinweis und „Überladung ermüdet“ ohne Tastenname, je genau 1×; Toast nie über dem Gürtel', async ({ page }) => {
+  test('QA4-T3 Pixel 7: Sturmkante-Hinweis und „Überladung ermüdet“ ohne Tastenname mit Touch-Bedienung, je genau 1×; Toast nie über dem Gürtel', async ({ page }) => {
     test.setTimeout(150_000);
     const errors = await boot(page);
     // Kuppel über dem Herz (Sockel mit Herz-Deckung suchen)
@@ -288,6 +288,8 @@ test.describe('QA M4 – Touch: Hinweise und Leistung', () => {
     expect(storm[0]).toContain('Schild antippen');
     expect(fat.length).toBe(1);
     expect(fat[0]).not.toMatch(/\[(V|View)\]/);
+    // F7d: Touch nennt die Bedienung
+    expect(fat[0]).toContain('Vorrang-Symbol oben links tippen');
     expect(all.some((x) => /\[[A-Z]\]/.test(x)), 'kein Tastenname auf Touch').toBe(false);
     expect(errors).toEqual([]);
   });
