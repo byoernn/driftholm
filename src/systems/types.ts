@@ -1,15 +1,15 @@
 import { TUNING } from '../config/tuning';
 
 /** Gebäudetypen und Varianten (M2, docs/specs/M2-aufbau.md 2.1/2.2). */
-export type BuildingType = 'windmill' | 'generator' | 'turret' | 'pylon';
+export type BuildingType = 'windmill' | 'generator' | 'turret' | 'pylon' | 'vault' | 'hailTower';
 export type Variant = 'crystal' | 'glut';
 export type RelicKey = `${BuildingType}:${Variant}`;
 
-export const BUILDING_TYPES: readonly BuildingType[] = ['turret', 'windmill', 'generator', 'pylon'];
+export const BUILDING_TYPES: readonly BuildingType[] = ['turret', 'windmill', 'generator', 'pylon', 'vault', 'hailTower'];
 export const VARIANTS: readonly Variant[] = ['crystal', 'glut'];
 
 export const BUILDING_NAMES: Record<BuildingType, string> = {
-  turret: 'Geschützturm', windmill: 'Windrad', generator: 'Generator', pylon: 'Schildpylon',
+  turret: 'Geschützturm', windmill: 'Windrad', generator: 'Generator', pylon: 'Schildpylon', vault: 'Truhenhaus', hailTower: 'Hagelturm',
 };
 export const VARIANT_NAMES: Record<Variant, string> = { crystal: 'Kristall', glut: 'Glut' };
 
@@ -60,7 +60,16 @@ export function buildingStats(type: BuildingType, variant: Variant): BuildingSta
       return { ...base, hp: B.turret.hp * (glut ? G.turretHpMul : 1), output: 0, capacity: 0, drain: 0, domeRadius: 0, heatMul: glut ? G.turretHeatMul : 1 };
     case 'pylon':
       return { ...base, hp: B.pylon.hp, output: 0, capacity: 0, drain: B.pylon.drain, domeRadius: B.pylon.radius * (glut ? G.pylonRadiusMul : 1), heatMul: 1 };
+    case 'vault':
+      return { ...base, hp: B.vault.hp * (glut ? G.vaultHpMul : 1), output: 0, capacity: 0, drain: 0, domeRadius: 0, heatMul: 1 };
+    case 'hailTower':
+      return { ...base, hp: B.hailTower.hp * (glut ? G.hailHpMul : 1), output: 0, capacity: 0, drain: 0, domeRadius: 0, heatMul: 1 };
   }
+}
+
+/** M4: höchstens so viele Gebäude dieses Typs je Insel (Truhenhaus 1), sonst unbegrenzt */
+export function maxCount(type: BuildingType): number {
+  return type === 'vault' ? TUNING.build.buildings.vault.maxCount : Infinity;
 }
 
 /** Darf dieser Gebäudetyp auf dem Sockel stehen (Kraftlinien-Sockel)? */

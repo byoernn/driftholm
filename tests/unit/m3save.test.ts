@@ -163,7 +163,8 @@ describe('M3 Herzstein', () => {
 
   it('Herzstein-Menü: Zeilen und Kopf', () => {
     const sim = mkSim();
-    expect(heartMenuRows(sim).map((r) => [r.id, r.enabled])).toEqual([['repair', false], ['close', true]]);
+    // M4 2.4: Werkbank-Zeile am Herzstein
+    expect(heartMenuRows(sim).map((r) => [r.id, r.enabled])).toEqual([['repair', false], ['workbench', true], ['close', true]]);
     sim.heartHp = 512;
     const rows = heartMenuRows(sim);
     expect(rows[0].enabled).toBe(true);

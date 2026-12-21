@@ -1,0 +1,184 @@
+import { TUNING, type KniffId } from '../config/tuning';
+
+/**
+ * M4 2 – Kniffe (Wissen, kein Gegenstand) und der Werkbank-Auftrag. Rein logisch, DOM-frei.
+ * Lernen gibt eine ausbaubare Stufe (learned ≤ levels), Ausbau setzt done += 1 (≤ learned). Daraus abgeleitet (einzige Quelle):
+ * Gürtel-Plätze und Stapellimit, Zeitreserve-Kapazität und Aufladen, Erzeuger-Faktoren. Die Energie des Auftrags zieht BaseSim
+ * im Kreis Wartung (wie ein Bau); im Kampf ruht er (held).
+ */
+export const KNIFF_IDS: readonly KniffId[] = ['beltSlot', 'stack', 'reserve', 'regen', 'windmill', 'generator'];
+
+export function isKniffId(v: unknown): v is KniffId {
+  return typeof v === 'string' && (KNIFF_IDS as readonly string[]).includes(v);
+}
+
+export interface KniffJob { id: KniffId; level: number; progress: number; drawn: number; held: boolean }
+
+const zero = (): Record<KniffId, number> => ({ beltSlot: 0, stack: 0, reserve: 0, regen: 0, windmill: 0, generator: 0 });
+
+export type StartRefusal = 'none' | 'busy' | 'nothing' | 'combat';
+
+export function kniffName(id: KniffId): string { return TUNING.progress.kniffe[id].name; }
+export function kniffLevels(id: KniffId): number { return TUNING.progress.kniffe[id].levels; }
+/** Kosten bzw. Dauer der Stufe `level` (1-basiert). */
+export function kniffCost(id: KniffId, level: number): number {
+  const c = TUNING.progress.kniffe[id].cost;
+  return c[Math.max(0, Math.min(c.length - 1, level - 1))];
+}
+export function kniffTime(id: KniffId, level: number): number {
+  const t = TUNING.progress.kniffe[id].time;
+  return t[Math.max(0, Math.min(t.length - 1, level - 1))];
+}
+
+export class Progress {
+  learned = zero();
+  done = zero();
+  job: KniffJob | null = null;
+  /** gefundene Fund-Kniffe (IDs aus progress.finds) */
+  found: string[] = [];
+
+  reset() {
+    this.learned = zero();
+    this.done = zero();
+    this.job = null;
+    this.found = [];
+  }
+
+  /** Eine (bzw. n) Stufe(n) lernen, höchstens bis `levels`. Gibt die tatsächlich gelernten Stufen zurück. */
+  learn(id: KniffId, n = 1): number {
+    const before = this.learned[id];
+    this.learned[id] = Math.min(kniffLevels(id), before + Math.max(0, Math.floor(n)));
+    return this.learned[id] - before;
+  }
+
+  /** Debug completeKniff: n Stufen sofort ausbauen (lernt fehlende Stufen mit, ohne Energie). Bricht einen Auftrag desselben Kniffs ab. */
+  complete(id: KniffId, n = 1): number {
+    const target = Math.min(kniffLevels(id), this.done[id] + Math.max(0, Math.floor(n)));
+    const got = target - this.done[id];
+    if (this.learned[id] < target) this.learned[id] = target;
+    this.done[id] = target;
+    if (this.job && this.job.id === id && this.job.level <= this.done[id]) this.job = null;
+    return got;
+  }
+
+  /** Noch ausbaubare Stufen eines Kniffs (learned − done). */
+  open(id: KniffId): number { return this.learned[id] - this.done[id]; }
+
+  /** Kniffe mit ausbaubarer Stufe (Zeilen der Werkbank), ohne den laufenden Auftrag. */
+  readyIds(): KniffId[] {
+    return KNIFF_IDS.filter((id) => this.open(id) > 0 && !(this.job && this.job.id === id && this.open(id) <= 1));
+  }
+
+  /** Anzahl lernbarer Kniffe (für Hinweis/Debug). */
+  get ready(): number { return this.readyIds().length; }
+
+  /** Ausgebaute bzw. insgesamt mögliche Stufen (Infokopf „ausgebaut 4/10“). */
+  get doneTotal(): number { return KNIFF_IDS.reduce((a, id) => a + this.done[id], 0); }
+  get levelsTotal(): number { return KNIFF_IDS.reduce((a, id) => a + kniffLevels(id), 0); }
+
+  startRefusal(id: KniffId, combat: boolean): StartRefusal {
+    if (combat && TUNING.progress.holdInCombat) return 'combat';
+    if (this.job) return 'busy';
+    if (this.open(id) <= 0) return 'nothing';
+    return 'none';
+  }
+
+  /** Auftrag beginnen (Energie sperrt nie – Start geht auch bei 0 E). */
+  start(id: KniffId, combat = false): boolean {
+    if (this.startRefusal(id, combat) !== 'none') return false;
+    this.job = { id, level: this.done[id] + 1, progress: 0, drawn: 0, held: false };
+    return true;
+  }
+
+  /** Auftrag abbrechen: Rückgabe = Anteil der gezogenen Energie (cancelRefund); Kniff bleibt gelernt. */
+  cancel(): number {
+    const j = this.job;
+    if (!j) return 0;
+    this.job = null;
+    return j.drawn * TUNING.progress.cancelRefund;
+  }
+
+  /** Auftrag fertig: Stufe ausgebaut. */
+  finishJob(): KniffJob | null {
+    const j = this.job;
+    if (!j) return null;
+    this.job = null;
+    this.done[j.id] = Math.min(this.learned[j.id], Math.max(this.done[j.id], j.level));
+    return j;
+  }
+
+  // ---------- abgeleitete Werte (2.2) ----------
+  get beltSlots(): number { return TUNING.belt.slotsStart + this.done.beltSlot; }
+  get stackLimit(): number { const s = TUNING.belt.stackSteps; return s[Math.min(s.length - 1, this.done.stack)]; }
+  get reserveMax(): number {
+    const R = TUNING.time.reserve;
+    return Math.min(R.maxCap, R.max + TUNING.progress.kniffe.reserve.perLevel * this.done.reserve);
+  }
+  get reserveRegen(): number {
+    const R = TUNING.time.reserve;
+    // auf 1/1000 gerundet (0,2 + 0,1 ergibt sonst 0,30000000000000004)
+    return Math.min(R.regenCap, Math.round((R.regenPerSec + TUNING.progress.kniffe.regen.perLevel * this.done.regen) * 1000) / 1000);
+  }
+  /** Windrad-Faktor (exakt 1 ohne Ausbau – Regression bitgleich) */
+  get windmillMul(): number { return this.done.windmill > 0 ? 1 + (TUNING.progress.kniffe.windmill.mul - 1) * this.done.windmill : 1; }
+  get generatorIncome(): number { return TUNING.progress.kniffe.generator.income * this.done.generator; }
+  get generatorCapacity(): number { return TUNING.progress.kniffe.generator.capacity * this.done.generator; }
+
+  /** Wirkung einer Stufe als kurzer Text (Werkbank-Zeile). */
+  effectText(id: KniffId): string {
+    switch (id) {
+      case 'beltSlot': return '+1 Gürtelplatz';
+      case 'stack': return `Stapel bis ${TUNING.belt.stackSteps[Math.min(TUNING.belt.stackSteps.length - 1, this.done.stack + 1)]}`;
+      case 'reserve': return `Zeitreserve +${TUNING.progress.kniffe.reserve.perLevel} s`;
+      case 'regen': return 'Aufladen +0,1 s/s';
+      case 'windmill': return 'Windräder × 1,25';
+      case 'generator': return 'Generatoren +0,6 E/s';
+    }
+  }
+
+  /** Ergebnis nach dem Ausbau (Toast „Ausbau fertig: Gürtelöse – 6 Plätze“). */
+  resultText(id: KniffId): string {
+    switch (id) {
+      case 'beltSlot': return `${this.beltSlots} Plätze`;
+      case 'stack': return `Stapel bis ${this.stackLimit}`;
+      case 'reserve': return `Zeitreserve ${this.reserveMax} s`;
+      case 'regen': return `Aufladen ${this.reserveRegen.toFixed(1).replace('.', ',')} s/s`;
+      case 'windmill': return 'Windräder × 1,25';
+      case 'generator': return 'Generatoren +0,6 E/s, +50 Speicher';
+    }
+  }
+
+  snapshot() {
+    const j = this.job;
+    return {
+      learned: { ...this.learned }, done: { ...this.done },
+      job: j ? { id: j.id, level: j.level, progress: j.progress, drawn: j.drawn, held: j.held } : null,
+      found: [...this.found], ready: this.ready,
+    };
+  }
+
+  /** Gespeicherten Stand übernehmen (gehärtet, Spezifikation 12). */
+  load(raw: unknown) {
+    this.reset();
+    if (!raw || typeof raw !== 'object') return;
+    const r = raw as { learned?: unknown; done?: unknown; job?: unknown; found?: unknown };
+    const num = (o: unknown, id: KniffId) => {
+      const v = o && typeof o === 'object' ? (o as Record<string, unknown>)[id] : undefined;
+      return typeof v === 'number' && Number.isFinite(v) ? Math.max(0, Math.floor(v)) : 0;
+    };
+    for (const id of KNIFF_IDS) {
+      this.learned[id] = Math.min(kniffLevels(id), num(r.learned, id));
+      this.done[id] = Math.min(this.learned[id], num(r.done, id));
+    }
+    const j = r.job as { id?: unknown; level?: unknown; progress?: unknown; drawn?: unknown; held?: unknown } | null;
+    if (j && typeof j === 'object' && isKniffId(j.id) && this.open(j.id) > 0 && j.level === this.done[j.id] + 1) {
+      const cost = kniffCost(j.id, j.level);
+      const drawn = typeof j.drawn === 'number' && Number.isFinite(j.drawn) ? Math.max(0, Math.min(cost, j.drawn)) : 0;
+      this.job = { id: j.id, level: j.level, progress: Math.min(1, drawn / cost), drawn, held: j.held === true };
+    }
+    if (Array.isArray(r.found)) {
+      const ids = TUNING.progress.finds.map((f) => f.id);
+      for (const f of r.found) if (typeof f === 'string' && ids.includes(f) && !this.found.includes(f)) this.found.push(f);
+    }
+  }
+}

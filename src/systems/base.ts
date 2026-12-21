@@ -1,8 +1,10 @@
-import { TUNING, type EnergyCircle } from '../config/tuning';
+import { TUNING, type EnergyCircle, type KniffId } from '../config/tuning';
 import { windAt } from './wind';
 import { Belt } from './belt';
 import { socketBlocked } from './geometry';
-import { allowedOnSocket, buildingStats, relicKey, type BuildingType, type RelicKey, type Variant } from './types';
+import { Progress, kniffCost, kniffTime } from './progress';
+import { Vault } from './vault';
+import { allowedOnSocket, buildingStats, maxCount, relicKey, type BuildingType, type RelicKey, type Variant } from './types';
 
 /**
  * Aufbau-Simulation (M2): Sockel, Bauzustände, Energie, Gürtel, abgelegte Relikte, Reparatur, Relikt-Rückkehr.
@@ -161,7 +163,18 @@ export type SimEvent =
   /** M3.1: Ruhe beginnt – Auto-Wartung startet (Anzahl Gebäude, Gleiter, geschätzte Kosten) */
   | { kind: 'maintenanceStart'; buildings: number; glider: boolean; cost: number }
   /** M3.1 Nachbesserung (Lead C): Ruhe beginnt nach einer Welle, in der ein Kreis gedrosselt war (Hinweis „mehr Erzeuger bauen“) */
-  | { kind: 'energyShort' };
+  | { kind: 'energyShort' }
+  /** M4: Kniff gelernt (Welle, Fund, Debug), Werkbank-Auftrag begonnen/fertig/abgebrochen */
+  | { kind: 'kniffLearned'; id: KniffId; source: 'wave' | 'find' | 'debug' | 'migrate' }
+  | { kind: 'kniffDone'; id: KniffId; level: number }
+  | { kind: 'jobStart'; id: KniffId; level: number }
+  | { kind: 'jobCancel'; id: KniffId; refund: number }
+  /** M4 4.2: Relikt fliegt als Funke zur Truhe (Gürtel voll) bzw. ist dort gelandet; Inhalt einer zerstörten Truhe verteilt */
+  | { kind: 'toVault'; key: RelicKey; x: number; y: number; z: number; socket: number }
+  | { kind: 'vaultLanded'; key: RelicKey; ok: boolean }
+  | { kind: 'vaultSpilled'; socket: number; n: number }
+  | { kind: 'stored'; key: RelicKey }
+  | { kind: 'unstored'; key: RelicKey };
 
 export interface CrystalReturn { key: RelicKey; remaining: number; socket: number }
 
@@ -174,6 +187,8 @@ export interface DroppedRelic {
   left: boolean;
   /** Wellen-Belohnung (wird bei vollem Boden nie zugunsten eines normalen Relikts verdrängt) */
   reward?: boolean;
+  /** M4: Welle der Belohnung (Versatz mehrerer Relikte einer Welle; nicht gespeichert) */
+  rewardWave?: number;
 }
 
 /** Fundort mit Weltposition (vom Aufrufer gesetzt, da abhängig von der Inselgeometrie). */
@@ -188,9 +203,11 @@ export interface BuildOptions {
   free?: boolean;
   /** Position der Figur (horizontal) – blockiert Sockel in ihrer Nähe */
   player?: { x: number; z: number } | null;
+  /** M4 4.2: Relikt aus der Truhe statt aus dem Gürtel */
+  fromVault?: boolean;
 }
 
-export type BuildRefusal = 'none' | 'occupied' | 'unsuitable' | 'blocked' | 'noRelic' | 'invalid';
+export type BuildRefusal = 'none' | 'occupied' | 'unsuitable' | 'blocked' | 'noRelic' | 'invalid' | 'maxCount';
 
 const EPS = 1e-9;
 /** Arbeitsfeld der Einnahme-Teilung (keine Allokation je Schritt) */
@@ -210,9 +227,20 @@ export class BaseSim {
   /** Spielzeit der Simulation (s) – Grundlage für wind(t) */
   time = 0;
   windOverride: number | null = null;
-  /** Zeitreserve-Fortschritt (Spezifikation 6.6): Kapazität (s) und Aufladerate (s/s) – Laufzeitwerte im Speicherstand */
-  reserveMax: number = TUNING.time.reserve.max;
-  reserveRegen: number = TUNING.time.reserve.regenPerSec;
+  /** M4 2: Kniffe und Werkbank-Auftrag (gespeichert); Gürtel, Reserve und Erzeuger-Faktoren leiten sich daraus ab */
+  readonly progress = new Progress();
+  /** M4 4: Truhenhaus-Fächer (gespeichert; nur mit fertigem Truhenhaus nutzbar) */
+  readonly vault = new Vault();
+  /** M4 8.3: gewonnene Missionen und Missions-Startstand (vollständiger Stand ohne missionStart/checkpoint) */
+  missionsWon: string[] = [];
+  missionStart: Record<string, unknown> | null = null;
+  /** Debug setReserve({ max, regenPerSec }): überschreibt die abgeleiteten Werte (nicht gespeichert) */
+  reserveOverride: { max: number | null; regen: number | null } = { max: null, regen: null };
+  /** Zeitreserve (M4 6): Kapazität (s) und Aufladerate (s/s) – abgeleitet aus den Kniffen */
+  get reserveMax(): number { return this.reserveOverride.max ?? this.progress.reserveMax; }
+  set reserveMax(v: number) { this.reserveOverride.max = v; }
+  get reserveRegen(): number { return this.reserveOverride.regen ?? this.progress.reserveRegen; }
+  set reserveRegen(v: number) { this.reserveOverride.regen = v; }
   /** momentane Raten des letzten Schritts (E/s) */
   income = 0;
   drain = 0;
@@ -296,14 +324,18 @@ export class BaseSim {
       if (s.prebuilt) this.finishBuild(this.sockets[s.id], s.prebuilt as BuildingType, 'crystal', false, false);
     }
     this.belt.reset();
+    this.progress.reset();
+    this.vault.reset();
+    this.missionsWon = [];
+    this.missionStart = null;
+    this.reserveOverride = { max: null, regen: null };
+    this.applyProgress();
     this.dropped = [];
     this.collected.clear();
     this.crystalReturns = [];
     this.stored = TUNING.energy.startStored;
     this.time = 0;
     this.windOverride = null;
-    this.reserveMax = TUNING.time.reserve.max;
-    this.reserveRegen = TUNING.time.reserve.regenPerSec;
     this.income = this.drain = this.net = this.netSmoothed = 0;
     this.starved = false;
     this.turretStarved = false;
@@ -344,11 +376,12 @@ export class BaseSim {
   private computeUsers() {
     let d = false, sh = false, m = false;
     for (const s of this.sockets) {
-      if (s.state === 'ready' && s.type === 'turret') d = true;
+      if (s.state === 'ready' && (s.type === 'turret' || s.type === 'hailTower')) d = true;
       else if (s.state === 'ready' && s.type === 'pylon' && s.on) sh = true;
       if ((s.state === 'building' && !s.free) || (s.state === 'ready' && s.repairing)) m = true;
     }
     const g = this.glider;
+    if (this.progress.job && !this.progress.job.held) m = true;
     if (this.heartRepairing || g.state === 'rebuilding' || (g.state === 'docked' && this.gliderAtPad && g.hp < TUNING.glider.hp)) m = true;
     const cs = this.circles, r = this.lastReq;
     // wer im letzten Schritt Energie angefordert hat, hat offensichtlich einen Verbraucher (auch ohne Gebäude, z. B. Tests)
@@ -530,7 +563,7 @@ export class BaseSim {
   get capacity(): number {
     let c: number = TUNING.energy.baseCapacity;
     for (const s of this.sockets) {
-      if ((s.state === 'ready' || s.state === 'demolishing') && s.type === 'generator') c += buildingStats('generator', s.variant!).capacity;
+      if ((s.state === 'ready' || s.state === 'demolishing') && s.type === 'generator') c += buildingStats('generator', s.variant!).capacity + this.progress.generatorCapacity;
     }
     return c;
   }
@@ -550,6 +583,8 @@ export class BaseSim {
   giveBack(key: RelicKey, socket: number) {
     if (this.belt.add(key, 1) === 1) return;
     const s = this.sockets[socket];
+    // M4 4.2: Reihenfolge Gürtel → Truhe → abgelegt am Sockel
+    if (this.toVault(key, s.x, this.groundAt(s.x, s.z) + TUNING.relics.floatHeight, s.z)) return;
     const len = Math.hypot(s.x, s.z) || 1;
     const off = TUNING.build.socketRadius + TUNING.relics.pickupRadius + 0.3;
     const x = s.x - (s.x / len) * off, z = s.z - (s.z / len) * off;
@@ -567,11 +602,143 @@ export class BaseSim {
     });
   }
 
-  /** Gürtel-Fortschritt setzen (Debug setBelt; ab M4 Erweiterungen). Überzähliges wird bei (cx, cz) abgelegt. */
+  /**
+   * Gürtel-Fortschritt setzen (Debug setBelt). M4: Platzzahl/Stapellimit sind abgeleitet – setzt die Kniffe `beltSlot`/`stack`
+   * (gelernt = ausgebaut) passend (Plätze 5…8, Stapellimit auf die nächste Stufe ≤ Wunsch). Überzähliges wird bei (cx, cz) abgelegt.
+   */
   setBelt(slots: number, stackLimit: number, cx: number = TUNING.player.spawnX, cz: number = TUNING.player.spawnZ): number {
-    const spill = this.belt.setCapacity(slots, stackLimit);
-    this.dropAround(spill, cx, cz, TUNING.save.migrateDropRadius);
+    const B = TUNING.belt, p = this.progress;
+    const n = Math.max(B.slotsStart, Math.min(B.slotsMax, Math.floor(slots) || B.slotsStart));
+    let st = 0;
+    for (let i = 0; i < B.stackSteps.length; i++) if (B.stackSteps[i] <= stackLimit) st = i;
+    p.done.beltSlot = p.learned.beltSlot = n - B.slotsStart;
+    p.done.stack = p.learned.stack = st;
+    if (p.job && (p.job.id === 'beltSlot' || p.job.id === 'stack')) p.job = null;
+    return this.applyProgress(cx, cz);
+  }
+
+  /**
+   * M4: abgeleitete Werte (Gürtel-Plätze, Stapellimit, Truhen-Limit) aus den Kniffen übernehmen. Was nicht mehr passt, geht in die
+   * Truhe bzw. wird bei (cx, cz) abgelegt (nie gelöscht). Gibt die Zahl der verschobenen Relikte zurück.
+   */
+  applyProgress(cx: number = TUNING.player.spawnX, cz: number = TUNING.player.spawnZ): number {
+    const p = this.progress;
+    let spill: RelicKey[] = [];
+    if (this.belt.slotCount !== p.beltSlots || this.belt.stackLimit !== p.stackLimit) spill = this.belt.setCapacity(p.beltSlots, p.stackLimit);
+    if (this.vault.stackLimit !== p.stackLimit) spill = spill.concat(this.vault.setStackLimit(p.stackLimit));
+    const rest = spill.filter((k) => !this.storeDirect(k));
+    this.dropAround(rest, cx, cz, TUNING.save.migrateDropRadius);
     return spill.length;
+  }
+
+  // ---------- M4: Kniffe und Werkbank ----------
+
+  /** Kniff lernen (Welle, Fund, Debug). Gibt die gelernten Stufen zurück. */
+  learnKniff(id: KniffId, n = 1, source: 'wave' | 'find' | 'debug' | 'migrate' = 'debug'): number {
+    const got = this.progress.learn(id, n);
+    if (got > 0) this.events.push({ kind: 'kniffLearned', id, source });
+    return got;
+  }
+
+  /** Debug: Kniff sofort ausbauen (ohne Energie). */
+  completeKniff(id: KniffId, n = 1): number {
+    const before = this.progress.done[id];
+    const got = this.progress.complete(id, n);
+    this.applyProgress();
+    for (let l = before + 1; l <= before + got; l++) this.events.push({ kind: 'kniffDone', id, level: l });
+    return got;
+  }
+
+  /** Werkbank-Auftrag beginnen (Energie sperrt nie; im Kampf nicht). */
+  startKniff(id: KniffId): boolean {
+    if (!this.progress.start(id, this.inCombat)) return false;
+    this.events.push({ kind: 'jobStart', id, level: this.progress.job!.level });
+    return true;
+  }
+
+  /** Werkbank-Auftrag abbrechen: cancelRefund der gezogenen Energie zurück. */
+  cancelKniff(): boolean {
+    const j = this.progress.job;
+    if (!j) return false;
+    const refund = this.progress.cancel();
+    this.stored = Math.min(this.stored + refund, this.capacity);
+    this.events.push({ kind: 'jobCancel', id: j.id, refund });
+    return true;
+  }
+
+  // ---------- M4: Truhenhaus ----------
+
+  /** Sockel des fertigen Truhenhauses oder −1. */
+  vaultSocket(): number {
+    for (const s of this.sockets) if (s.state === 'ready' && s.type === 'vault') return s.id;
+    return -1;
+  }
+
+  /** Truhenhaus vorhanden (auch Baustelle/Abriss)? */
+  hasVaultSite(): boolean { return this.sockets.some((s) => s.state !== 'empty' && s.type === 'vault'); }
+
+  /** Überlauf: Relikt fliegt von (x, y, z) als Funke zur fertigen Truhe, wenn sie es aufnehmen kann. */
+  toVault(key: RelicKey, x: number, y: number, z: number): boolean {
+    const v = this.vaultSocket();
+    if (v < 0 || !this.vault.canAccept(key)) return false;
+    this.vault.launch(key, x, y, z);
+    this.events.push({ kind: 'toVault', key, x, y, z, socket: v });
+    return true;
+  }
+
+  /** Sofort einlagern (Laden, Stapellimit) – ohne Funke; nur mit fertigem Truhenhaus. */
+  private storeDirect(key: RelicKey): boolean {
+    return this.vaultSocket() >= 0 && this.vault.canAccept(key) && this.vault.add(key, 1) === 1;
+  }
+
+  /** Einlagern (Bauansicht): 1 Relikt vom Gürtelplatz in die Truhe. 'full' = Truhe voll (Aufrufer legt ab), 'none' = nichts. */
+  storeRelic(slot: number): 'ok' | 'full' | 'none' {
+    const b = this.belt.slots[slot];
+    if (!b || this.vaultSocket() < 0) return 'none';
+    if (!this.vault.canAccept(b.key)) return 'full';
+    const key = b.key;
+    this.belt.removeAt(slot, 1);
+    this.vault.add(key, 1);
+    this.events.push({ kind: 'stored', key });
+    return 'ok';
+  }
+
+  /** Auslagern (Bauansicht): 1 Relikt aus dem Fach in den Gürtel. 'full' = Gürtel voll (verweigert). */
+  unstoreRelic(slot: number): 'ok' | 'full' | 'none' {
+    const v = this.vault.slots[slot];
+    if (!v) return 'none';
+    if (!this.belt.canAdd(v.key)) return 'full';
+    const key = v.key;
+    this.vault.removeAt(slot, 1);
+    this.belt.add(key, 1);
+    this.events.push({ kind: 'unstored', key });
+    return 'ok';
+  }
+
+  /** Inhalt der Truhe verteilen (Zerstörung/Abriss): Halbkreis r = spillRadius zur Inselmitte hin um den Sockel. */
+  private spillVault(s: SocketSim) {
+    const keys = this.vault.takeAll();
+    for (const f of this.vault.flights) keys.push(f.key);
+    this.vault.flights = [];
+    if (keys.length === 0) return;
+    const R = TUNING.vault.spillRadius;
+    const base = Math.atan2(-s.z, -s.x);
+    keys.forEach((key, i) => {
+      const a = base + (keys.length === 1 ? 0 : (i / (keys.length - 1) - 0.5) * Math.PI);
+      const x = s.x + Math.cos(a) * R, z = s.z + Math.sin(a) * R;
+      this.pushDropped({ key, x, y: this.groundAt(x, z) + TUNING.relics.floatHeight, z, age: TUNING.belt.dropPickupDelay, left: true });
+    });
+    this.events.push({ kind: 'vaultSpilled', socket: s.id, n: keys.length });
+  }
+
+  /** Abgelegtes Relikt hinzufügen (Grenze save.maxDropped: ältestes normales weicht). */
+  pushDropped(d: DroppedRelic) {
+    if (this.dropped.length >= TUNING.save.maxDropped) {
+      let i = this.dropped.findIndex((o) => !o.reward);
+      if (i < 0) i = 0;
+      this.dropped.splice(i, 1);
+    }
+    this.dropped.push(d);
   }
 
   /** Momentane Erzeugung in E/s (ohne Kappung). */
@@ -580,8 +747,8 @@ export class BaseSim {
     const w = this.wind;
     for (const s of this.sockets) {
       if (s.state !== 'ready') continue;
-      if (s.type === 'windmill') inc += buildingStats('windmill', s.variant!).output * w;
-      else if (s.type === 'generator') inc += buildingStats('generator', s.variant!).output;
+      if (s.type === 'windmill') inc += buildingStats('windmill', s.variant!).output * w * this.progress.windmillMul;
+      else if (s.type === 'generator') inc += buildingStats('generator', s.variant!).output + this.progress.generatorIncome;
     }
     return inc;
   }
@@ -798,6 +965,18 @@ export class BaseSim {
     const gRepair = g.state === 'docked' && this.gliderAtPad && g.hp < GL.hp && !g.held
       ? Math.min(GL.dockRepairHpPerSec * h, GL.hp - g.hp) * GL.dockRepairCostPerHp : 0;
     want += gRepair;
+    // M4 2.4: Werkbank-Auftrag wie ein Bau (Wunsch cost/time), ruht im Kampf (held, zählt zur Sanduhr)
+    const job = this.progress.job;
+    let jobWant = 0, jobCost = 0;
+    if (job) {
+      job.held = TUNING.progress.holdInCombat && (this.inCombat || lost);
+      if (job.held) maint.held++;
+      else {
+        jobCost = kniffCost(job.id, job.level);
+        jobWant = Math.min((jobCost / kniffTime(job.id, job.level)) * h, Math.max(0, jobCost - job.drawn));
+        want += jobWant;
+      }
+    }
     const paid = want > 0 ? this.draw('maintenance', want) : 0;
     const ratio = want > 0 ? paid / want : 0;
     if (this.heartRepairing) {
@@ -823,6 +1002,15 @@ export class BaseSim {
         this.glider = { state: 'docked', hp: GL.hp, rebuildLeft: 0, held: false };
         this.gliderOrdered = false;
         this.events.push({ kind: 'gliderRebuilt' });
+      }
+    }
+    if (job && jobWant > 0) {
+      job.drawn += jobWant * ratio;
+      job.progress = Math.min(1, job.drawn / jobCost);
+      if (jobCost - job.drawn <= 1e-7) {
+        const j = this.progress.finishJob()!;
+        this.applyProgress();
+        this.events.push({ kind: 'kniffDone', id: j.id, level: j.level });
       }
     }
     for (const s of this.sockets) {
@@ -876,6 +1064,16 @@ export class BaseSim {
     }
 
     for (const d of this.dropped) d.age += h;
+
+    // M4 4.2: Überlauf-Funken landen in der Truhe (Truhe weg/voll: abgelegt am Truhen-Sockel bzw. an der Startstelle)
+    if (this.vault.flights.length > 0) this.vault.stepFlights(h, (key, ok) => {
+      if (!ok) {
+        const v = this.vaultSocket();
+        const sx = v >= 0 ? this.sockets[v].x * 0.85 : TUNING.player.spawnX, sz = v >= 0 ? this.sockets[v].z * 0.85 : TUNING.player.spawnZ;
+        this.pushDropped({ key, x: sx, y: this.groundAt(sx, sz) + TUNING.relics.floatHeight, z: sz, age: TUNING.belt.dropPickupDelay, left: true });
+      }
+      this.events.push({ kind: 'vaultLanded', key, ok });
+    });
 
     this.time += h;
     this.drain = this.stepConsumed / h;
@@ -1074,9 +1272,17 @@ export class BaseSim {
     if (!s) return 'invalid';
     if (s.state !== 'empty') return 'occupied';
     if (!allowedOnSocket(type, id)) return 'unsuitable';
+    if (this.typeCount(type) >= maxCount(type)) return 'maxCount';
     if (opts.player && socketBlocked(opts.player.x, opts.player.z, s.x, s.z)) return 'blocked';
-    if (!opts.free && this.count(relicKey(type, variant)) <= 0) return 'noRelic';
+    if (!opts.free && (opts.fromVault ? this.vault.count(relicKey(type, variant)) : this.count(relicKey(type, variant))) <= 0) return 'noRelic';
     return 'none';
+  }
+
+  /** Gebäude dieses Typs auf der Insel (alle Zustände außer leer). */
+  typeCount(type: BuildingType): number {
+    let n = 0;
+    for (const s of this.sockets) if (s.state !== 'empty' && s.type === type) n++;
+    return n;
   }
 
   canBuild(id: number, type: BuildingType, variant: Variant, opts: BuildOptions = {}): boolean {
@@ -1088,7 +1294,7 @@ export class BaseSim {
     const free = !!opts.free;
     if (!this.canBuild(id, type, variant, opts)) return false;
     const s = this.sockets[id];
-    if (!free) this.belt.remove(relicKey(type, variant), 1);
+    if (!free) (opts.fromVault ? this.vault : this.belt).remove(relicKey(type, variant), 1);
     this.startBuild(s, type, variant, free);
     if (opts.instant) this.finishBuild(s, type, variant, free, true);
     return true;
@@ -1157,6 +1363,7 @@ export class BaseSim {
     if (s.hp > 0) return true;
     const type = s.type!, variant = s.variant!;
     if (variant === 'crystal') this.crystalReturns.push({ key: relicKey(type, variant), remaining: TUNING.build.crystalReturnTime, socket: s.id });
+    if (type === 'vault') this.spillVault(s);
     this.clear(s);
     this.events.push({ kind: 'destroyed', socket: s.id, type, variant });
     return true;
@@ -1226,7 +1433,7 @@ export class BaseSim {
   /** Turm-Automatik schalten (M3 5.1). */
   setTurretAuto(id: number, on: boolean): boolean {
     const s = this.sockets[id];
-    if (!s || s.type !== 'turret' || (s.state !== 'ready' && s.state !== 'building')) return false;
+    if (!s || (s.type !== 'turret' && s.type !== 'hailTower') || (s.state !== 'ready' && s.state !== 'building')) return false;
     s.auto = on;
     return true;
   }
@@ -1235,7 +1442,12 @@ export class BaseSim {
   collect(id: string, type: BuildingType, variant: Variant): 'ok' | 'full' | 'already' {
     if (this.collected.has(id)) return 'already';
     const key = relicKey(type, variant);
-    if (!this.belt.canAdd(key)) { this.events.push({ kind: 'beltFull', key, spawn: id, reason: this.belt.fullReason(key) ?? 'slots' }); return 'full'; }
+    if (!this.belt.canAdd(key)) {
+      const sp = this.spawns.find((p) => p.id === id);
+      if (sp && this.toVault(key, sp.x, sp.y, sp.z)) { this.collected.add(id); this.events.push({ kind: 'collected', id, key }); return 'ok'; }
+      this.events.push({ kind: 'beltFull', key, spawn: id, reason: this.belt.fullReason(key) ?? 'slots' });
+      return 'full';
+    }
     this.collected.add(id);
     this.belt.add(key, 1);
     this.events.push({ kind: 'collected', id, key });
@@ -1256,7 +1468,11 @@ export class BaseSim {
       const inside = near(d.x, d.y, d.z);
       if (!inside) { d.left = true; continue; }
       if (!this.droppedPickable(d)) continue;
-      if (!this.belt.canAdd(d.key)) { this.events.push({ kind: 'beltFull', key: d.key, spawn: null, reason: this.belt.fullReason(d.key) ?? 'slots' }); continue; }
+      if (!this.belt.canAdd(d.key)) {
+        if (this.toVault(d.key, d.x, d.y, d.z)) { this.dropped.splice(i, 1); n++; continue; }
+        this.events.push({ kind: 'beltFull', key: d.key, spawn: null, reason: this.belt.fullReason(d.key) ?? 'slots' });
+        continue;
+      }
       this.belt.add(d.key, 1);
       this.dropped.splice(i, 1);
       this.events.push({ kind: 'pickedUp', key: d.key });
@@ -1315,6 +1531,7 @@ export class BaseSim {
   private finishDemolish(s: SocketSim) {
     const type = s.type!, variant = s.variant!;
     const refund = this.demolishRefund(type, variant);
+    if (type === 'vault') this.spillVault(s);
     this.clear(s);
     // Kapazität ist jetzt ggf. kleiner; Überschuss verfällt
     this.stored = Math.min(this.stored + refund, this.capacity);

@@ -11,6 +11,8 @@ export const ICONS: Record<BuildingType, string> = {
   generator: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8" fill="none" stroke="currentColor" stroke-width="2.2"/><g stroke="currentColor" stroke-width="1.8"><path d="M12 4v16M5 8l14 8M5 16l14-8"/></g><circle cx="12" cy="12" r="2.2" fill="currentColor"/></svg>',
   turret: '<svg viewBox="0 0 24 24"><rect x="5" y="13" width="14" height="7" rx="2" fill="currentColor"/><rect x="8.5" y="3" width="2.6" height="11" rx="1" fill="currentColor"/><rect x="12.9" y="3" width="2.6" height="11" rx="1" fill="currentColor"/></svg>',
   pylon: '<svg viewBox="0 0 24 24"><path d="M3 20a9 9 0 0 1 18 0" fill="none" stroke="currentColor" stroke-width="2.2"/><path d="M12 5l3 5-3 5-3-5z" fill="currentColor"/></svg>',
+  vault: '<svg viewBox="0 0 24 24"><path d="M4 10l8-6 8 6" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round"/><rect x="5" y="11" width="14" height="9" rx="1.5" fill="currentColor"/><rect x="10.5" y="13.5" width="3" height="3.4" rx=".8" fill="#2a1d14"/></svg>',
+  hailTower: '<svg viewBox="0 0 24 24"><rect x="6" y="14" width="12" height="7" rx="2" fill="currentColor"/><g fill="currentColor"><rect x="7" y="4" width="2.2" height="10" rx="1"/><rect x="10.9" y="2.5" width="2.2" height="11.5" rx="1"/><rect x="14.8" y="4" width="2.2" height="10" rx="1"/></g></svg>',
 };
 const LOCK = '<svg viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="10" rx="2" fill="currentColor"/><path d="M8 11V8a4 4 0 0 1 8 0v3" fill="none" stroke="currentColor" stroke-width="2.4"/></svg>';
 const FIGURE = '<svg viewBox="0 0 24 24"><circle cx="12" cy="5.5" r="3.2" fill="currentColor"/><path d="M7 22l1.5-9h7L17 22zM6 13h12" stroke="currentColor" stroke-width="2.4" fill="currentColor"/></svg>';

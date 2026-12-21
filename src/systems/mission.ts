@@ -1,4 +1,4 @@
-import { TUNING, type WaveDef, type WaveReward } from '../config/tuning';
+import { TUNING, type MissionId, type WaveDef, type WaveReward } from '../config/tuning';
 import { DEG } from '../core/math';
 import type { BaseSim, MissionPhase } from './base';
 import { parseRelicKey, type RelicKey } from './types';
@@ -13,13 +13,40 @@ export type MissionEvent =
   | { kind: 'warning'; wave: number }
   | { kind: 'attack'; wave: number }
   | { kind: 'spawn'; wave: number; type: EnemyType; id: number; group: number }
-  | { kind: 'waveEnd'; wave: number; reward: WaveReward; timeout: boolean }
+  | { kind: 'waveEnd'; wave: number; rewards: readonly WaveReward[]; timeout: boolean }
   | { kind: 'won' }
   | { kind: 'lost'; wave: number };
 
 interface PendingSpawn { t: number; type: EnemyType; x: number; y: number; z: number; lateral: number; yaw: number; group: number }
 
+/** Wellen von Mission 1 „Erste Wacht“ (M3 4.2) */
 export const WAVES: readonly WaveDef[] = TUNING.waves.list;
+
+export function isMissionId(v: unknown): v is MissionId {
+  return typeof v === 'string' && (TUNING.missions.order as readonly string[]).includes(v);
+}
+
+/** M4 8: Wellenliste einer Mission */
+export function missionWaves(id: string): readonly WaveDef[] {
+  return id === 'm2' ? TUNING.missions.m2.list : WAVES;
+}
+
+/** Ruhezeit vor der ersten bzw. zwischen den Wellen einer Mission (s) */
+export function missionCalm(id: string, wavesDone: number): number {
+  const c = id === 'm2' ? TUNING.missions.m2 : TUNING.waves;
+  return (wavesDone === 0 ? c.calmFirst : c.calmBetween) * TUNING.mission.difficulty.calmMul;
+}
+
+export function missionName(id: string): string {
+  return id === 'm2' ? TUNING.missions.m2.name : TUNING.missions.m1.name;
+}
+
+/** Nächste Mission in der Folge oder null */
+export function nextMission(id: string): MissionId | null {
+  const o = TUNING.missions.order;
+  const i = o.indexOf(id as MissionId);
+  return i >= 0 && i + 1 < o.length ? o[i + 1] : null;
+}
 
 export class Mission {
   /** angehalten (Testmodus `?test`): Phasen-Timer laufen nicht */
@@ -32,6 +59,10 @@ export class Mission {
   constructor(private sim: BaseSim, private combat: CombatSim) {}
 
   get data() { return this.sim.mission; }
+  /** Wellenliste der laufenden Mission */
+  get waves(): readonly WaveDef[] { return missionWaves(this.sim.mission.id); }
+  get id(): string { return this.sim.mission.id; }
+  get name(): string { return missionName(this.sim.mission.id); }
   get phase(): MissionPhase { return this.sim.mission.phase; }
   /** laufende bzw. nächste Welle (1-basiert); 0 vor Welle 1 nur in calm vor dem ersten Angriff */
   get wave(): number {
@@ -39,7 +70,7 @@ export class Mission {
     if (d.phase === 'warning' || d.phase === 'attack' || d.phase === 'lost') return d.wavesDone + 1;
     return d.wavesDone;
   }
-  get wavesTotal() { return WAVES.length; }
+  get wavesTotal() { return this.waves.length; }
   /** Gegner gelten als aktiv in warning/attack (Zeitsteuerung, autoSlow) */
   get enemiesActive() { const p = this.phase; return p === 'warning' || p === 'attack'; }
   /** verbleibende Räuber der laufenden Welle (existierend, nicht abgedreht, + noch nicht erschienene) */
@@ -57,7 +88,7 @@ export class Mission {
     const ph = this.phase, E = TUNING.enemies, mul = TUNING.mission.difficulty.enemyHp;
     let all = 0, near = 0;
     if (ph === 'warning') {
-      for (const g of WAVES[this.sim.mission.wavesDone]?.groups ?? []) all += (g.swarmers * E.swarmer.hp + g.bombers * E.bomber.hp) * mul;
+      for (const g of this.waves[this.sim.mission.wavesDone]?.groups ?? []) all += (g.swarmers * E.swarmer.hp + g.bombers * E.bomber.hp) * mul;
     } else if (ph === 'attack') {
       for (const e of this.combat.enemies) if (e.alive && e.wave === this.wave && !e.countedOut) near += e.hp;
       all = near;
@@ -74,9 +105,13 @@ export class Mission {
     this.clearRun();
   }
 
-  calmTime(wavesDone: number): number {
-    const W = TUNING.waves;
-    return (wavesDone === 0 ? W.calmFirst : W.calmBetween) * TUNING.mission.difficulty.calmMul;
+  calmTime(wavesDone: number): number { return missionCalm(this.sim.mission.id, wavesDone); }
+
+  /** M4 8.3: Mission `id` mit Ruhe beginnen (Insel, Gürtel, Truhe, Kniffe, Energie bleiben). */
+  begin(id: MissionId) {
+    this.sim.mission.id = id;
+    this.reset();
+    this.paused = false;
   }
 
   private clearRun() { this.attackTime = 0; this.pending = []; }
@@ -84,7 +119,7 @@ export class Mission {
   /** Vorwarnung der Welle n (1-basiert) beginnen. */
   startWarning(n: number) {
     const d = this.sim.mission;
-    d.wavesDone = Math.max(0, Math.min(WAVES.length - 1, n - 1));
+    d.wavesDone = Math.max(0, Math.min(this.waves.length - 1, n - 1));
     d.phase = 'warning';
     d.timer = TUNING.waves.warningTime;
     this.clearRun();
@@ -94,11 +129,11 @@ export class Mission {
   /** Angriff der Welle n beginnen (Gruppen nach Zeitplan). */
   startAttack(n: number) {
     const d = this.sim.mission;
-    d.wavesDone = Math.max(0, Math.min(WAVES.length - 1, n - 1));
+    d.wavesDone = Math.max(0, Math.min(this.waves.length - 1, n - 1));
     d.phase = 'attack';
     d.timer = TUNING.waves.attackTimeout;
     this.clearRun();
-    this.pending = this.buildSpawns(WAVES[d.wavesDone]);
+    this.pending = this.buildSpawns(this.waves[d.wavesDone]);
     this.events.push({ kind: 'attack', wave: d.wavesDone + 1 });
   }
 
@@ -107,7 +142,7 @@ export class Mission {
     this.paused = false;
     if (opts.skipCalm === false) {
       const d = this.sim.mission;
-      d.wavesDone = Math.max(0, Math.min(WAVES.length - 1, n - 1));
+      d.wavesDone = Math.max(0, Math.min(this.waves.length - 1, n - 1));
       d.phase = 'calm'; d.timer = this.calmTime(d.wavesDone);
       this.clearRun();
       return;
@@ -124,7 +159,7 @@ export class Mission {
     this.clearRun();
     if (phase === 'calm') d.timer = timer ?? this.calmTime(d.wavesDone);
     else d.timer = timer ?? 0;
-    if (phase === 'won') d.wavesDone = WAVES.length;
+    if (phase === 'won') d.wavesDone = this.waves.length;
   }
 
   /** Spawn-Liste einer Welle: Gruppen in 220 m aus ihrer Richtung, Höhe 18–45 m, Formation quer zur Anflugrichtung. */
@@ -167,7 +202,7 @@ export class Mission {
     const d = this.sim.mission;
     if (this.sim.heartHp > 0 || d.phase === 'lost') return false;
     if (!force && d.phase !== 'warning' && d.phase !== 'attack') return false;
-    const wave = d.phase === 'warning' || d.phase === 'attack' ? d.wavesDone + 1 : Math.min(WAVES.length, d.wavesDone + 1);
+    const wave = d.phase === 'warning' || d.phase === 'attack' ? d.wavesDone + 1 : Math.min(this.waves.length, d.wavesDone + 1);
     d.phase = 'lost';
     d.timer = 0;
     this.clearRun();
@@ -224,13 +259,14 @@ export class Mission {
   private endWave(timeout: boolean) {
     const d = this.sim.mission;
     const wave = d.wavesDone + 1;
-    const reward = WAVES[d.wavesDone].reward;
-    applyReward(this.sim, reward, wave);
+    const rewards = this.waves[d.wavesDone].rewards;
+    for (const r of rewards) applyReward(this.sim, r, wave);
     d.wavesDone = wave;
     this.clearRun();
-    this.events.push({ kind: 'waveEnd', wave, reward, timeout });
-    if (d.wavesDone >= WAVES.length) {
+    this.events.push({ kind: 'waveEnd', wave, rewards, timeout });
+    if (d.wavesDone >= this.waves.length) {
       d.phase = 'won'; d.timer = 0;
+      if (!this.sim.missionsWon.includes(d.id)) this.sim.missionsWon.push(d.id);
       this.events.push({ kind: 'won' });
     } else {
       d.phase = 'calm'; d.timer = this.calmTime(d.wavesDone);
@@ -239,23 +275,23 @@ export class Mission {
 }
 
 /**
- * Belohnung einer Welle (M3 4.2): Energie (gedeckelt), Relikt als abgelegtes Relikt neben dem Herzstein (je Welle eigener Winkel,
- * sofort aufsammelbar – nie Ärger mit vollem Gürtel), Zeitreserve-Kapazität (Fortschritt, gedeckelt).
+ * Belohnung einer Welle (M3 4.2, M4 8.1): Energie (gedeckelt), Relikt als abgelegtes Relikt neben dem Herzstein (je Welle eigener
+ * Winkel, mehrere Relikte einer Welle versetzt, sofort aufsammelbar), Kniff (sofort gelernt). `reserve` (M3) gibt es nur noch für
+ * alte Daten: lernt den Kniff Uhrfeder.
  */
 export function applyReward(sim: BaseSim, r: WaveReward, wave: number) {
   if (r.kind === 'energy') sim.credit(r.amount);
-  else if (r.kind === 'reserve') sim.reserveMax = Math.min(TUNING.time.reserve.maxCap, sim.reserveMax + r.amount);
+  else if (r.kind === 'reserve') sim.learnKniff('reserve', 1, 'wave');
+  else if (r.kind === 'kniff') sim.learnKniff(r.id, 1, 'wave');
   else if (parseRelicKey(r.key)) {
     const M = TUNING.mission;
-    const a = (wave * M.rewardAngleStepDeg + M.rewardAngleOffsetDeg) * DEG;
+    // zweites Relikt derselben Welle (W5: Pylon + Truhenhaus) um einen halben Winkelschritt versetzt
+    let k = 0;
+    for (const d of sim.dropped) if (d.reward && d.rewardWave === wave) k++;
+    const a = (wave * M.rewardAngleStepDeg + M.rewardAngleOffsetDeg + k * M.rewardAngleStepDeg * 0.5) * DEG;
     const R = M.rewardDistance;
     const x = Math.cos(a) * R, z = Math.sin(a) * R;
     // Boden voll (save.maxDropped): das älteste normale abgelegte Relikt weicht, die Belohnung geht nie verloren
-    if (sim.dropped.length >= TUNING.save.maxDropped) {
-      let i = sim.dropped.findIndex((d) => !d.reward);
-      if (i < 0) i = 0;
-      sim.dropped.splice(i, 1);
-    }
-    sim.dropped.push({ key: r.key as RelicKey, x, y: sim.groundAt(x, z) + TUNING.relics.floatHeight, z, age: TUNING.belt.dropPickupDelay, left: true, reward: true });
+    sim.pushDropped({ key: r.key as RelicKey, x, y: sim.groundAt(x, z) + TUNING.relics.floatHeight, z, age: TUNING.belt.dropPickupDelay, left: true, reward: true, rewardWave: wave });
   }
 }

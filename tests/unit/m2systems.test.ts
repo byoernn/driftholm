@@ -45,9 +45,11 @@ describe('Gürtel (B7–B9)', () => {
     expect(spill.filter((k) => k === 'windmill:crystal')).toHaveLength(6);
     expect(spill).toHaveLength(9);
     expect(b.count('windmill:crystal')).toBe(3);
+    // M4: Stapellimit nur noch in Stufen (3/5/9) – setBelt setzt die Kniffe; von Limit 5 zurück auf 3 fallen 2 heraus
     const sim = new BaseSim();
-    sim.belt.add('windmill:crystal', 2);
-    expect(sim.setBelt(5, 1)).toBe(2);
+    sim.setBelt(5, 5);
+    sim.belt.add('windmill:crystal', 4);
+    expect(sim.setBelt(5, 3)).toBe(2);
     expect(sim.dropped.every((d) => sim.droppedPickable(d))).toBe(true);
   });
   it('B8: 5 Arten → 6. Art passt nicht', () => {
@@ -529,12 +531,13 @@ describe('Zeitreserve (6.6)', () => {
     expect(t.reserve).toBe(2);
     t.configureReserve(10, 0.5, true);
     expect(t.reserve).toBe(10);
+    // M4 12: Kapazität/Aufladen/Gürtel sind aus den (gespeicherten) Kniffen abgeleitet
     const sim = new BaseSim();
-    sim.reserveMax = 10; sim.reserveRegen = 0.5;
-    sim.belt.setCapacity(7, 5);
+    sim.completeKniff('reserve', 2); sim.completeKniff('regen', 1);
+    sim.completeKniff('beltSlot', 2); sim.completeKniff('stack', 1);
     const sim2 = new BaseSim();
     expect(applySave(sim2, JSON.parse(JSON.stringify(serialize(sim, 1))))).toBe(true);
-    expect([sim2.reserveMax, sim2.reserveRegen, sim2.belt.slotCount, sim2.belt.stackLimit]).toEqual([10, 0.5, 7, 5]);
+    expect([sim2.reserveMax, sim2.reserveRegen, sim2.belt.slotCount, sim2.belt.stackLimit]).toEqual([10, 0.3, 7, 5]);
   });
 });
 

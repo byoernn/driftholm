@@ -1,6 +1,6 @@
 import * as THREE from 'three/webgpu';
 import RAPIER from '@dimforge/rapier3d-compat';
-import { TUNING, type EnergyCircle } from './config/tuning';
+import { TUNING, type EnergyCircle, type WaveReward } from './config/tuning';
 import { isTouchDevice, TOUCH_CODES, type TouchContext } from './input/touch';
 import { BELT_ACTIONS, Input, requestPointerLockSafe, type Action } from './input/input';
 import { FOOT_QUERY_GROUPS, ROCK_GROUPS } from './core/physicsGroups';
@@ -20,6 +20,7 @@ import { GliderView } from './world/gliderView';
 import { GliderSim, forwardOf, type CastHit, type GliderInput } from './systems/glider';
 import { CombatSim, type CombatEvent } from './systems/combat';
 import { Mission, type MissionEvent } from './systems/mission';
+import { kniffName } from './systems/progress';
 import { crackStage, heartPercent, mss } from './systems/heart';
 import { CIRCLE_NAMES, Hud, newWorldLabel, type EdgeMarker, type EnemyBar, type HudState, type PrioHud, type WorldLabel } from './ui/hud';
 import { Sfx } from './audio/audio';
@@ -1060,12 +1061,13 @@ async function boot() {
     }
   };
 
-  const rewardText = (r: (typeof TUNING.waves.list)[number]['reward']) => {
+  /** Belohnungstext ohne Kniffe (die bekommen eigene Toasts „Kniff gelernt …“) */
+  const rewardText = (rs: readonly WaveReward[]) => rs.map((r) => {
     if (r.kind === 'energy') return `+${r.amount} Energie`;
-    if (r.kind === 'reserve') return `Zeitreserve +${r.amount} s`;
+    if (r.kind === 'reserve' || r.kind === 'kniff') return '';
     const k = parseRelicKey(r.key);
     return k ? `${relicName(k.type, k.variant)} – am Herzstein` : '';
-  };
+  }).filter((t) => t).join(' · ');
   let spareSimEvents: SimEvent[] = [];
   let spareCombatEvents: CombatEvent[] = [];
   let spareMissionEvents: MissionEvent[] = [];
@@ -1100,8 +1102,11 @@ async function boot() {
         const pending = toastQueue.splice(0).filter((q) => q.calm);
         if (hud.toastVisible && toastShown.at === realClock && toastShown.calm) pending.unshift({ text: toastShown.text, time: toastShown.time, calm: true });
         hud.toast(`Welle ${e.wave} überstanden`);
-        toastQueue.push({ text: `Belohnung: ${rewardText(e.reward)}`, time: TUNING.ui.toastTime }, ...pending);
-        if (e.reward.kind === 'reserve') timeCtl.configureReserve(sim.reserveMax, sim.reserveRegen);
+        const rt = rewardText(e.rewards);
+        if (rt) toastQueue.push({ text: `Belohnung: ${rt}`, time: TUNING.ui.toastTime });
+        // M4 2.3: Wellen-Kniffe sind schon gelernt – je Kniff ein Toast hinter „Welle n überstanden“
+        for (const r of e.rewards) if (r.kind === 'kniff') toastQueue.push({ text: `Kniff gelernt: ${kniffName(r.id)} – an der Werkbank ausbauen`, time: TUNING.progress.learnToastTime });
+        toastQueue.push(...pending);
         sfx.hornBlast(1, true);
         sfx.setDrums(false);
         targets.setEnabled(true);
