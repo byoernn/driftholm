@@ -31,7 +31,8 @@ test.describe('M5 Reisen – Etappe 1 (Desktop/Gamepad)', () => {
     let s = await st(page);
     // R1: frischer Stand
     expect(s.voyage).toMatchObject({ seed: 1, node: 'A', visited: ['A'], legsDone: [], trip: null, drive: 'cruise' });
-    expect(Object.values(s.voyage.plan).every((e: S) => e.kind === 'calm' && e.at >= 0.35 && e.at <= 0.65)).toBe(true);
+    expect(Object.values(s.voyage.plan).every((e: S) => ['wreck', 'trader', 'ambush', 'calm'].includes(e.kind) && e.at >= 0.35 && e.at <= 0.65)).toBe(true);
+    expect(s.voyage.plan).toEqual(await call(page, 'voyagePlan', 1));
     expect(s.voyage.anchor).toMatchObject({ node: 'A', colliders: true, present: true });
     const nb = await call(page, 'neighborIsland');
     expect(s.voyage.anchor.x).toBe(nb.x);
@@ -112,7 +113,8 @@ test.describe('M5 Reisen – Etappe 1 (Desktop/Gamepad)', () => {
     await mapTick(page);
     s = await st(page);
     log('T1 Infofeld A→B', s.map.info);
-    expect(s.map.info.title).toBe('Lichtbank · Rast · 1 Relikt');
+    expect(s.map.info.title).toBe('Lichtbank');
+    expect(s.map.info.sub).toBe('Rast · 1 Relikt');
     expect(s.map.info.lines[0]).toBe('640 m · ≈ 1:20 · ≈ 80 E');
     expect(s.map.info.lines).toContain('Wolkenbank: ruhige Luft, Treibgut gesichtet');
     expect(Math.abs(s.map.estimate.time - 80)).toBeLessThanOrEqual(5);
@@ -265,7 +267,7 @@ test.describe('M5 Reisen – Etappe 1 (Desktop/Gamepad)', () => {
     await call(page, 'teleport', 0, 4, 5);
     await adv(page, 30);
     await call(page, 'setEnergy', 400);
-    expect(await call(page, 'travelTo', 'B')).toBe('');
+    expect(await call(page, 'travelTo', 'B', { event: 'calm' })).toBe('');
     // Ablegen: Mooszahn treibt zurück (Kurs 20° → Abfahrt Richtung 200°), Blick dorthin
     await call(page, 'setCameraYaw', 1.22);
     await advQ(page, 60 * 9);
@@ -326,7 +328,7 @@ test.describe('M5 Reisen – Etappe 1 (Desktop/Gamepad)', () => {
     const so = await call(page, 'sockets');
     for (const q of so) if (q.type === 'windmill' || q.type === 'generator') await call(page, 'demolish', q.id, { instant: true });
     await call(page, 'setEnergy', 0);
-    expect(await call(page, 'travelTo', 'C')).toBe('');
+    expect(await call(page, 'travelTo', 'C', { event: 'calm' })).toBe('');
     // parallel: Bau mit einem Kristall-Relikt (Energie über die Zeit)
     await call(page, 'giveRelic', 'generator', 'crystal', 1);
     const free = (await call(page, 'sockets')).find((q: S) => q.state === 'empty');
@@ -366,10 +368,10 @@ test.describe('M5 Reisen – Etappe 1 (Desktop/Gamepad)', () => {
     await call(page, 'teleport', 0, 4, 5);
     await adv(page, 30);
     await call(page, 'setEnergy', 400);
-    expect(await call(page, 'travelTo', 'C')).toBe('');
+    expect(await call(page, 'travelTo', 'C', { event: 'calm' })).toBe('');
     expect(await advUntil(page, 's.voyage.trip === null', 60 * 140, 30)).toBeGreaterThan(0);
     await call(page, 'setEnergy', 400);
-    expect(await call(page, 'travelTo', 'D')).toBe('');
+    expect(await call(page, 'travelTo', 'D', { event: 'calm' })).toBe('');
     // vorher: Infofeld der Sturmkante kündigt die Mission an (aus C)
     expect(await advUntil(page, 's.voyage.trip === null', 60 * 140, 30)).toBeGreaterThan(0);
     await adv(page, 2);
