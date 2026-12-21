@@ -63,7 +63,7 @@ export interface Scenario {
    * M3.1: Vorrang-Regel des Bots: 'bomber60' = Schild vor, solange ein Bomber ≤ 60 m vom Herz ist, sonst Abwehr vor;
    * 'shieldOnWarn' = ab der ersten Schild-Vorwarnung (Stufe 1, wie vor der Zweistufigkeit) Schild vor.
    */
-  priorityRule?: 'bomber60' | 'shieldOnWarn';
+  priorityRule?: 'bomber60' | 'shieldOnWarn' | 'active';
   /** M3.1: Gleiter zu diesem Zeitpunkt (s seit Angriffsbeginn) zerstört */
   gliderDestroyedAt?: number;
   /** M3.1: Herz-Reparatur zu diesem Zeitpunkt (s seit Angriffsbeginn) ausdrücklich beauftragen */
@@ -90,6 +90,8 @@ export interface Scenario {
   /** Zeitreserve in Echtzeit mitrechnen (Zeitlupe-Schritt = Sim-Schritt / slow), Bot-Regel slowGreedy */
   reserveModel?: boolean;
   slowGreedy?: boolean;
+  /** M4 Nachmessung: Bot baut in der Ruhe zerstörte Gebäude mit dem zurückgekehrten Kristall-Relikt aus dem Gürtel wieder auf */
+  rebuildInCalm?: boolean;
 }
 
 export interface CircleStats {
@@ -153,10 +155,10 @@ export interface Result {
   /** Zahl der Kämpfe (Wellen ab Vorwarnung bzw. Angriff) – Bezug der Fehlalarm-Zeit je Welle */
   combats: number;
   // ----- M4 11.1 -----
-  hail: { bursts: number; swarmerHits: number; bomberHits: number; bombsDowned: number; energy: number };
+  hail: { bursts: number; swarmerHits: number; bomberHits: number; bombsDowned: number; energy: number; byKind: Record<string, number>; watchTime: number; idleTime: number; busyTime: number };
   bombsDropped: number;
   /** je Welle: Drosselzeit je Kreis (s), Anteil Zeitlupe, Gebäudeschaden, Bomben/Abfänge */
-  waveStats: { wave: number; throttle: Record<EnergyCircle, number>; slowShare: number; buildingDmg: number; heartDmg: number; bombs: number; downed: number; energyEnd: number }[];
+  waveStats: { wave: number; throttle: Record<EnergyCircle, number>; slowShare: number; buildingDmg: number; heartDmg: number; bombs: number; downed: number; energyEnd: number; used: number; time: number; minEnergy: number; income: number }[];
   /** fertig ausgebaute Kniffe je Ruhe (Index = Ruhe vor Welle i+1) */
   kniffeDone: number[];
   /** Kniff-Stufen: in welcher Ruhe gelernt (Ruhe-Index nach dem Lernen) bzw. fertig (-1 = nie) */
@@ -166,12 +168,16 @@ export interface Result {
   calmIncome: number; kniffSpent: number;
   /** gezogene Energie gesamt (alle Kreise, E) */
   energyUsed: number;
+  /** Wiederaufbauten des Bots (rebuildInCalm) */
+  rebuilt: number;
 }
 
 /** Fehlalarm: Folge-Fenster nach dem Ende einer Vorwarnung (s Sim) */
 export const falseAlarmWindow = 20;
 /** Vorwarnzeit: Drosselungen bis zu so vielen s nach einem Vorrang-Wechsel zählen gesondert (Folge des Wechsels) */
 export const switchWindow = 5;
+/** M4 Vorrang-Regel 'active': Schild vor auch ohne nahen Bomber, solange Speicher ≥ dieser Anteil der Kapazität */
+export const ACTIVE_SHIELD_SHARE = 0.4;
 
 const newCs = (): CircleStats => ({ throttled: 0, firstWarn: -1, firstThrottle: -1, lead: -1, leads: [], switchThr: 0, switchWarned: 0, warnTime: 0, warnOns: 0, preLeads: [], preTime: 0, preOns: 0, falseWarn: 0, falseWarnN: 0, warnEp: 0, falsePre: 0, falsePreN: 0, preEp: 0, falseWarnNb: 0, falseWarnNbN: 0, supplyAvg: 1, supplyMin: 1 });
 
@@ -242,8 +248,8 @@ export async function runScenario(sc: Scenario): Promise<Result> {
     hits: { auto: { swarmer: 0, bomber: 0 }, manned: { swarmer: 0, bomber: 0 } }, bySt: { approach: { shots: 0, hits: 0 }, circle: { shots: 0, hits: 0 } }, turretsLost: 0, buildingDmg: 0, energyEnd: 0, minEnergy: Infinity,
     circles: { defense: newCs(), shield: newCs(), maintenance: newCs() }, shieldSupplyAvg: 1, waves: [], heartEnd: 0, lostWave: 0,
     gliderHeldAtEnd: false, gliderRebuildStart: -1, switches: 0, shieldTime: 0, combats: 0, heartBy: { bomb: 0, bolt: 0, absorbed: 0 },
-    hail: { bursts: 0, swarmerHits: 0, bomberHits: 0, bombsDowned: 0, energy: 0 }, bombsDropped: 0, waveStats: [], kniffeDone: [], kniffLog: [],
-    heartRepairDeferred: 0, calmIncome: 0, kniffSpent: 0, energyUsed: 0,
+    hail: { bursts: 0, swarmerHits: 0, bomberHits: 0, bombsDowned: 0, energy: 0, byKind: {}, watchTime: 0, idleTime: 0, busyTime: 0 }, bombsDropped: 0, waveStats: [], kniffeDone: [], kniffLog: [],
+    heartRepairDeferred: 0, calmIncome: 0, kniffSpent: 0, energyUsed: 0, rebuilt: 0,
   };
   // Energieverbrauch messen: jede Abbuchung läuft über draw (Kreise der Weiche)
   {
@@ -363,15 +369,28 @@ export async function runScenario(sc: Scenario): Promise<Result> {
     tc.updateReserve(h / (tc.step === 'slow' ? TUNING.time.slow : TUNING.time.normal), true);
     if (tc.step === 'slow' && mission.phase === 'attack') slowT += h;
   };
+  /** Bauplan für den Wiederaufbau: Sockel → Typ (Start-Türme und builds) */
+  const plan = new Map<number, BuildingType>();
+  for (const s of sim.sockets) if (s.state === 'ready' && s.type) plan.set(s.id, s.type);
+  const rebuildBot = () => {
+    if (!sc.rebuildInCalm || mission.phase !== 'calm') return;
+    for (const [id, type] of plan) {
+      if (sim.sockets[id].state !== 'empty') continue;
+      if (sim.canBuild(id, type, 'crystal') && sim.build(id, type, 'crystal')) res.rebuilt++;
+    }
+  };
   const bot = () => {
     kniffBot();
+    rebuildBot();
     reserveBot();
     if (mission.phase !== 'attack') return;
     const sp = sc.priorityScript;
     while (sp && scriptI < sp.length && sp[scriptI].t <= atk + 1e-9) setPrio(sp[scriptI++].priority);
-    if (sc.priorityRule === 'bomber60') {
+    if (sc.priorityRule === 'bomber60' || sc.priorityRule === 'active') {
       let near = false;
       for (const e of combat.enemies) if (e.alive && e.type === 'bomber' && Math.hypot(e.x, e.z) <= 60) { near = true; break; }
+      // M4 'active': zusätzlich Schild vor (Überladung), solange der Speicher reicht – Abwehr vor erst, wenn es knapp wird
+      if (sc.priorityRule === 'active' && sim.stored >= ACTIVE_SHIELD_SHARE * sim.capacity) near = true;
       setPrio(near ? 'shield' : 'defense');
     } else if (sc.priorityRule === 'shieldOnWarn' && !shieldWarned && sim.circle('shield').pre) { shieldWarned = true; setPrio('shield'); }
     if (sc.gliderDestroyedAt !== undefined && Math.abs(atk - sc.gliderDestroyedAt) < h / 2) {
@@ -391,8 +410,11 @@ export async function runScenario(sc: Scenario): Promise<Result> {
     // M4 5: Hageltürme – derselbe Schritt wie im Spiel
     for (const s of sim.sockets) {
       if (s.state !== 'ready' || s.type !== 'hailTower') continue;
-      if (stepHail(hailRuns[s.id], s, h, combat, sim, hailShot).fired) {
+      const hr = hailRuns[s.id];
+      if (mission.phase === 'attack') { if (hr.watch) res.hail.watchTime += h; else if (hr.kind === null) res.hail.idleTime += h; else res.hail.busyTime += h; }
+      if (stepHail(hr, s, h, combat, sim, hailShot).fired) {
         res.hail.bursts++;
+        res.hail.byKind[hr.kind ?? 'none'] = (res.hail.byKind[hr.kind ?? 'none'] ?? 0) + 1;
         if (!hailRuns[s.id].starved) res.hail.energy += TUNING.combat.hail.energyPerBurst;
       }
     }
@@ -492,16 +514,18 @@ export async function runScenario(sc: Scenario): Promise<Result> {
   const runAttack = () => {
     const hpW = sim.heartHp;
     const thr0 = { defense: res.circles.defense.throttled, shield: res.circles.shield.throttled, maintenance: res.circles.maintenance.throttled };
-    const bd0 = res.buildingDmg, bombs0 = res.bombsDropped, down0 = res.hail.bombsDowned, slow0 = slowT;
+    const bd0 = res.buildingDmg, bombs0 = res.bombsDropped, down0 = res.hail.bombsDowned, slow0 = slowT, used0 = res.energyUsed;
+    let minE = sim.stored, incSum = 0;
     const waveNo = sim.mission.wavesDone + 1;
     t = 0;
-    while (mission.phase === 'attack' && t < maxT) { step(); t += h; }
+    while (mission.phase === 'attack' && t < maxT) { step(); t += h; minE = Math.min(minE, sim.stored); incSum += sim.productionRate() * h; }
     res.waves.push({ wave: sim.mission.wavesDone + (mission.phase === 'attack' || mission.phase === 'lost' ? 1 : 0), phase: mission.phase, heartDmg: Math.round(hpW - sim.heartHp), energyEnd: Math.round(sim.stored) });
     res.waveStats.push({
       wave: waveNo,
       throttle: { defense: res.circles.defense.throttled - thr0.defense, shield: res.circles.shield.throttled - thr0.shield, maintenance: res.circles.maintenance.throttled - thr0.maintenance },
       slowShare: t > 0 ? (slowT - slow0) / t : 0, buildingDmg: res.buildingDmg - bd0, heartDmg: hpW - sim.heartHp,
       bombs: res.bombsDropped - bombs0, downed: res.hail.bombsDowned - down0, energyEnd: sim.stored,
+      used: res.energyUsed - used0, time: t, minEnergy: minE, income: t > 0 ? incSum / t : 0,
     });
   };
   if (sc.campaign) {

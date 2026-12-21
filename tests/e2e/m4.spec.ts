@@ -485,15 +485,27 @@ test.describe('M4 Ausbau (Desktop/Gamepad)', () => {
     // Wellen 1–6: Gruppen der Sturmkante
     await call(page, 'setEnemyAI', false);
     const L = TUNING.missions.m2.list;
+    // Nachmessung 11.3: W4–W6 haben mehr Räuber als der Pool (maxEnemies) – spätere Gruppen warten auf Platz; die Wellen-Zeile
+    // zählt erschienene und wartende
+    const maxE = TUNING.combat.maxEnemies;
     for (let n = 1; n <= 6; n++) {
       await call(page, 'startWave', n, { skipWarning: true });
       const total = L[n - 1].groups.reduce((a, g) => a + g.swarmers + g.bombers, 0);
-      await advUntil(page, 's.mission.spawnedPending === 0', 60 * 60, 30);
-      s = await st(page);
-      expect(s.enemies.length).toBe(total);
-      expect(s.hud.waveText).toBe(`Welle ${n}/6 · ${total} Räuber`);
-      await call(page, 'killAllEnemies');
       await adv(page, 2);
+      s = await st(page);
+      expect(s.hud.waveText).toBe(`Welle ${n}/6 · ${total} Räuber`);
+      let spawned = 0;
+      for (let k = 0; k < 20; k++) {
+        await advUntil(page, `s.mission.spawnedPending === 0 || s.enemies.length >= ${maxE}`, 60 * 60, 30);
+        s = await st(page);
+        expect(s.enemies.length).toBeLessThanOrEqual(maxE);
+        spawned += s.enemies.length;
+        const done = s.mission.spawnedPending === 0;
+        await call(page, 'killAllEnemies');
+        await adv(page, 2);
+        if (done) break;
+      }
+      expect(spawned).toBe(total);
     }
     await call(page, 'setEnemyAI', true);
     // Sieg Mission 2: eigener Titel, zwei Knöpfe (keine weitere Mission)

@@ -18,13 +18,27 @@ export const M1_KNIFFE = { beltSlot: 1, reserve: 1, stack: 1 } as const;
 
 /** S2: Mission 2 passiv – nur Start-Türme, keine Reparatur */
 export const S2 = (seed: number): Scenario => ({ mission: 'm2', wave: 6, seed, campaign: true, realCalm: true });
-/** S3: Mission 2 aktiv, Standard-Insel, Kampagne W1–6 */
+/**
+ * S3: Mission 2 aktiv, Standard-Insel, Kampagne W1–6. Aktiver Spieler (Nachmessung 11.3): Vorrang-Regel 'active' (Schild vor bei
+ * Bomber ≤ 60 m oder Speicher ≥ 40 %, sonst Abwehr vor), Herz-Reparatur und Wiederaufbau zerstörter Kristall-Gebäude in jeder
+ * Ruhe, Kniffe nach der Herz-Reparatur (Erzeuger-Kniffe eingeschlossen).
+ */
 export const S3 = (seed: number): Scenario => ({
-  mission: 'm2', wave: 6, seed, campaign: true, realCalm: true, builds: STANDARD, manned: 0, priorityRule: 'bomber60',
-  repairHeartInCalm: true, kniffPolicy: 'afterHeart', kniffe: { ...M1_KNIFFE },
+  mission: 'm2', wave: 6, seed, campaign: true, realCalm: true, builds: STANDARD, manned: 0, priorityRule: 'active',
+  repairHeartInCalm: true, rebuildInCalm: true, kniffPolicy: 'afterHeart', kniffe: { ...M1_KNIFFE },
 });
+/** S3-Varianten ohne situatives Umschalten: Vorrang fest „Abwehr“ (Standard) bzw. fest „Schild“ */
+export const S3_ABWEHR = (seed: number): Scenario => ({ ...S3(seed), priorityRule: undefined });
+export const S3_SCHILD = (seed: number): Scenario => ({ ...S3(seed), priorityRule: undefined, priority: 'shield' });
+/** S3 mit der M3.1-Regel bomber60 und ohne Wiederaufbau (Messung vor der Nachmessung) */
+export const S3_ALT = (seed: number): Scenario => ({ ...S3(seed), priorityRule: 'bomber60', rebuildInCalm: false });
 /** S4: wie S3, Sockel 7 = 4. Turm statt Hagelturm */
 export const S4 = (seed: number): Scenario => ({ ...S3(seed), builds: STANDARD.map((b) => (b.socket === 7 ? { socket: 7, type: 'turret', variant: 'crystal' } : b)) });
+/**
+ * S4b (Nachmessung): Schwärmer isoliert – Mission 2 Welle 1 (nur Schwärmer) als Einzelwelle, Start-Türme 0/1 auf Automatik,
+ * Sockel 7 Hagelturm bzw. Turm, 300 E
+ */
+export const S4B = (seed: number, type: 'hailTower' | 'turret'): Scenario => ({ mission: 'm2', wave: 1, seed, energy: 300, builds: [{ socket: 7, type, variant: 'crystal' }] });
 /** S5: wie S3, Erzeuger-Kniffe nie ausgebaut */
 export const S5 = (seed: number): Scenario => ({ ...S3(seed), kniffNever: ['windmill', 'generator'] });
 /** S6: Hagel isoliert – M1 Welle 3 (2 Bomber), Türme Automatik aus, Hagelturm auf Sockel 2 bzw. 7 (oder keiner), volle Energie */

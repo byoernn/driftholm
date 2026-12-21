@@ -928,24 +928,25 @@ export const TUNING = {
       calmFirst: 150,
       calmBetween: 90,
       list: [
-        // Messung S2 (11.3): Schwärmer-Gruppen W1–W3 je +2 (Stellschraube 10.2/2), damit Mission 2 ohne Ausbau bis Welle 3 fällt
-        { groups: [{ t: 0, dir: 100, swarmers: 6, bombers: 0 }, { t: 0, dir: 140, swarmers: 6, bombers: 0 }], rewards: [{ kind: 'relic', key: 'hailTower:crystal' }] },
-        { groups: [{ t: 0, dir: 250, swarmers: 8, bombers: 1 }, { t: 12, dir: 290, swarmers: 8, bombers: 0 }], rewards: [{ kind: 'kniff', id: 'windmill' }] },
+        // Nachmessung 11.3: W1–W3 gestaffelt (längere Wellen, Zeitlupe-Anteil ≤ 15 %), Kniff `generator` schon nach W3 (Erzeuger-Ausbau
+        // wirkt in W4–W6), W4–W6 bomberlastig mit Sturm-Härte hpMul 1,45 – Energie wird knapp, Vorrang und Hagelturm tragen
+        { groups: [{ t: 0, dir: 100, swarmers: 6, bombers: 0 }, { t: 15, dir: 140, swarmers: 6, bombers: 0 }, { t: 30, dir: 120, swarmers: 4, bombers: 0 }], rewards: [{ kind: 'relic', key: 'hailTower:crystal' }] },
+        { groups: [{ t: 0, dir: 250, swarmers: 8, bombers: 1 }, { t: 32, dir: 290, swarmers: 8, bombers: 0 }], rewards: [{ kind: 'kniff', id: 'windmill' }] },
         {
-          groups: [{ t: 0, dir: 30, swarmers: 10, bombers: 0 }, { t: 10, dir: 30, swarmers: 0, bombers: 2 }, { t: 20, dir: 210, swarmers: 8, bombers: 0 }],
-          rewards: [{ kind: 'kniff', id: 'beltSlot' }],
-        },
-        {
-          groups: [{ t: 0, dir: 160, swarmers: 6, bombers: 1 }, { t: 0, dir: 340, swarmers: 6, bombers: 1 }, { t: 25, dir: 70, swarmers: 0, bombers: 1 }],
-          rewards: [{ kind: 'kniff', id: 'reserve' }],
-        },
-        {
-          groups: [{ t: 0, dir: 200, swarmers: 10, bombers: 0 }, { t: 15, dir: 200, swarmers: 0, bombers: 2 }, { t: 30, dir: 20, swarmers: 7, bombers: 1 }],
+          groups: [{ t: 0, dir: 30, swarmers: 10, bombers: 0 }, { t: 10, dir: 30, swarmers: 0, bombers: 2 }, { t: 40, dir: 210, swarmers: 8, bombers: 0 }],
           rewards: [{ kind: 'kniff', id: 'generator' }],
         },
         {
-          groups: [{ t: 0, dir: 90, swarmers: 7, bombers: 2 }, { t: 15, dir: 270, swarmers: 7, bombers: 2 }, { t: 35, dir: 180, swarmers: 3, bombers: 1 }],
-          rewards: [{ kind: 'kniff', id: 'stack' }, { kind: 'relic', key: 'hailTower:glut' }],
+          groups: [{ t: 0, dir: 160, swarmers: 8, bombers: 2 }, { t: 0, dir: 340, swarmers: 8, bombers: 2 }, { t: 20, dir: 70, swarmers: 6, bombers: 2 }, { t: 40, dir: 250, swarmers: 8, bombers: 0 }],
+          rewards: [{ kind: 'kniff', id: 'reserve' }], hpMul: 1.45,
+        },
+        {
+          groups: [{ t: 0, dir: 200, swarmers: 10, bombers: 0 }, { t: 12, dir: 200, swarmers: 0, bombers: 3 }, { t: 25, dir: 20, swarmers: 8, bombers: 2 }, { t: 40, dir: 110, swarmers: 8, bombers: 0 }, { t: 55, dir: 290, swarmers: 6, bombers: 0 }],
+          rewards: [{ kind: 'kniff', id: 'beltSlot' }], hpMul: 1.45,
+        },
+        {
+          groups: [{ t: 0, dir: 90, swarmers: 6, bombers: 4 }, { t: 15, dir: 270, swarmers: 6, bombers: 4 }, { t: 35, dir: 180, swarmers: 6, bombers: 4 }, { t: 55, dir: 0, swarmers: 4, bombers: 4 }],
+          rewards: [{ kind: 'kniff', id: 'stack' }, { kind: 'relic', key: 'hailTower:glut' }], hpMul: 1.45,
         },
       ] as readonly WaveDef[],
     },
@@ -989,15 +990,16 @@ export const TUNING = {
      * M4 5 – Hagelturm: Splittersalven mit Zeitzünder (Reichweite Drehpunkt → Zielpunkt, m). Schaden voll bis fullRadius,
      * linear auf falloffMin bei burstRadius; Bomben im Radius werden abgefangen. Energie je Salve aus Kreis Abwehr, sonst
      * Notbetrieb mit Abstand × starvedIntervalMul. Zielwahl retargetHz; Bombenwache, solange ein Bomber ≤ bombWatchRange
-     * (horizontal) vom Herzstein ist.
+     * (horizontal) vom Herzstein ist. Nachmessung M4 11.3: Bombenfänger – reload 1,6 → 1,4 (Glut 1,2 → 1,05), damage 14 → 12,
+     * energyPerBurst 4 → 5.
      */
     hail: {
       rangeMin: 8, rangeMax: 45,
-      reload: 1.6, glutReload: 1.2,
+      reload: 1.4, glutReload: 1.05,
       shellSpeed: 55, aimTime: 0.2,
       burstRadius: 4.5, fullRadius: 2.0, falloffMin: 0.5,
-      damage: 14, bomberMul: 0.5,
-      energyPerBurst: 4, starvedIntervalMul: 2,
+      damage: 12, bomberMul: 0.5,
+      energyPerBurst: 5, starvedIntervalMul: 2,
       bombThreatRadius: 6, bombWatchRange: 45,
       groupMin: 2, retargetHz: 4,
       /** Darstellung: höchstens so viele Geschosse gleichzeitig (Pool), Funken je Salve, Mündung über dem Sockel (m) */
@@ -1250,4 +1252,5 @@ export type WaveReward =
   | { kind: 'relic'; key: string }
   | { kind: 'reserve'; amount: number }
   | { kind: 'kniff'; id: KniffId };
-export interface WaveDef { groups: readonly WaveGroupDef[]; rewards: readonly WaveReward[] }
+/** hpMul (M4 Nachmessung): Trefferpunkte aller Gegner dieser Welle × hpMul (Standard 1) – „Sturm-Härte“ der Sturmkante */
+export interface WaveDef { groups: readonly WaveGroupDef[]; rewards: readonly WaveReward[]; hpMul?: number }

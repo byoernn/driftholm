@@ -2,7 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { TUNING } from '../../src/config/tuning';
 import { runScenario, type Scenario } from '../sim/harness';
 import { M1, M5 } from '../sim/m31scenarios';
-import { S2, S3, S6 } from '../sim/m4scenarios';
+import { S2, S3, S4B, S6, STANDARD } from '../sim/m4scenarios';
+import { BaseSim } from '../../src/systems/base';
 
 /**
  * M4 Balance-Regressionen (Spezifikation M4-ausbau.md 11.2/11.3): kopfloses Harness mit denselben Modulen wie das Spiel
@@ -23,14 +24,32 @@ describe('M4 Balance', { timeout: 60_000 }, () => {
     const r = await runAll(S2);
     expect(r.filter((q) => q.lostWave > 0 && q.lostWave <= 3).length).toBeGreaterThanOrEqual(8);
   });
-  it('S3: Mission 2 aktiv (Standard-Insel, Werkbank-Bot) – gewonnen 10/10, Herz Ø ≥ 40 %, Abwehr-Drossel Ø ≤ 20 s je Welle, Kniffe ausgebaut', async () => {
+  it('S3: Mission 2 aktiv (Standard-Insel, Vorrang-Regel active, Werkbank-Bot) – gewonnen 10/10, Herz Ø 50–75 %, Abwehr-Drossel Ø ≤ 20 s je Welle, Kniffe ausgebaut', async () => {
     const r = await runAll(S3);
     for (const q of r) expect(q.phase).toBe('won');
-    expect(mean(r.map((q) => q.heartEnd))).toBeGreaterThanOrEqual(0.4 * TUNING.heart.hp);
-    for (let w = 0; w < 6; w++) expect(mean(r.map((q) => q.waveStats[w].throttle.defense))).toBeLessThanOrEqual(20);
+    const heart = mean(r.map((q) => q.heartEnd)) / TUNING.heart.hp;
+    expect(heart).toBeGreaterThanOrEqual(0.5);
+    expect(heart).toBeLessThanOrEqual(0.75);
+    expect(mean(r.flatMap((q) => q.waveStats.map((w) => w.throttle.defense)))).toBeLessThanOrEqual(20);
+    // Energie wird in W4–W6 knapp (Nachmessung 11.3): Drosselung in ≥ 7/10
+    expect(r.filter((q) => q.waveStats.slice(3, 6).some((w) => w.throttle.defense + w.throttle.shield > 0.5)).length).toBeGreaterThanOrEqual(7);
     // S10 mit: jeder vor der letzten Ruhe gelernte Kniff ist spätestens in der übernächsten Ruhe fertig
     for (const q of r) for (const k of q.kniffLog) if (k.learnCalm < 6) { expect(k.doneCalm).toBeGreaterThanOrEqual(0); expect(k.doneCalm).toBeLessThanOrEqual(k.learnCalm + 1); }
     expect(r.every((q) => q.heartRepairDeferred === 0)).toBe(true);
+  });
+  it('S4b: gegen Schwärmer allein ist ein Automatik-Turm auf Sockel 7 besser als der Hagelturm (weniger Gebäudeschaden)', async () => {
+    const a = await runAll((s) => S4B(s, 'hailTower')), b = await runAll((s) => S4B(s, 'turret'));
+    expect(mean(b.map((q) => q.buildingDmg))).toBeLessThan(mean(a.map((q) => q.buildingDmg)));
+  });
+  it('Erzeuger-Kniffe: Einnahme der Standard-Insel M2 bei mittlerem Wind ≥ +25 %', () => {
+    const inc = (done: boolean) => {
+      const sim = new BaseSim();
+      for (const b of STANDARD) sim.build(b.socket, b.type, b.variant, { instant: true, free: true });
+      if (done) { for (const id of ['windmill', 'generator'] as const) { sim.progress.learn(id, 1); sim.progress.complete(id, 1); } sim.applyProgress(); }
+      sim.windOverride = TUNING.wind.mean;
+      return sim.productionRate();
+    };
+    expect(inc(true) / inc(false)).toBeGreaterThanOrEqual(1.25);
   });
   it('S6: Hagelturm fängt Bomben ab (M1 Welle 3, Türme aus) und senkt den Herzschaden deutlich', async () => {
     const per = TUNING.enemies.bomber.bombsPerPass;

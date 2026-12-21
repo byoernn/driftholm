@@ -217,7 +217,7 @@ export class CombatSim {
   // ---------- Erzeugen / Entfernen ----------
 
   /** Gegner erzeugen; −1, wenn maxEnemies erreicht. yaw = Anfangskurs (Standard: zum Herzstein). */
-  spawn(type: EnemyType, x: number, y: number, z: number, opts: { target?: TargetRef; wave?: number; lateral?: number; yaw?: number } = {}): number {
+  spawn(type: EnemyType, x: number, y: number, z: number, opts: { target?: TargetRef; wave?: number; lateral?: number; yaw?: number; hpMul?: number } = {}): number {
     const e = this.enemies.find((q) => !q.alive);
     if (!e) return -1;
     const T = TUNING.enemies, D = TUNING.mission.difficulty;
@@ -227,7 +227,7 @@ export class CombatSim {
     e.x = x; e.y = y; e.z = z;
     e.yaw = opts.yaw ?? Math.atan2(-z, -x);
     e.facingYaw = e.yaw;
-    e.maxHp = e.hp = T[type].hp * D.enemyHp;
+    e.maxHp = e.hp = T[type].hp * D.enemyHp * (opts.hpMul ?? 1);
     e.wave = opts.wave ?? 0;
     e.lateral = opts.lateral ?? 0;
     e.state = 'approach';

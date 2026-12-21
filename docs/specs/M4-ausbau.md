@@ -261,14 +261,14 @@ Schild, Grundlast), der Hagelturm fängt Bomben ab (Kreis Abwehr, Kosten nur bei
 | Sockel | alle | |
 | Bemannbar | **nein** (nur Automatik, Schalter `auto` wie Türme) | kein neues Steuerungsschema |
 | Reichweite | **8 … 45 m** (Drehpunkt → Zielpunkt) | deckt von jedem Sockel (r = 14 m) Herzstein und Bombenbahn (≈ 31 m schräg) |
-| Salvenabstand | **1,6 s**; Glut 1,2 s | |
+| Salvenabstand | **1,4 s**; Glut 1,05 s (Nachmessung 11.3; vorher 1,6 / 1,2) | Bombenabwehr braucht die Salve im Abwurf-Fenster; 1,6 s verpasste zu viele Bomben |
 | Geschoss | 55 m/s, gerade, Zeitzünder am vorausberechneten Treffpunkt (eine Vorhalt-Iteration wie M3 5.1) | |
 | Ausrichten | 0,2 s Richtzeit vor jedem Schuss, kein Neigungslimit (Steilfeuer) | |
 | Splitterradius | **4,5 m**: voller Schaden bis 2,0 m, linear auf 50 % bei 4,5 m, darüber 0 | |
-| Schaden | **14** je Ziel im Radius; gegen Bomber × 0,5 | Schwärmer (30 HP) nach 3 Salven bzw. 2 + Turm |
+| Schaden | **12** je Ziel im Radius; gegen Bomber × 0,5 (Nachmessung 11.3; vorher 14) | Schwärmer (30 HP) nach 3 Salven; gegen Schwärmer bewusst schwächer als ein Automatik-Turm |
 | Bomben | 1 HP → im Radius zerstört (Explosion in der Luft, kein Bodenschaden) | |
-| Energie | **4 E je Salve** aus Kreis Abwehr; darf Abwehr nicht zahlen → **Notbetrieb** mit doppeltem Salvenabstand, 0 E (wie M3.1 Nachtrag 6.4) | |
-| Glut-Variante | Salvenabstand 1,2 s, HP × 1,5 (330) | |
+| Energie | **5 E je Salve** (Nachmessung 11.3; vorher 4) aus Kreis Abwehr; darf Abwehr nicht zahlen → **Notbetrieb** mit doppeltem Salvenabstand, 0 E (wie M3.1 Nachtrag 6.4) | |
+| Glut-Variante | Salvenabstand 1,05 s, HP × 1,5 (330) | |
 | Kollision | Zylinder r = 1,2 m, h = 3,4 m | |
 
 ### 5.3 Zielwahl (4 Hz, wie Automatik)
@@ -288,6 +288,12 @@ zeigen. Salve: dumpfes „Plopp-Wumm“ (Rauschen Tiefpass 300 Hz + Sinus 70 Hz)
 Abgefangene Bombe: kurzer heller Metallklang + kleiner Lichtblitz.
 
 ### 5.5 Rechnung
+**Nachmessung (11.3):** Die Rolle ist geschärft – der Hagelturm ist der **Bombenfänger**, kein Schwarm-Brecher. Gemessen trifft eine
+Salve im Kampf nur ≈ 1,5 Schwärmer (nicht 2–3; die Kreisbahnen ziehen die Gruppen auseinander) und der Turm steht ≈ 60 % der
+Angriffszeit ohne Ziel in Reichweite oder auf Bombenwache. Deshalb: kürzerer Salvenabstand (1,4 s) für die Bomben-Fenster, weniger
+Schaden (12) gegen Schwärmer, teurere Salve (5 E). Ergebnis: in den bomberlastigen Wellen W4/W6 der Sturmkante ≈ 21 % weniger
+Gebäude- und Herzschaden als ein vierter Automatik-Turm auf demselben Sockel; gegen reine Schwärmer ≈ 22 % mehr Gebäudeschaden
+(S4/S4b). Die Rechnung unten ist der ursprüngliche Entwurf.
 - **Gegen Bomben:** Ein Überflug wirft 3 Bomben in 0,7 s; der Hagelturm hat höchstens **eine** Salve in diesem Fenster
   (1,6 s Abstand). Frühe Abfänge (0,6 s nach dem Abwurf liegen Bombe 1 und 2 ≈ 3,6 m auseinander) treffen oft zwei. Erwartet
   ≈ 1,3 abgefangene Bomben je Überflug → Herzschaden je Überflug ≈ 146 → ≈ 83 (**≈ −43 %**; Kuppel −60 %). Beides zusammen
@@ -321,6 +327,10 @@ Abgefangene Bombe: kurzer heller Metallklang + kleiner Lichtblitz.
 - **Druckkessel:** jeder Generator +0,6 E/s (Kristall 1,8, Glut 2,4 E/s) und +50 Kapazität (150 je Generator). Sichtbar: ein
   kupferner Kessel mit Manometer neben der Trommel, kräftigere Dampfwölkchen.
 - Wirkt auf alle bestehenden und künftigen Bauten dieses Typs (global, kein Zustand je Sockel – Zerstörung kostet keinen Ausbau).
+- **Nachmessung (11.3):** Auf der Standard-Insel M2 (Kristall- + Glut-Generator, Kristall-Windrad) bringen beide Kniffe bei mittlerem
+  Wind **+32 % Einnahme** (4,55 → 6,01 E/s) und +100 Kapazität – der Effekt greift (Unit-Test in `m4balance`). Die früher gemeldeten
+  „+1 %“ stammten aus S7 (Energieverbrauch Hagel + Kuppel), nicht von den Erzeuger-Kniffen. Weil der Kniff `generator` bisher erst nach
+  W5 kam, wirkte er nur in W6; er kommt jetzt nach **W3** (8.2), damit der Ausbau die knappen Wellen W4–W6 trägt.
 - **Rechnung (Mission 2, Welle 6, typische Insel: 3 Türme, 1 Hagelturm, 1 Kuppel, Kristall- + Glut-Generator, 1 Kristall-Windrad):**
   - ohne Kniffe: Einnahme 0,5 + 1,2 + 1,8 + 1,05 = **4,55 E/s**, Kapazität 300; Bedarf ≈ 2 Automaten zu 50 % (5,6) + bemannt 1,8
     + Hagel 1,5 + Kuppel 1,0 + Absorption 0,5 ≈ 10,4 → Bilanz ≈ −5,1 E/s (+ Beute ≈ 0,75) → Speicher leer nach ≈ 70 s →
@@ -345,20 +355,26 @@ Wellen und Gegner **unverändert** (M3 4.2). `reward` wird zur Liste `rewards` (
 | 5 | Relikt Glut-Schildpylon + Sieg | Relikt Glut-Schildpylon · **Relikt Kristall-Truhenhaus** + Sieg |
 
 ### 8.2 Mission 2 „Sturmkante“
-Ruhe vor Welle 1 **150 s**, danach **90 s**, Vorwarnung 15 s, Timeout 180 s (wie M3). Schwärmer-lastiger, damit der Hagelturm
-seinen Platz hat; Bomber aus zwei Richtungen, damit Kuppel/Hagel/Turm-Abwägungen tragen.
+Ruhe vor Welle 1 **150 s**, danach **90 s**, Vorwarnung 15 s, Timeout 180 s (wie M3). **Stand nach der Nachmessung (11.3):**
+W1–W3 führen ein (gestaffelte Gruppen, damit die Wellen nicht in 20 s vorbei sind), W4–W6 sind die eigentliche Steigerung:
+bomberlastig aus mehreren Richtungen und mit **Sturm-Härte** (`hpMul` 1,45 – alle Gegner der Welle haben 45 % mehr
+Trefferpunkte). Dort wird die Energie knapp; Vorrang (M3.1), Erzeuger-Ausbau und Hagelturm entscheiden.
 
-| Welle | Gruppen (Zeit · Richtung · Inhalt) | gesamt | Belohnung |
-|---|---|---|---|
-| 1 | 0 s · 100° · 4 S; 0 s · 140° · 4 S | 8 S | Relikt **Kristall-Hagelturm** |
-| 2 | 0 s · 250° · 6 S + 1 B; 12 s · 290° · 6 S | 12 S, 1 B | Kniff `windmill` |
-| 3 | 0 s · 30° · 8 S; 10 s · 30° · 2 B; 20 s · 210° · 6 S | 14 S, 2 B | Kniff `beltSlot` |
-| 4 | 0 s · 160° · 6 S + 1 B; 0 s · 340° · 6 S + 1 B; 25 s · 70° · 1 B | 12 S, 3 B | Kniff `reserve` |
-| 5 | 0 s · 200° · 10 S; 15 s · 200° · 2 B; 30 s · 20° · 7 S + 1 B | 17 S, 3 B | Kniff `generator` |
-| 6 | 0 s · 90° · 7 S + 2 B; 15 s · 270° · 7 S + 2 B; 35 s · 180° · 3 S + 1 B | 17 S, 5 B | Kniff `stack` · Relikt **Glut-Hagelturm** + Sieg |
+| Welle | Gruppen (Zeit · Richtung · Inhalt) | gesamt | Härte | Belohnung |
+|---|---|---|---|---|
+| 1 | 0 s · 100° · 6 S; 15 s · 140° · 6 S; 30 s · 120° · 4 S | 16 S | 1 | Relikt **Kristall-Hagelturm** |
+| 2 | 0 s · 250° · 8 S + 1 B; 32 s · 290° · 8 S | 16 S, 1 B | 1 | Kniff `windmill` |
+| 3 | 0 s · 30° · 10 S; 10 s · 30° · 2 B; 40 s · 210° · 8 S | 18 S, 2 B | 1 | Kniff **`generator`** (vorher nach W5) |
+| 4 | 0 s · 160° · 8 S + 2 B; 0 s · 340° · 8 S + 2 B; 20 s · 70° · 6 S + 2 B; 40 s · 250° · 8 S | 30 S, 6 B | 1,45 | Kniff `reserve` |
+| 5 | 0 s · 200° · 10 S; 12 s · 200° · 3 B; 25 s · 20° · 8 S + 2 B; 40 s · 110° · 8 S; 55 s · 290° · 6 S | 32 S, 5 B | 1,45 | Kniff **`beltSlot`** (vorher nach W3) |
+| 6 | 0 s · 90° · 6 S + 4 B; 15 s · 270° · 6 S + 4 B; 35 s · 180° · 6 S + 4 B; 55 s · 0° · 4 S + 4 B | 22 S, 16 B | 1,45 | Kniff `stack` · Relikt **Glut-Hagelturm** + Sieg |
 
-Höchstens **22 Gegner** je Welle (Grenze `combat.maxEnemies` 24 bleibt). Länge ≈ 150 + 5 · 90 + 6 · 15 + ≈ 450 s Angriff ≈ 19 min
-Simulationszeit, mit 3× in den Ruhen ≈ 12–13 min Echtzeit.
+**Gegner-Pool:** Gleichzeitig höchstens `combat.maxEnemies` = 24 (unverändert); eine fällige Gruppe, für die kein Platz ist, wartet,
+bis Plätze frei werden (bestehendes Verhalten von `Mission.step`). Die Wellen-Zeile zählt erschienene **und** wartende Räuber.
+Jede einzelne Gruppe passt in den Pool. Länge ≈ 150 + 5 · 90 + 6 · 15 + ≈ 550 s Angriff ≈ 21 min Simulationszeit.
+**Sturm-Härte** `hpMul` ist ein Feld der Welle (`WaveDef.hpMul`, Standard 1): `combat.spawn(…, { hpMul })` multipliziert die
+Trefferpunkte (zusätzlich zu `mission.difficulty.enemyHp`), die Vorwarnung M3.1 (`reportThreat`) rechnet mit denselben Werten.
+Mission 1 hat kein `hpMul` (× 1, bitgleich).
 
 ### 8.3 Missionsfolge
 - **Sieg-Tafel Mission 1:** Knöpfe **„Weiter: Sturmkante“** (vorausgewählt), „Weiter bauen“, „Mission neu beginnen“.
@@ -378,7 +394,7 @@ Simulationszeit, mit 3× in den Ruhen ≈ 12–13 min Echtzeit.
 
 | Neues | Kreis | Bemerkung |
 |---|---|---|
-| Hagelturm-Salve (4 E) | **Abwehr** | wie Automatik: Notbetrieb mit halber Rate bei Drosselung; Vorwarnungs-Prognose zählt seinen Schussbedarf mit (`warnShotFall`, Bedarf `energyPerBurst / reload`) |
+| Hagelturm-Salve (5 E) | **Abwehr** | wie Automatik: Notbetrieb mit halber Rate bei Drosselung; Vorwarnungs-Prognose zählt seinen Schussbedarf mit (`warnShotFall`, Bedarf `energyPerBurst / reload`) |
 | Werkbank-Auftrag | **Wartung** | ausdrücklich, nur in Ruhe aktiv; im Kampf `held` (zählt zur Sanduhr der Weiche) |
 | Bau/Reparatur Truhenhaus und Hagelturm | **Wartung** | wie alle Gebäude |
 | Truhenhaus-Betrieb | – | verbraucht nichts |
@@ -415,17 +431,21 @@ zählt Hagelturm (Abwehr) und Werkbank-Auftrag (Wartung) als Verbraucher (M3.1 6
 | `vault.flightTime`, `vault.spillRadius` | 2,0 s, 2,5 m | Überlauf-Funke, Verteilen bei Zerstörung |
 | `build.glut.vaultHpMul` | 1,5 | nur Daten |
 | `build.buildings.hailTower` | `{ cost: 45, buildTime: 10, hp: 220, collider: { radius: 1.2, height: 3.4 }, onlySockets: null }` | Hagelturm |
-| `combat.hail` | `{ rangeMin: 8, rangeMax: 45, reload: 1.6, glutReload: 1.2, shellSpeed: 55, aimTime: 0.2, burstRadius: 4.5, fullRadius: 2.0, falloffMin: 0.5, damage: 14, bomberMul: 0.5, energyPerBurst: 4, starvedIntervalMul: 2, bombThreatRadius: 6, bombWatchRange: 45, groupMin: 2, retargetHz: 4 }` | 5.2/5.3 |
+| `combat.hail` | `{ rangeMin: 8, rangeMax: 45, reload: 1.4, glutReload: 1.05, shellSpeed: 55, aimTime: 0.2, burstRadius: 4.5, fullRadius: 2.0, falloffMin: 0.5, damage: 12, bomberMul: 0.5, energyPerBurst: 5, starvedIntervalMul: 2, bombThreatRadius: 6, bombWatchRange: 45, groupMin: 2, retargetHz: 4 }` | 5.2/5.3 |
 | `build.glut.hailHpMul` | 1,5 | Glut-Hagelturm HP 330 |
 | `time.reserve.max` | 6 (Grundwert; + Kniffe) | unverändert als Basis |
 | `time.reserve.regenPerSec` | 0,2 (Grundwert; + Kniffe) | unverändert als Basis |
 | `waves.list[*].reward` → `rewards` | Liste, neue Art `{ kind: 'kniff', id }` | 8.1 |
 | `missions` | `{ order: ['m1', 'm2'], m2: { name: 'Sturmkante', calmFirst: 150, calmBetween: 90, list: […8.2] } }` | Mission 2 |
-| `combat.maxEnemies` | 24 (unverändert) | M2 höchstens 22 |
+| `waves.list[*].hpMul`, `missions.m2.list[*].hpMul` | optional, Standard 1; M2 W4–W6 **1,45** | Sturm-Härte (Nachmessung 11.3) |
+| `combat.maxEnemies` | 24 (unverändert) | gleichzeitig; spätere Gruppen warten (8.2) |
 | `save.version` | **4** | |
 | `save.maxDropped` | **144** (8 Plätze × 9 + 8 Fächer × 9) | |
 
 ### 10.2 Stellschrauben bei der Messung (in dieser Reihenfolge)
+*Nachmessung (11.3):* zusätzlich Mission 2 Sturm-Härte `hpMul` (W4–W6, 1,2–1,6), Bomber je Gruppe in W4–W6, Staffelung (Zeitversatz)
+der Gruppen in W1–W3 und die Reihenfolge der Kniff-Belohnungen.
+
 1. Hagelturm: `energyPerBurst` (3–5), `damage` (12–16), `reload` (1,4–1,8), `burstRadius` (4–5).
 2. Mission 2: Bomberanzahl in W4/W6 (±1), Schwärmer-Gruppengröße (±2).
 3. Kniff-Kosten nur, wenn S10 verfehlt wird (Faktor 0,75–1,25 gemeinsam).
@@ -443,6 +463,11 @@ zählt Hagelturm (Abwehr) und Werkbank-Auftrag (Wartung) als Verbraucher (M3.1 6
   `src/turret/hailTower.ts`, analog `autoTurret.ts`).
 - `reserveModel: true`: Zeitreserve in Echtzeit mitrechnen (Zeitlupe-Schritt = Sim-Schritt / 0,3), Bot-Regel `slowGreedy`
   (Zeitlupe an, sobald ≥ 1 s Reserve und ein Gegner ≤ 75 m vom Herz ist).
+- Nachmessung: Vorrang-Regel `active` (Schild vor, solange ein Bomber ≤ 60 m vom Herz ist **oder** der Speicher ≥ 40 % hält, sonst
+  Abwehr vor – Konstante `ACTIVE_SHIELD_SHARE` im Harness), `rebuildInCalm` (zerstörte Gebäude werden in der Ruhe mit dem
+  zurückgekehrten Kristall-Relikt aus dem Gürtel wieder aufgebaut, Energie wie ein normaler Bau; Glut-Relikte sind verloren),
+  `waveStats` zusätzlich mit `used` (gezogene Energie), `time`, `minEnergy`, `income` (mittlere Einnahme im Angriff), `hail` mit
+  `byKind`/`watchTime`/`idleTime`/`busyTime`, Ergebnisfeld `rebuilt`.
 - Neue Ergebnisfelder: `hail { bursts, swarmerHits, bomberHits, bombsDowned, energy }`, `bombsDropped`, `throttleTime` je Kreis
   und Welle (gibt es für M3.1), `slowShare` (Anteil der Wellen-Simulationszeit in Zeitlupe), `kniffeDone` je Ruhe,
   `heartRepairDeferred` (Ruhephasen, in denen der Bot die Herz-Reparatur wegen eines Kniffs verschob – bei `afterHeart` 0).
@@ -450,25 +475,31 @@ zählt Hagelturm (Abwehr) und Werkbank-Auftrag (Wartung) als Verbraucher (M3.1 6
 ### 11.2 Szenarien (Seeds 1–10, sofern nicht anders angegeben)
 
 „Standard-Insel M2“: Sockel 0/1/2 Turm (Kristall), 3 Glut-Pylon, 4 Kristall-Generator, 5 Glut-Generator, 6 Kristall-Windrad,
-7 Hagelturm (Kristall); Turm 0 bemannt (Bot), Vorrang-Regel `bomber60`, Herz-Reparatur in jeder Ruhe, `kniffPolicy: 'afterHeart'`.
+7 Hagelturm (Kristall); Turm 0 bemannt (Bot), Herz-Reparatur in jeder Ruhe, `kniffPolicy: 'afterHeart'`. **Aktiver Spieler
+(Nachmessung):** Vorrang-Regel `active` statt `bomber60` und Wiederaufbau in der Ruhe (`rebuildInCalm`) – ohne Wiederaufbau
+schaukelt ein einziger verlorener Turm die Kampagne auf (Messung „S3 alt“ in 11.3), das tut kein aktiver Spieler.
+Kriterien mit „(N)“ sind in der Nachmessung neu gefasst (Lead-Vorgaben, Begründung in 11.3).
 
 | # | Szenario | Ziel |
 |---|---|---|
 | S1 | **Regression M3.1:** M1–M9 aus M3.1 6.3 mit neuen Belohnungen (Bot baut keine Kniffe) | Ergebnisse **bitgleich** zu M3.1 6.4.4 (Belohnungen wirken nur über Kniffe; der Harness rechnet keine Reserve) |
 | S2 | M2 passiv: nur Start-Türme, Herz voll zu Beginn, keine Reparatur | **verloren spätestens in Welle 3** in ≥ 8/10 (Mission 2 verlangt Ausbau) |
-| S3 | M2 aktiv, Standard-Insel, Kampagne W1–6 | **gewonnen 10/10**, Herz am Ende Ø ≥ 40 %, Abwehr-Drosselzeit Ø ≤ 20 s je Welle |
-| S4 | wie S3, aber Sockel 7 = 4. Turm statt Hagelturm (W1 ohne Belohnungs-Relikt gebaut) | gewonnen ≥ 8/10; **Abwägung:** Hagel-Variante mit ≥ 15 % weniger Gebäudeschaden in den Schwärmer-Wellen W1/W5, Turm-Variante in mindestens einer Bomber-Welle (W4/W6) gleich gut oder besser beim Herzschaden **oder** sparsamer (Energie am Wellenende). Keine Variante in Herz- **und** Gebäudeschaden **und** Energie über alle Wellen besser |
+| S3 | M2 aktiv, Standard-Insel, Kampagne W1–6 | **gewonnen 10/10**, (N) Herz am Ende Ø **50–75 %** (echte Steigerung), Abwehr-Drosselzeit Ø ≤ 20 s je Welle; (N) ohne situatives Umschalten (Vorrang fest Abwehr bzw. fest Schild, sonst wie S3) Drosselung in W4–W6 in ≥ 7/10 |
+| S4 | wie S3, aber Sockel 7 = 4. Turm statt Hagelturm (W1 ohne Belohnungs-Relikt gebaut) | gewonnen ≥ 8/10; (N) **Abwägung:** Hagel-Variante in den bomberlastigen Wellen W4+W6 mit ≥ 15 % weniger Gebäude- + Herzschaden; gegen reine Schwärmer (S4b) ist der Turm besser (weniger Gebäudeschaden). *Bisher:* Hagel-Variante mit ≥ 15 % weniger Gebäudeschaden in den Schwärmer-Wellen W1/W5, Turm-Variante in mindestens einer Bomber-Welle (W4/W6) gleich gut oder besser beim Herzschaden **oder** sparsamer (Energie am Wellenende). Keine Variante in Herz- **und** Gebäudeschaden **und** Energie über alle Wellen besser |
+| S4b | (N) Schwärmer isoliert: M2 Welle 1 als Einzelwelle, Start-Türme 0/1 Automatik, Sockel 7 Hagelturm bzw. Turm, 300 E | Turm-Variante weniger Gebäudeschaden |
 | S5 | wie S3, aber Kniffe `windmill`/`generator` nie ausgebaut | Abwehr-Drosselzeit W4–W6 Ø ≥ 2 × S3, ≥ 1 Drosselung in W5 oder W6 in ≥ 6/10; trotzdem gewonnen ≥ 8/10 (Druck spürbar, keine Sackgasse) |
-| S6 | Hagel isoliert: M1 Welle 3 (2 Bomber), Türme Automatik aus, Hagelturm auf Sockel 2 bzw. 7, volle Energie | abgefangene Bomben Ø **1,0–1,8 je Überflug**; Herzschaden −25 … −50 % gegenüber ohne Hagelturm (stärker → Werte senken) |
+| S6 | Hagel isoliert: M1 Welle 3 (2 Bomber), Türme Automatik aus, Hagelturm auf Sockel 2 bzw. 7, volle Energie | abgefangene Bomben Ø **1,0–1,8 je Überflug**; (N) Herzschaden −25 … −65 % gegenüber ohne Hagelturm (bisher −50 %: 1,8 von 3 Bomben sind schon 60 % – die alte Obergrenze widersprach der Abfangquote) |
 | S7 | M1 Welle 5 passiv + Kuppel über dem Herz, mit/ohne Hagelturm, volle Energie | mit Hagel ≤ 60 % des Herzschadens nur mit Kuppel; Energieverbrauch der Welle kombiniert ≥ +25 % (Schutz kostet) |
 | S8 | Zeitlupe: S3 mit `reserveModel`, `slowGreedy`, a) ohne Kniffe, b) `reserve` 2 + `regen` 1 | `slowShare` je Welle a) ≤ 10 %, b) ≤ 15 %, in jeder Welle; b) > a) um ≥ 2 Prozentpunkte (Ausbau spürbar) |
-| S9 | Robustheit: S3/S4 mit `hail.damage` 12/16, `reload` 1,4/1,8, `energyPerBurst` 3/5 (je einzeln) | S3-Ziele halten; S4-Abwägung bleibt in ≥ 4 von 6 Varianten |
+| S9 | Robustheit: S3/S4 mit (N) `hail.damage` 10/14, `reload` 1,25/1,55, `energyPerBurst` 4/6 (je einzeln, um die neuen Werte) | S3-Ziele halten; S4-Abwägung bleibt in ≥ 4 von 6 Varianten |
 | S10 | Ruhe-Wirtschaft: S3, Bot `afterHeart` | jeder erhaltene Kniff ist spätestens in der **übernächsten** Ruhe ausgebaut (≥ 8/10 Läufe), `heartRepairDeferred` = 0; Kniff-Kosten ≤ 35 % der Ruhe-Einnahme |
 
 Ergebnisse trägt der Engineer wie in M3.1 6.4 als Abschnitt 11.3 mit Tabelle ein. Regressionen in
 `tests/unit/m4balance.test.ts`: S1 (Auszug M1/M5 aus M3.1), S2, S3, S6.
 
 ### 11.3 Messergebnisse (Engineer, `npm run balance -- tests/sim/m4.test.ts`, Seeds 1–10)
+
+#### 11.3.1 Messung 1 (Stand bei Abgabe der Umsetzung, „vorher“)
 
 Harness-Erweiterungen wie 11.1 umgesetzt (`mission`, `realCalm`, `kniffe`, `kniffPolicy: 'afterHeart'`, `kniffNever`, `hailTower` über das
 gemeinsame Modul `src/turret/hailTower.ts`, `reserveModel`/`slowGreedy` mit der echten `TimeControl`, neue Ergebnisfelder `hail`,
@@ -501,6 +532,70 @@ W2 8 S + 1 B / 8 S, W3 10 S / 2 B / 8 S (gesamt 12 / 17 / 20 Gegner, Grenze 22 b
   (Sockel 7 1,0, Sockel 2 0,7). Werte unverändert gelassen, weil Sockel 7 schon am oberen Rand der Herzschaden-Senkung liegt.
 - S8: Die frühen Wellen sind kurz (≈ 40–60 s), Startreserve plus Abschuss-Bonus füllen dort einen großen Anteil; die Reserve-Werte
   sind laut 6 fest. Ab W4 liegen beide Varianten im Ziel.
+
+#### 11.3.2 Nachmessung (Designer + Systems Engineer, „nachher“)
+
+**Prüfung auf Logikfehler zuerst (Lead-Vorgabe):**
+- **Hagelturm +7 % Gebäudeschaden – kein Logikfehler.** Geprüft: Splitter treffen nur Gegner und Bomben (`CombatSim.hailBurst`),
+  abgefangene Bomben platzen in der Luft ohne Bodenschaden; der Sockel-Vergleich ist fair (beide Varianten auf Sockel 7, sonst
+  gleich – dass ein Turm Schwärmer auf sich zieht, ein Hagelturm nicht, ist M3 3.2); die Zielwahl hält Salven nur bei Bombenwache
+  zurück (≈ 35 von 270 s Angriff). Ursache waren die Daten: im Kampf trifft eine Salve ≈ 1,5 statt 2–3 Schwärmer, der Turm stand
+  ≈ 70 % der Angriffszeit ohne Ziel, und Bomber starben in W2–W4 vor dem ersten Abwurf (0 Bomben) – der Hagelturm hatte nichts zu
+  fangen. Messwerkzeug dafür: `hail.byKind/watchTime/idleTime/busyTime` im Harness.
+- **Erzeuger-Kniffe „+1 %“ – kein Fehler, Verwechslung.** Die +1 % waren der Energieverbrauch in S7 (Hagel + Kuppel). Die Kniffe
+  wirken (+32 % Einnahme auf der Standard-Insel, neuer Unit-Test); sie kamen nur so spät (`generator` nach W5), dass sie allein W6
+  betrafen, und die Insel war ohnehin nie knapp.
+- **Harness: zwei Verzerrungen des „aktiven Spielers“ behoben** (keine Spiellogik): (1) ohne Wiederaufbau schaukelt ein verlorener
+  Turm die Kampagne auf – jetzt `rebuildInCalm`; (2) `bomber60` schaltet bei Energie-Überfluss auf Abwehr und verliert die
+  Schild-Überladung (0,9 statt 0,6 Dämpfung, auch für Gebäude in der Kuppel) – jetzt Regel `active` (Schild vor auch bei Speicher
+  ≥ 40 %). Messung „S3 alt“ zeigt den Unterschied (4/10 statt 10/10).
+- **M1 unverändert:** `hpMul` fehlt in Mission 1 (× 1 bitgleich), die Hagelwerte wirken erst ab dem Hagelturm-Relikt (M2 W1);
+  `tests/sim/m31.test.ts` liefert vorher/nachher dieselbe Ausgabe (190 Zeilen, `diff` leer).
+
+**Stellschrauben (alle in `tuning.ts`; Code nur für das neue Wellenfeld `hpMul`):**
+
+| Wert | vorher | nachher | Wirkung |
+|---|---|---|---|
+| `missions.m2.list` W1–W3 | Gruppen gleichzeitig (12/17/20 Gegner) | gestaffelt (16/17/20; zweite/dritte Gruppe nach 15–40 s) | Wellen 40–50 s statt 17–43 s → Zeitlupe-Anteil ≤ 15 %; S2 fällt jetzt in W3 |
+| `missions.m2.list` W4–W6 | 15/20/22 Gegner, 3/3/5 Bomber | 36/37/38 Gegner, **6/5/16 Bomber**, 4–5 Gruppen aus verschiedenen Richtungen | Bomben landen wirklich; Energie wird knapp |
+| `missions.m2.list[3–5].hpMul` (neu) | – | **1,45** | Sturm-Härte: zähere Gegner ab W4, Energiebedarf je Welle ≈ 800–1200 E statt 500–700 |
+| Kniff-Belohnungen M2 | W3 `beltSlot`, W5 `generator` | W3 **`generator`**, W5 `beltSlot` | Erzeuger-Ausbau wirkt in W4–W6 |
+| `combat.hail.reload` / `glutReload` | 1,6 / 1,2 s | **1,4 / 1,05 s** | Salve öfter im Abwurf-Fenster: abgefangene Bomben S3 3,7 → 70 je Kampagne (von 7 → 143 Abwürfen) |
+| `combat.hail.damage` | 14 | **12** | gegen Schwärmer schwächer als ein Automat (S4b) |
+| `combat.hail.energyPerBurst` | 4 E | **5 E** | Schutz kostet; Hagel-Variante endet W6 trotzdem mit mehr Energie als die Turm-Variante (190 / 130 E) |
+
+**Messtabelle vorher/nachher** (Seeds 1–10; Herz in % von 800; „Drosselung“ = Abwehr oder Schild > 0,5 s in einer Welle):
+
+| # | Ziel (N = neu gefasst) | vorher | nachher | erfüllt |
+|---|---|---|---|---|
+| S1 | M1–M9 aus M3.1 bitgleich | bitgleich | bitgleich (`diff` leer, Unit-Auszug M1/M5 unverändert) | ja |
+| S2 | passiv verloren spätestens W3 in ≥ 8/10 | 8/10 (L2 ×8, L4 ×2) | **9/10** (L3 ×9, L4 ×1) | ja |
+| S3 | 10/10; (N) Herz Ø 50–75 %; Abwehr-Drossel Ø ≤ 20 s/Welle | 10/10, Herz **98 %**, Drossel 0 s, nie Drosselung | **10/10**, Herz Ø **71 %** (67–77 % je Seed), Abwehr-Drossel 0/0/0/5,7/0/33,5 s (Ø 6,5 s/Welle), Drosselung W4–W6 in 10/10; Speicher am Wellenende W4–W6 Ø 146/289/190 E (vorher 279/238/369) | ja |
+| S3 fest | (N) ohne situatives Umschalten: Drosselung W4–W6 in ≥ 7/10 | – | fest **Abwehr**: Drosselung 9/10, aber nur **2/10 gewonnen** (Herz 1 %); fest **Schild**: Drosselung 10/10, 10/10 gewonnen, Herz 71 % | ja (Drosselung); siehe offene Punkte |
+| S3 alt | Info: `bomber60`, ohne Wiederaufbau | (= S3 vorher) | 4/10 gewonnen, Herz 27 % | – |
+| S4 | ≥ 8/10; (N) W4+W6 Hagel ≥ 15 % weniger Gebäude- + Herzschaden | 10/10; W1+W5 Hagel **+7 %** Gebäudeschaden | 10/10 (Turm-Variante Herz 50 %); W4 548/635, W6 374/526 → Hagel **21 % weniger**; W5 (schwärmerlastig) Turm besser 376/438 | ja |
+| S4b | (N) gegen Schwärmer Turm besser | – | Gebäudeschaden Hagel 180 / Turm 141 → Turm **22 % weniger** | ja |
+| S5 | Drossel W4–6 ≥ 2 × S3, Drosselung W5/W6 in ≥ 6/10, ≥ 8/10 gewonnen | keine Drosselung (S3 auch nicht) | Abwehr-Drossel W4–6 Ø **36,9 s** vs. S3 13,1 s (**× 2,8**), W5/W6 in 10/10, 10/10 gewonnen, Herz 54 %; Einnahme W4–6 4,55 vs. 6,01 E/s → Erzeuger-Kniffe **+32 %** | ja |
+| S6 | 1,0–1,8 Bomben je Überflug; (N) Herz −25 … −65 % | Sockel 7: 1,00 / −51 %; Sockel 2: 0,70 / −40 % | Sockel 7: **1,50 / −64 %**; Sockel 2: **1,25 / −57 %** | ja |
+| S7 | mit Hagel ≤ 60 % Herzschaden; Energie ≥ +25 % | 34 %; +1 % | 0 % (0 / 174); Energie **+6 %** (474 / 447) | teilweise |
+| S8 | a) ≤ 10 %, b) ≤ 15 % je Welle; b) − a) ≥ 2 Pp | a) 14,4/11,5/10,4/9,2/9,2/9,2; b) 21,6/16,2/14,4/12,9/12,7/12,4 | a) **9,2/10,0/9,6/6,1/6,7/5,7**; b) **13,5/14,2/13,4/7,7/8,6/7,2**; Δ Ø 2,9 Pp | ja |
+| S9 | S3 hält; Abwägung in ≥ 4/6 | S3 6/6; Abwägung 0/6 | S3 hält in 6/6 (10/10, Herz 66–71 %); Abwägung in **5/6** (verfehlt nur `reload` 1,55: W4+W6 11 %) | ja |
+| S10 | Kniffe spätestens übernächste Ruhe ≥ 8/10, `heartRepairDeferred` 0, Kosten ≤ 35 % | 10/10, 0, 6 % | 10/10, 0, 6 % (Seed 1: `windmill`@2, `generator`@3, `reserve`2@4, `beltSlot`2@5) | ja |
+
+**Begründungen und offene Punkte (an PO):**
+- **Vorrang ist in der Sturmkante Pflicht.** Wer nie umschaltet (Standard „Abwehr vor“), verliert 8/10 (meist in W6). Das ist die
+  gewollte Steigerung („M3.1-Vorrang hat Gewicht“), aber hart; mildern ginge über `hpMul` W5 1,3 oder 2 statt 3 Bomber bei 12 s in W5.
+- **Situativ ≈ fest Schild.** Die Schild-Überladung (0,9 Dämpfung, auch für Gebäude in der Glut-Kuppel) ist bei gefülltem Speicher
+  fast immer richtig; situatives Umschalten lohnt nur, wenn der Speicher knapp ist und kein Bomber nah ist. Das ist eine Eigenschaft
+  von M3.1 (`boostAbsorb`), wegen S1 nicht angefasst.
+- **S7 Energie +6 % statt +25 %:** Der Hagelturm spart der Kuppel Dämpfungskosten (0,05 E je HP); der Mehrverbrauch bleibt klein,
+  der Schutz ist groß (Herz 0). Der Preis des Hagelturms ist der Sockel (kein vierter Turm) und seine Schwäche gegen Schwärmer (S4b).
+- **S8:** W1–W3 (40–50 s) liegen weiter über W4–W6 (b: 13–14 % gegen 7–9 %), weil die volle Reserve ein Budget je Welle ist.
+  Weiter senken ginge nur über `time.reserve` (Abschuss-Bonus, Kapazität) – das verändert das Zeitlupe-Gefühl in Mission 1, darum
+  nicht angefasst.
+- **G47:** W6 hat 24 Gegner gleichzeitig mit 16 Bombern (bisher 22/5) – Bildrate auf dem Pixel 7 im Playtest prüfen.
+- Regressionen in `tests/unit/m4balance.test.ts`: S1-Auszug, S2, S3 (10/10, Herz 50–75 %, Drosselung W4–W6 ≥ 7/10), S4b,
+  Erzeuger-Kniffe ≥ +25 %, S6.
 
 ---
 
@@ -658,12 +753,12 @@ Gebäudenamen, Grafik, Musik oder UI des Vorbilds; alle Begriffe in Driftholm (�
 | ID | Kriterium | Sollwert |
 |---|---|---|
 | G27 | Werte 45 E / 10 s / 220 HP; E-Tippen öffnet Gebäudemenü `['auto', 'repair', 'demolish', 'close']`, kein Einsteigen; Turmwechsel Q/Tab überspringt ihn | ja |
-| G28 | Gruppe aus 4 eingefrorenen Schwärmern (Abstand 3 m) 30 m vor dem Hagelturm: erste Salve ≤ 1,0 s, Abstand 1,6 ± 0,02 s; jede Salve trifft ≥ 3 Schwärmer; Schaden 14 bei ≤ 2,0 m, 7 ± 0,3 bei 4,5 m, 0 bei 4,7 m; je Salve −4 E aus Kreis Abwehr | ja |
+| G28 | Gruppe aus 4 eingefrorenen Schwärmern (Abstand 3 m) 30 m vor dem Hagelturm: erste Salve ≤ 1,0 s, Abstand `reload` (1,4) ± 0,02 s; jede Salve trifft ≥ 3 Schwärmer; Schaden `damage` (12) bei ≤ 2,0 m, 50 % ± 0,3 bei 4,5 m, 0 bei 4,7 m; je Salve −`energyPerBurst` (5) E aus Kreis Abwehr | ja |
 | G29 | Reichweite: Gruppe bei 48 m oder bei 6 m → keine Salve | ja |
 | G30 | `dropBomb` aus 28 m über dem Herz, Hagelturm geladen: Bombe abgefangen (`bombsDowned` +1) in 10/10, kein Herzschaden; Bomber-Überflug (Türme Automatik aus): ≥ 1 von 3 Bomben abgefangen in 10/10 Seeds, Herzschaden je Überflug ≤ 110 | ja |
 | G31 | Bombenwache: Bomber 40 m vom Herz, Schwärmer-Gruppe in Reichweite, keine Bombe → keine Salve (`watch = true`); Bomber 60 m → Salve auf die Gruppe | ja |
-| G32 | Notbetrieb: Kreis Abwehr darf nicht zahlen → Salvenabstand 3,2 ± 0,05 s, 0 E (`starved = true`); Bomber-Treffer 7 Schaden | ja |
-| G33 | Glut-Hagelturm: Salvenabstand 1,2 s, HP 330 | ja |
+| G32 | Notbetrieb: Kreis Abwehr darf nicht zahlen → Salvenabstand 2 × `reload` (2,8) ± 0,05 s, 0 E (`starved = true`); Bomber-Treffer `damage` × 0,5 (6) | ja |
+| G33 | Glut-Hagelturm: Salvenabstand 1,05 s, HP 330 | ja |
 | G34 | Vorwarnung M3.1: Hagel-Schussbedarf geht in die Prognose ein (Unit: Salven aus 2 Hageltürmen + 2 Automaten → Stufe 2 ≥ 8 s vor der Abwehr-Drosselung) | ja |
 
 **Zeit, Erzeuger, Missionen**
@@ -673,7 +768,7 @@ Gebäudenamen, Grafik, Musik oder UI des Vorbilds; alle Begriffe in Driftholm (�
 | G35 | Nach `reserve` ×2 und `regen`: 10,0 s Zeitlupe → automatisch Normal (± 1 Frame); Aufladen 0,3 s/s nach 1,5 s; Abschuss-Bonus gedeckelt bei 10 s | ja |
 | G36 | M1-Belohnungen laut 8.1 (Energie, Kniffe, Relikte in `dropped()` ≤ 3 m vom Herz); W5 legt Glut-Pylon **und** Kristall-Truhenhaus ab | ja |
 | G37 | Sieg-Tafel M1: drei Knöpfe; `victoryChoice('next')` → `mission.id = 'm2'`, `calm` 150 s, Bauten/Gürtel/Truhe/Kniffe/Energie unverändert (± 0,1 E); „Weiter bauen“ → Herzstein-Zeile `mission` startet M2 nach Bestätigung | ja |
-| G38 | M2 Wellen 1–6 erzeugen genau die Gruppen aus 8.2 (Anzahl, Typ, Zeitversatz ± 1 Frame, Richtung ± 5°); nie mehr als 22 Gegner | ja |
+| G38 | M2 Wellen 1–6 erzeugen genau die Gruppen aus 8.2 (Anzahl, Typ, Zeitversatz ± 1 Frame, Richtung ± 5°); gleichzeitig nie mehr als `maxEnemies` (24), wartende Gruppen erscheinen nach | ja |
 | G39 | M2 Belohnungen laut 8.2; nach Welle 6 `won`, Sieg-Tafel „Die Sturmkante hält“ mit zwei Knöpfen | ja |
 | G40 | „Mission neu beginnen“ in M2 → Stand = `missionStart` (Sockel, Gürtel, Truhe, Kniffe, Energie ± 0,1); in M1 wie M3 C6 | ja |
 
@@ -687,7 +782,7 @@ Gebäudenamen, Grafik, Musik oder UI des Vorbilds; alle Begriffe in Driftholm (�
 | G44 | Balance S2, S3, S6 erfüllt (Unit `m4balance`), S1 bitgleich | ja |
 | G45 | Balance S4, S5, S7–S10 erfüllt bzw. Abweichung mit Begründung in 11.3 dokumentiert | Messung |
 | G46 | Regression: M1 A1–A16, M2 B1–B62, M3 C1–C61 (C17/C19 angepasst), M3.1 E1–E34 (E19 mit 8 Feldern) bestanden | ja |
-| G47 | Leistung M2 Welle 6 (22 Gegner, 2 Hageltürme, Salven): Desktop-Referenz 60 FPS, Smartphone ≥ 45 FPS bei 1×; Partikel ≤ `maxParticles` | Playtest |
+| G47 | Leistung M2 Welle 6 (24 Gegner gleichzeitig, 2 Hageltürme, Salven): Desktop-Referenz 60 FPS, Smartphone ≥ 45 FPS bei 1×; Partikel ≤ `maxParticles` | Playtest |
 | G48 | Spielgefühl: Fortschritt fühlt sich verdient an; Werkbank ist eine echte Wahl gegen Bau/Reparatur; 8er-Gürtel am Handy treffsicher; Hagelturm und Bombenwache sind ohne Erklärung lesbar | Playtest |
 
 ---
@@ -730,7 +825,7 @@ Truhe-Reiter).
 | Kniff-Kosten zu niedrig → keine Entscheidung; zu hoch → Herz-Reparatur leidet | Werkbank wird Pflicht-Klick oder Frust | S10 misst Kosten gegen Ruhe-Einnahme; Kosten gemeinsam skalierbar |
 | Überlauf in die Truhe „von überall“ macht den Gürtel bedeutungslos | Gürtel-Entscheidungen verschwinden | Truhe nur 8 Fächer mit gleichem Stapellimit, kostet einen Sockel; Playtest-Frage 19.4 |
 | Speicher v4: abgeleitete Werte statt gespeicherter, Migration aus v3 | verlorene Plätze/Relikte bei alten Ständen | Migration trägt verdiente Kniffe nach, nichts wird gelöscht (Überschuss → Truhe/Boden); G42/G43 |
-| Mission 2 mit 22 Gegnern + Salven auf dem Handy | Bildrate < 45 FPS | Salven/Funken über bestehende Partikel-Pools und Grenzen (Touch 150), Instancing; G47 früh auf dem Pixel 7 messen |
+| Mission 2 mit 24 Gegnern + Salven auf dem Handy | Bildrate < 45 FPS | Salven/Funken über bestehende Partikel-Pools und Grenzen (Touch 150), Instancing; G47 früh auf dem Pixel 7 messen |
 | Regressionen in M3/M3.1-Tests durch Belohnungs-Liste und Herzstein-Menü | rote Altlasten | S1 bitgleich, C17/C19 gezielt angepasst, Belohnungen nur über Kniffe |
 | K1 unter dem Inselrand schwer zu sehen/erreichen | Fund bleibt unentdeckt oder Absturz-Frust | Klingeln ab 12 m, Felsnase breit (r 2,2 m), Respawn wie M1; Playtest-Frage 19.5 |
 | Umfang (9 Punkte) | Verzug | Reihenfolge der Umsetzung: (1) Kniffe + Werkbank + Gürtel/Layout, (2) Zeit/Erzeuger, (3) Truhenhaus, (4) Hagelturm, (5) Mission 2 – jede Stufe ist für sich spielbar und testbar |

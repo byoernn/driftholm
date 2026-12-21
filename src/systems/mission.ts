@@ -88,11 +88,14 @@ export class Mission {
     const ph = this.phase, E = TUNING.enemies, mul = TUNING.mission.difficulty.enemyHp;
     let all = 0, near = 0;
     if (ph === 'warning') {
-      for (const g of this.waves[this.sim.mission.wavesDone]?.groups ?? []) all += (g.swarmers * E.swarmer.hp + g.bombers * E.bomber.hp) * mul;
+      const w = this.waves[this.sim.mission.wavesDone];
+      const hm = w?.hpMul ?? 1;
+      for (const g of w?.groups ?? []) all += (g.swarmers * E.swarmer.hp + g.bombers * E.bomber.hp) * mul * hm;
     } else if (ph === 'attack') {
       for (const e of this.combat.enemies) if (e.alive && e.wave === this.wave && !e.countedOut) near += e.hp;
       all = near;
-      for (const p of this.pending) all += E[p.type].hp * mul;
+      const hm = this.waves[this.sim.mission.wavesDone]?.hpMul ?? 1;
+      for (const p of this.pending) all += E[p.type].hp * mul * hm;
     }
     this.sim.reportThreat(all, near);
   }
@@ -232,10 +235,11 @@ export class Mission {
         this.attackTime += h;
         d.timer = Math.max(0, TUNING.waves.attackTimeout - this.attackTime);
         const wave = d.wavesDone + 1;
+        const hpMul = this.waves[d.wavesDone]?.hpMul;
         // fällige Gruppen erscheinen; ist kein Platz (maxEnemies), warten sie
         while (this.pending.length > 0 && this.pending[0].t <= this.attackTime + 1e-9) {
           const p = this.pending[0];
-          const id = this.combat.spawn(p.type, p.x, p.y, p.z, { wave, lateral: p.lateral, yaw: p.yaw });
+          const id = this.combat.spawn(p.type, p.x, p.y, p.z, { wave, lateral: p.lateral, yaw: p.yaw, hpMul });
           if (id < 0) break;
           this.pending.shift();
           this.events.push({ kind: 'spawn', wave, type: p.type, id, group: p.group });
