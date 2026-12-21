@@ -468,6 +468,40 @@ zählt Hagelturm (Abwehr) und Werkbank-Auftrag (Wartung) als Verbraucher (M3.1 6
 Ergebnisse trägt der Engineer wie in M3.1 6.4 als Abschnitt 11.3 mit Tabelle ein. Regressionen in
 `tests/unit/m4balance.test.ts`: S1 (Auszug M1/M5 aus M3.1), S2, S3, S6.
 
+### 11.3 Messergebnisse (Engineer, `npm run balance -- tests/sim/m4.test.ts`, Seeds 1–10)
+
+Harness-Erweiterungen wie 11.1 umgesetzt (`mission`, `realCalm`, `kniffe`, `kniffPolicy: 'afterHeart'`, `kniffNever`, `hailTower` über das
+gemeinsame Modul `src/turret/hailTower.ts`, `reserveModel`/`slowGreedy` mit der echten `TimeControl`, neue Ergebnisfelder `hail`,
+`bombsDropped`, `waveStats` je Welle mit `throttle`/`slowShare`, `kniffeDone`, `kniffLog`, `heartRepairDeferred`, `energyUsed`).
+Szenarien in `tests/sim/m4scenarios.ts`; S3 startet mit den Mission-1-Kniffen (`beltSlot` 1, `reserve` 1, `stack` 1) ausgebaut.
+
+**Eine Wertänderung nach Messung:** Mission 2, Wellen 1–3: jede Schwärmer-Gruppe **+2** (Stellschraube 10.2/2) – W1 2 × 6 S,
+W2 8 S + 1 B / 8 S, W3 10 S / 2 B / 8 S (gesamt 12 / 17 / 20 Gegner, Grenze 22 bleibt). Vorher fiel die passive Insel erst in W4
+(S2 0/10). Alle übrigen Werte wie 10.1.
+
+| # | Ziel | Messung | erfüllt |
+|---|---|---|---|
+| S1 | M1–M9 aus M3.1 bitgleich | Ausgabe von `tests/sim/m31.test.ts` zeilengleich zum Stand vor M4 (183 Zeilen, `diff` leer); Auszug M1/M5 als Regression | ja |
+| S2 | passiv verloren spätestens W3 in ≥ 8/10 | 8/10 (L2 ×8, L4 ×2); vor der Anpassung 0/10 (alle L4/L5) | ja (nach Anpassung) |
+| S3 | gewonnen 10/10, Herz Ø ≥ 40 %, Abwehr-Drossel Ø ≤ 20 s/Welle | 10/10, Herz Ø 786 (98 %), Drossel 0,0 s in allen Wellen; Gebäudeschaden je Welle Ø 67/86/62/64/46/78; Hagel Ø 33 Salven, 48 Schwärmer-Treffer, 3,7 von 7,1 Bomben ab | ja (deutlich leichter als gedacht) |
+| S4 | ≥ 8/10; Hagel ≥ 15 % weniger Gebäudeschaden W1+W5; Turm in W4/W6 gleich gut oder sparsamer | 10/10; Gebäudeschaden W1+W5 Hagel Ø 113 / Turm Ø 106 (Hagel **7 % mehr**); Herzschaden W4 0/0, W6 14/20 (Hagel besser); Energie W6-Ende 369/333 | nein (Abwägung trägt nicht) |
+| S5 | Drossel W4–6 ≥ 2 × S3, ≥ 1 Drosselung W5/W6 in ≥ 6/10, ≥ 8/10 gewonnen | 10/10 gewonnen, aber **keine** Drosselung (auch S3 hat keine); Energie W6-Ende 212 statt 369 | nein |
+| S6 | 1,0–1,8 Bomben je Überflug; Herzschaden −25 … −50 % | Sockel 7: 1,00 je Überflug, −51 %; Sockel 2: 0,70, −40 % (ohne Hagelturm zerbricht das Herz: 800) | teilweise |
+| S7 | mit Hagel ≤ 60 % Herzschaden; Energie ≥ +25 % | 34 % (60 / 174); Energie +1 % (452 / 447) – gesparte Kuppel-Dämpfung gleicht die Salven aus | teilweise |
+| S8 | a) ≤ 10 %, b) ≤ 15 % je Welle; b) − a) ≥ 2 Pp | a) 14,4/11,5/10,4/9,2/9,2/9,2 %; b) 21,6/16,2/14,4/12,9/12,7/12,4 %; Δ Ø 4,4 Pp | teilweise (W1–W3 bzw. W1–W2 zu hoch) |
+| S9 | S3 hält; S4-Abwägung in ≥ 4/6 Varianten | S3 hält in 6/6 (10/10, Herz ≥ 98 %, Drossel 0 s); S4-Abwägung in 0/6 (Hagel −10 … −7 % „weniger“) | teilweise |
+| S10 | Kniffe spätestens übernächste Ruhe in ≥ 8/10, `heartRepairDeferred` 0, Kosten ≤ 35 % der Ruhe-Einnahme | 10/10, 0, 6 % | ja |
+
+**Bewertung und Empfehlung an Designer/PO (offene Punkte):**
+- Die „Standard-Insel M2“ ist energetisch zu reich (2 Generatoren + Windrad, Wellenende-Speicher Ø 240–370 E): Es gibt keine
+  Drosselung, deshalb können S5 (Erzeuger-Kniffe spürbar) und die S4-Abwägung mit den freigegebenen Stellschrauben (10.2) nicht
+  erreicht werden – Hageldaten 12–16 Schaden / 1,4–1,8 s / 3–5 E ändern S4 um höchstens 3 Pp (S9). Vorschlag: Messinsel mit nur einem
+  Generator oder Mission 2 mit mehr Schwärmern ab W4; das ist eine Designentscheidung und wurde nicht eigenmächtig geändert.
+- S6/S7: Ein Überflug wirft 3 Bomben in 0,7 s, der Hagelturm hat höchstens eine Salve darin; die Lage zur Anflugrichtung entscheidet
+  (Sockel 7 1,0, Sockel 2 0,7). Werte unverändert gelassen, weil Sockel 7 schon am oberen Rand der Herzschaden-Senkung liegt.
+- S8: Die frühen Wellen sind kurz (≈ 40–60 s), Startreserve plus Abschuss-Bonus füllen dort einen großen Anteil; die Reserve-Werte
+  sind laut 6 fest. Ab W4 liegen beide Varianten im Ziel.
+
 ---
 
 ## 12. Speicherstand (Version 4)

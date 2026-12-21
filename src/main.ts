@@ -10,6 +10,7 @@ import { Player } from './player/player';
 import type { Turret } from './turret/turret';
 import { dirFromAngles } from './turret/turretLogic';
 import { newAutoRuns, newAutoShot, stepAutoTurret, stepMannedTurret, type AutoTurretCtx, type AutoTurretRun } from './turret/autoTurret';
+import { hailPivot, newHailRuns, newHailShot, stepHail, type HailRun } from './turret/hailTower';
 import { CameraRig } from './camera/cameraRig';
 import { DEG, Rng } from './core/math';
 import { Targets } from './world/targets';
@@ -28,6 +29,7 @@ import { BaseSim, CIRCLES, type SimEvent, type SpawnPoint } from './systems/base
 import { BaseView } from './world/baseView';
 import { RelicsView } from './world/relicsView';
 import { CrownFade } from './world/crownFade';
+import { KniffFindsView } from './world/kniffFinds';
 import { TimeControl, fixedSteps, type TimeStep } from './systems/time';
 import {
   BuildViewState, clockwiseOrder, cursorPick, fitView, fitViewPx, initialSelection, markReason, marksSignature, nearestPoint,
@@ -113,9 +115,31 @@ async function boot() {
     return { id: r.id, x, y: ground + TUNING.relics.floatHeight, z, type: r.building as BuildingType, variant: r.variant as Variant };
   });
 
+  // M4 2.5: Kniff-Funde – K1 auf einer Felsnase unter dem Inselrand, K2 im Schatten eines Moosfelsens auf Mooszahn
+  const PF = TUNING.progress;
+  const findLedges: { x: number; top: number; z: number; radius: number; thickness: number }[] = [];
+  const findPoints = PF.finds.map((f) => {
+    const a = f.deg * DEG;
+    if (f.ledge) {
+      const L = f.ledge, la = L.deg * DEG;
+      const e = island.edge(la);
+      const rim = island.heightAt(Math.cos(la) * (e - 0.6), Math.sin(la) * (e - 0.6));
+      const x = Math.cos(la) * (e + L.out), z = Math.sin(la) * (e + L.out), top = rim - L.below;
+      findLedges.push({ x, top, z, radius: L.radius, thickness: L.thickness });
+      return { id: f.id, x, y: top + PF.scroll.floatHeight, z, kniff: f.kniff };
+    }
+    const home = f.island === 'home';
+    const lx = Math.cos(a) * f.r, lz = Math.sin(a) * f.r;
+    const x = home ? lx : lx + nbPos.x, z = home ? lz : lz + nbPos.z;
+    const ground = home ? island.heightAt(x, z) : nbHeightAt(x, z);
+    return { id: f.id, x, y: ground + PF.scroll.floatHeight, z, kniff: f.kniff };
+  });
+  for (const L of findLedges) world.createCollider(RAPIER.ColliderDesc.cylinder(L.thickness / 2, L.radius).setTranslation(L.x, L.top - L.thickness / 2, L.z));
+
   const sim = new BaseSim();
   sim.groundAt = island.heightAt;
   sim.spawns = spawnPoints;
+  sim.findPoints = findPoints;
 
   const P = TUNING.player;
   const spawn = new THREE.Vector3(P.spawnX, island.heightAt(P.spawnX, P.spawnZ) + P.spawnLift, P.spawnZ);
@@ -127,9 +151,22 @@ async function boot() {
     { x: 0, z: 0, r: HT.clearRadius },
     { x: padFoot.x, z: padFoot.z, r: GL.padClearRadius },
   ], { crowns });
-  const nbDecor = decorateIsland(nb, NI.seed + 5, TUNING.relics.spawns.filter((r) => r.island === 'neighbor').map((r) => ({
-    x: Math.cos(r.angleDeg * DEG) * r.r, z: Math.sin(r.angleDeg * DEG) * r.r, r: 2,
-  })), { count: 9, roots: 12, crowns });
+  const nbFinds = PF.finds.filter((f) => f.island === 'neighbor' && !f.ledge);
+  const nbDecor = decorateIsland(nb, NI.seed + 5, [
+    ...TUNING.relics.spawns.filter((r) => r.island === 'neighbor').map((r) => ({ x: Math.cos(r.angleDeg * DEG) * r.r, z: Math.sin(r.angleDeg * DEG) * r.r, r: 2 })),
+    // M4 2.5: Platz für die Rolle und ihren Moosfels
+    ...nbFinds.map((f) => ({ x: Math.cos(f.deg * DEG) * (f.r + 1.2), z: Math.sin(f.deg * DEG) * (f.r + 1.2), r: 3.2 })),
+  ], { count: 9, roots: 12, crowns });
+  const findsView = new KniffFindsView(scene, findPoints);
+  for (const L of findLedges) findsView.addLedge(L.x, L.top, L.z, L.radius, L.thickness);
+  for (const f of nbFinds) {
+    // Moosfels 2,4 m weiter außen, die Rolle liegt in seinem Schatten (Sonne kommt von außen)
+    const a = f.deg * DEG, rx = nbPos.x + Math.cos(a) * (f.r + 2.4), rz = nbPos.z + Math.sin(a) * (f.r + 2.4);
+    findsView.addMossRock(rx, nbHeightAt(rx, rz) - 0.3, rz, 1.5);
+    world.createCollider(RAPIER.ColliderDesc.ball(1.5).setTranslation(rx, nbHeightAt(rx, rz) + 0.6, rz));
+  }
+  /** Klingeln der Rollen (Echtzeit-Takt je Fund) */
+  const chimeTimers = findPoints.map((_, i) => i * 0.7);
   const crownFade = new CrownFade();
   crownFade.add(crowns);
   // Bäume/Felsen bekommen einfache Collider
@@ -1104,6 +1141,9 @@ async function boot() {
   };
   const autoCtx: AutoTurretCtx = { combat, sim, los: losFrom, rnd: spreadRnd, pivot: pivotTmp };
   const autoShot = newAutoShot();
+  /** M4 5: Hagelturm-Laufzustand je Sockel (gemeinsames Modul mit dem Harness) */
+  const hailRuns: HailRun[] = newHailRuns(sim.sockets.length);
+  const hailShot = newHailShot();
 
   const burstAt = (kind: BurstKind, x: number, y: number, z: number, n: number, speed?: number) => combatView.burst(kind, x, y, z, n, speed);
   /** Treffer je Quelle und Gegnertyp (Debug-API, Balance-Messung) */
@@ -1112,6 +1152,13 @@ async function boot() {
   const hitStats = { auto: { swarmer: 0, bomber: 0 }, manned: { swarmer: 0, bomber: 0 }, glider: { swarmer: 0, bomber: 0 } };
   const handleCombatEvent = (e: CombatEvent) => {
     switch (e.kind) {
+      case 'hailFired': burstAt('smoke', e.x, e.y + 0.3, e.z, 3, 1.5); break;
+      case 'hailBurst': {
+        burstAt('brass', e.x, e.y, e.z, C.hail.burstParticles, 6);
+        const sp = spatial(e.x, e.y, e.z); sfx.hailBurst(sp.dist, sp.pan);
+        break;
+      }
+      case 'bombIntercepted': { burstAt('warm', e.x, e.y, e.z, 6, 4); const sp = spatial(e.x, e.y, e.z); sfx.bombIntercept(sp.dist, sp.pan); break; }
       case 'enemyHit':
         if (e.source === 'auto' || e.source === 'manned' || e.source === 'glider') hitStats[e.source][e.type]++;
         if (!e.kill && (e.source === 'manned' || e.source === 'glider')) { hud.showHit(); sfx.hit(); }
@@ -1583,6 +1630,15 @@ async function boot() {
       }
     }
     if (mode !== 'turret') sim.turretStarved = false;
+    // M4 5: Hageltürme (nur Automatik)
+    for (const s of sim.sockets) {
+      if (s.state !== 'ready' || s.type !== 'hailTower') continue;
+      const run = hailRuns[s.id];
+      if (stepHail(run, s, h, combat, sim, hailShot).fired) {
+        const sp = spatial(hailShot.x, hailShot.y, hailShot.z);
+        sfx.hailFire(sp.dist, sp.pan);
+      }
+    }
   };
 
   const tick = (dt: number, draw = true) => {
@@ -1889,6 +1945,14 @@ async function boot() {
 
     // Darstellung von Sockeln, Gebäuden, Relikten
     updateFeet();
+    for (const s of sim.sockets) {
+      const r = hailRuns[s.id];
+      if (s.state === 'ready' && s.type === 'hailTower' && (r.kind !== null || r.watch)) {
+        hailPivot(combat, s.id, pivotTmp);
+        baseView.hailYaw[s.id] = Math.atan2(pivotTmp.x - r.aimX, pivotTmp.z - r.aimZ); // Rohre neigen sich nach lokal −z
+      } else baseView.hailYaw[s.id] = NaN;
+      baseView.hailWatch[s.id] = r.watch;
+    }
     baseView.sync(sim, simDt, paused ? 0 : dt, feet, nearSocketNow);
     for (const id of baseView.hammerHits) {
       const b = socketPos(id); const s = spatial(b.x, b.y, b.z);
@@ -1896,6 +1960,19 @@ async function boot() {
     }
     baseView.hammerHits.length = 0;
     relicsView.sync(sim, simDt, paused ? 0 : dt, camera.position, player.renderPosition);
+    findsView.update(simDt, sim.progress.found);
+    // M4 2.5: ab chimeRange leises Klingeln alle chimeInterval s (nur zu Fuß/Gleiter, nicht in der Pause)
+    if (!paused && simDt > 0) {
+      const SC = PF.scroll;
+      for (let i = 0; i < findPoints.length; i++) {
+        const f = findPoints[i];
+        if (sim.progress.found.includes(f.id)) continue;
+        const d = Math.hypot(f.x - player.position.x, f.y - player.position.y, f.z - player.position.z);
+        if (d > SC.chimeRange) { chimeTimers[i] = 0; continue; }
+        chimeTimers[i] -= dt;
+        if (chimeTimers[i] <= 0) { chimeTimers[i] = SC.chimeInterval; const sp = spatial(f.x, f.y, f.z); sfx.scrollChime(d, sp.pan); }
+      }
+    }
     playAmbient(simDt);
     const viewKeyNow = view.open ? viewKey() : null;
     baseView.setMarks(view.open ? marks : null, view.socket, view.touched, viewKeyNow, dt);
@@ -2231,7 +2308,7 @@ async function boot() {
       l.paused = s.state === 'building' && s.stalled;
       const maxHp = s.type ? buildingStats(s.type, s.variant!).hp : 1;
       l.hp = s.state === 'ready' && (s.hp < maxHp - 1e-6 || s.repairing || d <= B.hpBarRange || hpShow[s.id] > 0) && !view.open ? s.hp / maxHp : -1;
-      l.autoOff = s.state === 'ready' && s.type === 'turret' && !s.auto && !view.open;
+      l.autoOff = s.state === 'ready' && (s.type === 'turret' || s.type === 'hailTower') && !s.auto && !view.open;
       l.repairing = s.repairing && !s.held;
       // Ruhebetrieb (spin 0) ist kein Stromausfall – „kein Strom“ nur für eine hochgefahrene Kuppel ohne Versorgung
       l.noPower = s.state === 'ready' && s.type === 'pylon' && s.on && s.spin > 0 && !s.powered;
@@ -2354,6 +2431,10 @@ async function boot() {
             pivot: tt ? { x: tt.getPivot(pivotTmp).x, y: pivotTmp.y, z: pivotTmp.z } : null,
           };
         }),
+        hail: sim.sockets.filter((q) => q.state === 'ready' && q.type === 'hailTower').map((q) => {
+          const r = hailRuns[q.id];
+          return { socket: q.id, auto: q.auto, reload: r.reload, target: r.kind, watch: r.watch, bursts: r.bursts, bombsDowned: combat.hailBombs[q.id], hits: combat.hailHits[q.id], starved: r.starved, aiming: r.aim >= 0 };
+        }),
         glider: (() => {
           const f = glider.f, D = 1 / DEG;
           const ground = glider.world.groundAt(f.x, f.z);
@@ -2376,7 +2457,7 @@ async function boot() {
           edge: island.edge(launchPad.angle), dock: { x: launchPad.foot.x + padU.x * GL.dockOffset, z: launchPad.foot.z + padU.z * GL.dockOffset },
         },
         reserve: { value: timeCtl.reserve, max: timeCtl.reserveMax, regenPerSec: timeCtl.regenPerSec, sinceSlow: timeCtl.sinceSlow },
-        audio: { lowpass: sfx.fxLowpass, drums: sfx.drums, horn: sfx.horn, voices: sfx.voiceCount },
+        audio: { lowpass: sfx.fxLowpass, drums: sfx.drums, horn: sfx.horn, voices: sfx.voiceCount, chimes: sfx.chimes },
         hud: {
           toast: hud.toastText, slowmo: document.body.classList.contains('slowmo'),
           scoreText: document.getElementById('score-box')?.textContent?.replace(/\s+/g, ' ').trim() ?? '',
@@ -2575,9 +2656,14 @@ async function boot() {
     },
     viewStoreToggle: () => { input.simulate(TOUCH_CODES.storeToggle, true); releaseNext.push(TOUCH_CODES.storeToggle); },
     vaultTap: (slot: number) => { const c = TOUCH_CODES.belt + (slot + 1); input.simulate(c, true); releaseNext.push(c); },
+    findKniff: (id: string) => { const f = PF.finds.find((q) => q.id === id || q.kniff === id); return f ? sim.collectFind(f.id) : false; },
+    finds: () => findPoints.map((f) => ({ ...f, found: sim.progress.found.includes(f.id) })),
     startMission: (id: string) => { if (!isMissionId(id)) return false; startMission(id); return true; },
     combatShots: () => combat.shots.filter((q) => q.alive).map((q) => ({ x: q.x, y: q.y, z: q.z, source: q.source })),
     bombs: () => combat.bombs.filter((q) => q.alive).map((q) => ({ x: q.x, y: q.y, z: q.z, vx: q.vx, vy: q.vy, vz: q.vz })),
+    /** M4: Bombe ohne Bomber (Hagelturm-Tests); y Standard: Bomber-Flughöhe über dem Herzstein */
+    dropBomb: (o: { x: number; z: number; y?: number; vx?: number; vz?: number }) => combat.dropBombAt(o.x, o.y ?? combat.heartTop + TUNING.enemies.bomber.altitude, o.z, o.vx ?? 0, o.vz ?? 0, sim.mission.phase === 'attack' ? mission.wave : 0),
+    hailShells: () => combat.hailShells.filter((q) => q.alive).map((q) => ({ x: q.x, y: q.y, z: q.z, fuse: q.fuse, socket: q.socket })),
     tuning: TUNING,
   };
 }

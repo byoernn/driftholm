@@ -23,7 +23,9 @@ export interface CombatWorld {
 export interface Bolt { alive: boolean; x: number; y: number; z: number; vx: number; vy: number; vz: number; life: number; damage: number; serial: number; wave: number }
 export interface Bomb { alive: boolean; x: number; y: number; z: number; vx: number; vy: number; vz: number; age: number; damage: number; serial: number; fallTime: number; wave: number }
 /** Herkunft eines Spielergeschosses: bemannter Turm, Automatik, Gleiter */
-export type ShotSource = 'manned' | 'auto' | 'glider';
+export type ShotSource = 'manned' | 'auto' | 'glider' | 'hail';
+/** M4 5: Hagel-Geschoss mit Zeitzünder (fliegt gerade, platzt nach fuse s) */
+export interface HailShell { alive: boolean; x: number; y: number; z: number; vx: number; vy: number; vz: number; fuse: number; socket: number; serial: number }
 export interface Shot {
   alive: boolean; x: number; y: number; z: number; vx: number; vy: number; vz: number; life: number; gravity: number;
   damage: number; source: ShotSource; serial: number;
@@ -43,7 +45,11 @@ export type CombatEvent =
   | { kind: 'bombExploded'; x: number; y: number; z: number; air: boolean }
   | { kind: 'boltImpact'; x: number; y: number; z: number }
   | { kind: 'damage'; target: DamageTarget; amount: number; absorbed: number; pylon: number; x: number; y: number; z: number }
-  | { kind: 'domePass'; pylon: number; x: number; y: number; z: number };
+  | { kind: 'domePass'; pylon: number; x: number; y: number; z: number }
+  // M4 5: Hagelturm
+  | { kind: 'hailFired'; socket: number; x: number; y: number; z: number }
+  | { kind: 'hailBurst'; socket: number; x: number; y: number; z: number; hits: number; bombs: number }
+  | { kind: 'bombIntercepted'; socket: number; x: number; y: number; z: number };
 
 /** Abstand eines Punkts zur Oberfläche eines senkrechten Zylinders (0 im Inneren). */
 export function distToCylinder(px: number, py: number, pz: number, c: TargetGeo): number {
@@ -98,6 +104,10 @@ export class CombatSim {
   readonly bolts: Bolt[] = [];
   readonly bombs: Bomb[] = [];
   readonly shots: Shot[] = [];
+  readonly hailShells: HailShell[] = [];
+  /** M4 5: abgefangene Bomben, Salven-Treffer je Sockel (Debug state().hail) */
+  readonly hailBombs: number[] = [];
+  readonly hailHits: number[] = [];
   readonly rng = new Rng(TUNING.mission.seed);
   /** KI an (Debug setEnemyAI): aus = Gegner schweben und feuern nicht */
   aiEnabled = true;
@@ -115,11 +125,13 @@ export class CombatSim {
   private nextId = 1;
   private ctx: EnemyCtx;
 
-  constructor(private sim: BaseSim, public world: CombatWorld) {
+  constructor(readonly sim: BaseSim, public world: CombatWorld) {
     const C = TUNING.combat;
     for (let i = 0; i < C.maxEnemies; i++) this.enemies.push(newEnemy(-1));
     for (let i = 0; i < C.maxEnemyShots; i++) this.bolts.push({ alive: false, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, life: 0, damage: 0, serial: 0, wave: 0 });
     for (let i = 0; i < C.maxBombs; i++) this.bombs.push({ alive: false, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, age: 0, damage: 0, serial: 0, fallTime: 0, wave: 0 });
+    for (let i = 0; i < C.hail.maxShells; i++) this.hailShells.push({ alive: false, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, fuse: 0, socket: -1, serial: 0 });
+    for (let i = 0; i < sim.sockets.length; i++) { this.hailBombs.push(0); this.hailHits.push(0); }
     for (let i = 0; i < C.maxPlayerShots; i++) this.shots.push({ alive: false, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, life: 0, gravity: 0, damage: 0, source: 'auto', serial: 0, px: 0, py: 0, pz: 0 });
     const self = this;
     this.ctx = {
@@ -244,6 +256,7 @@ export class CombatSim {
     for (const b of this.bolts) b.alive = false;
     for (const b of this.bombs) b.alive = false;
     for (const s of this.shots) s.alive = false;
+    for (const s of this.hailShells) s.alive = false;
   }
 
   /** Nach Timeout: alle Übrigen drehen ab und zählen nicht mehr (M3 4.1). Gibt die Zahl zurück. */
@@ -280,14 +293,68 @@ export class CombatSim {
   }
 
   private dropBomb(e: Enemy) {
+    this.dropBombAt(e.x, e.y - TUNING.enemies.bomb.dropOffset, e.z, e.vx, e.vz, e.wave);
+  }
+
+  /** Bombe erzeugen (Bomber-Abwurf; Debug dropBomb für Hagelturm-Tests). false = Grenze maxBombs. */
+  dropBombAt(x: number, y: number, z: number, vx = 0, vz = 0, wave = 0): boolean {
     const b = this.bombs.find((q) => !q.alive);
-    if (!b) return; // Grenze maxBombs: Abwurf ausgelassen
-    b.alive = true; b.x = e.x; b.y = e.y - TUNING.enemies.bomb.dropOffset; b.z = e.z;
-    b.vx = e.vx; b.vy = 0; b.vz = e.vz; b.age = 0; b.wave = e.wave;
+    if (!b) return false; // Grenze maxBombs: Abwurf ausgelassen
+    b.alive = true; b.x = x; b.y = y; b.z = z;
+    b.vx = vx; b.vy = 0; b.vz = vz; b.age = 0; b.wave = wave;
     b.damage = TUNING.enemies.bomb.damage * TUNING.mission.difficulty.enemyDamage;
     b.serial = this.serial++;
     b.fallTime = Math.sqrt(Math.max(0, 2 * (b.y - this.world.heartBase) / TUNING.enemies.bomb.gravity));
     this.events.push({ kind: 'bombDropped', x: b.x, y: b.y, z: b.z, fallTime: b.fallTime });
+    return true;
+  }
+
+  // ---------- Hagelturm (M4 5) ----------
+
+  /** Salve von (ox, oy, oz) zum Zielpunkt; Zeitzünder = Flugzeit (gerade, shellSpeed). */
+  fireHail(socket: number, ox: number, oy: number, oz: number, tx: number, ty: number, tz: number) {
+    const H = TUNING.combat.hail;
+    const sh = this.oldestOrFree(this.hailShells);
+    const dx = tx - ox, dy = ty - oy, dz = tz - oz, d = Math.hypot(dx, dy, dz) || 1;
+    sh.alive = true; sh.x = ox; sh.y = oy; sh.z = oz;
+    sh.vx = (dx / d) * H.shellSpeed; sh.vy = (dy / d) * H.shellSpeed; sh.vz = (dz / d) * H.shellSpeed;
+    sh.fuse = d / H.shellSpeed; sh.socket = socket; sh.serial = this.serial++;
+    this.events.push({ kind: 'hailFired', socket, x: ox, y: oy, z: oz });
+  }
+
+  get hailShellCount() { let n = 0; for (const s of this.hailShells) if (s.alive) n++; return n; }
+
+  /** Splitter: voller Schaden bis fullRadius, linear auf falloffMin bei burstRadius, darüber 0; Bomben im Radius platzen in der Luft. */
+  private hailBurst(sh: HailShell) {
+    const H = TUNING.combat.hail, R = H.burstRadius;
+    sh.alive = false;
+    let hits = 0, bombs = 0;
+    for (const e of this.enemies) {
+      if (!e.alive) continue;
+      const d = Math.hypot(e.x - sh.x, e.y - sh.y, e.z - sh.z);
+      if (d > R) continue;
+      const k = d <= H.fullRadius ? 1 : 1 - (1 - H.falloffMin) * (d - H.fullRadius) / (R - H.fullRadius);
+      hits++;
+      this.damageEnemy(e.id, H.damage * k * (e.type === 'bomber' ? H.bomberMul : 1), 'hail');
+    }
+    for (const b of this.bombs) {
+      if (!b.alive || Math.hypot(b.x - sh.x, b.y - sh.y, b.z - sh.z) > R) continue;
+      bombs++;
+      this.events.push({ kind: 'bombIntercepted', socket: sh.socket, x: b.x, y: b.y, z: b.z });
+      this.explode(b, true);
+    }
+    if (sh.socket >= 0 && sh.socket < this.hailBombs.length) { this.hailBombs[sh.socket] += bombs; this.hailHits[sh.socket] += hits; }
+    this.events.push({ kind: 'hailBurst', socket: sh.socket, x: sh.x, y: sh.y, z: sh.z, hits, bombs });
+  }
+
+  private stepHail(h: number) {
+    for (const sh of this.hailShells) {
+      if (!sh.alive) continue;
+      const dt = Math.min(h, sh.fuse);
+      sh.x += sh.vx * dt; sh.y += sh.vy * dt; sh.z += sh.vz * dt;
+      sh.fuse -= h;
+      if (sh.fuse <= 1e-9) this.hailBurst(sh);
+    }
   }
 
   /** Freier Platz im Pool, sonst der älteste (Grenze: ältester verfällt). */
@@ -481,6 +548,7 @@ export class CombatSim {
     this.stepBolts(h);
     this.stepBombs(h);
     this.stepShots(h);
+    this.stepHail(h);
   }
 
   private stepBolts(h: number) {

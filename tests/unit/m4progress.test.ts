@@ -178,7 +178,7 @@ describe('M4 Wellen-Belohnungen (G2, G36, G38, G39)', () => {
       expect(sp.filter((p) => p.type === 'swarmer').length).toBe(s);
       expect(sp.filter((p) => p.type === 'bomber').length).toBe(b);
     }
-    expect(W.map((w) => w.groups.reduce((a, g) => a + g.swarmers + g.bombers, 0))).toEqual([8, 13, 16, 15, 20, 22]);
+    expect(W.map((w) => w.groups.reduce((a, g) => a + g.swarmers + g.bombers, 0))).toEqual([12, 17, 20, 15, 20, 22]); // W1–W3 nach Messung S2 je Gruppe +2 (Spezifikation 11.3)
     for (let n = 1; n <= 6; n++) finish(m, combat, n);
     expect(m.phase).toBe('won');
     const l = sim.progress.learned;

@@ -928,10 +928,11 @@ export const TUNING = {
       calmFirst: 150,
       calmBetween: 90,
       list: [
-        { groups: [{ t: 0, dir: 100, swarmers: 4, bombers: 0 }, { t: 0, dir: 140, swarmers: 4, bombers: 0 }], rewards: [{ kind: 'relic', key: 'hailTower:crystal' }] },
-        { groups: [{ t: 0, dir: 250, swarmers: 6, bombers: 1 }, { t: 12, dir: 290, swarmers: 6, bombers: 0 }], rewards: [{ kind: 'kniff', id: 'windmill' }] },
+        // Messung S2 (11.3): Schwärmer-Gruppen W1–W3 je +2 (Stellschraube 10.2/2), damit Mission 2 ohne Ausbau bis Welle 3 fällt
+        { groups: [{ t: 0, dir: 100, swarmers: 6, bombers: 0 }, { t: 0, dir: 140, swarmers: 6, bombers: 0 }], rewards: [{ kind: 'relic', key: 'hailTower:crystal' }] },
+        { groups: [{ t: 0, dir: 250, swarmers: 8, bombers: 1 }, { t: 12, dir: 290, swarmers: 8, bombers: 0 }], rewards: [{ kind: 'kniff', id: 'windmill' }] },
         {
-          groups: [{ t: 0, dir: 30, swarmers: 8, bombers: 0 }, { t: 10, dir: 30, swarmers: 0, bombers: 2 }, { t: 20, dir: 210, swarmers: 6, bombers: 0 }],
+          groups: [{ t: 0, dir: 30, swarmers: 10, bombers: 0 }, { t: 10, dir: 30, swarmers: 0, bombers: 2 }, { t: 20, dir: 210, swarmers: 8, bombers: 0 }],
           rewards: [{ kind: 'kniff', id: 'beltSlot' }],
         },
         {

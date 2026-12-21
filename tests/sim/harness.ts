@@ -7,7 +7,10 @@ import * as THREE from 'three/webgpu';
 import { TUNING } from '../../src/config/tuning';
 import { DEG, Rng } from '../../src/core/math';
 import { BaseSim, CIRCLES } from '../../src/systems/base';
-import type { EnergyCircle } from '../../src/config/tuning';
+import type { EnergyCircle, KniffId, MissionId } from '../../src/config/tuning';
+import { KNIFF_IDS, kniffCost } from '../../src/systems/progress';
+import { TimeControl } from '../../src/systems/time';
+import { newHailRuns, newHailShot, stepHail } from '../../src/turret/hailTower';
 import { CombatSim, leadPoint } from '../../src/systems/combat';
 import { Mission } from '../../src/systems/mission';
 import { neighborPlacement } from '../../src/systems/geometry';
@@ -74,6 +77,19 @@ export interface Scenario {
   heartHp?: number;
   /** nach Wellenende so viele s weiterlaufen (Ruhe) */
   tail?: number;
+  // ----- M4 11.1 -----
+  /** Mission (Wellenliste); Standard m1 */
+  mission?: MissionId;
+  /** Kampagne mit den echten Ruhezeiten der Mission (statt calmTime) */
+  realCalm?: boolean;
+  /** fertige Kniff-Stufen von Beginn an */
+  kniffe?: Partial<Record<KniffId, number>>;
+  /** Bot baut in jeder Ruhe nach der Herz-Reparatur den billigsten lernbaren Kniff aus; never = diese Kniffe nie */
+  kniffPolicy?: 'none' | 'afterHeart';
+  kniffNever?: KniffId[];
+  /** Zeitreserve in Echtzeit mitrechnen (Zeitlupe-Schritt = Sim-Schritt / slow), Bot-Regel slowGreedy */
+  reserveModel?: boolean;
+  slowGreedy?: boolean;
 }
 
 export interface CircleStats {
@@ -136,6 +152,20 @@ export interface Result {
   switches: number; shieldTime: number;
   /** Zahl der Kämpfe (Wellen ab Vorwarnung bzw. Angriff) – Bezug der Fehlalarm-Zeit je Welle */
   combats: number;
+  // ----- M4 11.1 -----
+  hail: { bursts: number; swarmerHits: number; bomberHits: number; bombsDowned: number; energy: number };
+  bombsDropped: number;
+  /** je Welle: Drosselzeit je Kreis (s), Anteil Zeitlupe, Gebäudeschaden, Bomben/Abfänge */
+  waveStats: { wave: number; throttle: Record<EnergyCircle, number>; slowShare: number; buildingDmg: number; heartDmg: number; bombs: number; downed: number; energyEnd: number }[];
+  /** fertig ausgebaute Kniffe je Ruhe (Index = Ruhe vor Welle i+1) */
+  kniffeDone: number[];
+  /** Kniff-Stufen: in welcher Ruhe gelernt (Ruhe-Index nach dem Lernen) bzw. fertig (-1 = nie) */
+  kniffLog: { id: KniffId; level: number; learnCalm: number; doneCalm: number }[];
+  heartRepairDeferred: number;
+  /** Kniff-Kosten und Einnahme in Ruhephasen (E) */
+  calmIncome: number; kniffSpent: number;
+  /** gezogene Energie gesamt (alle Kreise, E) */
+  energyUsed: number;
 }
 
 /** Fehlalarm: Folge-Fenster nach dem Ende einer Vorwarnung (s Sim) */
@@ -173,6 +203,7 @@ export async function runScenario(sc: Scenario): Promise<Result> {
     heartBase,
     socketBase: (id) => bottoms[id].y,
   });
+  if (sc.mission) sim.mission.id = sc.mission;
   const mission = new Mission(sim, combat);
   mission.paused = true;
   for (const id of sc.remove ?? []) sim.demolish(id, { instant: true });
@@ -211,7 +242,27 @@ export async function runScenario(sc: Scenario): Promise<Result> {
     hits: { auto: { swarmer: 0, bomber: 0 }, manned: { swarmer: 0, bomber: 0 } }, bySt: { approach: { shots: 0, hits: 0 }, circle: { shots: 0, hits: 0 } }, turretsLost: 0, buildingDmg: 0, energyEnd: 0, minEnergy: Infinity,
     circles: { defense: newCs(), shield: newCs(), maintenance: newCs() }, shieldSupplyAvg: 1, waves: [], heartEnd: 0, lostWave: 0,
     gliderHeldAtEnd: false, gliderRebuildStart: -1, switches: 0, shieldTime: 0, combats: 0, heartBy: { bomb: 0, bolt: 0, absorbed: 0 },
+    hail: { bursts: 0, swarmerHits: 0, bomberHits: 0, bombsDowned: 0, energy: 0 }, bombsDropped: 0, waveStats: [], kniffeDone: [], kniffLog: [],
+    heartRepairDeferred: 0, calmIncome: 0, kniffSpent: 0, energyUsed: 0,
   };
+  // Energieverbrauch messen: jede Abbuchung läuft über draw (Kreise der Weiche)
+  {
+    const draw = sim.draw.bind(sim);
+    sim.draw = (c, amount, keep) => { const got = draw(c, amount, keep); res.energyUsed += got; return got; };
+  }
+  // M4: Kniffe von Beginn an
+  if (sc.kniffe) {
+    for (const id of KNIFF_IDS) {
+      const n = sc.kniffe[id] ?? 0;
+      if (n > 0) { sim.progress.learn(id, n); sim.progress.complete(id, n); }
+    }
+    sim.applyProgress();
+  }
+  const hailRuns = newHailRuns(sim.sockets.length);
+  const hailShot = newHailShot();
+  const tc = sc.reserveModel ? new TimeControl() : null;
+  if (tc) tc.configureReserve(sim.reserveMax, sim.reserveRegen, true);
+  let slowT = 0;
   const supSum = { defense: 0, shield: 0, maintenance: 0 }, supN = { defense: 0, shield: 0, maintenance: 0 };
   let shieldSum = 0, shieldN = 0;
 
@@ -289,7 +340,32 @@ export async function runScenario(sc: Scenario): Promise<Result> {
   const nbShots: number[] = [];
   let nbLast = 0;
   let wasCombat = false;
+  /** M4: Werkbank-Bot – nach der Herz-Reparatur den billigsten lernbaren Kniff */
+  const kniffBot = () => {
+    if (sc.kniffPolicy !== 'afterHeart' || mission.phase !== 'calm' || sim.progress.job || sim.heartRepairing) return;
+    let best: KniffId | null = null, bestC = Infinity;
+    for (const id of sim.progress.readyIds()) {
+      if (sc.kniffNever?.includes(id)) continue;
+      const c = kniffCost(id, sim.progress.done[id] + 1);
+      if (c < bestC) { bestC = c; best = id; }
+    }
+    if (best && sim.startKniff(best)) res.kniffSpent += bestC;
+  };
+  /** M4: Zeitlupe-Bot (slowGreedy) und Reserve in Echtzeit */
+  const reserveBot = () => {
+    if (!tc) return;
+    if (sc.slowGreedy) {
+      let near = false;
+      if (sim.inCombat) for (const e of combat.enemies) if (e.alive && Math.hypot(e.x, e.z) <= 75) { near = true; break; }
+      if (near && tc.step !== 'slow' && tc.reserve >= TUNING.time.reserve.minToActivate) tc.set('slow');
+      else if (!near && tc.step === 'slow') tc.set('normal');
+    }
+    tc.updateReserve(h / (tc.step === 'slow' ? TUNING.time.slow : TUNING.time.normal), true);
+    if (tc.step === 'slow' && mission.phase === 'attack') slowT += h;
+  };
   const bot = () => {
+    kniffBot();
+    reserveBot();
     if (mission.phase !== 'attack') return;
     const sp = sc.priorityScript;
     while (sp && scriptI < sp.length && sp[scriptI].t <= atk + 1e-9) setPrio(sp[scriptI++].priority);
@@ -312,16 +388,41 @@ export async function runScenario(sc: Scenario): Promise<Result> {
       if (s.state !== 'ready' || s.type !== 'turret') { turrets.delete(s.id); continue; }
       stepTurret(s.id, h);
     }
+    // M4 5: Hageltürme – derselbe Schritt wie im Spiel
+    for (const s of sim.sockets) {
+      if (s.state !== 'ready' || s.type !== 'hailTower') continue;
+      if (stepHail(hailRuns[s.id], s, h, combat, sim, hailShot).fired) {
+        res.hail.bursts++;
+        if (!hailRuns[s.id].starved) res.hail.energy += TUNING.combat.hail.energyPerBurst;
+      }
+    }
+    if (mission.phase === 'calm') res.calmIncome += sim.productionRate() * h;
     combat.step(h);
     mission.step(h);
     mission.reportThreat();
     sim.endStep(h);
     sc.probe?.(sim, atk, simT);
     if (sc.trace) for (const ev of sim.events) if (ev.kind === 'circleWarn' || ev.kind === 'circleThrottled') sc.trace.push(`${atk.toFixed(1)} W${sim.mission.wavesDone + 1} E${sim.stored.toFixed(0)} net${sim.netSmoothed.toFixed(1)} ${sim.priority[0]} ${ev.kind} ${ev.circle}`);
+    for (const ev of sim.events) {
+      const calmIdx = sim.mission.wavesDone;
+      if (ev.kind === 'kniffLearned') {
+        const have = res.kniffLog.reduce((m, q) => (q.id === ev.id ? Math.max(m, q.level) : m), sc.kniffe?.[ev.id] ?? 0);
+        for (let l = have + 1; l <= sim.progress.learned[ev.id]; l++) res.kniffLog.push({ id: ev.id, level: l, learnCalm: calmIdx, doneCalm: -1 });
+      } else if (ev.kind === 'kniffDone') {
+        while (res.kniffeDone.length <= calmIdx) res.kniffeDone.push(0);
+        res.kniffeDone[calmIdx]++;
+        const e = res.kniffLog.find((q) => q.id === ev.id && q.level === ev.level);
+        if (e) e.doneCalm = calmIdx;
+        if (tc && (ev.id === 'reserve' || ev.id === 'regen')) tc.configureReserve(sim.reserveMax, sim.reserveRegen);
+      }
+    }
     sim.events.length = 0;
     for (const ev of combat.events) {
       if (sc.trace && (ev.kind === 'bombDropped' || (ev.kind === 'kill' && ev.type === 'bomber') || (ev.kind === 'damage' && ev.target.kind !== 'socket') )) sc.trace.push(`${atk.toFixed(1)} E${sim.stored.toFixed(0)} ${sim.priority[0]} ${ev.kind} ${'x' in ev ? `${ev.x.toFixed(0)},${ev.z.toFixed(0)}` : ''} ${ev.kind === 'damage' ? ev.amount.toFixed(0) : ''}`);
-      if (ev.kind === 'kill') mission.countKill();
+      if (ev.kind === 'kill') { mission.countKill(); if (tc && ev.source !== 'script') tc.reserve = Math.min(tc.reserveMax, tc.reserve + TUNING.time.reserve.killBonus[ev.type]); }
+      else if (ev.kind === 'enemyHit' && ev.source === 'hail') res.hail[ev.type === 'swarmer' ? 'swarmerHits' : 'bomberHits']++;
+      else if (ev.kind === 'bombDropped') res.bombsDropped++;
+      else if (ev.kind === 'bombIntercepted') res.hail.bombsDowned++;
       else if (ev.kind === 'escaped') mission.countEscaped();
       else if (ev.kind === 'enemyHit' && (ev.source === 'auto' || ev.source === 'manned')) {
         res.hits[ev.source][ev.type]++;
@@ -390,15 +491,24 @@ export async function runScenario(sc: Scenario): Promise<Result> {
   let t = 0;
   const runAttack = () => {
     const hpW = sim.heartHp;
+    const thr0 = { defense: res.circles.defense.throttled, shield: res.circles.shield.throttled, maintenance: res.circles.maintenance.throttled };
+    const bd0 = res.buildingDmg, bombs0 = res.bombsDropped, down0 = res.hail.bombsDowned, slow0 = slowT;
+    const waveNo = sim.mission.wavesDone + 1;
     t = 0;
     while (mission.phase === 'attack' && t < maxT) { step(); t += h; }
     res.waves.push({ wave: sim.mission.wavesDone + (mission.phase === 'attack' || mission.phase === 'lost' ? 1 : 0), phase: mission.phase, heartDmg: Math.round(hpW - sim.heartHp), energyEnd: Math.round(sim.stored) });
+    res.waveStats.push({
+      wave: waveNo,
+      throttle: { defense: res.circles.defense.throttled - thr0.defense, shield: res.circles.shield.throttled - thr0.shield, maintenance: res.circles.maintenance.throttled - thr0.maintenance },
+      slowShare: t > 0 ? (slowT - slow0) / t : 0, buildingDmg: res.buildingDmg - bd0, heartDmg: hpW - sim.heartHp,
+      bombs: res.bombsDropped - bombs0, downed: res.hail.bombsDowned - down0, energyEnd: sim.stored,
+    });
   };
   if (sc.campaign) {
     // echte Abfolge: Ruhe (calmTime) → Vorwarnung → Angriff → Ruhe …; Herz-HP wird übernommen
     const calm = sc.calmTime ?? 90;
     mission.startWave(1, { skipCalm: false });
-    sim.mission.timer = calm;
+    sim.mission.timer = sc.realCalm ? mission.calmTime(0) : calm;
     for (;;) {
       if (sc.repairHeartInCalm) sim.repairHeart();
       while (mission.phase === 'calm' || mission.phase === 'warning') step();
@@ -407,7 +517,7 @@ export async function runScenario(sc: Scenario): Promise<Result> {
       const ph = mission.phase as string;
       if (ph === 'lost') { res.lostWave = sim.mission.wavesDone + 1; break; }
       if (ph !== 'calm' || sim.mission.wavesDone >= sc.wave) break;
-      sim.mission.timer = calm;
+      if (!sc.realCalm) sim.mission.timer = calm;
     }
   } else {
     mission.startWave(sc.wave, { skipWarning: true });

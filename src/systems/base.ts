@@ -221,6 +221,8 @@ export class BaseSim {
   crystalReturns: CrystalReturn[] = [];
   /** Fundorte mit Weltposition (für pickup) */
   spawns: SpawnPoint[] = [];
+  /** M4 2.5: Kniff-Funde in der Welt (Weltposition der Rolle) – vom Spiel gesetzt, im Harness leer */
+  findPoints: { id: string; x: number; y: number; z: number; kniff: KniffId }[] = [];
   /** Bodenhöhe der Heimatinsel (für abgelegte Relikte); Standard 0 für Tests */
   groundAt: (x: number, z: number) => number = () => 0;
   stored = 0;
@@ -663,6 +665,15 @@ export class BaseSim {
     const refund = this.progress.cancel();
     this.stored = Math.min(this.stored + refund, this.capacity);
     this.events.push({ kind: 'jobCancel', id: j.id, refund });
+    return true;
+  }
+
+  /** M4 2.5: Fund-Kniff aufsammeln (einmalig je Fund). */
+  collectFind(id: string): boolean {
+    const f = TUNING.progress.finds.find((q) => q.id === id);
+    if (!f || this.progress.found.includes(id)) return false;
+    this.progress.found.push(id);
+    if (this.learnKniff(f.kniff, 1, 'find') === 0) this.events.push({ kind: 'kniffLearned', id: f.kniff, source: 'find' });
     return true;
   }
 
@@ -1459,6 +1470,8 @@ export class BaseSim {
     const R = TUNING.relics;
     const near = (x: number, y: number, z: number) => Math.hypot(px - x, pz - z) <= R.pickupRadius && Math.abs(py - y) <= R.pickupHeight;
     let n = 0;
+    // M4 2.5: Kniff-Rollen – immer aufsammelbar (kein Gürtel nötig)
+    for (const f of this.findPoints) if (!this.progress.found.includes(f.id) && near(f.x, f.y, f.z)) { this.collectFind(f.id); n++; }
     for (const sp of this.spawns) {
       if (this.collected.has(sp.id) || !near(sp.x, sp.y, sp.z)) continue;
       if (this.collect(sp.id, sp.type, sp.variant) === 'ok') n++;
