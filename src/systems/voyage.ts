@@ -57,26 +57,68 @@ export function hashStr(s: string): number {
 export interface PlanEntry { kind: TravelEventKind; at: number; seed: number }
 export type VoyagePlan = Partial<Record<LegId, PlanEntry>>;
 
+/** Arten mit Inhalt (ohne Stille) – Regel 3 (5.2): jede kommt im Plan mindestens einmal vor */
+export const CONTENT_KINDS: readonly TravelEventKind[] = ['wreck', 'trader', 'ambush'];
+
+/** Prüft die Arten eines Plans gegen die Regeln 5.2 (alle einfachen Wege A→D, jede Art ≥ 1×). */
+export function planKindsValid(kinds: Partial<Record<LegId, TravelEventKind>>): boolean {
+  const P = TUNING.travel.plan;
+  for (const path of P.paths) {
+    let wreck = 0, ambush = 0;
+    for (const id of path) { const k = kinds[id]; if (k === 'wreck') wreck++; else if (k === 'ambush') ambush++; }
+    if (wreck < P.minWreckPerPath || ambush > P.maxAmbushPerPath) return false;
+  }
+  for (const k of CONTENT_KINDS) if (!Object.values(kinds).includes(k)) return false;
+  return true;
+}
+
+/** Ein gewichtetes Los aus dem Pool eines Teilstücks (Reihenfolge der Arten wie EVENT_KINDS). */
+function drawKind(pool: Partial<Record<TravelEventKind, number>> | undefined, x: number): TravelEventKind {
+  let sum = 0;
+  for (const k of EVENT_KINDS) sum += Math.max(0, pool?.[k] ?? 0);
+  if (sum <= 0) return 'calm';
+  let acc = 0;
+  const t = x * sum;
+  for (const k of EVENT_KINDS) { acc += Math.max(0, pool?.[k] ?? 0); if (t < acc) return k; }
+  return 'calm';
+}
+
+/** Herkunft des letzten berechneten Plans (Messung V14: Anteil Rückfall-Pläne) – nur Information, kein Zustand des Spiels */
+export const planStats = { tries: 0, fallback: false };
+
 /**
- * Fahrplan aus dem Seed (5.2): je Teilstück mit Ereignis Art, eventAt ∈ [eventAtMin, eventAtMax] und Ereignis-Seed.
- * Etappe 1: Art immer „calm“ (Stille) – die Lose und Regeln kommen mit den Ereignissen in Etappe 2.
+ * Fahrplan aus dem Seed (5.2): je Teilstück mit Ereignis Art (gewichtetes Los aus `legs[].pool`), eventAt ∈ [eventAtMin, eventAtMax]
+ * und Ereignis-Seed. Verletzt ein Zug die Regeln, wird mit demselben Zufall neu gezogen (höchstens maxTries), danach Rückfall-Plan.
+ * eventAt kommt aus einem eigenen Zufall (gleich für alle Züge).
  */
 export function voyagePlan(seed: number): VoyagePlan {
   const P = TUNING.travel.plan;
   const r = mulberry32(seed);
+  const legs = TUNING.travel.legs.filter(legHasEvent);
   const plan: VoyagePlan = {};
-  for (const l of TUNING.travel.legs) {
-    if (!legHasEvent(l)) continue;
+  for (const l of legs) {
     const at = P.eventAtMin + (P.eventAtMax - P.eventAtMin) * r();
     plan[l.id] = { kind: 'calm', at, seed: (seed ^ hashStr(l.id)) >>> 0 };
   }
+  const rk = mulberry32((seed ^ 0x5bd1e995) >>> 0);
+  const kinds: Partial<Record<LegId, TravelEventKind>> = {};
+  let ok = false, tries = 0;
+  while (!ok && tries < P.maxTries) {
+    tries++;
+    for (const l of legs) kinds[l.id] = drawKind(l.pool, rk());
+    ok = planKindsValid(kinds);
+  }
+  planStats.tries = tries;
+  planStats.fallback = !ok;
+  for (const l of legs) plan[l.id]!.kind = ok ? kinds[l.id]! : (P.fallback[l.id] ?? 'calm');
   return plan;
 }
 
-/** Plan gültig? (Härtung 11.5: alle Teilstücke mit Ereignis, bekannte Art, eventAt im Bereich) */
+/** Plan gültig? (Härtung 11.5: alle Teilstücke mit Ereignis, bekannte Art, eventAt im Bereich, Regeln 5.2) */
 export function planValid(plan: unknown): plan is VoyagePlan {
   if (!plan || typeof plan !== 'object') return false;
   const P = TUNING.travel.plan;
+  const kinds: Partial<Record<LegId, TravelEventKind>> = {};
   for (const l of TUNING.travel.legs) {
     if (!legHasEvent(l)) continue;
     const e = (plan as Record<string, unknown>)[l.id] as Record<string, unknown> | undefined;
@@ -84,11 +126,38 @@ export function planValid(plan: unknown): plan is VoyagePlan {
     if (!(EVENT_KINDS as readonly unknown[]).includes(e.kind)) return false;
     if (typeof e.at !== 'number' || !(e.at >= P.eventAtMin && e.at <= P.eventAtMax)) return false;
     if (typeof e.seed !== 'number' || !Number.isFinite(e.seed)) return false;
+    kinds[l.id] = e.kind as TravelEventKind;
   }
-  return true;
+  return planKindsValid(kinds);
 }
 
-export type TripStatus = 'undocking' | 'sailing' | 'docking';
+export type TripStatus = 'undocking' | 'sailing' | 'event' | 'docking';
+
+/**
+ * Ereignis eines Teilstücks (5.3). phase: pending (vor eventAt) → arrive (Beidrehen; Wrack/Händler legen in dockTime an) →
+ * active (Spieler handelt; Hinterhalt läuft) → done (Weiterfahrt; Besucher treibt ab). t: Zeit in der Phase (s).
+ * Wrack: taken/hooked (Teil-IDs), first = erstes Wrack des Spielstands (Kniff-Rolle). Händler: sold/bought/part.
+ * Hinterhalt: outcome nach Ende, resume = Restzeit bis zur automatischen Weiterfahrt (s, < 0 = läuft nicht).
+ */
+export interface TripEvent {
+  kind: TravelEventKind;
+  at: number;
+  phase: 'pending' | 'arrive' | 'active' | 'done';
+  t: number;
+  seed: number;
+  first: boolean;
+  taken: string[];
+  hooked: string[];
+  sold: number;
+  bought: boolean;
+  part: boolean;
+  outcome: '' | 'won' | 'plundered' | 'timeout';
+  resume: number;
+}
+
+export function newTripEvent(kind: TravelEventKind, at: number, seed: number): TripEvent {
+  return { kind, at, phase: 'pending', t: 0, seed: seed >>> 0, first: false, taken: [], hooked: [], sold: 0, bought: false, part: false, outcome: '', resume: -1 };
+}
 
 export interface Trip {
   leg: LegId;
@@ -104,7 +173,7 @@ export interface Trip {
   status: TripStatus;
   /** Zeit im laufenden Abschnitt (s; Ablegen/Anlegen) */
   t: number;
-  /** Anfahr-Rampe 0..1 (Ablegen, nach dem Laden aus dem Stand) */
+  /** Anfahr-Rampe 0..1 (Ablegen, nach dem Laden aus dem Stand, nach dem Weiterfahren) */
   ramp: number;
   /** momentane Geschwindigkeit (m/s), Versorgung 0..1 (geglättet), Bedarf (E/s) */
   speed: number;
@@ -112,17 +181,23 @@ export interface Trip {
   demand: number;
   /** Strecke seit dem Ablegen inkl. Ablegen (m) – Lage der zurückbleibenden Ankerinsel (abgeleitet, nicht gespeichert) */
   away: number;
-  /** Geschwindigkeit zu Beginn des Anlegens */
+  /** Geschwindigkeit zu Beginn des Anlegens bzw. Beidrehens */
   v0: number;
   /** Ereignis dieses Teilstücks (nur Erstbefahrung) oder null */
-  event: { kind: TravelEventKind; at: number } | null;
+  event: TripEvent | null;
 }
 
 export type VoyageEvent =
   | { kind: 'undock'; leg: LegId; from: NodeId; to: NodeId }
   | { kind: 'sailing'; leg: LegId }
   | { kind: 'docking'; leg: LegId; to: NodeId }
-  | { kind: 'arrived'; leg: LegId; node: NodeId; first: boolean };
+  | { kind: 'arrived'; leg: LegId; node: NodeId; first: boolean }
+  /** Beidrehen (Ereignisbeginn) – Wrack: first = erstes Wrack des Spielstands */
+  | { kind: 'heave'; leg: LegId; event: TravelEventKind; first: boolean }
+  /** Besucher (Wrack/Floß) liegt an */
+  | { kind: 'eventReady'; leg: LegId; event: TravelEventKind }
+  /** Weiterfahrt nach dem Ereignis (auto = Hinterhalt nach resumeDelay) */
+  | { kind: 'resume'; leg: LegId; event: TravelEventKind; auto: boolean };
 
 /** Schätzung fürs Infofeld (3.4): aus derselben Rechnung wie die Fahrt. */
 export interface Estimate { length: number; time: number; cost: number; coverage: number; timeFull: number; drift: boolean }
@@ -175,8 +250,8 @@ export class Voyage {
   rateMul = 1;
   /** Ereignisse für Darstellung/Ton/Speichern; Aufrufer leert die Liste */
   events: VoyageEvent[] = [];
-  /** Antrieb hält (Beidrehen, Etappe 2) */
-  held = false;
+  /** Antrieb hält (Beidrehen bis zur Weiterfahrt, 5.3) */
+  get held(): boolean { return !!this.trip && this.trip.status === 'event'; }
 
   /** Frischer Spielstand an A mit Seed (Plan daraus). */
   reset(seed: number = TUNING.travel.plan.testSeed) {
@@ -188,7 +263,6 @@ export class Voyage {
     this.drive = TUNING.travel.drive.default;
     this.driveUnlocked = false;
     this.trip = null;
-    this.held = false;
     this.events = [];
   }
 
@@ -196,7 +270,7 @@ export class Voyage {
   copyFrom(o: Voyage) {
     this.seed = o.seed; this.plan = o.plan; this.node = o.node; this.visited = o.visited; this.legsDone = o.legsDone;
     this.wrecksSeen = o.wrecksSeen; this.drive = o.drive; this.driveUnlocked = o.driveUnlocked; this.trip = o.trip;
-    this.held = false; this.events = [];
+    this.events = [];
   }
 
   setSeed(seed: number) {
@@ -226,7 +300,9 @@ export class Voyage {
     if (!l || !legOpen(l)) return false;
     const first = !this.legDone(l.id);
     const pe = this.plan[l.id];
-    const event = forceEvent ? { kind: forceEvent, at: pe?.at ?? TUNING.travel.plan.eventAtMin } : first && pe ? { kind: pe.kind, at: pe.at } : null;
+    const at = pe?.at ?? TUNING.travel.plan.eventAtMin;
+    const seed = pe?.seed ?? ((this.seed ^ hashStr(l.id)) >>> 0);
+    const event = forceEvent ? newTripEvent(forceEvent, at, seed) : first && pe ? newTripEvent(pe.kind, pe.at, pe.seed) : null;
     this.trip = {
       leg: l.id, dir: l.a === this.node ? 1 : -1, from: this.node, to, length: l.length, dist: 0, drawn: 0, status: 'undocking', t: 0, ramp: 0,
       speed: 0, supply: 1, demand: 0, away: 0, v0: 0, event,
@@ -270,11 +346,12 @@ export class Voyage {
     return Math.max(0, tr.length - tr.dist) + tr.speed * D.decelTime / 2;
   }
 
-  /** Ein fester Schritt: Ablegen → Fahrt → Anlegen (4.1). */
+  /** Ein fester Schritt: Ablegen → Fahrt → (Beidrehen/Ereignis) → Anlegen (4.1, 5.3). */
   step(h: number) {
     const tr = this.trip;
     if (!tr) return;
     const D = TUNING.travel.drive, K = TUNING.travel.dock;
+    const ev = tr.event;
     if (tr.status === 'undocking') {
       tr.t += h;
       tr.ramp = Math.min(1, tr.t / D.accelTime);
@@ -286,16 +363,84 @@ export class Voyage {
       tr.speed = this.target(tr) * tr.ramp;
       tr.dist += tr.speed * h;
       tr.away += tr.speed * h;
-      if (tr.dist >= tr.length - 1e-9) {
+      if (ev && ev.phase === 'done') ev.t += h;
+      if (ev && ev.phase === 'pending' && ev.kind !== 'calm' && tr.dist >= ev.at * tr.length - 1e-9 && tr.dist < tr.length - 1e-6) this.heave();
+      else if (tr.dist >= tr.length - 1e-9) {
         tr.dist = tr.length; tr.status = 'docking'; tr.t = 0; tr.v0 = tr.speed;
         this.events.push({ kind: 'docking', leg: tr.leg, to: tr.to });
+      }
+    } else if (tr.status === 'event') {
+      // Beidrehen: lineares Bremsen in heaveTime s; die Strecke läuft bis zum Stillstand weiter
+      tr.t += h;
+      tr.speed = tr.v0 * Math.max(0, 1 - tr.t / TUNING.travel.plan.heaveTime);
+      tr.dist = Math.min(tr.length - 1e-3, tr.dist + tr.speed * h);
+      tr.away += tr.speed * h;
+      if (!ev) return;
+      ev.t += h;
+      if (ev.phase === 'arrive' && ev.t >= K.dockTime - 1e-9) {
+        ev.phase = 'active'; ev.t = 0;
+        this.events.push({ kind: 'eventReady', leg: tr.leg, event: ev.kind });
+      }
+      if (ev.resume >= 0) {
+        ev.resume -= h;
+        if (ev.resume <= 1e-9) this.continueTrip(true);
       }
     } else {
       tr.t += h;
       tr.speed = tr.v0 * Math.max(0, 1 - tr.t / D.decelTime);
       tr.away += tr.speed * h;
+      if (ev && ev.phase === 'done') ev.t += h;
       if (tr.t >= K.dockTime - 1e-9) this.arrive();
     }
+  }
+
+  /** Beidrehen (5.3): Ereignis beginnt; Wrack/Händler legen an, der Hinterhalt beginnt sofort (Aufrufer startet die Nebenwelle). */
+  private heave() {
+    const tr = this.trip!, ev = tr.event!;
+    tr.status = 'event'; tr.t = 0; tr.v0 = tr.speed;
+    ev.phase = ev.kind === 'ambush' ? 'active' : 'arrive';
+    ev.t = 0;
+    if (ev.kind === 'wreck') { ev.first = this.wrecksSeen === 0; this.wrecksSeen++; }
+    this.events.push({ kind: 'heave', leg: tr.leg, event: ev.kind, first: ev.first });
+  }
+
+  /** Debug forceEvent(kind): Ereignis auf dem laufenden Teilstück jetzt (nicht beim Anlegen, nicht während eines Ereignisses). */
+  forceEvent(kind: TravelEventKind): boolean {
+    const tr = this.trip;
+    if (!tr || kind === 'calm' || tr.status === 'docking' || tr.status === 'event') return false;
+    if (tr.status === 'undocking') { tr.status = 'sailing'; tr.t = 0; tr.ramp = 1; tr.speed = this.target(tr); }
+    const pe = this.plan[tr.leg];
+    tr.event = newTripEvent(kind, Math.max(0, Math.min(1, tr.dist / tr.length)), pe?.seed ?? ((this.seed ^ hashStr(tr.leg)) >>> 0));
+    this.heave();
+    return true;
+  }
+
+  /** Grund, warum (noch) nicht weitergefahren werden kann ('' = darf). Hinterhalt: geht von selbst weiter. */
+  continueBlock(): string {
+    const ev = this.trip?.event;
+    if (!this.trip || this.trip.status !== 'event' || !ev) return 'Keine Fahrt';
+    if (ev.kind === 'ambush') return ev.outcome ? '' : 'Hinterhalt läuft';
+    if (ev.phase !== 'active') return 'Legt noch an';
+    return '';
+  }
+
+  /** Weiterfahren (5.3): Fahrt läuft aus dem Stand weiter (Rampe), der Besucher treibt ab (phase done). */
+  continueTrip(auto = false): boolean {
+    const tr = this.trip, ev = tr?.event;
+    if (!tr || !ev || tr.status !== 'event') return false;
+    if (!auto && this.continueBlock()) return false;
+    tr.status = 'sailing'; tr.t = 0; tr.ramp = 0;
+    ev.phase = 'done'; ev.t = 0; ev.resume = -1;
+    this.events.push({ kind: 'resume', leg: tr.leg, event: ev.kind, auto });
+    return true;
+  }
+
+  /** Hinterhalt beendet (8.1/8.2): Weiterfahrt nach resumeDelay s. */
+  ambushEnded(outcome: 'won' | 'plundered' | 'timeout') {
+    const ev = this.trip?.event;
+    if (!ev || ev.kind !== 'ambush' || this.trip!.status !== 'event') return;
+    ev.outcome = outcome;
+    ev.resume = TUNING.travel.ambush.resumeDelay;
   }
 
   /** Ankunft am Ziel (auch Debug „instant“): Wegpunkt, besucht, befahren. */
@@ -310,13 +455,19 @@ export class Voyage {
     this.events.push({ kind: 'arrived', leg: tr.leg, node: tr.to, first });
   }
 
-  /** Debug: Strecke vorrücken (nur in der Fahrt, nicht über das Ende hinaus – das Anlegen läuft normal). */
+  /**
+   * Debug: Strecke vorrücken (nur in der Fahrt, nicht über das Ende hinaus – das Anlegen läuft normal; nicht über ein noch
+   * ausstehendes Ereignis hinaus: springt bis knapp vor eventAt, 14 advanceTrip).
+   */
   advance(m: number) {
     const tr = this.trip;
     if (!tr) return;
     if (tr.status === 'undocking') { tr.status = 'sailing'; tr.t = 0; tr.ramp = 1; }
     if (tr.status !== 'sailing') return;
-    const d = Math.max(0, Math.min(m, tr.length - tr.dist - 1e-3));
+    let end = tr.length - 1e-3;
+    const ev = tr.event;
+    if (ev && ev.phase === 'pending' && ev.kind !== 'calm') end = Math.min(end, ev.at * tr.length - 0.5);
+    const d = Math.max(0, Math.min(m, end - tr.dist));
     tr.dist += d;
     tr.away += d;
   }
@@ -333,7 +484,7 @@ export class Voyage {
     return {
       seed: this.seed, plan: JSON.parse(JSON.stringify(this.plan)) as VoyagePlan, node: this.node, visited: [...this.visited], legsDone: [...this.legsDone],
       wrecksSeen: this.wrecksSeen, drive: this.drive, driveUnlocked: this.driveUnlocked,
-      trip: tr ? { leg: tr.leg, dir: tr.dir, dist: tr.dist, drawn: tr.drawn, status: tr.status, event: tr.event ? { kind: tr.event.kind } : null } : null,
+      trip: tr ? { leg: tr.leg, dir: tr.dir, dist: tr.dist, drawn: tr.drawn, status: tr.status, event: tr.event ? saveEvent(tr.event) : null } : null,
     };
   }
 
@@ -375,18 +526,67 @@ export class Voyage {
     const to = l.a === node ? l.b : l.a;
     const dist = num(t.dist) ? Math.max(0, Math.min(l.length, t.dist)) : 0;
     const drawn = num(t.drawn) ? Math.max(0, t.drawn) : 0;
-    const ek = t.event && typeof t.event === 'object' ? (t.event as Record<string, unknown>).kind : null;
-    const pe = this.plan[l.id];
-    const event = ek == null ? null : { kind: (EVENT_KINDS as readonly unknown[]).includes(ek) ? ek as TravelEventKind : 'calm', at: pe?.at ?? TUNING.travel.plan.eventAtMin };
     const docking = t.status === 'docking';
+    const inEvent = t.status === 'event' && !docking;
+    const event = loadEvent(t.event, l.id, this.plan[l.id], this.seed, inEvent ? 'event' : docking ? 'docking' : 'sailing');
     const D = TUNING.travel.drive, K = TUNING.travel.dock;
+    // Ereignis gespeichert als laufend: Wrack/Händler liegen an (aktiv), Hinterhalt beginnt neu (Aufrufer startet die Vorwarnung);
+    // beendeter Hinterhalt bzw. Stille → Weiterfahrt aus dem Stand
+    const status: TripStatus = docking ? 'docking' : inEvent && event && event.phase === 'active' ? 'event' : 'sailing';
     this.trip = {
       leg: l.id, dir: l.a === node ? 1 : -1, from: node, to, length: l.length, dist: docking ? l.length : dist, drawn,
       // Anlegen → Ankunft im nächsten Schritt; Ablegen → Fahrt am Anfang; Laden ist ein Halt (Rampe 0)
-      status: docking ? 'docking' : 'sailing', t: docking ? Math.max(K.dockTime, D.decelTime) : 0, ramp: 0,
+      status, t: docking ? Math.max(K.dockTime, D.decelTime) : status === 'event' ? TUNING.travel.plan.heaveTime : 0, ramp: 0,
       speed: 0, supply: 1, demand: 0, away: Infinity, v0: 0, event,
     };
   }
+}
+
+/** Teil-IDs eines Wracks (deck0…, drift0…) */
+export function wreckPartIds(): string[] {
+  const W = TUNING.travel.wreck;
+  const out: string[] = [];
+  for (let i = 0; i < W.deckCount; i++) out.push(`deck${i}`);
+  for (let i = 0; i < W.driftCount; i++) out.push(`drift${i}`);
+  return out;
+}
+
+/** Ereignis-Zustand für den Speicherstand (11.1) */
+export interface TripEventSave {
+  kind: TravelEventKind; phase: TripEvent['phase']; first?: boolean; taken?: string[]; hooked?: string[];
+  sold?: number; bought?: boolean; part?: boolean; outcome?: TripEvent['outcome'];
+}
+function saveEvent(e: TripEvent): TripEventSave {
+  const o: TripEventSave = { kind: e.kind, phase: e.phase };
+  if (e.kind === 'wreck') { o.first = e.first; o.taken = [...e.taken]; o.hooked = [...e.hooked]; }
+  else if (e.kind === 'trader') { o.sold = e.sold; o.bought = e.bought; o.part = e.part; }
+  else if (e.kind === 'ambush' && e.outcome) o.outcome = e.outcome;
+  return o;
+}
+
+/**
+ * Ereignis aus dem Speicherstand (11.1, 11.5): unbekannte Art → Stille; `taken` nur bekannte Teil-IDs; am Haken hängende Teile
+ * liegen nach dem Laden wieder an ihrem Platz (nicht geborgen); `sold` ≤ sellMax. status = gespeicherter Fahrt-Abschnitt.
+ */
+function loadEvent(raw: unknown, leg: LegId, pe: PlanEntry | undefined, seed: number, status: 'event' | 'sailing' | 'docking'): TripEvent | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const r = raw as Record<string, unknown>;
+  const kind: TravelEventKind = (EVENT_KINDS as readonly unknown[]).includes(r.kind) ? r.kind as TravelEventKind : 'calm';
+  const e = newTripEvent(kind, pe?.at ?? TUNING.travel.plan.eventAtMin, pe?.seed ?? ((seed ^ hashStr(leg)) >>> 0));
+  const ids = wreckPartIds();
+  if (kind === 'wreck') {
+    e.first = r.first === true;
+    e.taken = Array.isArray(r.taken) ? [...new Set(r.taken.filter((x): x is string => typeof x === 'string' && ids.includes(x)))] : [];
+  } else if (kind === 'trader') {
+    e.sold = typeof r.sold === 'number' && Number.isFinite(r.sold) ? Math.max(0, Math.min(TUNING.travel.trader.sellMax, Math.floor(r.sold))) : 0;
+    e.bought = r.bought === true;
+    e.part = r.part === true;
+  }
+  const done = r.phase === 'done' || status === 'docking';
+  if (status === 'event' && kind !== 'calm' && !(kind === 'ambush' && (r.outcome === 'won' || r.outcome === 'plundered' || r.outcome === 'timeout'))) e.phase = 'active';
+  else if (done || status === 'event') e.phase = 'done';
+  else e.phase = 'pending';
+  return e;
 }
 
 /** Gespeicherter Reise-Stand (11.1) */
@@ -399,7 +599,7 @@ export interface VoyageSave {
   wrecksSeen: number;
   drive: DriveStage;
   driveUnlocked: boolean;
-  trip: { leg: LegId; dir: 1 | -1; dist: number; drawn: number; status: TripStatus; event: { kind: TravelEventKind } | null } | null;
+  trip: { leg: LegId; dir: 1 | -1; dist: number; drawn: number; status: TripStatus; event: TripEventSave | null } | null;
 }
 
 /**

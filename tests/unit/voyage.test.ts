@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { TUNING } from '../../src/config/tuning';
 import { BaseSim } from '../../src/systems/base';
-import { Voyage, departBlock, driveSpeed, estimateLeg, legBetween, legOpen, planValid, voyagePlan } from '../../src/systems/voyage';
+import { Voyage, departBlock, driveSpeed, estimateLeg, legBetween, legOpen, planKindsValid, planStats, planValid, voyagePlan } from '../../src/systems/voyage';
 
 /** M5 Etappe 1: Reise-Modul (Spezifikation M5-reisen.md 4, 5.2, 10, 11). */
 const H = TUNING.physics.fixedStep;
@@ -10,7 +10,7 @@ const D = TUNING.travel.drive, K = TUNING.travel.dock;
 /** Sim mit vollem Speicher und gesperrter Erzeugung (nur Grundstrom), Fahrt bis zur Ankunft; liefert Zeiten je Abschnitt */
 function sail(sim: BaseSim, maxS = 600) {
   const v = sim.voyage;
-  const t = { undocking: 0, sailing: 0, docking: 0 };
+  const t = { undocking: 0, sailing: 0, event: 0, docking: 0 };
   for (let i = 0; i < maxS / H && v.trip; i++) {
     const st = v.trip.status;
     sim.beginStep(H); sim.endStep(H);
@@ -20,13 +20,13 @@ function sail(sim: BaseSim, maxS = 600) {
 }
 
 describe('M5 Reise (Etappe 1)', () => {
-  it('R1: frischer Stand an A, Plan regelgerecht (Etappe 1: Stille), erreichbar B und C', () => {
+  it('R1: frischer Stand an A, Plan regelgerecht (5.2), erreichbar B und C', () => {
     const v = new Voyage();
     expect(v.node).toBe('A');
     expect(v.visited).toEqual(['A']);
     expect(planValid(v.plan)).toBe(true);
     for (const e of Object.values(v.plan)) {
-      expect(e!.kind).toBe('calm');
+      expect(['wreck', 'trader', 'ambush', 'calm']).toContain(e!.kind);
       expect(e!.at).toBeGreaterThanOrEqual(TUNING.travel.plan.eventAtMin);
       expect(e!.at).toBeLessThanOrEqual(TUNING.travel.plan.eventAtMax);
     }
@@ -88,7 +88,7 @@ describe('M5 Reise (Etappe 1)', () => {
     expect(v.depart('B', 'calm')).toBe(true);
     expect(v.events.map((e) => e.kind)).toEqual(['undock']);
     let users = 0, demand = 0;
-    const t = { undocking: 0, sailing: 0, docking: 0 };
+    const t = { undocking: 0, sailing: 0, event: 0, docking: 0 };
     for (let i = 0; i < 200 / H && v.trip; i++) {
       const st = v.trip.status;
       sim.beginStep(H); sim.endStep(H);
@@ -141,8 +141,8 @@ describe('M5 Reise (Etappe 1)', () => {
     const sim = new BaseSim();
     sim.mission.phase = 'won';
     sim.setEnergy(sim.capacity);
-    sim.voyage.depart('B');
-    expect(sim.voyage.trip!.event).toEqual({ kind: 'calm', at: sim.voyage.plan['A-B']!.at });
+    sim.voyage.depart('B', 'calm');
+    expect(sim.voyage.trip!.event).toMatchObject({ kind: 'calm', at: sim.voyage.plan['A-B']!.at });
     sail(sim);
     sim.setEnergy(sim.capacity);
     sim.voyage.depart('A');
@@ -159,7 +159,7 @@ describe('M5 Reise (Etappe 1)', () => {
     sim.mission.phase = 'won';
     sim.setEnergy(sim.capacity);
     const v = sim.voyage;
-    v.depart('B');
+    v.depart('B', 'calm');
     let lastRem = Infinity;
     let mono = true;
     for (let i = 0; i < 200 / H && v.trip; i++) {
@@ -178,7 +178,7 @@ describe('M5 Reise (Etappe 1)', () => {
     const sim = new BaseSim();
     sim.mission.phase = 'won';
     const v = sim.voyage;
-    v.depart('B');
+    v.depart('B', 'calm');
     expect(v.driveActive).toBe(false);
     v.advance(10000);
     expect(v.trip!.status).toBe('sailing');
@@ -188,7 +188,106 @@ describe('M5 Reise (Etappe 1)', () => {
 
   it('Zeitskala: 3× gleiche Strecke wie 1× (feste Schritte)', () => {
     // Die Fahrt hängt nur an Simulationsschritten – Zeitlupe/Schnell ändern nur, wie viele Schritte je Echtzeit-Bild laufen
-    const run = () => { const s = new BaseSim(); s.mission.phase = 'won'; s.setEnergy(s.capacity); s.voyage.depart('B'); for (let i = 0; i < 1800; i++) { s.beginStep(H); s.endStep(H); } return s.voyage.trip!.dist; };
+    const run = () => { const s = new BaseSim(); s.mission.phase = 'won'; s.setEnergy(s.capacity); s.voyage.depart('B', 'calm'); for (let i = 0; i < 1800; i++) { s.beginStep(H); s.endStep(H); } return s.voyage.trip!.dist; };
     expect(run()).toBe(run());
   });
 });
+
+describe('M5 Reise (Etappe 2): Fahrplan, Beidrehen, Weiterfahren, Zugsegel', () => {
+  const P = TUNING.travel.plan;
+  it('5.2: Pläne der Seeds 1–1000 halten die Regeln (≤ 1 Hinterhalt und ≥ 1 Wrack je Weg, jede Art ≥ 1×), Zeitpunkte wie Etappe 1', () => {
+    for (let s = 1; s <= 1000; s++) {
+      const p = voyagePlan(s);
+      expect(planValid(p)).toBe(true);
+      const kinds = Object.fromEntries(Object.entries(p).map(([k, e]) => [k, e!.kind]));
+      expect(planKindsValid(kinds)).toBe(true);
+      for (const path of P.paths) {
+        expect(path.filter((l) => kinds[l] === 'ambush').length).toBeLessThanOrEqual(P.maxAmbushPerPath);
+        expect(path.filter((l) => kinds[l] === 'wreck').length).toBeGreaterThanOrEqual(P.minWreckPerPath);
+      }
+      for (const k of ['wreck', 'trader', 'ambush']) expect(Object.values(kinds)).toContain(k);
+      for (const [leg, e] of Object.entries(p)) expect(TUNING.travel.legs.find((l) => l.id === leg)!.pool![e!.kind as 'wreck']).toBeGreaterThan(0);
+    }
+  });
+  it('Rückfall-Plan ist regelgerecht; Regelverstoß wird erkannt', () => {
+    expect(planKindsValid(P.fallback)).toBe(true);
+    expect(planKindsValid({ ...P.fallback, 'A-B': 'ambush', 'B-D': 'ambush' })).toBe(false);
+    expect(planKindsValid({ ...P.fallback, 'A-C': 'trader', 'C-D': 'trader' })).toBe(false);
+    let fb = 0;
+    for (let s = 1; s <= 1000; s++) { voyagePlan(s); if (planStats.fallback) fb++; }
+    expect(fb).toBeLessThanOrEqual(10);
+  });
+  it('R14/R15: Erstbefahrung → Ereignis aus dem Plan; Beidrehen bei at·Länge, Bremsen heaveTime, angelegt nach dockTime; Rückfahrt ohne Ereignis', () => {
+    const sim = new BaseSim();
+    sim.mission.phase = 'won';
+    const v = sim.voyage;
+    v.setSeed(1);
+    expect(v.depart('B')).toBe(true);
+    expect(v.trip!.event).toMatchObject({ kind: v.plan['A-B']!.kind, at: v.plan['A-B']!.at, phase: 'pending' });
+    let heaveAt = -1, activeAt = -1, t = 0;
+    for (let i = 0; i < 300 / H && v.trip && activeAt < 0; i++) {
+      sim.setEnergy(sim.capacity);
+      sim.beginStep(H); sim.endStep(H); t += H;
+      for (const e of v.events) if (e.kind === 'heave') heaveAt = t;
+      if (v.trip?.event?.phase === 'active' && activeAt < 0) activeAt = t;
+      v.events.length = 0;
+    }
+    expect(heaveAt).toBeGreaterThan(0);
+    expect(v.held).toBe(true);
+    expect(v.trip!.status).toBe('event');
+    expect(v.trip!.speed).toBe(0);
+    // Bremsen (heaveTime) und Anlegen des Besuchers (dockTime) laufen gleichzeitig
+    expect(activeAt - heaveAt).toBeCloseTo(Math.max(P.heaveTime, TUNING.travel.dock.dockTime), 0);
+    expect(Math.abs(v.trip!.dist / v.trip!.length - v.plan['A-B']!.at)).toBeLessThan(0.1);
+    expect(v.continueBlock()).toBe('');
+    expect(v.continueTrip()).toBe(true);
+    expect(v.trip!.status).toBe('sailing');
+    expect(v.trip!.event!.phase).toBe('done');
+    for (let i = 0; i < 300 / H && v.trip; i++) { sim.setEnergy(sim.capacity); sim.beginStep(H); sim.endStep(H); }
+    expect(v.node).toBe('B');
+    expect(v.wrecksSeen).toBe(v.plan['A-B']!.kind === 'wreck' ? 1 : 0);
+    v.depart('A');
+    expect(v.trip!.event).toBeNull();
+  });
+  it('Hinterhalt: kein Weiterfahren während des Kampfs; nach dem Ende Weiterfahrt nach resumeDelay von selbst', () => {
+    const sim = new BaseSim();
+    sim.mission.phase = 'won';
+    const v = sim.voyage;
+    v.depart('B', 'ambush');
+    v.advance(10000);
+    for (let i = 0; i < 120 / H && v.trip!.status !== 'event'; i++) { sim.beginStep(H); sim.endStep(H); }
+    expect(v.events.some((e) => e.kind === 'heave')).toBe(true);
+    for (let i = 0; i < 20 / H; i++) { sim.beginStep(H); sim.endStep(H); }
+    expect(v.continueBlock()).toBe('Hinterhalt läuft');
+    expect(v.continueTrip()).toBe(false);
+    v.ambushEnded('won');
+    expect(v.trip!.event!.outcome).toBe('won');
+    for (let i = 0; i < (TUNING.travel.ambush.resumeDelay + 0.5) / H; i++) { sim.beginStep(H); sim.endStep(H); }
+    expect(v.trip!.status).toBe('sailing');
+  });
+  it('R16: Ruhestrecke (calm) dreht nicht bei; forceEvent nur unterwegs', () => {
+    const sim = new BaseSim();
+    sim.mission.phase = 'won';
+    const v = sim.voyage;
+    expect(v.forceEvent('wreck')).toBe(false);
+    v.depart('B', 'calm');
+    for (let i = 0; i < 200 / H && v.trip; i++) { sim.setEnergy(sim.capacity); sim.beginStep(H); sim.endStep(H); expect(v.trip?.status ?? 'x').not.toBe('event'); }
+    expect(v.node).toBe('B');
+    v.depart('A');
+    v.advance(100);
+    expect(v.forceEvent('trader')).toBe(true);
+    expect(v.trip!.status).toBe('event');
+  });
+  it('R21/5.4: Zugsegel senkt den Antriebs-Bedarf um 20 % je Stufe (rateMul aus dem Fortschritt)', () => {
+    const sim = new BaseSim();
+    sim.mission.phase = 'won';
+    sim.voyage.depart('B', 'calm');
+    sim.beginStep(H); sim.endStep(H);
+    expect(sim.voyage.rateMul).toBe(1);
+    sim.progress.learn('sail', 1); sim.progress.complete('sail', 1);
+    sim.beginStep(H); sim.endStep(H);
+    expect(sim.voyage.rateMul).toBeCloseTo(1 - TUNING.progress.kniffe.sail.rateCut, 9);
+    expect(sim.voyage.rate).toBeCloseTo(TUNING.travel.drive.cruise.rate * 0.8, 9);
+  });
+});
+

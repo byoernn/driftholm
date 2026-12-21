@@ -557,6 +557,8 @@ export const TUNING = {
       regen: { name: 'Schnelles Aufziehen', levels: 1, cost: [40], time: [10], perLevel: 0.1 },
       windmill: { name: 'Zweiter Flügelkranz', levels: 1, cost: [60], time: [12], mul: 1.25 },
       generator: { name: 'Druckkessel', levels: 1, cost: [60], time: [12], income: 0.6, capacity: 50 },
+      /** M5 5.4: Antriebs-Bedarf × (1 − rateCut · Stufen) */
+      sail: { name: 'Zugsegel', levels: 2, cost: [30, 50], time: [8, 10], rateCut: 0.2 },
     },
     jobsAtOnce: 1,
     holdInCombat: true,
@@ -791,6 +793,8 @@ export const TUNING = {
       confirmHeightPx: 48, closePx: 40, edgePx: 8, infoMinPx: 210, gapPx: 8, roundEnergy: 5, roundTime: 5,
       /** Kartenkoordinaten der Wegpunkte (travel.nodes[].map) laufen über 0..spanX × 0..spanY; Innenrand der Kartenfläche (px) */
       spanX: 100, spanY: 60, padPx: 26,
+      /** L1: bei offener Karte zurückgehaltene Toasts (höchstens so viele, älteste fallen weg); Hinweisband im Infofeld (s) */
+      heldToasts: 4, alertTime: 6,
     },
     /** Wegpunkte (Tabelle 10). anchor: Ankerinsel (Seed, Radius, Plateau, Tiefe, Kantenabstand, Höhe); A = bisherige Nachbarinsel */
     nodes: [
@@ -803,11 +807,11 @@ export const TUNING = {
     ] as readonly TravelNodeDef[],
     /** Teilstücke (5.1): Länge m, Kurs (nur Darstellung), Gegend; mission = Passage (ohne umgesetzte Mission: „folgt“) */
     legs: [
-      { id: 'A-B', a: 'A', b: 'B', length: 640, heading: 20, region: 'cloudbank' },
-      { id: 'A-C', a: 'A', b: 'C', length: 720, heading: 340, region: 'ridge' },
-      { id: 'B-C', a: 'B', b: 'C', length: 480, heading: 270, region: 'crosswind' },
-      { id: 'B-D', a: 'B', b: 'D', length: 800, heading: 350, region: 'ridgeRaiders' },
-      { id: 'C-D', a: 'C', b: 'D', length: 600, heading: 30, region: 'cloudbankDrift' },
+      { id: 'A-B', a: 'A', b: 'B', length: 640, heading: 20, region: 'cloudbank', pool: { wreck: 3, calm: 1 } },
+      { id: 'A-C', a: 'A', b: 'C', length: 720, heading: 340, region: 'ridge', pool: { trader: 2, ambush: 2 } },
+      { id: 'B-C', a: 'B', b: 'C', length: 480, heading: 270, region: 'crosswind', pool: { wreck: 1, trader: 1, ambush: 1 } },
+      { id: 'B-D', a: 'B', b: 'D', length: 800, heading: 350, region: 'ridgeRaiders', pool: { ambush: 2, trader: 1, wreck: 1 } },
+      { id: 'C-D', a: 'C', b: 'D', length: 600, heading: 30, region: 'cloudbankDrift', pool: { wreck: 2, trader: 1 } },
       { id: 'D-E', a: 'D', b: 'E', length: 1800, heading: 0, region: 'passage', mission: 'm3' },
       { id: 'E-F', a: 'E', b: 'F', length: 0, heading: 0, region: 'locked', locked: true },
     ] as readonly TravelLegDef[],
@@ -821,8 +825,58 @@ export const TUNING = {
       passage: { label: 'Passage', hint: 'Mission 3 · Fahrt unter Beschuss', icon: 'arch' },
       locked: { label: 'Gesperrt', hint: 'folgt', icon: 'lock' },
     } as Record<string, { label: string; hint: string; icon: string }>,
-    /** Fahrplan (5.2). Etappe 1: nur „Stille“ (calm); eventAt gleichverteilt, Seed im Testmodus testSeed */
-    plan: { eventAtMin: 0.35, eventAtMax: 0.65, testSeed: 1 },
+    /**
+     * Fahrplan (5.2): je Teilstück Los nach `legs[].pool`, eventAt gleichverteilt, Seed im Testmodus testSeed. Regeln je einfachem
+     * Weg A→D (`paths`): ≥ minWreckPerPath Wracks, ≤ maxAmbushPerPath Hinterhalte; jede Art ≥ 1× im Plan. Verletzt → neu ziehen
+     * (höchstens maxTries), danach `fallback`.
+     */
+    plan: {
+      eventAtMin: 0.35, eventAtMax: 0.65, testSeed: 1, maxTries: 128, maxAmbushPerPath: 1, minWreckPerPath: 1,
+      fallback: { 'A-B': 'wreck', 'A-C': 'trader', 'B-C': 'ambush', 'B-D': 'wreck', 'C-D': 'wreck' } as Partial<Record<LegId, TravelEventKind>>,
+      paths: [['A-B', 'B-D'], ['A-C', 'C-D'], ['A-B', 'B-C', 'C-D'], ['A-C', 'B-C', 'B-D']] as readonly (readonly LegId[])[],
+      /**
+       * Beidrehen (5.3): Bremsen s; Toast-Texte je Art. Darstellung: Besucher (Wrack/Floß) fährt aus approach m heran (in dockTime),
+       * zweiter Glockenschlag nach bellGap s; Plünderungs-Funkenstrom plunderFx s mit plunderFxRate Durchläufen je s
+       */
+      heaveTime: 6, approach: 120, bellGap: 0.7, plunderFx: 1.5, plunderFxRate: 2.3,
+      heaveToast: { wreck: 'Insel dreht bei – ein Wrack treibt heran', trader: 'Insel dreht bei – ein Krämerfloß legt an', ambush: 'Insel dreht bei – Hinterhalt!' } as Record<string, string>,
+    },
+    /**
+     * Wrack (6.2): Insel (Seed aus dem Ereignis), Kantenabstand/Höhe wie Ankerinseln; Deck-Kisten (Abstand von der Wrackmitte m,
+     * Winkel-Streuung), Treibgut (Lage relativ zur Heimatinselmitte, Höhe relativ zur Inselkante); erstes Wrack: Kniff-Rolle.
+     * leaveTime: Wrack treibt nach dem Weiterfahren so lange ab (s, nur Darstellung).
+     */
+    wreck: {
+      radius: 6, plateau: 0.6, depth: 6, edgeGap: 10, yOffset: -3,
+      deckCount: 2, deckPool: ['windmill:glut', 'generator:glut', 'turret:glut', 'pylon:glut'] as readonly string[], deckR: 2.6,
+      driftCount: 2, driftDist: [40, 75] as readonly number[], driftHeight: [-8, 22] as readonly number[], driftSectorDeg: 70,
+      driftMinGap: 15, padClearDeg: 20, beamRange: 220, firstWreckKniff: 'sail' as KniffId, firstWreckGlut: 1,
+      driftPool: ['windmill:glut', 'generator:glut', 'turret:glut', 'pylon:glut'] as readonly string[],
+      leaveTime: 10, bobAmp: 0.25, bobFreq: 0.35,
+    },
+    /**
+     * Händler (7): Planke dockGap m an der Kante, Reichweite des Kontextknopfs (m vom Planken-Ende), Preise (E), Grenzen je Besuch.
+     * Das Floß ist eine kleine Plattform (Radius raftRadius m), Planke plankLength m lang.
+     */
+    trader: {
+      dockGap: 0.6, interactRange: 3, sellCrystal: 20, sellGlut: 35, sellMax: 3,
+      buyPool: ['turret:glut', 'pylon:glut', 'generator:glut', 'windmill:glut'] as readonly string[], buyGlut: 60, partPrice: 1,
+      noLoopFactor: 1.6, maxRows: 6, raftRadius: 3.2, plankLength: 2.2, yOffset: -0.9,
+    },
+    /**
+     * Hinterhalt (8): Vorwarnung/Angriff (s), Gruppen (Richtung relativ, + dirOffset aus dem Ereignis-Seed), Belohnung, Plünderung
+     * (Herz-Anteil, Speicher-Anteil), Weiterfahrt nach resumeDelay s. wave: Wellen-Kennung der Nebenwelle im Kampf-Modul.
+     */
+    ambush: {
+      warningTime: 10, attackTimeout: 120,
+      groups: [{ t: 0, dir: 300, swarmers: 6, bombers: 0 }, { t: 15, dir: 60, swarmers: 4, bombers: 1 }] as readonly WaveGroupDef[],
+      dirOffsets: [0, 90, 180, 270] as readonly number[], hpMul: 1,
+      rewards: [{ kind: 'energy', amount: 30 }] as readonly WaveReward[],
+      rewardPool: ['turret:glut', 'pylon:glut', 'windmill:glut'] as readonly string[],
+      plunderAt: 0.2, plunderShare: 0.4, resumeDelay: 5, wave: 100,
+      /** Belohnungs-Relikt neben dem Herzstein: Winkel (Grad) */
+      rewardAngleDeg: 200,
+    },
     /** Antrieb (4.2): Stufen (Geschwindigkeit voll versorgt m/s, Bedarf E/s), Beschleunigen/Bremsen (s), Kreis */
     drive: {
       drift: { speed: 4, rate: 0 }, cruise: { speed: 8, rate: 1.0 }, full: { speed: 12, rate: 2.5 },
@@ -1173,6 +1227,8 @@ export const TUNING = {
     padLength: 6,
     padWidth: 1.2,
     padClearRadius: 5,
+    /** M5 6.2 Fanghaken: Treibgut hängt sich an, wenn die Gleitermitte näher als radius m kommt; höchstens max; Rückkehr s */
+    snag: { radius: 3.5, max: 2, returnTime: 4, ropeDrop: 2.2, ropeGap: 1.1, returnArc: 3 },
     /** Liegeplatz: Gleitermitte so weit vom Fußpunkt entlang des Stegs (m), Höhe der Gleitermitte über den Planken (m) */
     dockOffset: 1.8,
     rideHeight: 0.7,
@@ -1355,7 +1411,7 @@ export type AutoLevel = 'normal' | 'strong' | 'off';
 /** Welle der Mission (Spezifikation M3 4.2): Gruppen mit Zeitversatz (s nach Angriffsbeginn), Richtung (Grad) und Inhalt. */
 export interface WaveGroupDef { t: number; dir: number; swarmers: number; bombers: number }
 /** M4: Kniff-IDs (Spezifikation M4 2.2) */
-export type KniffId = 'beltSlot' | 'stack' | 'reserve' | 'regen' | 'windmill' | 'generator';
+export type KniffId = 'beltSlot' | 'stack' | 'reserve' | 'regen' | 'windmill' | 'generator' | 'sail';
 export type MissionId = 'm1' | 'm2';
 /** M5: Wegpunkte, Teilstücke, Fahrtstufen, Ereignisarten */
 export type NodeId = 'A' | 'B' | 'C' | 'D' | 'E' | 'F';
@@ -1364,7 +1420,7 @@ export type DriveStage = 'drift' | 'cruise' | 'full';
 export type TravelEventKind = 'wreck' | 'trader' | 'ambush' | 'calm';
 export interface AnchorDef { seed: number; radius: number; plateau: number; depth: number; edgeGap: number; yOffset: number }
 export interface TravelNodeDef { id: NodeId; name: string; kind: 'mission' | 'rest' | 'locked'; mission?: string; map: { x: number; y: number }; anchor: AnchorDef | null }
-export interface TravelLegDef { id: LegId; a: NodeId; b: NodeId; length: number; heading: number; region: string; mission?: string; locked?: boolean }
+export interface TravelLegDef { id: LegId; a: NodeId; b: NodeId; length: number; heading: number; region: string; mission?: string; locked?: boolean; pool?: Partial<Record<TravelEventKind, number>> }
 /** Relikt-Fundort: island 'home' = Heimatinsel, 'neighbor' = Mooszahn (Ankerinsel von A), sonst Ankerinsel des Wegpunkts */
 export interface RelicSpawnDef { id: string; island: 'home' | 'neighbor' | NodeId; r: number; angleDeg: number; building: string; variant: string }
 export interface KniffFindDef {

@@ -62,7 +62,14 @@ export interface MissionData {
   /** Restzeit der Phase (s, Simulationszeit) */
   timer: number;
   stats: { kills: number; escaped: number; lost: number; time: number };
+  /**
+   * M5 8.1: Nebenwelle (Hinterhalt) – solange gesetzt, laufen warning/attack ohne Missionsdaten (wavesDone, Statistik) zu ändern;
+   * danach kehrt die Phase nach `prev` zurück. dirOffset (Grad) und reward (Relikt-Schlüssel) aus dem Ereignis-Seed.
+   */
+  side?: SideWave | null;
 }
+
+export interface SideWave { kind: 'ambush'; dirOffset: number; reward: string; prev: MissionPhase }
 
 /** Gleiter-Zustand im Speicherstand (M3 6/10) – die Flug-Logik liefert ein eigenes Arbeitspaket. */
 export interface GliderData {
@@ -166,7 +173,7 @@ export type SimEvent =
   /** M3.1 Nachbesserung (Lead C): Ruhe beginnt nach einer Welle, in der ein Kreis gedrosselt war (Hinweis „mehr Erzeuger bauen“) */
   | { kind: 'energyShort' }
   /** M4: Kniff gelernt (Welle, Fund, Debug), Werkbank-Auftrag begonnen/fertig/abgebrochen */
-  | { kind: 'kniffLearned'; id: KniffId; source: 'wave' | 'find' | 'debug' | 'migrate' }
+  | { kind: 'kniffLearned'; id: KniffId; source: 'wave' | 'find' | 'debug' | 'migrate' | 'event' }
   | { kind: 'kniffDone'; id: KniffId; level: number }
   | { kind: 'jobStart'; id: KniffId; level: number }
   | { kind: 'jobCancel'; id: KniffId; refund: number }
@@ -660,7 +667,7 @@ export class BaseSim {
   // ---------- M4: Kniffe und Werkbank ----------
 
   /** Kniff lernen (Welle, Fund, Debug). Gibt die gelernten Stufen zurück. */
-  learnKniff(id: KniffId, n = 1, source: 'wave' | 'find' | 'debug' | 'migrate' = 'debug'): number {
+  learnKniff(id: KniffId, n = 1, source: 'wave' | 'find' | 'debug' | 'migrate' | 'event' = 'debug'): number {
     const got = this.progress.learn(id, n);
     if (got > 0) this.events.push({ kind: 'kniffLearned', id, source });
     return got;
@@ -691,6 +698,52 @@ export class BaseSim {
     this.stored = Math.min(this.stored + refund, this.capacity);
     this.events.push({ kind: 'jobCancel', id: j.id, refund });
     return true;
+  }
+
+  /**
+   * M5 7.2 Fertigteil: nächste Stufe des Kniffs sofort fertig (ohne Energie und Zeit). Läuft gerade ein Auftrag desselben Kniffs,
+   * wird er beendet und `drawn` voll erstattet. Gibt die Erstattung zurück (−1 = keine ausbaubare Stufe).
+   */
+  finishKniffNow(id: KniffId): number {
+    if (this.progress.open(id) <= 0) return -1;
+    const j = this.progress.job;
+    let refund = 0;
+    if (j && j.id === id) { refund = j.drawn; this.progress.job = null; this.stored = Math.min(this.capacity, this.stored + refund); }
+    this.completeKniff(id, 1);
+    return refund;
+  }
+
+  /**
+   * M5 6.2 Bergegut: Relikt in den Gürtel, sonst als Funke in die Truhe; 'full' = beides voll (Aufrufer lässt es liegen bzw. legt
+   * es ab). (x, y, z): Startpunkt des Funkens.
+   */
+  giveSalvage(key: RelicKey, x: number, y: number, z: number): 'belt' | 'vault' | 'full' {
+    if (this.belt.canAdd(key)) { this.belt.add(key, 1); this.events.push({ kind: 'pickedUp', key }); return 'belt'; }
+    if (this.toVault(key, x, y, z)) return 'vault';
+    this.events.push({ kind: 'beltFull', key, spawn: null, reason: this.belt.fullReason(key) ?? 'slots', vaultFull: this.vaultSocket() >= 0 });
+    return 'full';
+  }
+
+  /** M5 7.2: Relikt abgeben (Händler) – erst aus dem Gürtel, dann aus der Truhe. */
+  takeRelic(key: RelicKey): boolean {
+    if (this.belt.count(key) > 0) return this.belt.remove(key, 1) === 1;
+    if (this.vault.count(key) > 0) return this.vault.remove(key, 1) === 1;
+    return false;
+  }
+
+  /** Bestand einer Relikt-Art in Gürtel + Truhe */
+  relicCount(key: RelicKey): number { return this.belt.count(key) + this.vault.count(key); }
+
+  /** Passt ein Relikt in Gürtel oder Truhe? */
+  canStore(key: RelicKey): boolean { return this.belt.canAdd(key) || (this.vaultSocket() >= 0 && this.vault.canAccept(key)); }
+
+  /** M5 8.2 Plünderung: Anteil des Speichers geht verloren (Guthaben anteilig). Gibt die Menge zurück. */
+  plunder(share: number): number {
+    const take = Math.max(0, Math.min(1, share)) * this.stored;
+    const k = this.stored > 1e-9 ? (this.stored - take) / this.stored : 0;
+    this.stored -= take;
+    for (const c of this.circles) c.credit *= k;
+    return take;
   }
 
   /** M4 2.5: Fund-Kniff aufsammeln (einmalig je Fund). */
@@ -983,6 +1036,8 @@ export class BaseSim {
 
   /** Schritt 4 + 5: Bau und Reparatur (Kreis Wartung, automatische Aufträge im Kampf wartend), Abriss, Relikt-Rückkehr, Zeit, Bilanz, Kreise. */
   endStep(h: number) {
+    // M5 5.4: Zugsegel senkt den Antriebs-Bedarf (exakt 1 ohne Ausbau)
+    this.voyage.rateMul = this.progress.sailMul;
     const hpRate = TUNING.build.repair.hpPerSec;
     // nach einer Niederlage läuft keine Auto-Wartung (auch keine im Kampf angelegten automatischen Aufträge)
     const lost = this.mission.phase === 'lost';

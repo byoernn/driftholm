@@ -21,7 +21,7 @@ describe('M5 Speicher v5', () => {
     expect(TUNING.save.version).toBe(5);
     const sim = wonSim();
     sim.voyage.setSeed(12345);
-    sim.voyage.depart('B');
+    sim.voyage.depart('B', 'calm');
     steps(sim, 120 * 60);
     expect(sim.voyage.node).toBe('B');
     const f = roundTrip(sim);
@@ -35,7 +35,7 @@ describe('M5 Speicher v5', () => {
 
   it('R43: Laden mitten in der Fahrt (sailing): Strecke ± 0,1 m, gezogen ± 0,1 E, beschleunigt aus dem Stand, kommt an', () => {
     const sim = wonSim();
-    sim.voyage.depart('B');
+    sim.voyage.depart('B', 'calm');
     steps(sim, 40 * 60);
     const tr = sim.voyage.trip!;
     expect(tr.status).toBe('sailing');
@@ -54,14 +54,14 @@ describe('M5 Speicher v5', () => {
 
   it('R43: Ablegen wird als Fahrt am Anfang geladen, Anlegen als Ankunft im nächsten Schritt', () => {
     const a = wonSim();
-    a.voyage.depart('C');
+    a.voyage.depart('C', 'calm');
     steps(a, 60);
     expect(a.voyage.trip!.status).toBe('undocking');
     const fa = roundTrip(a);
     expect(fa.voyage.trip).toMatchObject({ status: 'sailing', dist: 0, from: 'A', to: 'C' });
 
     const b = wonSim();
-    b.voyage.depart('C');
+    b.voyage.depart('C', 'calm');
     b.voyage.advance(10000);
     for (let i = 0; i < 60 * 60 && b.voyage.trip!.status !== 'docking'; i++) steps(b, 1);
     expect(b.voyage.trip!.status).toBe('docking');
@@ -151,7 +151,7 @@ describe('M5 Speicher v5', () => {
 describe('M5 Speicher v5 – Fahrt in laufender Mission', () => {
   it('R45: Fahrt im Stand, aber Mission 2 läuft (Ruhe) → Fahrt verworfen, Wegpunkt bleibt', () => {
     const sim = wonSim();
-    sim.voyage.depart('B');
+    sim.voyage.depart('B', 'calm');
     steps(sim, 30 * 60);
     const raw = JSON.parse(JSON.stringify(serialize(sim, 0)));
     raw.missionId = 'm2';
@@ -161,5 +161,79 @@ describe('M5 Speicher v5 – Fahrt in laufender Mission', () => {
     expect(f.mission.phase).toBe('calm');
     expect(f.voyage.trip).toBeNull();
     expect(f.voyage.node).toBe('A');
+  });
+});
+
+describe('M5 Speicher v5 – Ereignis-Zustände (Etappe 2, 11.1/11.3)', () => {
+  /** bis zum angelegten Ereignis fahren */
+  const toEvent = (sim: BaseSim, kind: 'wreck' | 'trader' | 'ambush') => {
+    sim.voyage.depart('B', kind);
+    sim.voyage.advance(10000);
+    for (let i = 0; i < 60 * 60 && !(sim.voyage.trip!.status === 'event' && sim.voyage.trip!.event!.phase === 'active'); i++) steps(sim, 1);
+    expect(sim.voyage.trip!.event!.phase).toBe('active');
+  };
+  it('R43: Wrack – angelegt geladen, genommene Teile fehlen, Treibgut am Haken liegt wieder am Platz', () => {
+    const sim = wonSim();
+    toEvent(sim, 'wreck');
+    const ev = sim.voyage.trip!.event!;
+    ev.taken.push('deck0');
+    ev.hooked.push('drift1');
+    const f = roundTrip(sim);
+    expect(f.voyage.trip!.status).toBe('event');
+    expect(f.voyage.trip!.event).toMatchObject({ kind: 'wreck', phase: 'active', taken: ['deck0'], hooked: [], seed: ev.seed });
+    expect(f.voyage.held).toBe(true);
+  });
+  it('R43: Händler – Zähler bleiben; Härtung: sold geklemmt, unbekannte Teile/Arten verworfen', () => {
+    const sim = wonSim();
+    toEvent(sim, 'trader');
+    const ev = sim.voyage.trip!.event!;
+    ev.sold = 2; ev.bought = true;
+    let f = roundTrip(sim);
+    expect(f.voyage.trip!.event).toMatchObject({ kind: 'trader', phase: 'active', sold: 2, bought: true, part: false });
+    const raw = JSON.parse(JSON.stringify(serialize(sim, 0)));
+    raw.voyage.trip.event.sold = 50;
+    f = new BaseSim();
+    expect(applySave(f, raw)).toBe(true);
+    expect(f.voyage.trip!.event!.sold).toBe(TUNING.travel.trader.sellMax);
+    raw.voyage.trip.event = { kind: 'wreck', taken: ['deck0', 'boom', 3, 'deck0'], phase: 'active' };
+    f = new BaseSim();
+    expect(applySave(f, raw)).toBe(true);
+    expect(f.voyage.trip!.event!.taken).toEqual(['deck0']);
+    raw.voyage.trip.event = { kind: 'drache', phase: 'active' };
+    f = new BaseSim();
+    expect(applySave(f, raw)).toBe(true);
+    expect(f.voyage.trip!.event!.kind).toBe('calm');
+    expect(f.voyage.trip!.status).not.toBe('event');
+  });
+  it('R43/8.3: Hinterhalt im Checkpoint – Nebenwelle (side) und Ereignis aktiv, Herz ≥ 1; ohne Ergebnis bleibt die Fahrt beigedreht', () => {
+    const sim = wonSim();
+    toEvent(sim, 'ambush');
+    sim.mission.phase = 'warning';
+    sim.mission.side = { kind: 'ambush', dirOffset: 90, reward: 'turret:glut', prev: 'won' };
+    sim.checkpoint = JSON.parse(JSON.stringify(serialize(sim, 0)));
+    sim.mission.phase = 'attack';
+    const f = roundTrip(sim);
+    expect(f.mission.phase).toBe('warning');
+    expect(f.mission.side).toMatchObject({ kind: 'ambush', dirOffset: 90, reward: 'turret:glut', prev: 'won' });
+    expect(f.voyage.trip!.status).toBe('event');
+    expect(f.voyage.trip!.event).toMatchObject({ kind: 'ambush', phase: 'active', outcome: '' });
+    // ungültige Lage/Belohnung → verworfen bzw. auf erlaubte Werte
+    const raw = JSON.parse(JSON.stringify(serialize(sim, 0)));
+    raw.checkpoint.mission.side = { kind: 'ambush', dirOffset: 45, reward: 'rakete', prev: 'won' };
+    const g = new BaseSim();
+    expect(applySave(g, raw)).toBe(true);
+    if (g.mission.side) {
+      expect(TUNING.travel.ambush.dirOffsets).toContain(g.mission.side.dirOffset);
+      expect(TUNING.travel.ambush.rewardPool).toContain(g.mission.side.reward);
+    }
+  });
+  it('Zugsegel überlebt Speichern/Laden (learned/done) und wirkt nach dem Laden auf den Antrieb', () => {
+    const sim = wonSim();
+    sim.progress.learn('sail', 1); sim.progress.complete('sail', 1);
+    const f = roundTrip(sim);
+    expect(f.progress.done.sail).toBe(1);
+    f.voyage.depart('B', 'calm');
+    steps(f, 1);
+    expect(f.voyage.rateMul).toBeCloseTo(0.8, 9);
   });
 });

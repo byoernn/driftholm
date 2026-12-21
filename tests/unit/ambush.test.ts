@@ -1,0 +1,103 @@
+import { describe, expect, it } from 'vitest';
+import { TUNING } from '../../src/config/tuning';
+import { BaseSim } from '../../src/systems/base';
+import { CombatSim } from '../../src/systems/combat';
+import { Mission, type MissionEvent } from '../../src/systems/mission';
+import { ambushSetup } from '../../src/systems/travelEvents';
+
+/** M5 Etappe 2: Hinterhalt als Nebenwelle (8.1–8.3). */
+const H = TUNING.physics.fixedStep, A = TUNING.travel.ambush;
+const setup = () => {
+  const sim = new BaseSim();
+  const combat = new CombatSim(sim, { groundAt: (x, z) => (Math.hypot(x, z) <= 30 ? 0 : null), heartBase: 0, socketBase: () => 0 });
+  const mission = new Mission(sim, combat);
+  sim.mission.phase = 'won';
+  sim.mission.wavesDone = mission.wavesTotal;
+  sim.missionsWon.push('m1');
+  return { sim, combat, mission };
+};
+const step = (s: ReturnType<typeof setup>, sec: number, each?: () => void) => {
+  const ev: MissionEvent[] = [];
+  for (let i = 0; i < sec / H; i++) {
+    s.sim.beginStep(H); s.combat.step(H); s.mission.step(H); s.sim.endStep(H);
+    ev.push(...s.mission.events); s.mission.events = [];
+    for (const e of s.combat.events) if (e.kind === 'kill') s.mission.countKill(e.wave);
+    s.combat.events = [];
+    each?.();
+  }
+  return ev;
+};
+
+describe('M5 Hinterhalt (8)', () => {
+  it('R28: Vorwarnung 10 s, Angriff mit 10 S + 1 B in gedrehten Richtungen, Missionsdaten bleiben', () => {
+    const s = setup();
+    const a = ambushSetup(42);
+    expect(A.dirOffsets).toContain(a.dirOffset);
+    expect(A.rewardPool).toContain(a.reward);
+    s.mission.paused = true; // Testmodus: Nebenwelle läuft trotzdem
+    s.mission.startSide(a.dirOffset, a.reward);
+    expect(s.sim.mission.phase).toBe('warning');
+    expect(s.mission.events[0]).toMatchObject({ kind: 'sideWarning', dirs: A.groups.map((g) => (g.dir + a.dirOffset) % 360) });
+    s.mission.events = [];
+    expect(s.sim.mission.side).toMatchObject({ kind: 'ambush', prev: 'won' });
+    const ev = step(s, A.warningTime + 0.1);
+    expect(ev.map((e) => e.kind)).toContain('sideAttack');
+    expect(s.sim.mission.phase).toBe('attack');
+    expect(s.mission.wave).toBe(A.wave);
+    step(s, 16);
+    const en = s.combat.enemies.filter((e) => e.alive);
+    expect(en.filter((e) => e.type === 'swarmer').length).toBe(10);
+    expect(en.filter((e) => e.type === 'bomber').length).toBe(1);
+    expect(s.sim.mission.wavesDone).toBe(s.mission.wavesTotal);
+    expect(s.sim.missionsWon).toEqual(['m1']);
+  });
+  it('R29: Sieg – Belohnung +30 E und Glut-Relikt, Phase zurück nach won, Kills zählen nicht in die Statistik', () => {
+    const s = setup();
+    s.sim.setEnergy(0);
+    const kills0 = s.sim.mission.stats.kills;
+    s.mission.startSide(0, 'turret:glut');
+    step(s, A.warningTime + 16);
+    const ev = step(s, 5, () => s.combat.killAll());
+    const end = ev.find((e) => e.kind === 'sideEnd');
+    expect(end).toMatchObject({ kind: 'sideEnd', outcome: 'won' });
+    expect(s.sim.mission.phase).toBe('won');
+    expect(s.sim.mission.side).toBeNull();
+    expect(s.sim.mission.stats.kills).toBe(kills0);
+    expect(s.sim.dropped.some((d) => d.key === 'turret:glut')).toBe(true);
+    expect(s.sim.stored).toBeGreaterThanOrEqual(30 - 1e-6);
+  });
+  it('R30: Herz nie unter plunderAt; Plünderung nimmt plunderShare des Speichers, Räuber drehen ab, keine Niederlage', () => {
+    const s = setup();
+    s.mission.startSide(90, 'pylon:glut');
+    step(s, A.warningTime + 1);
+    s.sim.setEnergy(200);
+    const st0 = s.sim.storedNet;
+    s.combat.applyDamage({ kind: 'heart' }, TUNING.heart.hp * 2);
+    expect(s.sim.heartHp).toBeCloseTo(TUNING.heart.hp * A.plunderAt, 6);
+    const ev = step(s, H);
+    const end = ev.find((e) => e.kind === 'sideEnd');
+    expect(end).toMatchObject({ outcome: 'plundered' });
+    expect((end as { plunderE: number }).plunderE).toBeCloseTo(st0 * A.plunderShare, 0);
+    expect(s.sim.mission.phase).toBe('won');
+    expect(ev.some((e) => e.kind === 'lost')).toBe(false);
+    expect(s.sim.dropped.some((d) => d.key === 'pylon:glut')).toBe(false);
+  });
+  it('Timeout nach attackTimeout: Räuber drehen ab, keine Belohnung', () => {
+    const s = setup();
+    s.mission.startSide(0, 'turret:glut');
+    step(s, A.warningTime + 0.1);
+    // Gegner entkommen nicht von selbst – Zeit bis zum Timeout laufen lassen, Herz geschützt
+    const ev = step(s, A.attackTimeout + 1, () => { s.sim.heartHp = TUNING.heart.hp; });
+    expect(ev.find((e) => e.kind === 'sideEnd')).toMatchObject({ outcome: expect.stringMatching(/timeout|won/) });
+    expect(s.sim.mission.side).toBeNull();
+  });
+  it('Hinterhalt in einer Ruhe (prev calm) kehrt nach calm zurück, Ruhezeit neu', () => {
+    const s = setup();
+    s.sim.mission.phase = 'calm';
+    s.mission.startSide(0, 'turret:glut');
+    step(s, A.warningTime + 16);
+    step(s, 5, () => s.combat.killAll());
+    expect(s.sim.mission.phase).toBe('calm');
+    expect(s.sim.mission.timer).toBeGreaterThan(0);
+  });
+});

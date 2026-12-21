@@ -9,7 +9,9 @@ import { BUILDING_NAMES, buildingStats, fmt, VARIANT_NAMES, type BuildingType, t
  */
 export type RowId = 'enter' | 'auto' | 'toggle' | 'repair' | 'demolish' | 'cancel' | 'close'
   /** M4: Herzstein → Werkbank-Tafel; Werkbank-Zeilen (Kniff ausbauen, Auftrag abbrechen, blättern). M5: Herzstein → Himmelskarte */
-  | 'workbench' | 'kniff' | 'jobCancel' | 'more' | 'map';
+  | 'workbench' | 'kniff' | 'jobCancel' | 'more' | 'map'
+  /** M5 5.3/6.3: Weiterfahren (Herzstein, Händler) und Wrack-Rückfrage; 7.2 Tausch-Tafel */
+  | 'continue' | 'confirmGo' | 'back' | 'sell' | 'buy' | 'part' | 'scroll' | 'give';
 
 export interface MenuRow {
   id: RowId;
@@ -23,6 +25,8 @@ export interface MenuRow {
   glutLoss: boolean;
   /** M4 Werkbank: Kniff der Zeile */
   kniff?: KniffId;
+  /** M5 Tausch-Tafel: Relikt-Schlüssel der Zeile */
+  key?: string;
 }
 
 /** Erzeugung/Verbrauch eines Gebäudetyps als Text (Infofeld, Infokopf). */
@@ -94,6 +98,10 @@ export interface HeartMenuInput {
    * (z. B. „Ablegen nach dem Sieg“)
    */
   mapLabel?: string; mapSub?: string;
+  /** M5 5.3: Zeile „Weiterfahren“ (nur während eines Wrack-/Händler-Ereignisses); reason ≠ '' → grau */
+  cont?: { reason: string; sub: string } | null;
+  /** M5 6.3: Rückfrage statt der Zeilen – Zeile „Trotzdem weiterfahren“, darunter dieser Text („Noch n Bergegüter draußen“) */
+  confirm?: string | null;
 }
 
 /** Gebäudemenü am Herzstein (M5 3.1): Reparieren, Werkbank, Himmelskarte, Schließen – kein Abriss. */
@@ -101,6 +109,11 @@ export function heartMenuRows(sim: HeartMenuInput): MenuRow[] {
   const H = TUNING.heart;
   const rows: MenuRow[] = [];
   const row = (id: RowId, label: string, sub = '', enabled = true, reason = '', glutLoss = false) => rows.push({ id, label, sub, enabled, reason, glutLoss });
+  if (sim.confirm) {
+    row('confirmGo', 'Trotzdem weiterfahren', sim.confirm);
+    row('back', 'Zurück');
+    return rows;
+  }
   if (sim.heartRepairing) row('repair', 'Reparieren', '', false, `Wird repariert – ${Math.round((sim.heartHp / H.hp) * 100)} %`);
   else if (sim.heartHp >= H.hp - 1e-6) row('repair', 'Reparieren', '', false, 'Unbeschädigt');
   else row('repair', 'Reparieren', `≈ ${Math.round(sim.heartRepairCost())} E`);
@@ -111,6 +124,7 @@ export function heartMenuRows(sim: HeartMenuInput): MenuRow[] {
     if (sim.inCombat && TUNING.progress.holdInCombat) row('workbench', 'Werkbank', '', false, 'Werkbank ruht im Kampf');
     else row('workbench', 'Werkbank', sub);
   }
+  if (sim.cont) row('continue', 'Weiterfahren', sim.cont.sub, !sim.cont.reason, sim.cont.reason);
   // M5 3.1: die Himmelskarte ersetzt „Sturmkante beginnen“ – immer ansehbar (auch im Kampf und unterwegs)
   row('map', sim.mapLabel ?? 'Himmelskarte', sim.mapSub ?? '');
   row('close', 'Schließen');

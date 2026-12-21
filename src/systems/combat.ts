@@ -445,6 +445,8 @@ export class CombatSim {
       // außerhalb einer Welle (calm/won) zerbricht der Herzstein nie (Nachbesserung M3): Schaden höchstens bis minHpOutsideWave
       const ph = this.sim.mission.phase;
       if (ph === 'calm' || ph === 'won') dmg = Math.max(0, Math.min(dmg, this.sim.heartHp - TUNING.heart.minHpOutsideWave));
+      // M5 8.2: im Hinterhalt sinkt der Herzstein nie unter plunderAt (dort plündern die Räuber statt zu siegen)
+      else if (this.sim.mission.side) dmg = Math.max(0, Math.min(dmg, this.sim.heartHp - TUNING.travel.ambush.plunderAt * TUNING.heart.hp));
       this.sim.damageHeart(dmg);
     }
     else if (target.kind === 'socket') this.sim.hitSocket(target.id, dmg);
