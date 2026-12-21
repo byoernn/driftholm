@@ -583,7 +583,10 @@ export const TUNING = {
     /** Touch (Nachbesserung M3): Platz 40 px (≈ 70 % Fläche von 48 px, Tippziel ≥ 40 px), direkt unter Energie-/Wellenzeile;
      *  im Turm und im Gleiter ausgeblendet; im Angriff halbtransparent, nach Berührung so lange voll (s, Echtzeit) */
     slotPxTouch: 40,
-    attackOpacityTouch: 0.75,
+    /** M4 Nachbesserung L1: Touch in Vorwarnung/Angriff kompakt – sichtbarer Ring combatSlotPx (Tippziel bleibt slotPxTouch durch
+     *  Innenabstand), Deckkraft combatOpacityTouch, solange nicht berührt (nach Berührung touchFullTime s voll) */
+    combatSlotPx: 32,
+    combatOpacityTouch: 0.55,
     touchFullTime: 2,
     /** Hinweis „Gürtel voll“ höchstens so oft (s, Echtzeit) */
     fullToastCooldown: 3,
@@ -604,6 +607,9 @@ export const TUNING = {
     lockedHintCooldown: 3,
     /** M4 3.4: Touch-Layout ein-/zweireihig (px) */
     touchLayout: { gapPx: 3, padPx: 5, ctxReservePx: 160, sideMarginPx: 12, cols2Row: 4, toastGapPx: 6, storeTabPx: 40, topPx: 50, toastMinTopPx: 124, rightPx: 18, prioRightPx: 198 },
+    /** M4 Nachbesserung L1: zweireihiger Touch-Gürtel ist eingeklappt (eine Reihe: Reihe des gewählten Platzes); die Lasche rechts
+     *  (Tippziel tabPx × slotPxTouch) klappt die andere Reihe für expandTime s (Echtzeit) auf; Berührung des Gürtels verlängert */
+    fold: { expandTime: 4, tabPx: 40 },
   },
   /** HUD (Spezifikation 7) – alle Zeiten in Echtzeit */
   ui: {

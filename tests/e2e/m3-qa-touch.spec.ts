@@ -127,7 +127,7 @@ test.describe('QA M3 Touch – Kampf und Gleiter', () => {
       await ringOfEnemies(page);
       await adv(page, 40);
       await check('fuss-angriff', true);
-      // Gürtel zu Fuß: kompakt direkt unter Energie-/Wellenzeile, nicht in der Bildmitte, im Angriff gedämpft
+      // Gürtel zu Fuß: kompakt direkt unter Energie-/Wellenzeile, nicht in der Bildmitte, im Angriff kompakt und gedämpft (M4 L1)
       const belt = await beltInfo(page);
       log(`QA-T1 ${label} Gürtel`, belt);
       expect(belt.display).not.toBe('none');
@@ -136,7 +136,7 @@ test.describe('QA M3 Touch – Kampf und Gleiter', () => {
       expect(belt.top - belt.aboveBottom).toBeLessThan(16);
       // M4 3.4: bei 640×360 zwei Reihen à 4 (Unterkante 50 + 87 px), sonst einreihig
       expect(belt.bottom).toBeLessThan(size.height < 380 && size.width < 700 ? TUNING.belt.touchLayout.topPx + 2 * TUNING.belt.slotPxTouch + 20 : size.height * 0.3);
-      expect(Number(belt.opacity)).toBeCloseTo(TUNING.belt.attackOpacityTouch, 2);
+      expect(Number(belt.opacity)).toBeCloseTo(TUNING.belt.combatOpacityTouch, 2);
       // Trefferbox zeigt in der Mission die besiegten Räuber, nicht Ballontreffer
       expect((await st(page)).hud.scoreText).toMatch(/^Räuber besiegt: \d+$/);
       // 3× per echtem Tap verweigert

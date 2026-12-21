@@ -69,8 +69,10 @@ export interface HudState {
   score: number; barrel?: { x: number; y: number } | null; gamepad: boolean; touch: boolean;
   /** Beschriftung des Zählers oben rechts: „Treffer“ (Übungsballons) bzw. „Räuber besiegt:“ (Mission läuft) */
   scoreLabel: string;
-  /** Angriff läuft (Touch: Gürtel halbtransparent) */
+  /** Angriff läuft */
   attack: boolean;
+  /** Vorwarnung oder Angriff (Touch: Gürtel kompakt und gedämpft, M4 Nachbesserung L1) */
+  combat: boolean;
   energy: { stored: number; capacity: number; netSmoothed: number; starved: boolean; wind: number };
   time: { step: 'slow' | 'normal' | 'fast'; display: number; sinceChange: number; reserve: number; reserveMax: number; denied: boolean };
   /**
@@ -162,6 +164,11 @@ export class Hud {
   private layoutSig = '';
   /** Ergebnis der Layout-Rechnung 3.4 (Debug state().belt.layout) */
   beltLayout = { rows: 1, cols: 8 };
+  /** M4 Nachbesserung L1: Lasche „+4“ am zweireihigen Touch-Gürtel, Restzeit aufgeklappt (s, Echtzeit), Zustand für Debug */
+  readonly beltTab = document.createElement('div');
+  private beltExpand = 0;
+  private foldSig = -1;
+  beltView = { shownRows: 1, folded: false, expanded: false, compact: false, tab: false };
   private labelEls: { root: HTMLElement; mark: HTMLElement; ring: SVGCircleElement; ringBox: HTMLElement; hp: HTMLElement; hpFill: HTMLElement; icon: HTMLElement; last: string; shown: boolean; lx: number; ly: number; lprog: number; lhp: number }[] = [];
   private lastHint = '';
   private hitTimer = 0;
@@ -243,7 +250,21 @@ export class Hud {
     document.documentElement.style.setProperty('--prio-touch', `${TUNING.energy.priority.touchTargetPx}px`);
     document.documentElement.style.setProperty('--prio-dim', String(TUNING.energy.priority.touchDimOpacity));
     // Berührung macht den (im Angriff halbtransparenten) Gürtel kurz voll sichtbar – Capture, weil die Plätze selbst stoppen
-    this.beltEl.addEventListener('pointerdown', () => { this.beltTouchTimer = TUNING.belt.touchFullTime; }, { capture: true });
+    this.beltEl.addEventListener('pointerdown', () => {
+      this.beltTouchTimer = TUNING.belt.touchFullTime;
+      if (this.beltExpand > 0) this.beltExpand = TUNING.belt.fold.expandTime;
+    }, { capture: true });
+    // L1: Lasche klappt die andere Reihe auf bzw. wieder zu (reine Anzeige, keine Spielaktion)
+    document.documentElement.style.setProperty('--belt-tab', `${TUNING.belt.fold.tabPx}px`);
+    document.documentElement.style.setProperty('--slot-combat-inset', `${(TUNING.belt.slotPxTouch - TUNING.belt.combatSlotPx) / 2}px`);
+    this.beltTab.className = 'belt-tab';
+    this.beltTab.innerHTML = '<span></span>';
+    this.beltTab.style.display = 'none';
+    this.beltTab.addEventListener('pointerdown', (e) => {
+      e.preventDefault(); e.stopPropagation();
+      this.toggleBeltFold();
+    });
+    this.beltEl.appendChild(this.beltTab);
     for (let i = 0; i < TUNING.belt.slotsMax; i++) {
       const el = document.createElement('div');
       el.className = 'slot empty';
@@ -523,7 +544,14 @@ export class Hud {
     });
   }
 
-  setBackend(name: string) { this.backend.textContent = name; }
+  /** L2: Backend-Kennung (Desktop immer, Touch nur mit ?debug – Klasse show-backend am body) */
+  setBackend(name: string, debug = false) { this.backend.textContent = name; document.body.classList.toggle('show-backend', debug); }
+
+  /** L1: Lasche des eingeklappten Touch-Gürtels – andere Reihe für fold.expandTime s auf- bzw. wieder zuklappen. */
+  toggleBeltFold() {
+    this.beltExpand = this.beltExpand > 0 ? 0 : TUNING.belt.fold.expandTime;
+    this.beltTouchTimer = TUNING.belt.touchFullTime;
+  }
 
   setHint(html: string) {
     if (html !== this.lastHint) { this.hint.innerHTML = html; this.lastHint = html; }
@@ -616,6 +644,7 @@ export class Hud {
     if (sig !== this.beltSig) {
       this.beltSig = sig;
       this.beltIdle = 0;
+      this.foldSig = -1; // className wird unten neu gesetzt – Einklappen (L1) danach neu anwenden
       const locked = store === 'belt' && TUNING.belt.showLocked;
       this.slotEls.forEach((el, i) => {
         const slot = i < s.belt.slots.length ? s.belt.slots[i] : null;
@@ -657,9 +686,29 @@ export class Hud {
     // M4 3.4: Touch – Gürtel ausgeblendet, solange Gebäudemenü oder Werkbank-Tafel offen sind
     const beltVisible = (s.mode === 'foot' || s.viewOpen) && !(s.touch && s.menuOpen);
     this.beltTouchTimer = Math.max(0, this.beltTouchTimer - dt);
+    // M4 Nachbesserung L1: zweireihig → eingeklappt (Reihe des gewählten Platzes) mit Lasche; im Kampf kompakt und gedämpft
+    const cols = TUNING.belt.touchLayout.cols2Row;
+    const foldable = s.touch && this.beltLayout.rows === 2 && !s.viewOpen && beltVisible;
+    this.beltExpand = foldable ? Math.max(0, this.beltExpand - dt) : 0;
+    const expanded = foldable && this.beltExpand > 0;
+    const folded = foldable && !expanded;
+    const shownRow = Math.max(0, Math.floor(s.belt.selected / cols));
+    const compact = s.touch && s.combat && !s.viewOpen;
+    const fsig = (folded ? 1 : 0) + (expanded ? 2 : 0) + (foldable ? 4 : 0) + (compact ? 8 : 0) + shownRow * 16;
+    if (fsig !== this.foldSig) {
+      this.foldSig = fsig;
+      for (let i = 0; i < this.slotEls.length; i++) this.slotEls[i].classList.toggle('folded', folded && Math.floor(i / cols) !== shownRow);
+      this.beltTab.style.display = foldable ? '' : 'none';
+      this.beltTab.classList.toggle('open', expanded);
+      (this.beltTab.firstElementChild as HTMLElement).textContent = expanded ? '▴' : `+${cols}`;
+      this.beltEl.classList.toggle('compact', compact);
+      this.beltEl.classList.toggle('folded', folded);
+      const bv = this.beltView;
+      bv.shownRows = folded ? 1 : this.beltLayout.rows; bv.folded = folded; bv.expanded = expanded; bv.compact = compact; bv.tab = foldable;
+    }
     let bo = '1';
     if (!beltVisible) bo = '0';
-    else if (s.touch) { if (s.attack && !s.viewOpen && this.beltTouchTimer <= 0) bo = String(TUNING.belt.attackOpacityTouch); }
+    else if (s.touch) { if (compact && this.beltTouchTimer <= 0 && !expanded) bo = String(TUNING.belt.combatOpacityTouch); }
     else if (!s.viewOpen && this.beltIdle >= TUNING.belt.dimAfter) bo = String(TUNING.belt.dimOpacity);
     if (this.beltEl.style.opacity !== bo) this.beltEl.style.opacity = bo;
     this.beltEl.classList.toggle('hidden', !beltVisible);

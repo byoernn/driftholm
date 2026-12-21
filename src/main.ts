@@ -242,7 +242,7 @@ async function boot() {
   rig.yaw = 0;
   const targets = new Targets(scene);
   const hud = new Hud();
-  hud.setBackend(backendName);
+  hud.setBackend(backendName, params.has('debug'));
   const sfx = new Sfx();
   const timeCtl = new TimeControl();
   const view = new BuildViewState();
@@ -2108,7 +2108,7 @@ async function boot() {
 
   const touchCtx: TouchContext = { mode: 'foot', paused: false, interactLabel: '', gear: false, timeStep: 'normal', reserve: 1, reserveLow: false, timeDenied: false, canConfirm: false };
   const hudCtx: HudState = {
-    mode: 'foot', fuel: 1, heat: 0, overheated: false, turretStarved: false, starveReason: null, score: 0, scoreLabel: 'Treffer', attack: false, barrel: null, gamepad: false, touch: false,
+    mode: 'foot', fuel: 1, heat: 0, overheated: false, turretStarved: false, starveReason: null, score: 0, scoreLabel: 'Treffer', attack: false, combat: false, barrel: null, gamepad: false, touch: false,
     energy: { stored: 0, capacity: 0, netSmoothed: 0, starved: false, wind: 0 },
     time: { step: 'normal', display: 1, sinceChange: 0, reserve: 0, reserveMax: 0, denied: false },
     belt: { slots: [], selected: 0, stackLimit: 0 },
@@ -2244,6 +2244,7 @@ async function boot() {
     hs.score = missionLive ? sim.mission.stats.kills : targets.score;
     hs.scoreLabel = missionLive ? 'Räuber besiegt:' : 'Treffer';
     hs.attack = sim.mission.phase === 'attack';
+    hs.combat = sim.inCombat;
     hs.barrel = barrel; hs.gamepad = pad; hs.touch = input.usingTouch;
     hs.energy.stored = e.stored; hs.energy.capacity = e.capacity; hs.energy.netSmoothed = e.netSmoothed; hs.energy.starved = e.starved; hs.energy.wind = e.wind;
     const ht = hs.time;
@@ -2396,7 +2397,7 @@ async function boot() {
         },
         belt: (() => {
           const b = sim.belt.snapshot() as unknown as Record<string, unknown>;
-          return { ...b, slotCount: sim.belt.slotCount, stackLimit: sim.belt.stackLimit, locked: TUNING.belt.slotsMax - sim.belt.slotCount, layout: { ...hud.beltLayout }, rects: hud.beltRects(sim.belt.slotCount) };
+          return { ...b, slotCount: sim.belt.slotCount, stackLimit: sim.belt.stackLimit, locked: TUNING.belt.slotsMax - sim.belt.slotCount, layout: { ...hud.beltLayout }, view: { ...hud.beltView }, rects: hud.beltRects(sim.belt.slotCount) };
         })(),
         // ----- M4 13 -----
         progress: { learned: { ...sim.progress.learned }, done: { ...sim.progress.done }, job: sim.progress.job ? { ...sim.progress.job } : null, found: [...sim.progress.found], ready: sim.progress.ready },

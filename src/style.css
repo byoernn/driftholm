@@ -183,6 +183,23 @@ body.touch-mode #belt .slot .n { font-size: 12px; right: 1px; bottom: -1px; }
 body.touch-mode #belt .slot .n small { font-size: 9px; }
 /* im Turm und im Gleiter auf Touch ganz aus (auch keine Tippfläche) */
 #belt.gone, body.touch-mode #belt.gone { display: none; }
+/* M4 Nachbesserung L1: eingeklappter Gürtel (nur die Reihe des gewählten Platzes) und Lasche „+4“ rechts daneben */
+#belt .slot.folded { display: none; }
+#belt .belt-tab { display: none; }
+body.touch-mode #belt .belt-tab { display: flex; position: absolute; left: calc(100% + var(--belt-gap, 3px)); top: 0; width: var(--belt-tab, 40px); height: calc(var(--slot-touch, 40px) + 4px);
+  align-items: center; justify-content: center; pointer-events: auto; box-sizing: border-box; padding: 4px 7px; }
+body.touch-mode #belt .belt-tab span { display: flex; align-items: center; justify-content: center; width: 100%; height: 100%; border-radius: 0 10px 10px 0;
+  background: linear-gradient(#6b4a30, #4a3020); border: 2px solid #2e1d12; border-left: 0; color: #fff3dc; font-size: 11px; font-weight: bold; text-shadow: 0 1px 2px #000; }
+body.touch-mode #belt .belt-tab.open span { color: #ffd27a; }
+/* Kampf (Vorwarnung/Angriff): Ringe 32 px in 40-px-Tippfeldern, ohne Lederband – mehr Himmel frei (Deckkraft setzt hud.ts) */
+body.touch-mode #belt.compact { background: transparent; border-color: transparent; box-shadow: none; }
+body.touch-mode #belt.compact .slot, body.touch-mode #belt.compact .slot.sel { border-width: 0; background: transparent; box-shadow: none; }
+body.touch-mode #belt.compact .slot::before { content: ''; position: absolute; box-sizing: border-box; inset: var(--slot-combat-inset, 4px); border-radius: 50%; border: 2px solid; border-color: inherit; border-style: inherit;
+  background: radial-gradient(circle, #3a2a1c, #1e140c); box-shadow: inset 0 2px 5px #000c; }
+body.touch-mode #belt.compact .slot.sel::before { box-shadow: inset 0 2px 5px #000c, 0 0 0 2px #fff3c4; }
+body.touch-mode #belt.compact .slot .icon { position: relative; }
+body.touch-mode #belt.compact .slot .icon svg { width: 16px; height: 16px; }
+body.touch-mode #belt.compact .belt-tab span { opacity: .8; }
 body.touch-mode #view-info { bottom: calc(8px + env(safe-area-inset-bottom)); max-width: calc(100vw - 250px); min-width: 0; font-size: 11px; line-height: 1.3; padding: 4px 9px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 body.touch-mode #view-info > div { overflow: hidden; text-overflow: ellipsis; }
 body.touch-mode #toast { bottom: auto; top: calc(var(--toast-top, 124px) + env(safe-area-inset-top)); }
@@ -222,6 +239,8 @@ body.touch-mode #hold-ring { display: none; }
 .time-switch .tseg.on[data-step="slow"] { background: #8fd0ff; }
 .time-switch .tseg.on[data-step="fast"] { background: #ff8a3c; }
 body.touch-mode #backend { top: calc(62px + env(safe-area-inset-top)); left: calc(14px + env(safe-area-inset-left)); }
+/* M4 Nachbesserung L2: Backend-Kennung auf Touch nur mit ?debug */
+body.touch-mode:not(.show-backend) #backend { display: none; }
 
 /* Zeitreserve (6.6): Leiste an der Zeit-Anzeige, blinkt unter 1 s; Touch: Füllstand im Zeitlupe-Feld */
 #time-reserve { position: relative; display: inline-block; width: 30px; height: 5px; margin-left: 3px; border-radius: 3px; background: #0007; overflow: hidden; border: 1px solid #8fd0ff66; }

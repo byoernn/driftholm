@@ -36,7 +36,7 @@ async function giveKinds(page: Page, n: number, each = 1) {
 }
 
 /** Bedienelemente und HUD-Blöcke, die sich nicht überlappen dürfen (Eltern/Kind-Paare ausgenommen) */
-const SELS = ['.tbtn', '.time-switch', '#belt', '.store-tab', '#energy', '#heart-medal', '#wave-line', '#time-display', '#panel .pn-btn', '#bmenu', '#view-info', '#score-box', '#prio'];
+const SELS = ['.tbtn', '.time-switch', '#belt', '.store-tab', '.belt-tab', '#energy', '#heart-medal', '#wave-line', '#time-display', '#panel .pn-btn', '#bmenu', '#view-info', '#score-box', '#prio'];
 async function measure(page: Page, sels: string[] = SELS) {
   return page.evaluate((sels) => {
     const els: HTMLElement[] = [];
@@ -695,7 +695,12 @@ test.describe('M4 Ausbau (Touch)', () => {
       await adv(page, 4);
       let s = await st(page);
       expect(s.belt.layout).toEqual(twoRow ? { rows: 2, cols: 4 } : { rows: 1, cols: 8 });
-      for (const r of s.belt.rects) { expect(r.w).toBeGreaterThanOrEqual(40); expect(r.h).toBeGreaterThanOrEqual(40); }
+      // Nachbesserung L1: 640 eingeklappt – nur Reihe 1 (Plätze 1–4) und Lasche; sonst einreihig ohne Lasche
+      const shown = (s2: S) => s2.belt.rects.filter((r: S) => r.w > 0);
+      expect(shown(s).length).toBe(twoRow ? 4 : 8);
+      expect(s.belt.view).toMatchObject({ folded: twoRow, tab: twoRow, compact: false, shownRows: 1 });
+      for (const r of shown(s)) { expect(r.w).toBeGreaterThanOrEqual(40); expect(r.h).toBeGreaterThanOrEqual(40); }
+      await expect(page.locator('.belt-tab')).toBeVisible({ visible: twoRow });
       const check = async (scene: string, markers = false) => {
         const m = await measure(page);
         const st2 = await st(page);
@@ -707,6 +712,22 @@ test.describe('M4 Ausbau (Touch)', () => {
         expect(mv, `${scene}: Marker zu nah`).toEqual([]);
       };
       await check('fuss');
+      if (twoRow) {
+        // Lasche: zweite Reihe 4 s auf (Echtzeit), Tippziel ≥ 40 px, dann wieder eingeklappt
+        const tb = (await page.locator('.belt-tab').boundingBox())!;
+        expect(tb.width).toBeGreaterThanOrEqual(40);
+        expect(tb.height).toBeGreaterThanOrEqual(40);
+        await tapEl(page, '.belt-tab');
+        await adv(page, 2);
+        s = await st(page);
+        expect(s.belt.view).toMatchObject({ folded: false, expanded: true, shownRows: 2 });
+        expect(shown(s).length).toBe(8);
+        await check('aufgeklappt');
+        await adv(page, Math.round(TUNING.belt.fold.expandTime * 60) + 2);
+        s = await st(page);
+        expect(s.belt.view).toMatchObject({ folded: true, expanded: false });
+        expect(shown(s).length).toBe(4);
+      }
       expect(await call(page, 'setTimeScale', 'slow')).toBe(true);
       await adv(page, 30);
       expect((await st(page)).hud.priority.expanded).toBe(true);
@@ -719,6 +740,13 @@ test.describe('M4 Ausbau (Touch)', () => {
       await adv(page, 40);
       s = await st(page);
       expect(s.hud.markers.length).toBeGreaterThan(0);
+      // L1: im Kampf kompakt (Ring 32 px im 40-px-Tippfeld) und gedämpft
+      expect(s.belt.view.compact).toBe(true);
+      expect(shown(s).length).toBe(twoRow ? 4 : 8);
+      for (const r of shown(s)) expect(r.w).toBeGreaterThanOrEqual(40);
+      expect(Number(await page.evaluate(() => document.getElementById('belt')!.style.opacity))).toBeCloseTo(TUNING.belt.combatOpacityTouch, 2);
+      const ring = await page.evaluate(() => { const el = document.querySelector('#belt .slot')!; return parseFloat(getComputedStyle(el, '::before').width); });
+      expect(ring).toBeCloseTo(TUNING.belt.combatSlotPx, 0);
       await check('angriff-marker', true);
       expect(errors).toEqual([]);
     });
@@ -734,14 +762,15 @@ test.describe('M4 Ausbau (Touch)', () => {
       await page.waitForTimeout(800); // Aufnahme-Puls (CSS, 0,6 s) abklingen lassen
       let s = await st(page);
       const rects0 = s.belt.rects.map((r: S) => [r.x, r.y, r.w, r.h]);
-      // Tippen auf gesperrten Platz 7 → Hinweis, keine Bauansicht
+      // Tippen auf gesperrten Platz 7 → Hinweis, keine Bauansicht (640: erst die Lasche aufklappen, L1)
+      if (twoRow) { await tapEl(page, '.belt-tab'); await adv(page, 2); }
       await tapEl(page, '#belt .slot', 6);
       s = await st(page);
       expect(s.buildView.open).toBe(false);
       expect(s.hud.toast).toContain('Platz 7 gesperrt');
       await call(page, 'completeKniff', 'beltSlot', 3);
       await giveKinds(page, 7);
-      await adv(page, 4);
+      await adv(page, twoRow ? Math.round(TUNING.belt.fold.expandTime * 60) + 4 : 4); // 640: Lasche wieder eingeklappt
       await page.waitForTimeout(800);
       s = await st(page);
       expect(s.belt.slotCount).toBe(8);
