@@ -1,4 +1,4 @@
-import { TUNING } from '../config/tuning';
+import { TUNING, type EnergyCircle } from '../config/tuning';
 import { windAt } from './wind';
 import { Belt } from './belt';
 import { socketBlocked } from './geometry';
@@ -32,10 +32,19 @@ export interface SocketSim {
   free: boolean;
   /** Bau/Reparatur bekam im letzten Schritt weniger Energie als gewünscht (pausiert/verlangsamt) */
   waiting: boolean;
+  /** M3.1 Nachbesserung: Bau/Reparatur bekam im letzten Schritt gar keine Energie (Anzeige „pausiert“; Teilversorgung = verlangsamt) */
+  stalled: boolean;
   /** M3: Turm feuert unbemannt automatisch (je Sockel gespeichert, Standard an) */
   auto: boolean;
   /** M3: Schaden an einer Baustelle (HP = max(minSiteHp, Fortschritt × max HP) − siteDamage) */
   siteDamage: number;
+  /** M3.1: Reparaturauftrag ist automatisch (Auto-Wartung) statt ausdrücklich */
+  repairAuto: boolean;
+  /** M3.1: automatischer Auftrag wartet auf Ruhe (im Kampf, Vorrang nicht „Wartung“) */
+  held: boolean;
+  /** M3.1 Kuppel: Versorgungsgrad 0..1 (geglättet), Hochfahren 0..1 */
+  supply: number;
+  spin: number;
 }
 
 /** Missionsphasen (M3 4.1). */
@@ -53,7 +62,70 @@ export interface MissionData {
 }
 
 /** Gleiter-Zustand im Speicherstand (M3 6/10) – die Flug-Logik liefert ein eigenes Arbeitspaket. */
-export interface GliderData { state: 'docked' | 'rebuilding'; hp: number; rebuildLeft: number }
+export interface GliderData {
+  state: 'docked' | 'rebuilding'; hp: number; rebuildLeft: number;
+  /** M3.1: Nachbau/Reparatur wartet auf das Wellenende (automatischer Auftrag im Kampf) */
+  held?: boolean;
+}
+
+/** M3.1: Die drei Energie-Kreise in fester Reihenfolge (Index = Kreis-Nummer). */
+export const CIRCLES: readonly EnergyCircle[] = ['defense', 'shield', 'maintenance'];
+
+/** M3.1: Zustand eines Energie-Kreises (Spezifikation M3-1 4, Debug-API 10). */
+export interface CircleState {
+  circle: EnergyCircle;
+  /** Rang 1..3 nach Vorrang */
+  rank: number;
+  /** Schwelle in E (im Kampf floors[rank] × Kapazität, in Ruhe 0) */
+  floor: number;
+  /** geglätteter Bedarf und geglättete Zuteilung (E/s) */
+  demand: number;
+  got: number;
+  /** Zuteilung / Bedarf (0..1) */
+  supply: number;
+  /** unter der Schwelle (mit Hysterese) */
+  throttled: boolean;
+  /** gedrosselt und mit Bedarf (Anzeige bernstein) */
+  active: boolean;
+  /** Vorwarnung Stufe 2 (Ticken, Toast): gemessene Prognose ≤ warnEta */
+  warn: boolean;
+  /** Prognose Stufe 2 bis zur Schwelle (s Sim) oder null: gemessene Bilanz, laufender Schussbedarf, Gegner kurz vor Ankunft */
+  eta: number | null;
+  /** Vorwarnung: Zeit (s Sim), seit der die Prognose über warnEtaClear liegt bzw. fehlt (Hysterese gegen Flackern) */
+  clearT: number;
+  /** Vorwarnung Stufe 1 (still, Kerbe pulsiert): vorausschauende Prognose ≤ warnEta (oder Stufe 2) */
+  pre: boolean;
+  /** Prognose Stufe 1 (s Sim) oder null: pessimistisch mit gehaltenem Schussbedarf und Anflug */
+  etaPre: number | null;
+  preClearT: number;
+  /** Stufe 2 scharf (nach einer Drosselung in einer Welle erst wieder nach einem Vorrang-Wechsel bzw. in der nächsten Welle) */
+  rearm: boolean;
+  /**
+   * Nachbesserung 2 (L4): Kreis hat Verbraucher (Schild: eingeschaltete Kuppel; Wartung: laufender/wartender Auftrag; Abwehr:
+   * Turm). Kreise ohne Verbraucher zählen bei der Rangvergabe für Schwellen nicht – die übrigen rücken auf.
+   */
+  users: boolean;
+  /**
+   * Nachbesserung 2 (F1): angezeigte Countdown-Zahl (s Sim) während Stufe 2 oder null = Textform („wird knapp“). Nur aus der
+   * gemessenen Prognose (Kampf-Mittel/Dauerverbrauch, etaMeasured), fällt höchstens 1 s je s und steigt nie.
+   */
+  shown: number | null;
+  /** Countdown in dieser Stufe-2-Phase auf Textform festgelegt (Prognose stieg um mehr als warnShowJump) */
+  shownLock: boolean;
+  /** Stufe-2-Prognose nur aus gemessener Bilanz (Kampf-Mittel, Dauerverbrauch) – ohne Anflug-/Salven-Zweig */
+  etaMeasured: number | null;
+  /** zweckgebundenes Guthaben (E, Teil von stored) */
+  credit: number;
+  /** wartende automatische Aufträge */
+  held: number;
+  /** Laufwerte des Schritts: angefordert, bezahlt (E) */
+  req: number;
+  paid: number;
+}
+
+const newCircle = (circle: EnergyCircle): CircleState => ({
+  circle, rank: 1, floor: 0, demand: 0, got: 0, supply: 1, throttled: false, active: false, warn: false, eta: null, clearT: 0, pre: false, etaPre: null, preClearT: 0, rearm: true, users: true, shown: null, shownLock: false, etaMeasured: null, credit: 0, held: 0, req: 0, paid: 0,
+});
 
 export function freshMission(): MissionData {
   return { id: TUNING.mission.id, wavesDone: 0, phase: 'calm', timer: TUNING.waves.calmFirst * TUNING.mission.difficulty.calmMul, stats: { kills: 0, escaped: 0, lost: 0, time: 0 } };
@@ -81,7 +153,15 @@ export type SimEvent =
   | { kind: 'heartRepairStart' }
   | { kind: 'heartRepairDone' }
   /** M3: Gleiter am Steg nachgebaut */
-  | { kind: 'gliderRebuilt' };
+  | { kind: 'gliderRebuilt' }
+  /** M3.1: Kreis-Vorwarnung, Drosselung, Erholung (Spezifikation M3-1 4.5) */
+  | { kind: 'circleWarn'; circle: EnergyCircle; rank: number; eta: number }
+  | { kind: 'circleThrottled'; circle: EnergyCircle; rank: number }
+  | { kind: 'circleRecovered'; circle: EnergyCircle; rank: number }
+  /** M3.1: Ruhe beginnt – Auto-Wartung startet (Anzahl Gebäude, Gleiter, geschätzte Kosten) */
+  | { kind: 'maintenanceStart'; buildings: number; glider: boolean; cost: number }
+  /** M3.1 Nachbesserung (Lead C): Ruhe beginnt nach einer Welle, in der ein Kreis gedrosselt war (Hinweis „mehr Erzeuger bauen“) */
+  | { kind: 'energyShort' };
 
 export interface CrystalReturn { key: RelicKey; remaining: number; socket: number }
 
@@ -113,6 +193,8 @@ export interface BuildOptions {
 export type BuildRefusal = 'none' | 'occupied' | 'unsuitable' | 'blocked' | 'noRelic' | 'invalid';
 
 const EPS = 1e-9;
+/** Arbeitsfeld der Einnahme-Teilung (keine Allokation je Schritt) */
+const shareTmp = [0, 0, 0];
 
 export class BaseSim {
   sockets: SocketSim[] = [];
@@ -155,9 +237,51 @@ export class BaseSim {
   gliderWaiting = false;
   /** M3: Wellen-Checkpoint (vollständiger v3-Stand ohne eigenen Checkpoint) oder null */
   checkpoint: Record<string, unknown> | null = null;
+  /** M3.1: Vorrang-Stellung (gespeichert, bleibt über Wellen) */
+  priority: EnergyCircle = TUNING.energy.priority.default;
+  /** M3.1: Kreise (Index wie CIRCLES) */
+  readonly circles: CircleState[] = CIRCLES.map(newCircle);
+  /** M3.1 Laufzeit-Schalter: Auto-Wartung bzw. Ruhebetrieb der Kuppeln (Spiel: an; Testmodus und Unit-Tests: aus = M2-Verhalten) */
+  autoMaintenance = false;
+  calmRules = false;
+  /** M3.1: ausdrücklicher Gleiter-Auftrag (Halten am Steg) – läuft im Kampf trotz Halten */
+  gliderOrdered = false;
+  /**
+   * M3.1 Nachbesserung (Vorwarnung, Lead A): erwarteter Schussbedarf der Türme mit Ziel (E/s). Die Türme melden ihn je Schritt
+   * über shotStarved (engaged); steigt sofort, fällt mit warnShotFall – Grundlage der vorausschauenden Prognose.
+   */
+  shotDemand = 0;
+  /**
+   * Vorwarnung Stufe 2 (Spezifikation 6.4.2): Kampf-Mittelwerte seit Beginn des Kampfs – Dauer (s), bezahlt je Kreis (E),
+   * Erzeugung (E) – und Bedarf der Gegner im Anflug: Trefferpunkte der Welle (reportThreat), davon schon erschienen, im Kampf
+   * abgebaute Trefferpunkte; daraus der Energiebedarf der erschienenen Gegner (nearNeed, E; Infinity = nicht gemeldet).
+   */
+  private fightT = 0;
+  private fightPaid = [0, 0, 0];
+  private fightInc = 0;
+  /** Abnahme des Speichers im Kampf (E, Verbrauch − Erzeugung) */
+  private fightDrop = 0;
+  private threatAll = -1;
+  private stepThreat = -1;
+  private stepThreatNear = 0;
+  private hpRemoved = 0;
+  nearNeed = Infinity;
+  private stepShotDemand = 0;
+  /** Prognose vor dem Kontakt: voller Schussbedarf aller Türme mit Ziel oder anfliegendem Gegner (E/s), früheste Ankunft (s) */
+  shotPotential = 0;
+  shotArrive = Infinity;
+  private stepShotPot = 0;
+  private stepArrive = Infinity;
+  /** in diesem Kampf war ein Kreis gedrosselt (Hinweis zu Beginn der Ruhe) */
+  private combatThrottled = false;
+  /** Gleiter-Zustand des letzten Schritts (erkennt Zerstörung am Steg-Auftrag vorbei) */
+  private gliderSeen: GliderData['state'] = 'docked';
 
   private stepProduced = 0;
   private stepConsumed = 0;
+  private wasCombat = false;
+  /** M3.1 Nachtrag: Überladung der Kuppeln (0..1), folgt Vorrang Schild im Kampf mit Rampe (boostUp/boostDown) */
+  boost = 0;
 
   constructor() { this.reset(); }
 
@@ -165,7 +289,8 @@ export class BaseSim {
   reset() {
     this.sockets = TUNING.build.sockets.map((s) => ({
       id: s.id, x: s.x, z: s.z, state: 'empty' as SocketState, type: null, variant: null,
-      progress: 0, drawn: 0, hp: 0, repairing: false, on: false, powered: false, free: false, waiting: false, auto: true, siteDamage: 0,
+      progress: 0, drawn: 0, hp: 0, repairing: false, on: false, powered: false, free: false, waiting: false, stalled: false, auto: true, siteDamage: 0,
+      repairAuto: false, held: false, supply: 1, spin: 1,
     }));
     for (const s of TUNING.build.sockets) {
       if (s.prebuilt) this.finishBuild(this.sockets[s.id], s.prebuilt as BuildingType, 'crystal', false, false);
@@ -187,8 +312,217 @@ export class BaseSim {
     this.heartRepairing = false;
     this.heartWaiting = false;
     this.mission = freshMission();
-    this.glider = { state: 'docked', hp: TUNING.glider.hp, rebuildLeft: 0 };
+    this.glider = { state: 'docked', hp: TUNING.glider.hp, rebuildLeft: 0, held: false };
     this.checkpoint = null;
+    this.priority = TUNING.energy.priority.default;
+    this.gliderOrdered = false;
+    this.gliderSeen = 'docked';
+    this.wasCombat = false;
+    this.combatThrottled = false;
+    this.shotDemand = this.stepShotDemand = this.hpRemoved = this.fightT = this.fightInc = this.fightDrop = 0;
+    this.threatAll = this.stepThreat = -1; this.nearNeed = Infinity; this.fightPaid.fill(0);
+    this.boost = 0;
+    this.resetCircles();
+  }
+
+  // ---------- M3.1: Kreise, Vorrang, Schwellen ----------
+
+  /** Kampf = Mission in warning/attack (Schwellen, Halten, Kuppeln scharf). */
+  get inCombat(): boolean { const p = this.mission.phase; return p === 'warning' || p === 'attack'; }
+
+  /**
+   * Rang (1..3) eines Kreises nach Vorrang: Vorrang zuerst, die übrigen in fester Reihenfolge. Nachbesserung 2 (L4): Kreise ohne
+   * Verbraucher (circle.users) zählen nicht – sie stehen hinten, die übrigen rücken auf (sonst hielte „Schild vor“ ohne Kuppel
+   * die Abwehr an der 15-%-Schwelle fest). Zwischengespeichert in updateRanks (je Schritt und bei Vorrang-Wechsel).
+   */
+  rankOf(c: EnergyCircle): number { return this.ranks[CIRCLES.indexOf(c)]; }
+  private readonly ranks = [1, 2, 3];
+  /** Reihenfolge nach Vorrang ohne Rücksicht auf Verbraucher (Spezifikation 4.1), je Stellung vorberechnet */
+  private static readonly nominal: Record<EnergyCircle, number[]> = Object.fromEntries(CIRCLES.map((p) =>
+    [p, [p, ...TUNING.energy.priority.order.filter((o) => o !== p)].map((c) => CIRCLES.indexOf(c))])) as Record<EnergyCircle, number[]>;
+  /** Hat der Kreis Verbraucher? (Schild: eingeschaltete Kuppel; Wartung: laufender oder wartender Auftrag; Abwehr: Turm) */
+  private computeUsers() {
+    let d = false, sh = false, m = false;
+    for (const s of this.sockets) {
+      if (s.state === 'ready' && s.type === 'turret') d = true;
+      else if (s.state === 'ready' && s.type === 'pylon' && s.on) sh = true;
+      if ((s.state === 'building' && !s.free) || (s.state === 'ready' && s.repairing)) m = true;
+    }
+    const g = this.glider;
+    if (this.heartRepairing || g.state === 'rebuilding' || (g.state === 'docked' && this.gliderAtPad && g.hp < TUNING.glider.hp)) m = true;
+    const cs = this.circles, r = this.lastReq;
+    // wer im letzten Schritt Energie angefordert hat, hat offensichtlich einen Verbraucher (auch ohne Gebäude, z. B. Tests)
+    cs[0].users = d || r[0]; cs[1].users = sh || r[1]; cs[2].users = m || r[2];
+  }
+  private readonly lastReq = [false, false, false];
+  circle(c: EnergyCircle): CircleState { return this.circles[CIRCLES.indexOf(c)]; }
+  /** Schwelle eines Kreises in E: nur im Kampf (in Ruhe ziehen alle bis 0). */
+  floorOf(c: EnergyCircle): number {
+    return this.inCombat ? TUNING.energy.priority.floors[this.rankOf(c) - 1] * this.capacity : 0;
+  }
+  /** Speicher ohne zweckgebundene Guthaben. */
+  get freeStored(): number {
+    const cs = this.circles;
+    return this.stored - Math.max(0, cs[0].credit) - Math.max(0, cs[1].credit) - Math.max(0, cs[2].credit);
+  }
+  /** Was ein Kreis jetzt ausgeben darf: Guthaben + Speicher oberhalb seiner Schwelle. */
+  available(c: EnergyCircle, creditKeep = 0): number {
+    const k = this.circles[CIRCLES.indexOf(c)];
+    const cs = this.circles;
+    const credits = Math.max(0, cs[0].credit) + Math.max(0, cs[1].credit) + Math.max(0, cs[2].credit);
+    const pool = credits > 0 ? this.stored - credits - this.floorOf(c) : this.stored - this.floorOf(c);
+    return Math.max(0, k.credit - creditKeep) + Math.max(0, pool);
+  }
+  /**
+   * Energie für einen Kreis abbuchen: erst Guthaben (oberhalb creditKeep), dann Speicher oberhalb der Schwelle.
+   * Gibt den bezahlten Betrag zurück (≤ amount). Zählt Bedarf und Zuteilung.
+   */
+  draw(c: EnergyCircle, amount: number, creditKeep = 0): number {
+    if (amount <= 0) return 0;
+    const k = this.circles[CIRCLES.indexOf(c)];
+    k.req += amount;
+    const take = Math.min(amount, this.available(c, creditKeep));
+    if (take <= 0) return 0;
+    const fromCredit = Math.min(Math.max(0, k.credit - creditKeep), take);
+    k.credit -= fromCredit;
+    this.stored -= take;
+    if (this.stored < 0) this.stored = 0;
+    this.stepConsumed += take;
+    k.paid += take;
+    return take;
+  }
+  /** Bedarf melden, ohne zu zahlen (Turm wartet auf Energie). */
+  request(c: EnergyCircle, amount: number) { if (amount > 0) this.circles[CIRCLES.indexOf(c)].req += amount; }
+
+  /** Vorrang setzen (wie Tippen); kostet nichts, wirkt sofort. */
+  setPriority(c: EnergyCircle): boolean {
+    if (!CIRCLES.includes(c)) return false;
+    // neue Schwellen: Vorwarnung Stufe 2 wieder scharf (die Lage ist neu, Spezifikation 6.4.2)
+    if (c !== this.priority) for (const k of this.circles) k.rearm = true;
+    this.priority = c;
+    // Nachbesserung 2 (F3): Vorrang ist eine Spielerentscheidung, kein Weltzustand – der Checkpoint übernimmt die zuletzt gewählte
+    // Stellung („Welle wiederholen“, Neuladen im Kampf)
+    if (this.checkpoint) this.checkpoint.priority = c;
+    this.updateRanks();
+    return true;
+  }
+  /** Vorrang weiterschalten: Abwehr → Schild → Wartung → Abwehr. */
+  cyclePriority(): EnergyCircle {
+    const i = CIRCLES.indexOf(this.priority);
+    this.setPriority(CIRCLES[(i + 1) % CIRCLES.length]);
+    return this.priority;
+  }
+  private updateRanks() {
+    this.computeUsers();
+    const ord = BaseSim.nominal[this.priority];
+    let r = 1;
+    for (let pass = 0; pass < 2; pass++) for (const i of ord) if (this.circles[i].users === (pass === 0)) this.ranks[i] = r++;
+    for (const k of this.circles) { k.rank = this.rankOf(k.circle); k.floor = this.floorOf(k.circle); }
+  }
+  private resetCircles() {
+    for (const k of this.circles) {
+      k.demand = 0; k.got = 0; k.supply = 1; k.throttled = false; k.active = false; k.warn = false; k.eta = null; k.clearT = 0; k.pre = false; k.etaPre = null; k.preClearT = 0; k.rearm = true; k.shown = null; k.shownLock = false; k.etaMeasured = null; k.credit = 0; k.held = 0; k.req = 0; k.paid = 0;
+    }
+    this.updateRanks();
+  }
+
+  /**
+   * Einnahme dieses Schritts (bereits in stored) nach Gewicht auf die Kreise mit Bedarf teilen (Wasserstand); Anteile von
+   * Kreisen unter ihrer Schwelle werden zweckgebunden (Guthaben, gedeckelt). Hat nur ein Kreis ohne Schwelle Bedarf, bleibt
+   * alles frei – dann ist die Regel mit dem alten Verhalten identisch (Harness-Regression).
+   */
+  private shareIncome(added: number, freeBefore: number) {
+    if (added <= 0) return;
+    const PR = TUNING.energy.priority;
+    const cs = this.circles;
+    let n = 0, only = -1;
+    for (let i = 0; i < 3; i++) if (cs[i].demand > PR.demandMin) { n++; only = i; }
+    if (n === 0) return;
+    // ein einziger Verbraucher ohne Schwelle zieht ohnehin alles aus dem Speicher – nichts zweckbinden (bitgleich zum alten Verhalten);
+    // eine Schuld aus vorgestreckter Dämpfung tilgt er trotzdem zuerst (Nachbesserung: vorher blieb sie hier stehen)
+    if (n === 1 && this.floorOf(cs[only].circle) <= 0) { this.repayDebt(cs[only], added); return; }
+    const h = TUNING.physics.fixedStep;
+    // Wasserstand: Anteil nach Gewicht, gedeckelt auf den Bedarf; Überschuss an die übrigen
+    let rest = added;
+    shareTmp[0] = shareTmp[1] = shareTmp[2] = 0;
+    for (let iter = 0; iter < 3 && rest > 1e-12; iter++) {
+      let wsum = 0;
+      for (let i = 0; i < 3; i++) {
+        const k = cs[i];
+        if (k.demand > PR.demandMin && shareTmp[i] < k.demand * h - 1e-12) wsum += PR.weights[k.rank - 1];
+      }
+      if (wsum <= 0) break;
+      let given = 0;
+      for (let i = 0; i < 3; i++) {
+        const k = cs[i];
+        if (!(k.demand > PR.demandMin && shareTmp[i] < k.demand * h - 1e-12)) continue;
+        const want = (rest * PR.weights[k.rank - 1]) / wsum;
+        const g = Math.min(want, k.demand * h - shareTmp[i]);
+        shareTmp[i] += g; given += g;
+      }
+      rest -= given;
+    }
+    for (let i = 0; i < 3; i++) {
+      const k = cs[i];
+      let g = shareTmp[i];
+      if (g <= 0) continue;
+      // Schuld aus vorgestreckter Dämpfung (payAbsorb) zuerst aus dem eigenen Anteil tilgen – diese Energie ist schon verbraucht
+      g -= this.repayDebt(k, g);
+      if (g <= 0) continue;
+      // nur Kreise unter ihrer Schwelle leben vom Anteil; oberhalb bleibt er im Speicher (dort zieht der Kreis ihn)
+      if (freeBefore > this.floorOf(k.circle) + 1e-9) continue;
+      k.credit = Math.min(PR.creditCap, k.credit + g);
+    }
+  }
+
+  /**
+   * Schuld eines Kreises (negatives Guthaben aus payAbsorb) tilgen, höchstens `budget` E und nie mehr als der Speicher.
+   * Die Energie wurde bereits verbraucht (Dämpfung) – sie verlässt jetzt den Speicher. Gibt den getilgten Betrag zurück.
+   */
+  private repayDebt(k: CircleState, budget: number): number {
+    if (k.credit >= 0 || budget <= 0) return 0;
+    const r = Math.min(budget, -k.credit, this.stored);
+    if (r <= 0) return 0;
+    k.credit += r; this.stored -= r; this.stepConsumed += r;
+    return r;
+  }
+  /** Offene Schuld des Kreises Schild (E, ≥ 0). */
+  get debt(): number { return Math.max(0, -this.circles[1].credit); }
+  /** Speicher abzüglich offener Schuld – das, was ein Speicherstand sichern darf (Schuld wird nie erlassen). */
+  get storedNet(): number { return Math.max(0, this.stored - this.debt); }
+
+  /**
+   * M3.1 Nachtrag: Bei Vorrang Schild im Kampf sind die Kuppeln **überladen** – stärkere Dämpfung (boostAbsorb statt absorb),
+   * dafür höhere Grundlast (drain · boostDrainMul). Der Grad `boost` folgt der Stellung mit Rampe (boostUp hoch, boostDown ab),
+   * damit Bomben, die beim Zurückschalten noch fallen, gedämpft werden und Hin-und-her-Tippen nichts bringt.
+   */
+  get shieldBoost(): boolean { return this.inCombat && this.priority === 'shield'; }
+  /** Grundlast einer eingeschalteten Kuppel im Kampf (E/s), inkl. Überladung. */
+  pylonDrain(): number {
+    const P = TUNING.build.buildings.pylon;
+    return P.drain * (1 + (P.boostDrainMul - 1) * this.boost);
+  }
+  /** Kuppel eines Pylons: wirksame Dämpfung (0..absorb bzw. boostAbsorb) nach Versorgung und Hochfahren. */
+  absorbEff(s: SocketSim): number {
+    if (s.state !== 'ready' || s.type !== 'pylon' || !s.on) return 0;
+    const P = TUNING.build.buildings.pylon;
+    return (P.absorb + (P.boostAbsorb - P.absorb) * this.boost) * s.supply * s.spin;
+  }
+
+  /**
+   * Schaden-Dämpfung bezahlen (Kreis Schild). Reicht es im Kampf nicht, streckt der Kreis Schild den Rest vor (Schuld bis creditCap),
+   * die er aus seinen nächsten Einnahme-Anteilen tilgt – die Kuppel dämpft nach ihrer Versorgung, ist danach kurz schwächer.
+   * Gibt den bezahlten (bzw. vorgestreckten) Betrag zurück.
+   */
+  payAbsorb(cost: number): number {
+    let paid = this.draw('shield', cost);
+    const rest = cost - paid;
+    if (rest > 1e-12 && this.inCombat) {
+      const k = this.circles[1];
+      const debt = Math.min(rest, Math.max(0, TUNING.energy.priority.creditCap + Math.min(0, k.credit)));
+      if (debt > 0) { k.credit = Math.min(0, k.credit) - debt; k.paid += debt; paid += debt; }
+    }
+    return paid;
   }
 
   get wind(): number { return this.windOverride ?? windAt(this.time); }
@@ -255,50 +589,135 @@ export class BaseSim {
   /** Momentaner Dauerverbrauch (eingeschaltete, versorgte Pylone) in E/s. */
   pylonDrainRate(): number {
     let d = 0;
-    for (const s of this.sockets) if (s.state === 'ready' && s.type === 'pylon' && s.on) d += TUNING.build.buildings.pylon.drain;
+    const per = this.pylonDrain();
+    for (const s of this.sockets) if (s.state === 'ready' && s.type === 'pylon' && s.on) d += per;
     return d;
   }
 
-  /** Schritt 1 + 2: Erzeugung, Schildpylone. */
+  /** Ist ein Auftrag „automatisch, wartet auf Ruhe“? (M3.1 3.1) */
+  isHeldAuto(): boolean {
+    return this.inCombat && TUNING.maintenance.holdAutoInCombat && this.priority !== 'maintenance';
+  }
+
+  /** Schritt 1 + 2: Erzeugung (Einnahme-Teilung), Schildpylone (Teilversorgung, Ruhebetrieb, Hochfahren). */
   beginStep(h: number) {
     this.stepConsumed = 0;
+    this.stepShotDemand = 0;
+    this.stepShotPot = 0;
+    this.stepArrive = Infinity;
+    const combat = this.inCombat;
+    if (combat !== this.wasCombat) this.phaseChanged(combat);
+    this.updateRanks();
+    for (const k of this.circles) { k.req = 0; k.paid = 0; }
     const cap = this.capacity;
     const inc = this.productionRate();
     this.income = inc;
     const before = this.stored;
+    const freeBefore = this.freeStored;
     this.stored = Math.min(this.stored + h * inc, cap);
     this.stepProduced = Math.max(0, this.stored - before);
+    this.shareIncome(this.stepProduced, freeBefore);
 
-    // Pylone (Entscheidung Producer, QA F2): eingeschaltete Pylone ziehen; reicht der Speicher nicht, schalten sie sich
-    // automatisch ab (on = false) und ziehen nichts mehr – keine Sackgasse. Wiedereinschalten nur von Hand.
-    let n = 0;
-    for (const s of this.sockets) if (s.state === 'ready' && s.type === 'pylon' && s.on) n++;
-    if (n > 0) {
-      const need = n * TUNING.build.buildings.pylon.drain * h;
-      if (this.stored >= need) {
-        this.stored -= need; this.stepConsumed += need;
-        for (const s of this.sockets) if (s.state === 'ready' && s.type === 'pylon' && s.on) s.powered = true;
-      } else {
-        this.stepConsumed += this.stored;
-        this.stored = 0;
-        for (const s of this.sockets) {
-          if (s.state !== 'ready' || s.type !== 'pylon' || !s.on) continue;
-          s.on = false; s.powered = false;
-          this.events.push({ kind: 'pylonAutoOff', socket: s.id });
-        }
+    // Pylone (M3.1 4.3): Grundlast über den Kreis Schild; reicht es nicht, sinkt der Versorgungsgrad (kein Abschalten mehr).
+    // Ruhebetrieb (calmRules): in Ruhe zieht die Kuppel calmDrain und ist matt; ab der Vorwarnung fährt sie in spinUp s hoch.
+    const P = TUNING.build.buildings.pylon, PR = TUNING.energy.priority;
+    let want = 0;
+    const rest = this.calmRules && !combat;
+    this.boost = this.shieldBoost ? Math.min(1, this.boost + h / P.boostUp) : Math.max(0, this.boost - h / P.boostDown);
+    const drain = this.pylonDrain();
+    for (const s of this.sockets) {
+      if (s.state !== 'ready' || s.type !== 'pylon' || !s.on) continue;
+      if (!this.calmRules) s.spin = 1;
+      else if (rest) s.spin = 0;
+      else s.spin = Math.min(1, s.spin + h / P.spinUp);
+      want += (rest ? P.calmDrain : drain * s.spin) * h;
+    }
+    let ratio = 1;
+    if (want > 0) {
+      const paid = this.draw('shield', want);
+      ratio = paid / want;
+      if (P.autoOffWhenEmpty && paid < want - 1e-12) {
+        for (const s of this.sockets) if (s.state === 'ready' && s.type === 'pylon' && s.on) this.pylonOff(s.id);
       }
+    }
+    // Schuld aus vorgestreckter Dämpfung tilgen, sobald der Kreis Schild wieder ziehen darf (nach der Grundlast der Kuppeln)
+    this.repayDebt(this.circles[1], this.available('shield'));
+    // Versorgungsgrad glätten: steigt mit supplySmoothing, fällt mit supplyFall (Kuppel klingt nach, kein Schlag beim Umschalten)
+    const kUp = 1 - Math.exp(-h / PR.supplySmoothing), kDown = 1 - Math.exp(-h / PR.supplyFall);
+    for (const s of this.sockets) {
+      if (s.state !== 'ready' || s.type !== 'pylon') continue;
+      if (!s.on) { s.powered = false; continue; }
+      s.supply += (ratio - s.supply) * (ratio > s.supply ? kUp : kDown);
+      if (ratio >= 1 && s.supply > 1 - 1e-6) s.supply = 1;
+      s.powered = s.spin > 0 && s.supply > 1e-3;
     }
   }
 
-  /** Schritt 3: ein Turmschuss. true = bezahlt; false = Notbetrieb (keine Energie). */
-  payShot(): boolean {
-    const c = TUNING.build.buildings.turret.energyPerShot;
-    if (this.stored >= c) { this.stored -= c; this.stepConsumed += c; return true; }
-    return false;
+  /**
+   * Wechsel Ruhe ↔ Kampf: Schuld wird aus dem Speicher beglichen (nie erlassen), Guthaben lösen sich auf, ausdrücklicher
+   * Gleiter-Auftrag erlischt, Kuppeln fahren neu hoch. Beginnt eine Ruhe nach einer Welle mit Drosselung → energyShort.
+   * Nach einer Niederlage startet keine Auto-Wartung.
+   */
+  private phaseChanged(combat: boolean) {
+    this.wasCombat = combat;
+    for (const k of this.circles) {
+      this.repayDebt(k, Infinity);
+      k.credit = 0; k.warn = false; k.eta = null; k.clearT = 0; k.pre = false; k.etaPre = null; k.preClearT = 0; k.rearm = true;
+      if (k.throttled) { k.throttled = false; if (k.active) this.events.push({ kind: 'circleRecovered', circle: k.circle, rank: k.rank }); }
+      k.active = false;
+    }
+    this.shotDemand = 0;
+    if (!combat) {
+      this.gliderOrdered = false;
+      const calm = this.mission.phase === 'calm';
+      if (this.combatThrottled && calm) this.events.push({ kind: 'energyShort' });
+      if (this.autoMaintenance && this.mission.phase !== 'lost') this.startAutoMaintenance(true);
+    } else if (this.calmRules) for (const s of this.sockets) if (s.type === 'pylon') s.spin = 0;
+    this.combatThrottled = false;
   }
 
-  /** Reicht der Speicher für einen bezahlten Schuss? */
-  canPayShot(): boolean { return this.stored >= TUNING.build.buildings.turret.energyPerShot; }
+  /** Schritt 3: ein Turmschuss (Kreis Abwehr). true = bezahlt; false = Notbetrieb/keine Freigabe. */
+  payShot(cost: number = TUNING.build.buildings.turret.energyPerShot): boolean {
+    if (!this.canPayShot(cost)) { this.request('defense', cost); return false; }
+    this.draw('defense', cost);
+    return true;
+  }
+
+  /** Darf der Kreis Abwehr einen Schuss bezahlen? */
+  canPayShot(cost: number = TUNING.build.buildings.turret.energyPerShot): boolean { return this.available('defense') >= cost; }
+
+  /** Turm will feuern, darf aber nicht zahlen: Bedarf je Schritt (Schussabstand interval). */
+  requestShot(h: number, interval: number, cost: number = TUNING.build.buildings.turret.energyPerShot) { this.request('defense', cost * h / interval); }
+
+  /**
+   * M3.1 4.3: Schussfreigabe eines Turms (bemannt und Automatik, gemeinsam für Spiel und Harness). Darf der Kreis Abwehr den
+   * Schuss zahlen → voller Takt, Schuss wird mit payShot bezahlt. Sonst **Notbetrieb**: kostenlos mit verlängertem Abstand;
+   * will der Turm feuern, meldet er seinen vollen Bedarf (Einnahme-Teilung). Gemischt ergibt das eine Feuerrate von etwa
+   * Notbetrieb + (1 − Notbetrieb) · Versorgung – nie stumm. Gibt true zurück, wenn der Turm im Notbetrieb ist.
+   * engaged: Turm hat ein Ziel (Automatik) bzw. der Spieler feuert (bemannt) – zählt zum erwarteten Schussbedarf der Vorwarnung.
+   */
+  shotStarved(h: number, interval: number, want: boolean, cost: number = TUNING.build.buildings.turret.energyPerShot, engaged: boolean = want): boolean {
+    // erwarteter Schussbedarf (Vorwarnung): Turm hat ein Ziel und wird mit vollem Takt feuern wollen
+    if (engaged) { this.stepShotDemand += cost / interval; this.expectShots(cost / interval, 0); }
+    const starved = !this.canPayShot(cost);
+    if (starved && want) this.requestShot(h, interval, cost);
+    return starved;
+  }
+
+  /**
+   * Vorwarnung Stufe 2: Trefferpunkte der laufenden Welle (alle verbleibenden / davon schon erschienen, Mission.reportThreat),
+   * einmal je Schritt vor endStep. Ohne Meldung (Tests ohne Mission) gilt der Bedarf als unbekannt (Anflug zählt immer).
+   */
+  reportThreat(all: number, near: number) { this.stepThreat = all; this.stepThreatNear = near; }
+
+  /** Vorwarnung: ein Turm wird ab `arrive` s mit `rate` E/s feuern wollen (Ziel vorhanden: arrive 0). */
+  expectShots(rate: number, arrive: number) {
+    this.stepShotPot += rate;
+    if (arrive < this.stepArrive) this.stepArrive = arrive;
+  }
+
+  /** Grund des Notbetriebs: Kreis mit Vorrang, wenn nicht Abwehr (für „Notbetrieb – Schild hat Vorrang“). */
+  starveReason(): EnergyCircle | null { return this.priority !== 'defense' && this.inCombat ? this.priority : null; }
 
   /** Energie je HP bei der Reparatur. */
   private repairCostPerHp(s: SocketSim): number {
@@ -313,37 +732,76 @@ export class BaseSim {
     return this.repairCostPerHp(s) * (buildingStats(s.type!, s.variant!).hp - s.hp);
   }
 
-  /** Schritt 4 + 5: Bau und Reparatur (anteilig), Abriss, Relikt-Rückkehr, Zeit, Bilanz. */
+  /**
+   * M3.1 3.2: Auto-Wartung – jedes beschädigte fertige Gebäude bekommt einen automatischen Reparaturauftrag (Herzstein nie).
+   * announce: beim Eintritt in die Ruhe Ereignis mit Umfang und geschätzten Kosten.
+   */
+  startAutoMaintenance(announce = false) {
+    let n = 0, cost = 0;
+    for (const s of this.sockets) {
+      if (s.state !== 'ready' || s.free) continue;
+      const max = buildingStats(s.type!, s.variant!).hp;
+      if (s.hp >= max - 1e-9) continue;
+      if (!s.repairing) {
+        s.repairing = true; s.repairAuto = true;
+        this.events.push({ kind: 'repairStart', socket: s.id });
+      }
+      if (announce) { n++; cost += this.repairCost(s.id); }
+    }
+    if (!announce) return;
+    const GL = TUNING.glider;
+    const g = this.glider;
+    const glider = g.state === 'rebuilding' || (g.state === 'docked' && g.hp < GL.hp - 1e-6);
+    if (g.state === 'rebuilding') cost += g.rebuildLeft * GL.rebuildCost / GL.rebuildTime;
+    else if (glider) cost += (GL.hp - g.hp) * GL.dockRepairCostPerHp;
+    if (n > 0 || glider) this.events.push({ kind: 'maintenanceStart', buildings: n, glider, cost });
+  }
+
+  /** Schritt 4 + 5: Bau und Reparatur (Kreis Wartung, automatische Aufträge im Kampf wartend), Abriss, Relikt-Rückkehr, Zeit, Bilanz, Kreise. */
   endStep(h: number) {
     const hpRate = TUNING.build.repair.hpPerSec;
-    // Wunsch je Baustelle/Reparatur, bei Mangel anteilig (gleichrangig)
+    // nach einer Niederlage läuft keine Auto-Wartung (auch keine im Kampf angelegten automatischen Aufträge)
+    const lost = this.mission.phase === 'lost';
+    const heldAuto = this.isHeldAuto() || lost;
+    if (this.autoMaintenance && !lost) this.startAutoMaintenance(false);
+    const maint = this.circles[2];
+    maint.held = 0;
+    // Wunsch je Baustelle/Reparatur; wartende automatische Aufträge fragen nichts an
     let want = 0;
     for (const s of this.sockets) {
+      s.held = false;
       if (s.state === 'building' && !s.free) {
         const st = buildingStats(s.type!, s.variant!);
         want += Math.min((st.cost / st.buildTime) * h, Math.max(0, st.cost - s.drawn));
       } else if (s.state === 'ready' && s.repairing) {
+        if (s.repairAuto && heldAuto) { s.held = true; s.waiting = false; s.stalled = false; maint.held++; continue; }
         const st = buildingStats(s.type!, s.variant!);
         want += Math.min(hpRate * h, st.hp - s.hp) * this.repairCostPerHp(s);
       }
     }
-    // Herzstein-Reparatur gleichrangig mit Bauten (M3 2)
+    // Herzstein-Reparatur (immer ausdrücklich, M3 2)
     const H = TUNING.heart;
     const heartWant = this.heartRepairing ? Math.min(H.repairHpPerSec * h, H.hp - this.heartHp) * H.repairCostPerHp : 0;
     want += heartWant;
-    // Gleiter-Nachbau am Steg gleichrangig (M3 6.4): rebuildCost über rebuildTime
+    // Gleiter (M3.1 5): Nachbau / Reparatur am Steg – im Kampf wartend, außer ausdrücklich oder „Wartung vor“
     const GL = TUNING.glider, gRate = GL.rebuildCost / GL.rebuildTime;
-    const gliderWant = this.glider.state === 'rebuilding' ? Math.min(gRate * h, this.glider.rebuildLeft * gRate) : 0;
+    const g = this.glider;
+    // ausdrücklicher Auftrag gilt nur für den Gleiter am Steg: Abheben oder Zerstörung beenden ihn (sonst startete ein späterer
+    // Nachbau im Kampf ungefragt)
+    if (this.gliderOrdered && ((g.state === 'docked' && !this.gliderAtPad) || (g.state === 'rebuilding' && this.gliderSeen === 'docked'))) this.gliderOrdered = false;
+    this.gliderSeen = g.state;
+    const gNeeds = g.state === 'rebuilding' || (g.state === 'docked' && this.gliderAtPad && g.hp < GL.hp);
+    g.held = gNeeds && heldAuto && !this.gliderOrdered;
+    if (g.held) maint.held++;
+    const gliderWant = g.state === 'rebuilding' && !g.held ? Math.min(gRate * h, g.rebuildLeft * gRate) : 0;
     want += gliderWant;
-    // Beschädigter Gleiter am Steg repariert sich selbst (Nachbesserung M3): dockRepairHpPerSec, dockRepairCostPerHp, gleichrangig
-    const gRepair = this.glider.state === 'docked' && this.gliderAtPad && this.glider.hp < GL.hp
-      ? Math.min(GL.dockRepairHpPerSec * h, GL.hp - this.glider.hp) * GL.dockRepairCostPerHp : 0;
+    const gRepair = g.state === 'docked' && this.gliderAtPad && g.hp < GL.hp && !g.held
+      ? Math.min(GL.dockRepairHpPerSec * h, GL.hp - g.hp) * GL.dockRepairCostPerHp : 0;
     want += gRepair;
-    const ratio = want > 0 ? Math.min(1, this.stored / want) : 0;
+    const paid = want > 0 ? this.draw('maintenance', want) : 0;
+    const ratio = want > 0 ? paid / want : 0;
     if (this.heartRepairing) {
       const got = heartWant * ratio;
-      this.stored -= got;
-      this.stepConsumed += got;
       this.heartWaiting = got < heartWant - EPS;
       this.heartHp = Math.min(H.hp, this.heartHp + got / H.repairCostPerHp);
       if (H.hp - this.heartHp <= 1e-7) {
@@ -354,19 +812,16 @@ export class BaseSim {
     this.gliderWaiting = false;
     if (gRepair > 0) {
       const got = gRepair * ratio;
-      this.stored -= got;
-      this.stepConsumed += got;
       this.gliderWaiting = got < gRepair - EPS;
-      this.glider.hp = Math.min(GL.hp, this.glider.hp + got / GL.dockRepairCostPerHp);
-      if (GL.hp - this.glider.hp <= 1e-7) this.glider.hp = GL.hp;
+      g.hp = Math.min(GL.hp, g.hp + got / GL.dockRepairCostPerHp);
+      if (GL.hp - g.hp <= 1e-7) { g.hp = GL.hp; this.gliderOrdered = false; }
     }
-    if (this.glider.state === 'rebuilding') {
+    if (g.state === 'rebuilding' && gliderWant > 0) {
       const got = gliderWant * ratio;
-      this.stored -= got;
-      this.stepConsumed += got;
-      this.glider.rebuildLeft = Math.max(0, this.glider.rebuildLeft - got / gRate);
-      if (this.glider.rebuildLeft <= 1e-7) {
-        this.glider = { state: 'docked', hp: GL.hp, rebuildLeft: 0 };
+      g.rebuildLeft = Math.max(0, g.rebuildLeft - got / gRate);
+      if (g.rebuildLeft <= 1e-7) {
+        this.glider = { state: 'docked', hp: GL.hp, rebuildLeft: 0, held: false };
+        this.gliderOrdered = false;
         this.events.push({ kind: 'gliderRebuilt' });
       }
     }
@@ -375,29 +830,27 @@ export class BaseSim {
         const st = buildingStats(s.type!, s.variant!);
         if (s.free) {
           s.progress = Math.min(1, s.progress + h / st.buildTime);
-          s.waiting = false;
+          s.waiting = false; s.stalled = false;
           if (s.progress >= 1 - EPS) this.finishBuild(s, s.type!, s.variant!, true, true);
           continue;
         }
         const w = Math.min((st.cost / st.buildTime) * h, Math.max(0, st.cost - s.drawn));
         const got = w * ratio;
         s.drawn += got;
-        this.stored -= got;
-        this.stepConsumed += got;
         s.waiting = got < w - EPS;
+        s.stalled = got <= EPS;
         s.progress = Math.min(1, s.drawn / st.cost);
         if (st.cost - s.drawn <= 1e-7) this.finishBuild(s, s.type!, s.variant!, false, true);
-      } else if (s.state === 'ready' && s.repairing) {
+      } else if (s.state === 'ready' && s.repairing && !s.held) {
         const st = buildingStats(s.type!, s.variant!);
         const cph = this.repairCostPerHp(s);
         const w = Math.min(hpRate * h, st.hp - s.hp) * cph;
         const got = w * ratio;
-        this.stored -= got;
-        this.stepConsumed += got;
         s.waiting = got < w - EPS;
+        s.stalled = got <= EPS;
         s.hp = Math.min(st.hp, s.hp + got / cph);
         if (st.hp - s.hp <= 1e-7) {
-          s.hp = st.hp; s.repairing = false; s.waiting = false;
+          s.hp = st.hp; s.repairing = false; s.repairAuto = false; s.waiting = false; s.stalled = false;
           this.events.push({ kind: 'repairDone', socket: s.id });
         }
       }
@@ -430,18 +883,190 @@ export class BaseSim {
     this.netSmoothed += (this.net - this.netSmoothed) * (1 - Math.exp(-h / TUNING.energy.balanceSmoothing));
     let waiting = false, pylonOff = false;
     for (const s of this.sockets) {
-      if ((s.state === 'building' || (s.state === 'ready' && s.repairing)) && s.waiting) waiting = true;
+      if ((s.state === 'building' || (s.state === 'ready' && s.repairing && !s.held)) && s.waiting) waiting = true;
       if (this.heartRepairing && this.heartWaiting) waiting = true;
       if (this.gliderWaiting) waiting = true;
-      if (s.state === 'ready' && s.type === 'pylon' && s.on && !s.powered) pylonOff = true;
+      if (s.state === 'ready' && s.type === 'pylon' && s.on && s.spin > 0 && s.supply < 0.999) pylonOff = true;
     }
-    this.starved = this.stored < TUNING.energy.emptyEpsilon && (waiting || pylonOff || this.turretStarved);
+    this.starved = this.freeStored < TUNING.energy.emptyEpsilon && (waiting || pylonOff || this.turretStarved);
+    this.updateCircles(h);
+  }
+
+  /**
+   * M3.1 4.5: Bedarf/Zuteilung glätten, Drosselung (Hysterese) und Vorwarnung (Prognose) je Kreis, Ereignisse.
+   * Nachbesserung (Lead A, Spezifikation 6.4.2) – Vorwarnung in zwei Stufen:
+   * - Stufe 1 (pre, still – Kerbe pulsiert): pessimistischste von drei Abnahmen – gemessen (netSmoothed), mit gehaltenem
+   *   Schussbedarf der Türme mit Ziel (shotDemand, fällt mit warnShotFall) und ab der Ankunft anfliegender Gegner
+   *   (shotPotential/shotArrive), jeweils mit Bedarf Schild und Wartung, abzüglich Erzeugung.
+   * - Stufe 2 (warn – Ticken, „Speicher leer in“, circleWarn): Kampf-Mittel (fightEta, stückweise über die Schwellen) und
+   *   Dauerverbrauch (Kuppeln, Wartung); Anflug bzw. laufende Salve nur, wenn ein Gegner in ≤ warnArriveMax s eintrifft und die
+   *   erschienenen Gegner mehr als Reserve / warnNeedMargin brauchen (nearNeed). Nach einer Drosselung erst wieder ab Schwelle +
+   *   warnRearm (bzw. nach einem Vorrang-Wechsel).
+   * Beide Stufen erlöschen erst, wenn ihre Prognose warnClearHold s lang über warnEtaClear liegt (bzw. keine Abnahme mehr
+   * erwartet wird) – kein Flackern (Finding 9).
+   */
+  private updateCircles(h: number) {
+    const PR = TUNING.energy.priority;
+    const k = 1 - Math.exp(-h / PR.demandSmoothing);
+    const free = this.freeStored;
+    const cap = this.capacity;
+    const combat = this.inCombat;
+    // erwarteter Schussbedarf: steigt sofort, fällt geglättet (Ziele wechseln, Zielwahl im Takt)
+    const sd = this.stepShotDemand;
+    this.shotDemand = !combat ? 0 : sd >= this.shotDemand ? sd : this.shotDemand + (sd - this.shotDemand) * (1 - Math.exp(-h / PR.warnShotFall));
+    // Stufe 2: Kampf-Mittelwerte; Energiebedarf der erschienenen Gegner = ihre Trefferpunkte · (Abnahme des Speichers je
+    // abgebautem Trefferpunkt im Kampf, mit Vorgabe warnNeedPerHp für die ersten warnNeedPriorHp)
+    const th = this.stepThreat;
+    this.stepThreat = -1;
+    if (!combat) { this.fightT = this.fightInc = this.fightDrop = this.hpRemoved = 0; this.fightPaid.fill(0); }
+    else { this.fightT += h; this.fightInc += (this.net + this.drain) * h; this.fightDrop -= this.net * h; for (let i = 0; i < 3; i++) this.fightPaid[i] += this.circles[i].paid; }
+    if (!combat || th < 0) { this.threatAll = -1; this.nearNeed = Infinity; }
+    else {
+      if (this.threatAll >= 0) this.hpRemoved += Math.max(0, this.threatAll - th);
+      this.threatAll = th;
+      const H0 = PR.warnNeedPriorHp;
+      this.nearNeed = this.stepThreatNear * Math.max(0, this.fightDrop + PR.warnNeedPerHp * H0) / (this.hpRemoved + H0);
+    }
+    for (let i = 0; i < 3; i++) this.lastReq[i] = this.circles[i].req > 0;
+    for (const c of this.circles) {
+      c.demand += (c.req / h - c.demand) * k;
+      c.got += (c.paid / h - c.got) * k;
+      // ohne Verbraucher (L4) kein Bedarf: kein Nachklingen der Glättung (sonst „gedrosselt“ einer gerade ausgeschalteten Kuppel)
+      if (c.demand < 1e-9 || (!c.users && c.req <= 0)) c.demand = 0;
+      if (c.got < 1e-9) c.got = 0;
+      // Guthaben ohne Verbraucher löst sich auf (sonst bliebe Energie zweckgebunden liegen); Schuld bleibt bis zur Tilgung
+      if (c.demand <= PR.demandMin && c.credit > 0) c.credit = 0;
+    }
+    const cs = this.circles;
+    this.shotPotential = combat ? this.stepShotPot : 0;
+    this.shotArrive = combat ? this.stepArrive : Infinity;
+    // drei Abnahmen (E/s): gemessen (geglättet), erwartet mit gehaltenem Schussbedarf, erwartet ab Ankunft der Gegner
+    const other = cs[1].demand + cs[2].demand - this.income;
+    const minDrain = -PR.warnNet;
+    const dNet = -this.netSmoothed;
+    const dHeld = Math.max(this.shotDemand, cs[0].demand) + other;
+    const dPre = this.shotPotential + other;
+    const arrive = this.shotArrive;
+    for (const c of this.circles) {
+      c.supply = c.demand > PR.demandMin ? Math.min(1, c.got / c.demand) : 1;
+      const floor = this.floorOf(c.circle);
+      c.floor = floor;
+      // Kreis Abwehr: Bedarf auch, sobald Türme ein Ziel haben oder Gegner anfliegen (bevor der erste Schuss den Bedarf hebt)
+      const hasDemand = c.demand > PR.demandMin || (c === cs[0] && Math.max(this.shotDemand, this.shotPotential) > PR.demandMin);
+      // Drosselung: Speicher an der Schwelle (Rang 1: leer); Erholung erst über Schwelle + Hysterese
+      const low = floor > 0 ? free <= floor + 1e-6 : free < TUNING.energy.emptyEpsilon;
+      if (!combat) { c.throttled = false; }
+      else if (!c.throttled && low) c.throttled = true;
+      else if (c.throttled && free > floor + PR.warnHysteresis * cap) {
+        c.throttled = false;
+        if (c.active) this.events.push({ kind: 'circleRecovered', circle: c.circle, rank: c.rank });
+      }
+      const active = c.throttled && hasDemand;
+      if (active && !c.active) { this.events.push({ kind: 'circleThrottled', circle: c.circle, rank: c.rank }); this.combatThrottled = true; }
+      if (!c.throttled) c.active = false; else if (active) c.active = true;
+      // Prognose und Vorwarnung in zwei Stufen (je mit Hysterese)
+      let eta: number | null = null, etaPre: number | null = null, measured: number | null = null;
+      if (combat && hasDemand && !c.throttled) {
+        const m = Math.max(0, free - floor);
+        // Stufe 1: pessimistischste der drei Abnahmen
+        if (dNet > minDrain) etaPre = m / dNet;
+        if (dHeld > minDrain) etaPre = Math.min(etaPre ?? Infinity, m / dHeld);
+        if (dPre > minDrain && arrive < Infinity) etaPre = Math.min(etaPre ?? Infinity, arrive + m / dPre);
+        // Stufe 2: Kampf-Mittel (stückweise über die Schwellen); Anflug bzw. laufende Salve nur, wenn ein Gegner in
+        // ≤ warnArriveMax s eintrifft (oder schon beschossen wird) und die erschienenen Gegner mehr als Reserve / warnNeedMargin brauchen
+        eta = this.fightEta(c, free, minDrain);
+        // Dauerverbrauch (Kuppeln, Wartung) ist nicht stoßweise: gilt sofort, soweit die Kreise bis zur Schwelle von c ziehen
+        let steady = -this.income;
+        for (let i = 1; i < 3; i++) if (cs[i].floor <= floor + 1e-9) steady += cs[i].demand;
+        if (steady > minDrain) eta = Math.min(eta ?? Infinity, m / steady);
+        // gemessene Prognose (Grundlage der angezeigten Zahl, F1) – ohne den Anflug-/Salven-Zweig
+        measured = eta;
+        // (Schüsse ziehen nur bis zur Schwelle der Abwehr – liegt sie über der von c, zählt die Salve für c nicht)
+        // (laufende Vorwarnung: Ankunftsgrenze um die Hysterese warnEtaClear − warnEta weiter, kein Flackern an der Grenze)
+        const soon = arrive <= PR.warnArriveMax + (c.warn ? PR.warnEtaClear - PR.warnEta : 0);
+        if (soon && dPre > minDrain && cs[0].floor <= floor + 1e-9 && this.nearNeed * PR.warnNeedMargin > m) eta = Math.min(eta ?? Infinity, arrive + m / dPre);
+      }
+      c.eta = eta;
+      c.etaPre = etaPre;
+      c.etaMeasured = measured;
+      if (!combat || c.throttled) {
+        c.warn = c.pre = false; c.clearT = c.preClearT = 0; c.shown = null; c.shownLock = false;
+        // Nachbesserung 2 (F2): nach einer Drosselung (mit Bedarf) tickt Stufe 2 dieses Kreises bis zum Wellenende nicht mehr –
+        // der gedrosselte Zustand ist sichtbar (bernstein); nur ein Vorrang-Wechsel macht wieder scharf (setPriority)
+        if (!combat) c.rearm = true; else if (c.active) c.rearm = false;
+        continue;
+      }
+      if (!c.warn) {
+        if (c.rearm && eta !== null && eta <= PR.warnEta) { c.warn = true; c.clearT = 0; this.events.push({ kind: 'circleWarn', circle: c.circle, rank: c.rank, eta }); }
+      } else if (eta === null || eta > PR.warnEtaClear) {
+        c.clearT += h;
+        if (c.clearT >= PR.warnClearHold) { c.warn = false; c.clearT = 0; }
+      } else c.clearT = 0;
+      if (!c.pre) {
+        if (c.warn || (etaPre !== null && etaPre <= PR.warnEta)) { c.pre = true; c.preClearT = 0; }
+      } else if (!c.warn && (etaPre === null || etaPre > PR.warnEtaClear)) {
+        c.preClearT += h;
+        if (c.preClearT >= PR.warnClearHold) { c.pre = false; c.preClearT = 0; }
+      } else c.preClearT = 0;
+      this.updateShown(c, h);
+    }
+  }
+
+  /**
+   * Nachbesserung 2 (F1): angezeigte Countdown-Zahl. Nur, solange Stufe 2 läuft und die gemessene Prognose (etaMeasured,
+   * Kampf-Mittel/Dauerverbrauch) sie trägt; stammt Stufe 2 aus dem Anflug-/Salven-Zweig (gemessen > warnEta oder die
+   * Stufe-2-Prognose liegt mehr als warnShowJump darunter) → Textform. Geglättet: fällt höchstens 1 s je s, steigt nie. Weicht die
+   * Prognose um mehr als warnShowJump von der Zahl ab (gemessen höher, z. B. Beute; oder Stufe-2-Prognose tiefer, z. B. Salve),
+   * bleibt es bis zum Ende dieser Stufe-2-Phase bei der Textform – kein Countdown, der zurückspringt oder zu spät abläuft.
+   */
+  private updateShown(c: CircleState, h: number) {
+    if (!c.warn) { c.shown = null; c.shownLock = false; return; }
+    if (c.shownLock) return;
+    const m = c.etaMeasured, eta = c.eta;
+    const J = TUNING.energy.priority.warnShowJump;
+    if (c.shown === null) {
+      if (m !== null && m <= TUNING.energy.priority.warnEta && (eta === null || eta >= m - J)) c.shown = Math.max(0, m);
+      return;
+    }
+    if (m === null || m > c.shown + J || (eta !== null && eta < c.shown - J)) { c.shown = null; c.shownLock = true; return; }
+    c.shown = Math.max(0, Math.min(c.shown, Math.max(m, c.shown - h)));
+  }
+
+  /**
+   * Stufe 2: Zeit (s), bis der freie Speicher die Schwelle von c erreicht – mit den Kampf-Mittelwerten (bezahlt je Kreis,
+   * Erzeugung) und stückweise: unter der Schwelle eines nachrangigen Kreises zieht dieser nur noch seinen Einnahme-Anteil.
+   * null = erreicht sie nie.
+   */
+  private fightEta(c: CircleState, free: number, minDrain: number): number | null {
+    const T = Math.max(this.fightT, TUNING.energy.priority.warnAvgMinT);
+    const inc = this.fightInc / T;
+    const W = TUNING.energy.priority.weights, Wsum = W[0] + W[1] + W[2];
+    let L = free, t = 0;
+    const target = c.floor;
+    for (let guard = 0; guard < 4 && L > target + 1e-9; guard++) {
+      let d = -inc, next = target;
+      for (let i = 0; i < 3; i++) {
+        const k = this.circles[i];
+        const avg = this.fightPaid[i] / T;
+        if (k.floor < L - 1e-9) { d += avg; if (k.floor > next) next = k.floor; }
+        // unter seiner Schwelle lebt ein Kreis nur noch von seinem Einnahme-Anteil (gedrosselt: aktuelle Zuteilung)
+        else d += Math.min(avg, k.throttled ? k.got : inc * W[k.rank - 1] / Wsum);
+      }
+      if (d <= minDrain) return null;
+      t += (L - next) / d;
+      L = next;
+    }
+    return t;
   }
 
   /** Kompletter Schritt ohne Turmschüsse (Tests, Laden). */
   step(h: number) { this.beginStep(h); this.endStep(h); }
 
-  setEnergy(n: number) { this.stored = Math.max(0, Math.min(this.capacity, n)); }
+  setEnergy(n: number) {
+    this.stored = Math.max(0, Math.min(this.capacity, n));
+    // zweckgebundene Guthaben können nie mehr sein als der Speicher
+    for (const k of this.circles) k.credit = Math.min(k.credit, this.stored / 3);
+  }
 
   /** Grund, warum auf dem Sockel nicht gebaut werden kann ('none' = erlaubt). */
   buildRefusal(id: number, type: BuildingType, variant: Variant, opts: BuildOptions = {}): BuildRefusal {
@@ -480,13 +1105,32 @@ export class BaseSim {
     return true;
   }
 
-  /** Reparatur starten (nur fertiges, beschädigtes Gebäude ohne laufende Reparatur). */
-  repair(id: number): boolean {
+  /**
+   * Reparatur starten (nur fertiges, beschädigtes Gebäude). Ausdrücklich (Menü) läuft auch im Kampf; ein wartender
+   * automatischer Auftrag wird dabei zum ausdrücklichen (M3.1 3.1). opts.auto: als automatischer Auftrag (Debug).
+   */
+  repair(id: number, opts: { auto?: boolean } = {}): boolean {
     const s = this.sockets[id];
-    if (!s || s.state !== 'ready' || s.repairing) return false;
+    if (!s || s.state !== 'ready') return false;
+    if (s.repairing) {
+      if (!s.repairAuto || opts.auto) return false;
+      s.repairAuto = false; s.held = false;
+      return true;
+    }
     if (s.hp >= buildingStats(s.type!, s.variant!).hp - 1e-9) return false;
     s.repairing = true;
+    s.repairAuto = !!opts.auto;
     this.events.push({ kind: 'repairStart', socket: id });
+    return true;
+  }
+
+  /** M3.1 5: ausdrücklicher Gleiter-Auftrag (Halten am Steg): Nachbau bzw. Reparatur laufen sofort. false = nichts zu tun. */
+  orderGlider(): boolean {
+    const g = this.glider;
+    const need = g.state === 'rebuilding' || (g.state === 'docked' && g.hp < TUNING.glider.hp - 1e-6);
+    if (!need || this.gliderOrdered) return false;
+    this.gliderOrdered = true;
+    g.held = false;
     return true;
   }
 
@@ -499,8 +1143,8 @@ export class BaseSim {
     const s = this.sockets[id];
     if (!s || s.state !== 'ready' || s.type !== 'pylon') return false;
     s.on = !s.on;
-    // Einschalten: Kuppel an, sofern Energie da ist; sonst schaltet er sich im nächsten Schritt wieder ab
-    if (s.on) s.powered = this.stored > TUNING.energy.emptyEpsilon;
+    // Einschalten: Versorgung baut sich geglättet auf (M3.1 4.3); im Kampf fährt die Kuppel hoch
+    if (s.on) { s.powered = this.stored > TUNING.energy.emptyEpsilon; s.supply = s.powered ? 1 : 0; s.spin = this.calmRules ? 0 : 1; }
     else s.powered = false;
     return true;
   }
@@ -561,22 +1205,17 @@ export class BaseSim {
     return d;
   }
 
-  /** Beute/Belohnung gutschreiben (gedeckelt durch die Kapazität). Gibt die tatsächliche Gutschrift zurück. */
+  /** Beute/Belohnung gutschreiben (gedeckelt durch die Kapazität); zählt als Einnahme (Teilung M3.1 4.2). Gibt die Gutschrift zurück. */
   credit(e: number): number {
     const before = this.stored;
+    const freeBefore = this.freeStored;
     this.stored = Math.min(this.capacity, this.stored + Math.max(0, e));
-    return this.stored - before;
+    const got = this.stored - before;
+    this.shareIncome(got, freeBefore);
+    return got;
   }
 
-  /** Energie direkt abbuchen (Kuppel-Absorption). false, wenn der Speicher nicht reicht (dann nichts abgebucht). */
-  spend(e: number): boolean {
-    if (this.stored + 1e-9 < e) return false;
-    this.stored = Math.max(0, this.stored - e);
-    this.stepConsumed += e;
-    return true;
-  }
-
-  /** Pylon wegen leeren Speichers abschalten (M2 3.3 Schritt 2, M3 5.3). */
+  /** Pylon abschalten (nur noch mit pylon.autoOffWhenEmpty = true, M2-Verhalten). */
   pylonOff(id: number) {
     const s = this.sockets[id];
     if (!s || s.type !== 'pylon' || !s.on) return;
@@ -652,23 +1291,24 @@ export class BaseSim {
 
   private startBuild(s: SocketSim, type: BuildingType, variant: Variant, free: boolean) {
     s.state = 'building'; s.type = type; s.variant = variant;
-    s.progress = 0; s.drawn = 0; s.hp = 0; s.repairing = false; s.on = false; s.powered = false; s.free = free; s.waiting = false;
-    s.siteDamage = 0; s.auto = true;
+    s.progress = 0; s.drawn = 0; s.hp = 0; s.repairing = false; s.on = false; s.powered = false; s.free = free; s.waiting = false; s.stalled = false;
+    s.siteDamage = 0; s.auto = true; s.repairAuto = false; s.held = false; s.supply = 1; s.spin = 1;
     this.events.push({ kind: 'buildStart', socket: s.id, type, variant });
   }
 
   private finishBuild(s: SocketSim, type: BuildingType, variant: Variant, free: boolean, emit: boolean) {
     const st = buildingStats(type, variant);
     s.state = 'ready'; s.type = type; s.variant = variant;
-    s.progress = 1; s.drawn = free ? 0 : st.cost; s.repairing = false; s.free = free; s.waiting = false;
+    s.progress = 1; s.drawn = free ? 0 : st.cost; s.repairing = false; s.free = free; s.waiting = false; s.stalled = false;
     // Baustellen-Schaden nimmt das fertige Gebäude mit (anteilig), mindestens 1 HP
     s.hp = Math.max(1, st.hp - s.siteDamage); s.siteDamage = 0;
-    s.on = type === 'pylon'; s.powered = type === 'pylon';
+    s.on = type === 'pylon'; s.powered = type === 'pylon'; s.repairAuto = false; s.held = false;
+    s.supply = 1; s.spin = this.calmRules && !this.inCombat ? 0 : 1;
     if (emit) this.events.push({ kind: 'buildDone', socket: s.id, type, variant });
   }
 
   private startDemolish(s: SocketSim) {
-    s.state = 'demolishing'; s.progress = 0; s.waiting = false; s.repairing = false;
+    s.state = 'demolishing'; s.progress = 0; s.waiting = false; s.stalled = false; s.repairing = false; s.repairAuto = false; s.held = false;
     this.events.push({ kind: 'demolishStart', socket: s.id, type: s.type!, variant: s.variant! });
   }
 
@@ -696,7 +1336,8 @@ export class BaseSim {
 
   private clear(s: SocketSim) {
     s.state = 'empty'; s.type = null; s.variant = null; s.progress = 0; s.drawn = 0; s.hp = 0;
-    s.repairing = false; s.on = false; s.powered = false; s.free = false; s.waiting = false; s.auto = true; s.siteDamage = 0;
+    s.repairing = false; s.on = false; s.powered = false; s.free = false; s.waiting = false; s.stalled = false; s.auto = true; s.siteDamage = 0;
+    s.repairAuto = false; s.held = false; s.supply = 1; s.spin = 1;
   }
 
   /** Abriss im Gange sofort abschließen (beim Laden). */

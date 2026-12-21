@@ -205,7 +205,15 @@ export class BaseView {
     const P = TUNING.build.buildings.pylon;
     // M3 5.3: bei abgefangenem Schaden atmet die Kuppel kurz heller (Echtzeit-Abklingen)
     this.domeFlash = Math.max(0, this.domeFlash - realDt * P.domeFlashDecay);
-    this.mats.dome.opacity = P.domeOpacity + P.domeBreathAmp * Math.sin(sim.time * Math.PI * 2 * P.domeBreathHz) + P.domeFlashOpacity * this.domeFlash;
+    // M3.1 4.3: blasser mit sinkender Versorgung, Flackern unter flickerBelow; Ruhebetrieb matt
+    let level = 0;
+    for (const q of sim.sockets) if (q.state === 'ready' && q.type === 'pylon' && q.on) level = Math.max(level, q.spin > 0 ? q.supply * q.spin : 0);
+    const matte = sim.calmRules && !sim.inCombat;
+    let k = matte ? P.domeMatte : Math.max(P.domeMatte, level);
+    if (!matte && level < TUNING.energy.priority.flickerBelow) k *= 1 - P.domeFlickerDepth + P.domeFlickerDepth * Math.abs(Math.sin(sim.time * P.domeFlickerHz * Math.PI));
+    // M3.1 Nachtrag: überladen (Vorrang Schild) leuchtet die Kuppel kräftiger
+    if (!matte) k *= 1 + P.domeBoostGlow * sim.boost * level;
+    this.mats.dome.opacity = (P.domeOpacity + P.domeBreathAmp * Math.sin(sim.time * Math.PI * 2 * P.domeBreathHz)) * k + P.domeFlashOpacity * this.domeFlash;
     this.updateDebris(simDt);
   }
 
@@ -305,7 +313,8 @@ export class BaseView {
       b.crystal.rotation.y += (P.crystalSpinDegPerSec * Math.PI / 180) * simDt;
       b.crystal.position.y = b.crystalY! + Math.sin(simTime * 1.4) * 0.08;
     }
-    if (b.dome) b.dome.visible = working && s.type === 'pylon' && s.on && s.powered;
+    // Kuppel sichtbar, solange eingeschaltet (Ruhebetrieb matt, Teilversorgung blass – nie schlagartig weg)
+    if (b.dome) b.dome.visible = working && s.type === 'pylon' && s.on;
   }
 
   private createBuilding(sv: SocketVisual, type: BuildingType, variant: Variant) {

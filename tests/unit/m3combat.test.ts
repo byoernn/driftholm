@@ -63,13 +63,14 @@ describe('M3 Kuppel (C29–C31)', () => {
     expect(sim.heartHp).toBeCloseTo(660, 9);
     expect(sim.stored).toBeCloseTo(47, 9);
   });
-  it('leerer Speicher: Pylon schaltet ab, Schaden ungedämpft', () => {
+  it('M3.1 (E7): leerer Speicher → Pylon bleibt an, nur der bezahlbare Teil wird gedämpft', () => {
     const { sim, combat } = setup();
     sim.build(3, 'pylon', 'crystal', { instant: true, free: true });
     sim.setEnergy(0.5);
-    expect(combat.applyDamage({ kind: 'heart' }, 100).applied).toBe(100);
-    expect(sim.sockets[3].on).toBe(false);
-    expect(sim.events.some((e) => e.kind === 'pylonAutoOff')).toBe(true);
+    // 0,5 E zahlen 10 HP Dämpfung
+    expect(combat.applyDamage({ kind: 'heart' }, 100).applied).toBeCloseTo(90, 6);
+    expect(sim.sockets[3].on).toBe(true);
+    expect(sim.events.some((e) => (e.kind as string) === 'pylonAutoOff')).toBe(false);
     expect(combat.applyDamage({ kind: 'heart' }, 10).applied).toBe(10);
   });
   it('zwei Kuppeln stapeln nicht; Kosten beim näheren Pylon', () => {
@@ -94,12 +95,12 @@ describe('M3 Kuppel (C29–C31)', () => {
     expect(combat.applyDamage({ kind: 'glider' }, 100).applied).toBeCloseTo(40, 9);
     expect(sim.stored).toBeCloseTo(80 - 60 * TUNING.build.buildings.pylon.absorbCost, 9);
     expect(combat.events.find((e) => e.kind === 'damage')).toMatchObject({ pylon: 3 });
-    // Speicher reicht nicht: der nähere Pylon (3) schaltet ab, Pylon 6 bleibt an und deckt danach
+    // Speicher reicht nicht (M3.1): nur der bezahlbare Teil wird gedämpft, beide Pylone bleiben an
     sim.setEnergy(0.5);
-    expect(combat.applyDamage({ kind: 'glider' }, 50).applied).toBe(50);
-    expect(sim.sockets[3].on).toBe(false);
+    expect(combat.applyDamage({ kind: 'glider' }, 50).applied).toBeCloseTo(40, 6);
+    expect(sim.sockets[3].on).toBe(true);
     expect(sim.sockets[6].on).toBe(true);
-    expect(combat.coveringPylon(1, 3)).toBe(6);
+    expect(combat.coveringPylon(1, 3)).toBe(3);
   });
   it('domePass: Bolzen tritt in eine versorgte Kuppel ein → genau ein Ereignis auf der Hülle; ausgeschaltet keins', () => {
     const { sim, combat } = setup();

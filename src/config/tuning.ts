@@ -190,6 +190,75 @@ export const TUNING = {
     balanceSmoothing: 1.0,
     /** Unter diesem Speicherstand gilt die Insel als „leer“ (Flaute) */
     emptyEpsilon: 0.01,
+    /**
+     * M3.1: Vorrang im Kampf (Spezifikation M3-1 4). Drei Kreise; einer hat Vorrang, die anderen folgen in fester Reihenfolge
+     * Abwehr → Schild → Wartung. Schwellen gelten nur im Kampf (warning/attack); in Ruhe ziehen alle bis 0 (M2-Verhalten).
+     */
+    priority: {
+      /** Standard-Stellung; Reihenfolge der übrigen Kreise */
+      default: 'defense' as EnergyCircle,
+      order: ['defense', 'shield', 'maintenance'] as readonly EnergyCircle[],
+      /** Schwelle je Rang (Anteil der Kapazität) und Gewicht für die Einnahme-Teilung */
+      floors: [0, 0.15, 0.35] as readonly number[],
+      weights: [3, 2, 1] as readonly number[],
+      /** zweckgebundenes Guthaben je gedrosseltem Kreis (E, ≥ ein Schuss); zugleich Grenze der vorgestreckten Schild-Dämpfung (Schuld, ≥ eine Bombe bei halber Versorgung 1,5 E) */
+      creditCap: 2,
+      /** Vorwarnung ab Prognose (s Sim), nur bei Bilanz unter warnNet (E/s); Erholung bei Schwelle + Hysterese (Anteil der Kapazität) */
+      warnEta: 10, warnNet: -0.1, warnHysteresis: 0.02,
+      /** Vorwarnung erlischt erst, wenn die Prognose warnClearHold s (Sim) lang über warnEtaClear liegt oder fehlt – kein Flackern */
+      warnEtaClear: 12, warnClearHold: 1.5,
+      /** Prognose (Nachbesserung): erwarteter Schussbedarf der Türme mit Ziel fällt mit dieser Zeitkonstante (s Sim), steigt sofort */
+      warnShotFall: 15,
+      /**
+       * Prognose vor dem Kontakt: Türme ohne Ziel melden ihren vollen Schussbedarf ab der geschätzten Ankunft des nächsten Gegners
+       * (Abstand jenseits der Reichweite / Geschwindigkeit, mindestens warnMinApproachSpeed m/s)
+       */
+      warnMinApproachSpeed: 5,
+      /**
+       * Stufe 2 der Vorwarnung (Ticken + Anzeige „Speicher leer in“; Spezifikation 6.4.2): Prognose aus den Kampf-Mittelwerten
+       * (Mittel über mindestens warnAvgMinT s Sim) und dem Dauerverbrauch (Kuppeln, Wartung). Anflug bzw. laufende Salve zählen
+       * nur, wenn ein Gegner in ≤ warnArriveMax s eintrifft und die erschienenen Gegner mehr als Reserve / warnNeedMargin brauchen:
+       * Bedarf = Trefferpunkte · Abnahme des Speichers je abgebautem Trefferpunkt im Kampf (Vorgabe warnNeedPerHp E/TP für die
+       * ersten warnNeedPriorHp TP). Nach einer Drosselung tickt Stufe 2 desselben Kreises bis zum Wellenende nicht mehr (außer
+       * nach einem Vorrang-Wechsel; Nachbesserung 2, F2).
+       * Angezeigte Zahl (F1): nur aus der gemessenen Prognose, fällt höchstens 1 s je s, steigt nie; weicht die Prognose um mehr
+       * als warnShowJump s ab (gemessen höher oder Salven-Prognose tiefer), wechselt die Anzeige bis zum Ende der Stufe-2-Phase auf
+       * die Textform („wird knapp“).
+       */
+      warnAvgMinT: 10, warnArriveMax: 8, warnNeedPerHp: 0.15, warnNeedPriorHp: 200, warnNeedMargin: 0.5, warnShowJump: 5,
+      /** Glättung des Kuppel-Versorgungsgrads (s): Anstieg; Abfall (Nachklingen, M3.1 Nachtrag) */
+      supplySmoothing: 0.5,
+      supplyFall: 1.5,
+      /** Glättung von Bedarf und Zuteilung je Kreis (s) – Grundlage der Einnahme-Teilung und der Anzeige */
+      demandSmoothing: 0.5,
+      /** Bedarf unter diesem Wert (E/s) gilt als „kein Bedarf“ */
+      demandMin: 0.02,
+      /** Hinweis „[T] Zeitlupe · [V] Vorrang“: einmal je Mission, Dauer (s Echtzeit) */
+      hintTime: 4,
+      /** Toast beim Umschalten (s Echtzeit), Kerben-Bewegung (s Echtzeit) */
+      switchToastTime: 1.2, notchMoveTime: 0.2,
+      /** Drossel-Klang je Kreis höchstens alle … s (Echtzeit) */
+      soundCooldown: 2,
+      /** Ticken der Vorwarnung (Hz, Echtzeit) */
+      tickHz: 2,
+      /** Touch: Deckkraft der Weiche in Turm/Gleiter, volle Deckkraft nach Berührung (s Echtzeit); Tippziel (px) – als CSS-Variablen gesetzt */
+      touchDimOpacity: 0.8, touchFullTime: 2, touchTargetPx: 40,
+      /** Kuppel flackert unter diesem Versorgungsgrad */
+      flickerBelow: 0.5,
+    },
+  },
+  /** M3.1: Wartung (Spezifikation M3-1 3) */
+  maintenance: {
+    /** Auto-Wartung in Ruhe; Herzstein ist nie dabei (3.2, nur ausdrücklich) */
+    autoInCalm: true,
+    /** Herz-Erinnerung in Ruhe erst ab diesem Schaden (HP) – kein Hinweis für Rundungsreste */
+    heartRemindMinDamage: 0.5,
+    /** automatische Aufträge warten im Kampf, außer bei Vorrang „Wartung“ */
+    holdAutoInCombat: true,
+    /** Halten am Steg für ausdrücklichen Gleiter-Auftrag (s Echtzeit, wie Gebäudemenü) */
+    holdTime: 0.35,
+    /** Figur so nah am Herzstein (m, ab Mittelpunkt horizontal): Tippen aufs Medaillon öffnet das Menü */
+    heartMedalRange: 2.6,
   },
   wind: {
     /** wind(t) = clamp(mean + slowAmp·sin(2πt/slowPeriod) + fastAmp·sin(2πt/fastPeriod + fastPhase), min, max) */
@@ -394,6 +463,26 @@ export const TUNING = {
         absorb: 0.6,
         /** Energie je abgefangenem HP, dem nächstgelegenen deckenden Pylon belastet */
         absorbCost: 0.05,
+        /**
+         * M3.1 Nachtrag: Überladung bei Vorrang „Schild“ im Kampf – Dämpfung boostAbsorb statt absorb, Grundlast × boostDrainMul
+         * (Spezifikation M3-1 6.4)
+         */
+        boostAbsorb: 0.9,
+        boostDrainMul: 1.5,
+        /** Überladung hoch-/herunterfahren (s, linear); Kuppel leuchtet dabei um diesen Anteil kräftiger */
+        boostUp: 0.5,
+        boostDown: 2,
+        domeBoostGlow: 0.6,
+        /** M3.1: Ruhebetrieb (E/s je Kuppel in calm/won), Hochfahren bei Vorwarnung (s, Dämpfung und Last linear 0 → voll) */
+        calmDrain: 0,
+        spinUp: 2,
+        /** M3.1: Abschalten bei leerem Speicher (M2 3.3) entfällt – Teilversorgung statt Abschalten */
+        autoOffWhenEmpty: false,
+        /** M3.1: Deckkraft-Faktor der Kuppel im Ruhebetrieb bzw. als Untergrenze bei Teilversorgung; Flackern (Hz) */
+        domeMatte: 0.35,
+        domeFlickerHz: 7,
+        /** Flackertiefe unter flickerBelow (Anteil der Helligkeit, der flackert) */
+        domeFlickerDepth: 0.4,
         /** Kuppel: Grund-Deckkraft, Atmen (Amplitude, Hz), Kristall-Drehung (°/s) */
         domeOpacity: 0.16,
         domeBreathAmp: 0.05,
@@ -457,6 +546,8 @@ export const TUNING = {
   },
   /** Prozeduraler Klang (Spezifikation 8.2/6.5) */
   audio: {
+    /** M3.1: Grundton der Drossel-Klänge je Kreis (Abwehr, Schild, Wartung; Hz) */
+    throttleHz: [523, 440, 349] as readonly number[],
     /** Hörweite räumlicher Bau-Sounds (m) */
     hammerRange: 30,
     /** Wind-Ambiente: Gain bei Wind 0,4 … 1,0 */
@@ -783,7 +874,16 @@ export const TUNING = {
       feedForward: 1,
       /** Schussabstand = turret.fireInterval × intervalMul */
       intervalMul: 2,
-      energyPerShot: 0.25,
+      /**
+       * M3.1 Nachtrag (Spezifikation M3-1 6.4): Vollbetrieb kostet 1,25 E je Schuss (vorher 0,25) – Energie verdoppelt die
+       * Feuerrate der Automatik; ohne Energie läuft sie im Notbetrieb weiter.
+       */
+      energyPerShot: 1.25,
+      /**
+       * Notbetrieb: darf der Kreis Abwehr den Schuss nicht zahlen, feuert die Automatik kostenlos mit Abstand × Faktor
+       * (½ Rate); gemischt mit bezahlten Schüssen ist die Rate ≈ ½ + ½ · Versorgung – nie stumm.
+       */
+      starvedIntervalMul: 2,
     },
     /** Hit-Stop bei Bomber-Abschuss (s, Echtzeit) */
     hitStop: 0.04,
@@ -875,7 +975,10 @@ export const TUNING = {
     /** Eingaben darunter gelten als „keine Eingabe“ (Auto-Level greift) */
     steerDeadzone: 0.05,
     /** Nicken umkehren (Flugsimulator-Gewohnheit); im Pausemenü umschaltbar */
-    invertPitch: false,
+    /** M3.1 Kapitel 8: Flugzeug-Logik als Standard (Stick hoch = Nase runter); gespeicherte Wahl des Spielers hat Vorrang */
+    invertPitch: true,
+    /** M3.1 8: Erst-Hinweis zur Nick-Richtung beim ersten Gleiterstart je Gerät (s Echtzeit) */
+    pitchHintTime: 4,
     /** Boost: Vorrat (s), Aufladen (s je s) nach rechargeDelay s ohne Boost */
     boostTime: 3,
     boostRegen: 1 / 3,
@@ -1003,6 +1106,9 @@ export const TUNING = {
 } as const;
 
 export type Tuning = typeof TUNING;
+
+/** M3.1: Energie-Kreise (Spezifikation M3-1 2) */
+export type EnergyCircle = 'defense' | 'shield' | 'maintenance';
 
 /** Auto-Level des Gleiters (Spezifikation M3 6.2) */
 export type AutoLevel = 'normal' | 'strong' | 'off';

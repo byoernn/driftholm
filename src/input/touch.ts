@@ -9,6 +9,8 @@ export const TOUCH_CODES = {
   buildingMenu: 'TouchBuildingMenu', confirm: 'TouchConfirm', cancel: 'TouchCancel', drop: 'TouchDrop',
   timeSlow: 'TouchTimeSlow', timeNormal: 'TouchTimeNormal', timeFast: 'TouchTimeFast',
   boost: 'TouchBoost', brake: 'TouchBrake', home: 'TouchHome',
+  /** M3.1: Kreis-Symbole der Energie-Weiche (Vorrang direkt wählen) */
+  prioDefense: 'TouchPrioDefense', prioShield: 'TouchPrioShield', prioMaint: 'TouchPrioMaint',
 } as const;
 
 export const isTouchDevice = () =>

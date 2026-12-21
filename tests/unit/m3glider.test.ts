@@ -50,17 +50,17 @@ describe('Gleiter-Flugmodell (6.2)', () => {
   it('C36: Auto-Level normal: nach 1,8 s |bank| < 3°, |pitch| < 2°; off: Nicken bleibt ± 1°', () => {
     const s = newFlight();
     s.bank = 50 * DEG; s.pitch = 30 * DEG;
-    for (let i = 0; i < steps(1.8); i++) stepFlight(s, none(), H, 'normal');
+    for (let i = 0; i < steps(1.8); i++) stepFlight(s, none(), H, 'normal', false);
     expect(Math.abs(s.bank)).toBeLessThan(3 * DEG);
     expect(Math.abs(s.pitch)).toBeLessThan(2 * DEG);
     const o = newFlight();
     o.bank = 50 * DEG; o.pitch = 30 * DEG;
-    for (let i = 0; i < steps(1.8); i++) stepFlight(o, none(), H, 'off');
+    for (let i = 0; i < steps(1.8); i++) stepFlight(o, none(), H, 'off', false);
     expect(Math.abs(o.pitch - 30 * DEG)).toBeLessThan(1 * DEG);
     expect(Math.abs(o.bank)).toBeLessThan(50 * DEG); // geht langsam zurück
     const st = newFlight();
     st.bank = 50 * DEG; st.pitch = 30 * DEG;
-    for (let i = 0; i < steps(0.75); i++) stepFlight(st, none(), H, 'strong');
+    for (let i = 0; i < steps(0.75); i++) stepFlight(st, none(), H, 'strong', false);
     expect(Math.abs(st.pitch)).toBeLessThan(2 * DEG);
   });
 
@@ -68,7 +68,7 @@ describe('Gleiter-Flugmodell (6.2)', () => {
     const s = newFlight();
     let minV = Infinity, maxP = 0;
     for (let i = 0; i < steps(20); i++) {
-      stepFlight(s, { ...none(), steerY: 1, throttle: -1 }, H);
+      stepFlight(s, { ...none(), steerY: 1, throttle: -1 }, H, G.autoLevel, false);
       minV = Math.min(minV, s.speed); maxP = Math.max(maxP, s.pitch);
     }
     expect(minV).toBeGreaterThanOrEqual(G.speedMin);
@@ -78,34 +78,34 @@ describe('Gleiter-Flugmodell (6.2)', () => {
 
   it('C38: Schub +1 waagerecht → 34; Boost → 46, leer nach 3 s, voll nach 1 s + 9 s', () => {
     const s = newFlight();
-    for (let i = 0; i < steps(5); i++) stepFlight(s, { ...none(), throttle: 1 }, H);
+    for (let i = 0; i < steps(5); i++) stepFlight(s, { ...none(), throttle: 1 }, H, G.autoLevel, false);
     expect(s.speed).toBeCloseTo(G.speedMax, 1);
     let t = 0, maxV = 0;
-    while (s.boost > 0 && t < 10) { stepFlight(s, { ...none(), boost: true }, H); t += H; maxV = Math.max(maxV, s.speed); }
+    while (s.boost > 0 && t < 10) { stepFlight(s, { ...none(), boost: true }, H, G.autoLevel, false); t += H; maxV = Math.max(maxV, s.speed); }
     expect(t).toBeGreaterThan(2.9); expect(t).toBeLessThan(3.1);
     expect(maxV).toBeGreaterThan(G.speedBoost - 0.5); expect(maxV).toBeLessThanOrEqual(G.speedBoost + 1e-9);
     // nach dem Boost: zurück auf 34 ohne Sprung (höchstens speedFollow·h je Schritt)
     let prev = s.speed, maxDrop = 0;
-    for (let i = 0; i < steps(5); i++) { stepFlight(s, none(), H); maxDrop = Math.max(maxDrop, prev - s.speed); prev = s.speed; }
+    for (let i = 0; i < steps(5); i++) { stepFlight(s, none(), H, G.autoLevel, false); maxDrop = Math.max(maxDrop, prev - s.speed); prev = s.speed; }
     expect(maxDrop).toBeLessThanOrEqual(G.speedFollow * H + 1e-9);
     expect(s.speed).toBeCloseTo(G.speedMax, 1);
     // voll nach 1 s Pause + 9 s Aufladen (3 s gesamt, ab Boost-Ende gemessen)
     const e = newFlight(); e.boost = 0;
     let tf = 0;
-    while (e.boost < G.boostTime - 1e-9 && tf < 20) { stepFlight(e, none(), H); tf += H; }
+    while (e.boost < G.boostTime - 1e-9 && tf < 20) { stepFlight(e, none(), H, G.autoLevel, false); tf += H; }
     expect(tf).toBeGreaterThan(9.9); expect(tf).toBeLessThan(10.1);
   });
 
   it('C39: steerX = 1 → Lage 50 ± 2°, Gierrate 70 ± 3°/s (Kurve rechts = Gier nimmt ab); Nickrate 75 ± 3°/s', () => {
     const s = newFlight();
-    for (let i = 0; i < steps(1.5); i++) stepFlight(s, { ...none(), steerX: 1 }, H);
+    for (let i = 0; i < steps(1.5); i++) stepFlight(s, { ...none(), steerX: 1 }, H, G.autoLevel, false);
     expect(s.bank / DEG).toBeCloseTo(50, 0);
     const y0 = s.yaw;
-    stepFlight(s, { ...none(), steerX: 1 }, H);
+    stepFlight(s, { ...none(), steerX: 1 }, H, G.autoLevel, false);
     const rate = -(s.yaw - y0) / H / DEG;
     expect(rate).toBeGreaterThan(67); expect(rate).toBeLessThan(73);
     const p = newFlight();
-    stepFlight(p, { ...none(), steerY: 1 }, H);
+    stepFlight(p, { ...none(), steerY: 1 }, H, G.autoLevel, false);
     expect(p.pitch / H / DEG).toBeCloseTo(75, 1);
     // umgekehrtes Nicken
     const q = newFlight();
@@ -113,26 +113,39 @@ describe('Gleiter-Flugmodell (6.2)', () => {
     expect(q.pitch).toBeLessThan(0);
   });
 
+  it('E21: Standard ist invertiert (Flugzeug-Logik) – steerY = 1 → Nickrate −75 ± 3°/s; Kurve unverändert', () => {
+    expect(TUNING.glider.invertPitch).toBe(true);
+    const p = newFlight();
+    stepFlight(p, { ...none(), steerY: 1 }, H);
+    expect(p.pitch / H / DEG).toBeCloseTo(-75, 1);
+    const s = newFlight();
+    for (let i = 0; i < steps(1.5); i++) stepFlight(s, { ...none(), steerX: 1 }, H);
+    expect(s.bank / DEG).toBeCloseTo(50, 0);
+    const y0 = s.yaw;
+    stepFlight(s, { ...none(), steerX: 1 }, H);
+    expect(-(s.yaw - y0) / H / DEG).toBeGreaterThan(67);
+  });
+
   it('Schwerkraft-Tausch: Sturzflug beschleunigt bis höchstens 34 m/s ohne Boost', () => {
     const s = newFlight();
     s.pitch = -60 * DEG;
     let t = 0;
-    while (s.speed < G.speedMax - 1e-9 && t < 10) { stepFlight(s, none(), H, 'off'); t += H; }
+    while (s.speed < G.speedMax - 1e-9 && t < 10) { stepFlight(s, none(), H, 'off', false); t += H; }
     expect(t).toBeLessThan(4);
-    for (let i = 0; i < steps(3); i++) stepFlight(s, none(), H, 'off');
+    for (let i = 0; i < steps(3); i++) stepFlight(s, none(), H, 'off', false);
     expect(s.speed).toBeCloseTo(G.speedMax, 6);
     // steiles Steigen bremst
     const c = newFlight(); c.pitch = 70 * DEG;
-    for (let i = 0; i < steps(3); i++) stepFlight(c, none(), H, 'off');
+    for (let i = 0; i < steps(3); i++) stepFlight(c, none(), H, 'off', false);
     expect(c.speed).toBeLessThan(G.speedCruise);
   });
 
   it('Bremse (Touch): Zielgeschwindigkeit 14, beim Loslassen zurück auf Reise', () => {
     const s = newFlight();
-    for (let i = 0; i < steps(4); i++) stepFlight(s, { ...none(), brake: true }, H);
+    for (let i = 0; i < steps(4); i++) stepFlight(s, { ...none(), brake: true }, H, G.autoLevel, false);
     expect(s.targetSpeed).toBe(G.speedMin);
     expect(s.speed).toBeCloseTo(G.speedMin, 3);
-    stepFlight(s, none(), H);
+    stepFlight(s, none(), H, G.autoLevel, false);
     expect(s.targetSpeed).toBe(G.speedCruise);
   });
 

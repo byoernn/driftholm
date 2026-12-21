@@ -81,7 +81,7 @@ describe('Energie (B4–B6, B8, B11)', () => {
     expect(sim.stored).toBe(100);
     expect(sim.netSmoothed).toBeLessThan(0.1);
   });
-  it('B11: Pylon verbraucht 1,0 E/s, schaltbar; bei leerem Speicher schaltet er sich ab (F2), Einschalten nur von Hand', () => {
+  it('B11 (M3.1): Pylon verbraucht 1,0 E/s, schaltbar; bei leerem Speicher bleibt er an (Teilversorgung statt Abschalten, E7)', () => {
     const sim = new BaseSim();
     sim.build(3, 'pylon', 'crystal', { instant: true, free: true });
     const p = sim.sockets[3];
@@ -96,21 +96,14 @@ describe('Energie (B4–B6, B8, B11)', () => {
     sim.togglePylon(3);
     sim.setEnergy(0);
     sim.events = [];
-    sim.step(H);
-    // automatisch abgeschaltet, Ereignis für den Hinweis
-    expect(p.on).toBe(false);
-    expect(p.powered).toBe(false);
-    expect(sim.events.filter((e) => e.kind === 'pylonAutoOff')).toEqual([{ kind: 'pylonAutoOff', socket: 3 }]);
-    // zieht danach nichts mehr: Grundstrom füllt den Speicher
     steps(sim, 4);
-    expect(sim.stored).toBeCloseTo(4 * TUNING.energy.baseIncome, 1);
-    expect(sim.starved).toBe(false);
-    // geht nicht von selbst wieder an
-    sim.setEnergy(90); steps(sim, 1);
-    expect(p.on).toBe(false);
-    // von Hand wieder an
-    sim.togglePylon(3);
-    expect(p.on && p.powered).toBe(true);
+    // bleibt an, kein Abschalt-Ereignis; Versorgung = Einnahme / Bedarf (einziger Verbraucher: alles fürs Schild)
+    expect(p.on).toBe(true);
+    expect(sim.events.some((e) => (e.kind as string) === 'pylonAutoOff')).toBe(false);
+    expect(p.supply).toBeCloseTo(TUNING.energy.baseIncome / TUNING.build.buildings.pylon.drain, 1);
+    expect(sim.starved).toBe(true);
+    sim.setEnergy(90); steps(sim, 2);
+    expect(p.supply).toBeGreaterThan(0.95);
   });
   it('vom Spieler ausgeschalteter Pylon geht nicht automatisch an', () => {
     const sim = new BaseSim();
@@ -138,7 +131,7 @@ describe('Bau (B7, B8, B26)', () => {
     // Windrad erzeugt erst nach Fertigstellung; Rest = Grundstrom
     expect(drawnTotal).toBeCloseTo(20, 1);
   });
-  it('B8: leerer Speicher → Fortschritt 2,5 %/s; eingeschalteter Pylon schaltet sich ab, Bau läuft weiter (keine Sackgasse)', () => {
+  it('B8 (M3.1, E8): leerer Speicher → Fortschritt 2,5 %/s; mit Pylon teilen Schild und Bau die Einnahme (2:1), Bau läuft weiter', () => {
     const sim = new BaseSim();
     sim.setEnergy(0);
     sim.build(2, 'windmill', 'crystal');
@@ -147,10 +140,14 @@ describe('Bau (B7, B8, B26)', () => {
     expect(sim.starved).toBe(true);
     sim.build(3, 'pylon', 'crystal', { instant: true, free: true });
     expect(sim.sockets[3].on).toBe(true);
+    steps(sim, 2);
     const p0 = sim.sockets[2].progress;
-    steps(sim, 4);
-    expect(sim.sockets[3].on).toBe(false);
-    expect((sim.sockets[2].progress - p0) / 4).toBeCloseTo(0.025, 2);
+    steps(sim, 6);
+    expect(sim.sockets[3].on).toBe(true);
+    // Wartung Rang 3 (Gewicht 1 von 3): 0,5/3 E/s = 0,83 %/s eines 20-E-Windrads
+    const rate = (sim.sockets[2].progress - p0) / 6;
+    expect(rate).toBeGreaterThan(0.0083 * 0.85);
+    expect(rate).toBeLessThan(0.0083 * 1.15);
     expect(sim.starved).toBe(true);
   });
   it('mehrere Baustellen teilen knappe Energie anteilig', () => {

@@ -135,6 +135,8 @@ test.describe('M3 Gleiter (E2E)', () => {
     test.setTimeout(240_000);
     test.skip(!!(globalThis as { process?: { env: Record<string, string | undefined> } }).process?.env.CI, 'Lange Simulation – läuft lokal vor jedem Merge (CI-Runner zu langsam)');
     await boot(page);
+    // M3.1 8: Standard ist jetzt Flugzeug-Logik (hoch = runter); C39/C45 messen die direkte Belegung
+    await call(page, 'gliderInvertPitch', false);
     const H0 = (await st(page)).heart.y;
     // C36
     await airborne(page, { x: 0, y: H0 + 60, z: 0, yaw: 0, pitch: 30 * DEG, bank: 50 * DEG, speed: 24 });
@@ -369,6 +371,8 @@ test.describe('M3 Gleiter (E2E)', () => {
 
   test('C45: Flugraum – bei 330 m dreht der Gleiter ohne Eingabe in 6 s zurück, Höhe bleibt in −65…145 m', async ({ page }) => {
     await boot(page);
+    // M3.1 8: Standard ist jetzt Flugzeug-Logik (hoch = runter); C39/C45 messen die direkte Belegung
+    await call(page, 'gliderInvertPitch', false);
     const H0 = (await st(page)).heart.y;
     const a = 30 * DEG;
     await airborne(page, { x: Math.cos(a) * 330, y: H0 + 40, z: Math.sin(a) * 330, yaw: Math.atan2(-Math.cos(a), -Math.sin(a)), pitch: 0, bank: 0, speed: 24 });

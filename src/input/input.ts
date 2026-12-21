@@ -7,7 +7,8 @@ export type Action =
   | 'beltSlot1' | 'beltSlot2' | 'beltSlot3' | 'beltSlot4' | 'beltSlot5' | 'beltSlot6' | 'beltSlot7' | 'beltSlot8' | 'beltPrev' | 'beltNext' | 'buildView'
   | 'viewPrev' | 'viewNext' | 'viewRelicNext' | 'viewRelicPrev' | 'confirm' | 'cancel' | 'drop'
   | 'menuUp' | 'menuDown' | 'timeSlow' | 'timeFast' | 'timeSetSlow' | 'timeSetNormal' | 'timeSetFast' | 'buildingMenu'
-  | 'glideBoost' | 'glideBrake' | 'glideHome';
+  | 'glideBoost' | 'glideBrake' | 'glideHome'
+  | 'priorityNext' | 'priorityDefense' | 'priorityShield' | 'priorityMaintenance';
 
 /** Gürtelplätze 1–8 (Start 5 Plätze; 6–8 erst mit Gürtelerweiterungen ab M4) */
 export const BELT_ACTIONS = ['beltSlot1', 'beltSlot2', 'beltSlot3', 'beltSlot4', 'beltSlot5', 'beltSlot6', 'beltSlot7', 'beltSlot8'] as const;
@@ -56,6 +57,11 @@ export const DEFAULT_KEYS: Record<Action, string[]> = {
   glideBoost: ['ShiftLeft', 'Pad10', T.boost],
   glideBrake: [T.brake],
   glideHome: ['KeyR', 'Pad1', T.home],
+  // M3.1 Vorrang (Spezifikation M3-1 4.6): V / View weiterschalten; Kreis-Symbol antippen (Touch) bzw. anklicken (freie Maus)
+  priorityNext: ['KeyV', 'Pad8'],
+  priorityDefense: [T.prioDefense],
+  priorityShield: [T.prioShield],
+  priorityMaintenance: [T.prioMaint],
 };
 
 /** Gleiter-Achsen (Spezifikation M3 6.5): Kurve/Nicken −1..1 (oben = Nase hoch), Schub −1..1. */

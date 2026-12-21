@@ -48,6 +48,24 @@ export class Mission {
     return this.combat.count(this.wave, false) + this.pending.length;
   }
 
+  /**
+   * M3.1 Vorwarnung Stufe 2 (Spezifikation 6.4.2): verbleibende Trefferpunkte der laufenden Welle – alle (lebende Gegner, nicht
+   * abgedreht, plus noch nicht erschienene; in der Vorwarnung die ganze kommende Welle) und davon schon erschienene – an die
+   * Basis melden (je Schritt vor endStep).
+   */
+  reportThreat() {
+    const ph = this.phase, E = TUNING.enemies, mul = TUNING.mission.difficulty.enemyHp;
+    let all = 0, near = 0;
+    if (ph === 'warning') {
+      for (const g of WAVES[this.sim.mission.wavesDone]?.groups ?? []) all += (g.swarmers * E.swarmer.hp + g.bombers * E.bomber.hp) * mul;
+    } else if (ph === 'attack') {
+      for (const e of this.combat.enemies) if (e.alive && e.wave === this.wave && !e.countedOut) near += e.hp;
+      all = near;
+      for (const p of this.pending) all += E[p.type].hp * mul;
+    }
+    this.sim.reportThreat(all, near);
+  }
+
   /** Frische Mission (Welle 0, calm 150 s). */
   reset() {
     const d = this.sim.mission;

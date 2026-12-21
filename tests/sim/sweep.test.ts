@@ -1,5 +1,5 @@
 import { it } from 'vitest';
-import { runScenario, type Scenario } from './harness';
+import { applyOverrides, runScenario, type Scenario } from './harness';
 import { TUNING } from '../../src/config/tuning';
 
 /**
@@ -11,14 +11,7 @@ import { TUNING } from '../../src/config/tuning';
  */
 const env = (globalThis as { process?: { env: Record<string, string | undefined> } }).process?.env ?? {};
 
-// Überschreibungen: OV="enemies.swarmer.weaveDeg=0;combat.autoTurret.spreadDeg=2"
-for (const kv of (env.OV ?? '').split(';').filter(Boolean)) {
-  const [path, v] = kv.split('=');
-  const keys = path.split('.');
-  let o: Record<string, unknown> = TUNING as unknown as Record<string, unknown>;
-  for (const k of keys.slice(0, -1)) o = o[k] as Record<string, unknown>;
-  o[keys[keys.length - 1]] = Number(v);
-}
+applyOverrides(env.OV);
 
 const SEEDS = (env.SEEDS ?? '1,2,3,4,5,6,7,8,9,10').split(',').map(Number);
 const WAVES = (env.WAVES ?? '1,2,3,4,5').split(',').map(Number);
