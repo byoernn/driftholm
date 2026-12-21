@@ -7,8 +7,10 @@ import { NODE_IDS, nodeDef } from '../systems/voyage';
  * Sperrgrund, Schätzung) liefert das Spiel über `MapModel`.
  */
 
-export interface MapLeg { id: string; a: NodeId; b: NodeId; done: boolean; open: boolean; icon: string; mid?: boolean }
-export interface MapInfo { title: string; lines: string[]; warn: string; button: string; blocked: string; canGo: boolean }
+/** icon: Gegend-Zeichen bzw. (befahren, ev) Ereignis-Symbol */
+export interface MapLeg { id: string; a: NodeId; b: NodeId; done: boolean; open: boolean; icon: string; mid?: boolean; ev?: boolean }
+/** Infofeld: title = Name (Zeile 1), sub = Art/Relikte klein darunter (L2) */
+export interface MapInfo { title: string; sub?: string; lines: string[]; warn: string; button: string; blocked: string; canGo: boolean }
 export interface MapModel {
   node: NodeId;
   visited: readonly NodeId[];
@@ -36,6 +38,10 @@ const ICONS: Record<string, string> = {
   wind: 'M4 9h10a3 3 0 1 0-3-3M4 14h14a3 3 0 1 1-3 3',
   island: 'M5 12h14l-4 6H9zM9 12c0-3 2-5 3-6 1 1 3 3 3 6',
   calm: 'M6 12h12',
+  /** M5: Ereignis-Symbole befahrener Teilstücke – Wrack (gebrochene Planken), Händler (Ballon mit Korb), Hinterhalt (gekreuzte Bolzen) */
+  wreck: 'M4 15l7-2 2 4M13 13l7-3M6 19h12M9 8l2 5M15 6l-2 7',
+  trader: 'M12 3a5 5 0 0 1 5 5c0 3-3 5-5 6-2-1-5-3-5-6a5 5 0 0 1 5-5zM10 14l-1 3h6l-1-3M9 17h6v3H9z',
+  ambush: 'M5 5l14 14M19 5L5 19M5 5h4M5 5v4M19 5h-4M19 5v4',
 };
 
 function svgIcon(name: string, size: number): SVGSVGElement {
@@ -55,6 +61,8 @@ export class SkyMap {
   private svg: SVGSVGElement;
   private nodeEls = new Map<NodeId, HTMLButtonElement>();
   private infoTitle: HTMLDivElement;
+  private infoSub: HTMLDivElement;
+  private alertEl: HTMLDivElement;
   private infoLines: HTMLDivElement;
   private infoWarn: HTMLDivElement;
   private go: HTMLButtonElement;
@@ -95,7 +103,9 @@ export class SkyMap {
     this.tripMark = el('div', 'sm-trip', this.mapEl) as HTMLDivElement;
     this.tripMark.appendChild(svgIcon('island', 20));
     const info = el('div', 'sm-info', this.frame);
+    this.alertEl = el('div', 'sm-alert', info) as HTMLDivElement;
     this.infoTitle = el('div', 'sm-title', info) as HTMLDivElement;
+    this.infoSub = el('div', 'sm-sub', info) as HTMLDivElement;
     this.infoLines = el('div', 'sm-text', info) as HTMLDivElement;
     this.infoWarn = el('div', 'sm-warn', info) as HTMLDivElement;
     el('div', 'sm-keys', info).textContent = 'A/D wählen · E ablegen · Esc schließen';
@@ -121,7 +131,16 @@ export class SkyMap {
   close() {
     this.isOpen = false;
     this.root.classList.remove('open');
+    this.setAlert('');
   }
+
+  /** L1: dringender Hinweis (z. B. Hinterhalt-Vorwarnung) als Band oben im Infofeld; '' = aus */
+  setAlert(text: string) {
+    if (this.alertEl.textContent === text) return;
+    this.alertEl.textContent = text;
+    this.alertEl.classList.toggle('on', !!text);
+  }
+  get alert(): string { return this.alertEl.textContent ?? ''; }
 
   /** Größen nach 3.5: Desktop 80 % (max. 960 × 560), sonst randlos mit 8 px; Karte ≥ 380 × 300, Infofeld ≥ 210 px. */
   relayout() {
@@ -176,6 +195,8 @@ export class SkyMap {
     if (ik !== this.lastInfo) {
       this.lastInfo = ik;
       this.infoTitle.textContent = info?.title ?? 'Himmelskarte';
+      this.infoSub.textContent = info?.sub ?? '';
+      this.infoSub.style.display = info?.sub ? '' : 'none';
       this.infoLines.replaceChildren(...(info?.lines ?? ['Wegpunkt wählen']).map((t) => { const d = document.createElement('div'); d.textContent = t; return d; }));
       this.infoWarn.textContent = info?.blocked || info?.warn || '';
       this.infoWarn.classList.toggle('blocked', !!info?.blocked);
@@ -204,7 +225,7 @@ export class SkyMap {
       const p = this.pos.get(l.a)!, q = this.pos.get(l.b)!;
       mk('line', { class: `sm-leg${l.done ? ' done' : ''}${l.open ? '' : ' closed'}`, x1: p.x, y1: p.y, x2: q.x, y2: q.y });
       const mx = (p.x + q.x) / 2, my = (p.y + q.y) / 2;
-      const g = mk('g', { class: 'sm-region', transform: `translate(${mx - 8} ${my - 8}) scale(0.66)` });
+      const g = mk('g', { class: `sm-region${l.ev ? ' ev' : ''}`, transform: `translate(${mx - 8} ${my - 8}) scale(0.66)` });
       const bg = document.createElementNS(SVGNS, 'circle');
       bg.setAttribute('cx', '12'); bg.setAttribute('cy', '12'); bg.setAttribute('r', '12');
       g.appendChild(bg);

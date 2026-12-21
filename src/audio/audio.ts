@@ -585,6 +585,21 @@ export class Sfx {
     });
   }
 
+  /** M5 6.2 Fanghaken: Seil-Klack (kurzer Holz-Tock + gespannter, hochgleitender Ton). */
+  snagClack() {
+    const ctx = this.ctx; if (!ctx) return;
+    const t = ctx.currentTime, p = this.pitch;
+    this.noiseBurst(this.fx, t, 0.05, 'bandpass', 2400 * p, 1600 * p, 5, 0.4);
+    this.tone(this.fx, t + 0.02, 'triangle', 330 * p, 520 * p, 0.12, 0.12, 0.003);
+  }
+
+  /** M5 7.2 Handel: zwei helle Messing-Klicks (Münzwaage). */
+  tradeClink() {
+    const ctx = this.ctx; if (!ctx) return;
+    const t = ctx.currentTime, p = this.pitch;
+    for (const [d, f] of [[0, 1480], [0.07, 1980]] as const) this.tone(this.ui, t + d, 'sine', f * p, f * p, 0.16, 0.07, 0.002);
+  }
+
   /** Knarzen der ganzen Insel (Herz unter lowWarn). */
   islandCreak() {
     if (!this.ctx || !this.gate('icreak')) return;

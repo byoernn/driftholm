@@ -31,7 +31,9 @@ import { BaseView } from './world/baseView';
 import { RelicsView } from './world/relicsView';
 import { CrownFade } from './world/crownFade';
 import { KniffFindsView } from './world/kniffFinds';
-import { AnchorPlace, TravelStreaks, apparentWindDeg, tripHeading } from './world/voyageView';
+import { AnchorPlace, TravelStreaks, apparentWindDeg, clampDir, tripHeading } from './world/voyageView';
+import { EventView } from './world/eventView';
+import { ambushSetup, relicLabel, sellPrice, traderOffer, traderRows, cheapestPart, WreckState, type TraderRow } from './systems/travelEvents';
 import { SkyMap, type MapInfo, type MapModel } from './ui/skyMap';
 import { TimeControl, fixedSteps, type TimeStep } from './systems/time';
 import {
@@ -44,7 +46,7 @@ import {
 import { InteractHold, interactKind } from './systems/interact';
 import { edgeGap, neighborPlacement, onHomeIsland, pushOut, socketReach } from './systems/geometry';
 import { applySave, freshVoyageSeed, loadFrom, saveTo, snapshot } from './systems/save';
-import { EVENT_KINDS, departBlock, legBetween, legOpen, nodeDef, nodeName, NODE_IDS } from './systems/voyage';
+import { DRIVE_STAGES, EVENT_KINDS, departBlock, legBetween, legOpen, nodeDef, nodeName, NODE_IDS, voyagePlan as computePlan } from './systems/voyage';
 import {
   allowedOnSocket, BUILDING_NAMES, buildingStats, fmt, isBuildingType, isVariant, parseRelicKey, relicKey,
   VARIANT_NAMES, type BuildingType, type Variant,
@@ -56,6 +58,8 @@ const ZERO = { x: 0, y: 0 };
 const HEART_MENU = -1;
 /** Menü-Kennung der Werkbank (Tafel am Herzstein, M4 2.4) */
 const WORKBENCH = -2;
+/** Menü-Kennung der Tausch-Tafel (Krämerfloß, M5 7.2) */
+const TRADER = -3;
 type Panel = 'none' | 'victory' | 'defeat';
 
 async function boot() {
@@ -331,7 +335,8 @@ async function boot() {
   const START_TOAST = `Räuber sind unterwegs – erste Welle in ${mss(TUNING.waves.calmFirst * TUNING.mission.difficulty.calmMul)}. Bau deine Verteidigung!`;
   let pendingToast = !testMode && sim.mission.phase === 'calm' && sim.mission.wavesDone === 0 && sim.mission.timer >= mission.calmTime(0) - 1 ? START_TOAST : '';
   // Neuladen während einer Welle: Checkpoint ist geladen → Vorwarnung dieser Welle beginnt erneut (M3 10, C56)
-  if (sim.mission.phase === 'warning' || sim.mission.phase === 'attack') {
+  // (Hinterhalt-Checkpoint: die Nebenwelle beginnt in restoreEvent erneut ab der Vorwarnung, M5 8.3)
+  if ((sim.mission.phase === 'warning' || sim.mission.phase === 'attack') && !sim.mission.side) {
     mission.startWarning(sim.mission.wavesDone + 1);
     pendingToast = `Welle ${sim.mission.wavesDone + 1} beginnt erneut`;
     if (testMode) hud.toast(pendingToast);
@@ -596,9 +601,10 @@ async function boot() {
           break;
         case 'landed':
           if (e.pilot && mode === 'glider') { leaveGlider(null, null); sfx.thunk(); }
+          deliverHooked();
           saveDirty = true;
           break;
-        case 'docked': saveDirty = true; break;
+        case 'docked': deliverHooked(); saveDirty = true; break;
         case 'autopilotCancelled': hint('Autopilot aus'); break;
         case 'destroyed': {
           const sp = spatial(e.x, e.y, e.z);
@@ -611,6 +617,8 @@ async function boot() {
           }
           // endStep hat den Nachbau dieses Schritts schon eingeordnet: wartet er (Kampf, kein Auftrag), folgt er nach der Welle
           hud.toast(sim.glider.held ? 'Gleiter zerstört – Nachbau nach der Welle' : `Gleiter zerstört – Nachbau am Steg (${GL.rebuildCost} E)`);
+          // M5 6.2: Treibgut am Haken segelt an seinen Platz zurück
+          wreck.release();
           saveDirty = true;
           break;
         }
@@ -897,10 +905,17 @@ async function boot() {
     sg.add(j ? j.id : '').add(j ? j.level : 0).add(j ? Math.round(j.progress * 100) : 0).add(j ? j.held : false).add(j ? Math.round(j.drawn) : 0);
   };
   const refreshHeartRows = (force = false) => {
+    const hi = heartInput;
     const sg = heartRowsSig.begin().add(Math.round(sim.heartHp)).add(sim.heartRepairing).add(Math.round(sim.heartRepairCost()));
     addJobSig(sg);
+    const ev = sim.voyage.trip?.event;
+    const contShown = !!ev && sim.voyage.trip!.status === 'event' && (ev.kind === 'wreck' || ev.kind === 'trader');
+    const contWhy = contShown ? continueReason() : '';
+    sg.add(contShown).add(contWhy).add(heartConfirm).add(contShown && ev!.kind === 'wreck' ? wreck.outside() : 0);
     if (!sg.add(sim.progress.readyMask()).add(sim.inCombat).add(sim.mission.phase).add(mission.id).add(sim.voyage.trip ? Math.round(sim.voyage.trip.dist / sim.voyage.trip.length * 100) : -1).end() && !force) return;
-    const hi = heartInput;
+    const nOut = contShown && ev!.kind === 'wreck' ? wreck.outside() : 0;
+    hi.cont = contShown ? { reason: contWhy, sub: nOut > 0 ? `${nOut} Bergegut draußen` : '' } : null;
+    hi.confirm = heartConfirm && contShown ? `Noch ${nOut} ${nOut === 1 ? 'Bergegut' : 'Bergegüter'} draußen` : null;
     hi.heartHp = sim.heartHp; hi.heartRepairing = sim.heartRepairing; hi.progress = sim.progress; hi.inCombat = sim.inCombat;
     hi.phase = sim.mission.phase;
     // M5 3.1: „Himmelskarte“ bzw. unterwegs „Fahrt: Lichtbank · 62 %“
@@ -910,6 +925,7 @@ async function boot() {
     menuRowsCache = heartMenuRows(hi);
   };
   const openHeartMenu = () => {
+    heartConfirm = false;
     menu.openAt(HEART_MENU, false);
     refreshHeartRows(true);
     sfx.paper();
@@ -936,6 +952,7 @@ async function boot() {
   const refreshAnyMenu = () => {
     if (menu.socket === WORKBENCH) refreshBenchRows();
     else if (menu.socket === HEART_MENU) refreshHeartRows();
+    else if (menu.socket === TRADER) refreshTraderRows();
     else refreshMenuRows(sim.sockets[menu.socket]);
   };
   const execMenuRow = (index: number) => {
@@ -945,8 +962,12 @@ async function boot() {
     if (a.kind === 'deny') { sfx.deny(); return; }
     if (a.kind === 'arm') { sfx.deny(); return; }
     if (a.kind !== 'exec') return;
+    if (id === TRADER) { execTrader(a.id, rows[index]); return; }
     switch (a.id) {
       case 'workbench': openWorkbench(); break;
+      case 'continue': doContinue(); break;
+      case 'confirmGo': doContinue(true); break;
+      case 'back': heartConfirm = false; menu.hovered = 0; refreshHeartRows(true); sfx.woodClick(); break;
       case 'kniff': {
         const k = rows[index]?.kniff;
         if (k && sim.startKniff(k)) { sfx.woodClick(); if (TUNING.progress.workbench.closeOnStart) closeMenu(); else refreshBenchRows(true); }
@@ -1241,7 +1262,7 @@ async function boot() {
         burstAt('spark', e.x, e.y, e.z, C.fx.hit.n, C.fx.hit.speed);
         break;
       case 'kill': {
-        mission.countKill();
+        mission.countKill(e.wave);
         // Abschuss-Bonus Zeitreserve (M3 7.1), gedeckelt
         timeCtl.reserve = Math.min(timeCtl.reserveMax, timeCtl.reserve + TUNING.time.reserve.killBonus[e.type]);
         const big = e.type === 'bomber';
@@ -1255,7 +1276,7 @@ async function boot() {
         if (big) rig.addShake(C.shakeBomb * Math.max(0, 1 - sp.dist / C.shakeBomberRange));
         break;
       }
-      case 'escaped': mission.countEscaped(); break;
+      case 'escaped': mission.countEscaped(1, e.wave); break;
       case 'boltFired': {
         const sp = spatial(e.x, e.y, e.z);
         if (sp.dist <= TUNING.audio.boltRange) sfx.bolt(sp.dist, sp.pan);
@@ -1304,6 +1325,8 @@ async function boot() {
   let spareSimEvents: SimEvent[] = [];
   let spareCombatEvents: CombatEvent[] = [];
   let spareMissionEvents: MissionEvent[] = [];
+  /** M5 8.2: Funkenstrom der Plünderung (s, Simulationszeit) */
+  let plunderStream = 0;
   const handleMissionEvent = (e: MissionEvent) => {
     switch (e.kind) {
       case 'warning': {
@@ -1317,6 +1340,7 @@ async function boot() {
         // M3.1 4.6: Vorrang im Vorwarnungs-Toast (niemand geht mit vergessenem „Wartung vor“ in die Welle)
         // vor allen anderen wartenden Toasts (F6)
         queueToast(`Räuber im Anflug · Vorrang: ${CIRCLE_NAMES[sim.priority]}${prioKey()}`, TUNING.ui.toastTime, false, { front: true });
+        mapAlert(`Räuber im Anflug · Vorrang: ${CIRCLE_NAMES[sim.priority]}`);
         // B1: Sturmkante setzt den Vorrang voraus – einmal zu Beginn der ersten Vorwarnung erklären (hinter dem Vorwarnungs-Toast)
         if (mission.id === 'm2' && e.wave === 1 && !stormHintShown) {
           stormHintShown = true;
@@ -1333,7 +1357,47 @@ async function boot() {
         combatView.setWarning(w ? w.groups.map((g) => g.dir) : []);
         break;
       }
-      case 'attack': combatView.setWarning([]); targets.setEnabled(false); sfx.setDrums(true); break;
+      case 'attack': case 'sideAttack': combatView.setWarning([]); targets.setEnabled(false); sfx.setDrums(true); break;
+      case 'sideWarning': {
+        // M5 8.1/8.3: Hinterhalt – Checkpoint vom Beginn der Vorwarnung, sofort gespeichert; Vorrang im Toast
+        sim.checkpoint = snapshot(sim, Date.now()) as unknown as Record<string, unknown>;
+        if (store && saveEnabled) saveTo(store, sim, Date.now());
+        if (timeCtl.enemiesStarted()) { sfx.setTimeStep('normal'); sfx.timeChange('normal'); }
+        dropCombatToasts();
+        toastNow({ text: `Hinterhalt! · Vorrang: ${CIRCLE_NAMES[sim.priority]}${prioKey()}`, time: TUNING.ui.toastTime, calm: false }, () => false);
+        mapAlert(`Hinterhalt! · Vorrang: ${CIRCLE_NAMES[sim.priority]}`);
+        prioToasted.fill(false);
+        heartReminded = false;
+        benchToasted = false;
+        sfx.hornBlast();
+        sfx.setDrums(true);
+        targets.setEnabled(false);
+        combatView.setWarning(e.dirs);
+        if (menu.open && (menu.socket === TRADER || menu.socket === WORKBENCH)) closeMenu();
+        break;
+      }
+      case 'sideEnd': {
+        sim.checkpoint = null;
+        dropCombatToasts();
+        if (e.outcome === 'won') {
+          hud.toast('Hinterhalt abgewehrt');
+          const rt = rewardText(e.rewards);
+          if (rt) toastQueue.push({ text: `Belohnung: ${rt}`, time: TUNING.ui.toastTime });
+        } else if (e.outcome === 'plundered') {
+          hud.toast(`Die Räuber plündern ${Math.round(e.plunderE)} E und drehen ab`);
+          // sichtbarer Energie-Funkenstrom vom Herzstein zu den abdrehenden Räubern
+          for (const en of combat.enemies) if (en.alive) burstAt('spark', en.x, en.y, en.z, 6, 4);
+          burstAt('spark', 0, heartBase + HT.height, 0, 24, 9);
+          plunderStream = TUNING.travel.plan.plunderFx;
+        } else hud.toast('Die Räuber drehen ab');
+        voyage.ambushEnded(e.outcome);
+        sfx.hornBlast(1, true);
+        sfx.setDrums(false);
+        targets.setEnabled(true);
+        combatView.setWarning([]);
+        saveDirty = true;
+        break;
+      }
       case 'waveEnd': {
         sim.checkpoint = null;
         // „überstanden“ und Belohnung zuerst; Hinweise der beginnenden Ruhe, die in diesem Bild schon angestoßen wurden (Wartung
@@ -1551,12 +1615,19 @@ async function boot() {
     if (d.kind === 'mission') return `Mission ${TUNING.missions.order.indexOf(d.mission as MissionId) + 1}`;
     return 'Rast';
   };
-  const mapLegs = TUNING.travel.legs.map((l) => ({ id: l.id, a: l.a, b: l.b, done: false, open: legOpen(l), icon: TUNING.travel.regions[l.region]?.icon ?? 'calm' }));
+  const regionIcon = (l: (typeof TUNING.travel.legs)[number]) => TUNING.travel.regions[l.region]?.icon ?? 'calm';
+  const mapLegs = TUNING.travel.legs.map((l) => ({ id: l.id, a: l.a, b: l.b, done: false, open: legOpen(l), icon: regionIcon(l), ev: false }));
   const mapModel: MapModel = { node: 'A', visited: [], reachable: [], legs: mapLegs, relics: {}, won: {}, trip: null };
   const buildMapModel = (): MapModel => {
     const m = mapModel;
     m.node = voyage.node; m.visited = voyage.visited; m.reachable = voyage.reachable();
-    for (const l of mapLegs) l.done = voyage.legDone(l.id as LegId);
+    // R6: befahrene Teilstücke tragen das Symbol ihres Ereignisses (aus dem Fahrplan; Stille: Strich)
+    for (const l of mapLegs) {
+      l.done = voyage.legDone(l.id as LegId);
+      const pe = voyage.plan[l.id as LegId];
+      l.ev = l.done && !!pe;
+      l.icon = l.ev ? pe!.kind : regionIcon(TUNING.travel.legs.find((q) => q.id === l.id)!);
+    }
     m.relics = {}; m.won = {};
     for (const id of NODE_IDS) { const n = openRelics(id); if (n) m.relics[id] = n; if (missionWon(nodeDef(id).mission)) m.won[id] = true; }
     const tr = voyage.trip;
@@ -1567,18 +1638,22 @@ async function boot() {
     if (!sel) return null;
     const d = nodeDef(sel);
     const n = openRelics(sel);
-    const title = `${d.name} · ${nodeKind(sel)}${n ? ` · ${n === 1 ? '1 Relikt' : `${n} Relikte`}` : ''}`;
+    // L2: Name in Zeile 1, Art und Relikte klein darunter
+    const title = d.name;
+    const sub = `${nodeKind(sel)}${n ? ` · ${n === 1 ? '1 Relikt' : `${n} Relikte`}` : ''}`;
     const tr = voyage.trip;
     if (tr) {
-      const lines = sel === tr.to ? [`Fahrt · ${Math.round(tripFrac() * 100)} %`, `noch ≈ ${Math.max(0, Math.round(tr.length - tr.dist))} m`] : ['Erst nach der Ankunft wählbar'];
-      return { title, lines, warn: '', button: 'Ablegen', blocked: 'Unterwegs', canGo: false };
+      const ev = tr.event;
+      const held = tr.status === 'event' && ev ? (ev.kind === 'wreck' ? 'Beigedreht · Wrack' : ev.kind === 'trader' ? 'Beigedreht · Krämerfloß' : 'Beigedreht · Hinterhalt') : '';
+      const lines = sel === tr.to ? [held || `Fahrt · ${Math.round(tripFrac() * 100)} %`, `noch ≈ ${Math.max(0, Math.round(tr.length - tr.dist))} m`] : ['Erst nach der Ankunft wählbar'];
+      return { title, sub, lines, warn: '', button: 'Ablegen', blocked: 'Unterwegs', canGo: false };
     }
-    if (sel === voyage.node) return { title, lines: ['Hier liegt die Insel'], warn: '', button: '', blocked: '', canGo: false };
+    if (sel === voyage.node) return { title, sub, lines: ['Hier liegt die Insel'], warn: '', button: '', blocked: '', canGo: false };
     const l = legBetween(voyage.node, sel);
-    if (d.kind === 'locked') return { title, lines: ['Sturmgürtel – folgt'], warn: '', button: '', blocked: '', canGo: false };
-    if (!l) return { title, lines: ['Nicht direkt erreichbar'], warn: '', button: '', blocked: '', canGo: false };
+    if (d.kind === 'locked') return { title, sub, lines: ['Sturmgürtel – folgt'], warn: '', button: '', blocked: '', canGo: false };
+    if (!l) return { title, sub, lines: ['Nicht direkt erreichbar'], warn: '', button: '', blocked: '', canGo: false };
     const reg = TUNING.travel.regions[l.region];
-    if (!legOpen(l)) return { title, lines: [`${reg?.label ?? ''}: ${reg?.hint ?? ''}`, 'Passage folgt'], warn: '', button: '', blocked: '', canGo: false };
+    if (!legOpen(l)) return { title, sub, lines: [`${reg?.label ?? ''}: ${reg?.hint ?? ''}`, 'Passage folgt'], warn: '', button: '', blocked: '', canGo: false };
     const est = voyage.estimateTo(sel, sim.storedNet, Math.max(0, sim.income - sim.drain))!;
     const lines = [`${l.length} m · ≈ ${mss(round5(est.time))} · ≈ ${round5(est.cost)} E`, `Speicher ${Math.floor(sim.storedNet)} E`];
     if (reg) lines.push(`${reg.label}: ${reg.hint}`);
@@ -1589,9 +1664,12 @@ async function boot() {
     }
     const warn = est.drift ? `Speicher reicht für ≈ ${Math.round(est.coverage * 100)} % – danach Grundfahrt (langsamer, ≈ ${mss(round5(est.time))})` : '';
     const blocked = blockReason();
-    return { title, lines, warn, button: 'Ablegen', blocked, canGo: !blocked };
+    return { title, sub, lines, warn, button: 'Ablegen', blocked, canGo: !blocked };
   };
   const skyMap = new SkyMap(document.body);
+  /** L1: Hinweisband im Infofeld (Restzeit s, Echtzeit) */
+  let mapAlertT = 0;
+  const mapAlert = (text: string) => { if (!skyMap.isOpen) return; skyMap.setAlert(text); mapAlertT = TUNING.travel.map.alertTime; };
   /** Wählbare Wegpunkte (Tastatur/Gamepad): erreichbare Nachbarn; unterwegs nur das Ziel */
   const mapCycle = (): NodeId[] => voyage.trip ? [voyage.trip.to] : voyage.reachable();
   const mapSelect = (id: NodeId) => { if (skyMap.selected !== id) { skyMap.selected = id; sfx.tick(); } mapUiTimer = 0; };
@@ -1603,6 +1681,8 @@ async function boot() {
     skyMap.open();
     hud.root.classList.add('map');
     document.body.classList.add('map-open');
+    hud.holdToasts = true;
+    mapAlertT = 0;
     input.lockOnClick = false;
     if (document.pointerLockElement) document.exitPointerLock();
     skyMap.update(buildMapModel(), mapInfo(skyMap.selected));
@@ -1613,6 +1693,9 @@ async function boot() {
     skyMap.close();
     hud.root.classList.remove('map');
     document.body.classList.remove('map-open');
+    // L1: zurückgehaltene Toasts nachholen
+    hud.holdToasts = false;
+    for (const q of hud.takeHeld()) queueToast(q.text, q.time);
     input.lockOnClick = !input.usingTouch && !testMode;
     sfx.woodClick();
   };
@@ -1658,12 +1741,295 @@ async function boot() {
     if (carry.x !== 0 || carry.y !== 0 || carry.z !== 0) player.shift(carry.x, carry.y, carry.z);
   };
   anchors.update(voyage, null, carry);
+  // ---------- M5 Etappe 2: Ereignisse (5.3 Beidrehen, 6 Wrack, 7 Händler, 8 Hinterhalt) ----------
+  const eventView = new EventView(scene, world, RAPIER, island.edge, island.heightAt);
+  const wreck = new WreckState();
+  /** Tausch-Tafel: zweiter Schritt („… geben“) und Seite */
+  let traderGiving: 'part' | 'scroll' | null = null;
+  let traderPage = 0;
+  /** Wrack-Rückfrage im Herzstein-Menü (6.3) */
+  let heartConfirm = false;
+  /** tr.away beim Weiterfahren – Besucher treibt um die seitdem gefahrene Strecke ab */
+  let visitorAway0 = 0;
+  /** zweiter Glockenschlag beim Beidrehen (s, Echtzeit; < 0 = keiner) */
+  let bellAgain = -1;
+  let nearTraderNow = false;
+  const tripEvent = () => voyage.trip?.event ?? null;
+  /** laufendes Ereignis einer Art (angelegt bzw. aktiv) */
+  const activeEvent = (kind: string) => { const ev = tripEvent(); return ev && ev.kind === kind && voyage.trip!.status === 'event' && ev.phase === 'active' ? ev : null; };
+  /** Lage des Besuchers: Abstand vom Ankerplatz (−1 = nicht da) und Richtung (rad) */
+  const visitor = { off: -1, dir: 0 };
+  const computeVisitor = () => {
+    const tr = voyage.trip, ev = tr?.event;
+    visitor.off = -1;
+    if (!tr || !ev || (ev.kind !== 'wreck' && ev.kind !== 'trader')) return;
+    if (ev.phase === 'arrive') {
+      const u = Math.min(1, ev.t / TUNING.travel.dock.dockTime), e = u * u * (3 - 2 * u);
+      visitor.off = TUNING.travel.plan.approach * (1 - e); visitor.dir = clampDir(tripHeading(voyage)) * DEG;
+    } else if (ev.phase === 'active') visitor.off = 0;
+    else if (ev.phase === 'done') {
+      const off = tr.away - visitorAway0;
+      if (Number.isFinite(off) && off >= 0 && off < TUNING.travel.dock.spawnDistance) { visitor.off = off; visitor.dir = clampDir(tripHeading(voyage) + 180) * DEG; }
+    }
+  };
+  /** Wrack-Zustand an das Ereignis binden (Beidrehen, Laden) */
+  const ensureWreck = () => {
+    const ev = tripEvent();
+    if (!ev || ev.kind !== 'wreck') return;
+    if (wreck.seed !== ev.seed || wreck.taken !== ev.taken) wreck.setup(ev.seed, ev.first, ev.taken, ev.hooked);
+    eventView.showWreck(ev.seed);
+  };
+  /** Steg-Ablage für Treibgut, wenn Gürtel und Truhe voll sind */
+  const padDrop = (key: string) => {
+    const a = GL.padAngleDeg * DEG, r = island.edge(a) - GL.padInset - 1.5;
+    const x = Math.cos(a) * r, z = Math.sin(a) * r;
+    const k = parseRelicKey(key);
+    if (k) sim.pushDropped({ key: relicKey(k.type, k.variant), x, y: island.heightAt(x, z) + TUNING.relics.floatHeight, z, age: TUNING.belt.dropPickupDelay, left: true });
+  };
+  /** Inhalt eines geborgenen Teils verteilen (Kniff-Rolle lernen, Relikt in Gürtel/Truhe bzw. ablegen). fromPad: Treibgut am Steg */
+  const giveContent = (key: string, x: number, y: number, z: number, fromPad: boolean): boolean => {
+    if (key.startsWith('kniff:')) {
+      const id = key.slice(6);
+      if (isKniffId(id)) {
+        sim.learnKniff(id, 1, 'event');
+        sfx.kniffFound();
+      }
+      return true;
+    }
+    const k = parseRelicKey(key);
+    if (!k) return true;
+    const r = sim.giveSalvage(relicKey(k.type, k.variant), x, y, z);
+    if (r === 'full') { if (fromPad) { padDrop(key); hint('Gürtel und Truhe voll – am Steg abgelegt'); return true; } return false; }
+    sfx.relic(k.variant === 'glut');
+    queueToast(`Bergegut: ${relicLabel(key)}${r === 'vault' ? ' – in die Truhe' : ''}`, TUNING.ui.toastTime, true);
+    return true;
+  };
+  /** Treibgut vom Haken abliefern (Landung am Steg) */
+  const deliverHooked = () => {
+    if (!wreck.active || wreck.hooked.length === 0) return;
+    const ids = wreck.deliver();
+    for (const id of ids) {
+      const i = wreck.index(id);
+      if (i < 0) continue;
+      const q = wreck.pos[i];
+      giveContent(wreck.parts[i].key, q.x, q.y, q.z, true);
+    }
+    if (ids.length) { hud.toast(ids.length === 1 ? 'Treibgut abgeliefert' : `${ids.length} Treibgut abgeliefert`); doSave(); }
+  };
+  /** Fester Schritt: Besucher-Lage, Wrack-Teile, Deck-Kisten, Fanghaken (nach stepAnchors) */
+  const stepEvents = (h: number) => {
+    computeVisitor();
+    const ev = tripEvent();
+    const wreckOn = !!ev && ev.kind === 'wreck' && visitor.off >= 0;
+    if (wreckOn) {
+      ensureWreck();
+      eventView.placeWreck(visitor.off, visitor.dir);
+      const wd = eventView.wreck!;
+      wreck.place(eventView.wreckPos.x, eventView.wreckPos.y, eventView.wreckPos.z, wd.heightAt, ISLAND_RIM_Y, TUNING.relics.floatHeight);
+    } else if (eventView.wreck && wreck.hooked.length === 0) { eventView.hideWreck(); if (!ev || ev.kind !== 'wreck' || ev.phase === 'done') wreck.clear(); }
+    eventView.showRaft(!!ev && ev.kind === 'trader' && visitor.off >= 0);
+    if (eventView.raft.visible) eventView.placeRaft(visitor.off, visitor.dir, gameTime);
+    if (!wreck.active) return;
+    wreck.step(h);
+    const live = !!activeEvent('wreck');
+    // Deck-Kisten: aufsammeln wie Relikte (Gürtel, sonst Truhe, sonst bleibt die Kiste liegen)
+    if (live && mode === 'foot' && !player.dead) {
+      const p = player.position;
+      for (let i = 0; i < wreck.parts.length; i++) {
+        const part = wreck.parts[i];
+        if (part.kind !== 'deck' || !wreck.open(i)) continue;
+        const q = wreck.pos[i];
+        const near = Math.hypot(p.x - q.x, p.z - q.z) <= TUNING.relics.pickupRadius && Math.abs(p.y - q.y) <= TUNING.relics.pickupHeight;
+        if (!near) { wreck.blocked[i] = false; continue; }
+        if (wreck.blocked[i]) continue;
+        if (giveContent(part.key, q.x, q.y, q.z, false)) { wreck.taken.push(part.id); saveDirty = true; doSave(); }
+        else wreck.blocked[i] = true;
+      }
+    }
+    // Fanghaken (nur fliegend, nur solange das Wrack anliegt)
+    if (glider.airborne) {
+      if (live) {
+        const id = wreck.snag(glider.x, glider.y, glider.z);
+        if (id) { sfx.snagClack(); hud.toast(`Treibgut am Haken (${wreck.hooked.length}/${GL.snag.max})`); }
+      }
+      wreck.carry(glider.x, glider.y, glider.z);
+    }
+  };
+  /** Figur steht nicht auf der eigenen Insel (z. B. auf dem Wrack) */
+  const offHome = () => mode === 'foot' && !player.dead && !onHomeIsland(player.position.x, player.position.z, island.edge);
+  /** Grund, warum „Weiterfahren“ grau ist ('' = darf) */
+  const continueReason = () => {
+    const why = voyage.continueBlock();
+    if (why) return why;
+    if (offHome()) return 'Erst auf die eigene Insel zurück';
+    return '';
+  };
+  /** Weiterfahren (Herzstein-Zeile, Händler, Debug): Rückfrage bei offenem Bergegut (6.3). confirmed: Rückfrage bestätigt */
+  const doContinue = (confirmed = false): string => {
+    const why = continueReason();
+    if (why) { sfx.deny(); hint(why); return why; }
+    const ev = tripEvent()!;
+    if (ev.kind === 'wreck' && !confirmed && wreck.outside() > 0) {
+      heartConfirm = true;
+      if (menu.open && menu.socket === HEART_MENU) { refreshHeartRows(true); menu.hovered = 0; }
+      return 'confirm';
+    }
+    heartConfirm = false;
+    if (!voyage.continueTrip()) { sfx.deny(); return 'Keine Fahrt'; }
+    if (menu.open && (menu.socket === HEART_MENU || menu.socket === TRADER)) closeMenu();
+    return '';
+  };
+  // ----- Tausch-Tafel (7.2) -----
+  const traderSig = new Sig();
+  let traderRowsCache: TraderRow[] = [];
+  const traderRelics = (): { key: string; n: number }[] => {
+    const out: { key: string; n: number }[] = [];
+    const add = (key: string, n: number) => { const e = out.find((q) => q.key === key); if (e) e.n += n; else out.push({ key, n }); };
+    for (const s of sim.belt.slots) if (s) add(s.key, s.n);
+    for (const s of sim.vault.slots) if (s) add(s.key, s.n);
+    return out;
+  };
+  const refreshTraderRows = (force = false) => {
+    const ev = tripEvent();
+    if (!ev) return;
+    const sg = traderSig.begin().add(Math.floor(sim.stored)).add(Math.floor(sim.capacity)).add(ev.sold).add(ev.bought).add(ev.part).add(traderGiving ?? '').add(traderPage);
+    for (const s of sim.belt.slots) sg.add(s ? s.key : '').add(s ? s.n : 0);
+    for (const s of sim.vault.slots) sg.add(s ? s.key : '').add(s ? s.n : 0);
+    sg.add(sim.progress.readyMask()).add(sim.progress.learned.sail);
+    if (!sg.end() && !force) return;
+    traderRowsCache = traderRows({
+      stored: sim.stored, capacity: sim.capacity, relics: traderRelics(), canStore: (k) => { const p = parseRelicKey(k); return !!p && sim.canStore(relicKey(p.type, p.variant)); },
+      sold: ev.sold, bought: ev.bought, part: ev.part, buyKey: traderOffer(ev.seed), learned: sim.progress.learned, done: sim.progress.done,
+      giving: traderGiving, page: traderPage,
+    });
+    menuRowsCache = traderRowsCache.map((r) => ({ id: r.kind === 'close' ? 'close' : r.kind, label: r.label, sub: r.sub, enabled: r.enabled, reason: r.reason, glutLoss: false, key: r.key }));
+    if (menu.hovered >= menuRowsCache.length) menu.hovered = menuRowsCache.length - 1;
+  };
+  const openTrader = (): boolean => {
+    if (!activeEvent('trader')) return false;
+    if (view.open) closeBuildView();
+    menu.openAt(TRADER, false);
+    traderGiving = null; traderPage = 0;
+    refreshTraderRows(true);
+    sfx.paper();
+    return true;
+  };
+  /** Zeile der Tausch-Tafel ausführen (nach menu.confirm) – jeder Handel speichert sofort */
+  const execTrader = (id: string, row: MenuRow | undefined) => {
+    const ev = activeEvent('trader');
+    if (!ev) { closeMenu(); return; }
+    const T = TUNING.travel.trader;
+    const key = row?.key;
+    const k = key ? parseRelicKey(key) : null;
+    switch (id) {
+      case 'sell': {
+        if (!k || ev.sold >= T.sellMax) { sfx.deny(); return; }
+        const rk = relicKey(k.type, k.variant);
+        const price = sellPrice(rk);
+        if (sim.stored + price > sim.capacity + 1e-9 || !sim.takeRelic(rk)) { sfx.deny(); return; }
+        sim.credit(price);
+        ev.sold++;
+        sfx.tradeClink();
+        hint(`${relicLabel(rk)} verkauft · +${price} E`);
+        break;
+      }
+      case 'buy': {
+        if (!k || ev.bought) { sfx.deny(); return; }
+        const rk = relicKey(k.type, k.variant);
+        if (sim.stored < T.buyGlut - 1e-9 || !sim.canStore(rk)) { sfx.deny(); return; }
+        sim.setEnergy(sim.stored - T.buyGlut);
+        const p = eventView.raftPos;
+        sim.giveSalvage(rk, p.x, p.y + 1, p.z);
+        ev.bought = true;
+        sfx.tradeClink();
+        hint(`${relicLabel(rk)} gekauft · −${T.buyGlut} E`);
+        break;
+      }
+      case 'part': case 'scroll': traderGiving = id; traderPage = 0; menu.hovered = 0; sfx.paper(); break;
+      case 'give': {
+        if (!k || ev.part || !traderGiving) { sfx.deny(); return; }
+        const rk = relicKey(k.type, k.variant);
+        const what = traderGiving;
+        const part = cheapestPart(sim.progress.learned, sim.progress.done);
+        if (what === 'part' && !part) { sfx.deny(); traderGiving = null; break; }
+        if (what === 'scroll' && sim.progress.learned.sail > 0) { sfx.deny(); traderGiving = null; break; }
+        if (!sim.takeRelic(rk)) { sfx.deny(); return; }
+        if (what === 'part' && part) {
+          const refund = sim.finishKniffNow(part);
+          hud.toast(`Fertigteil: ${kniffName(part)} ${sim.progress.done[part]}/${TUNING.progress.kniffe[part].levels} fertig${refund > 0 ? ` · +${Math.round(refund)} E zurück` : ''}`);
+        } else sim.learnKniff('sail', 1, 'event');
+        ev.part = true;
+        traderGiving = null;
+        sfx.tradeClink();
+        break;
+      }
+      case 'back': traderGiving = null; menu.hovered = 0; sfx.woodClick(); break;
+      case 'more': traderPage++; menu.hovered = 0; sfx.paper(); break;
+      case 'continue': doContinue(); return;
+      case 'close': closeMenu(); return;
+      default: return;
+    }
+    refreshTraderRows(true);
+    saveDirty = true;
+    doSave();
+  };
+  /** Kontextknopf „Handeln“: Figur ≤ interactRange vom Planken-Ende (horizontal), auf Kantenhöhe */
+  const nearTrader = (): boolean => {
+    if (mode !== 'foot' || player.dead || !activeEvent('trader')) return false;
+    updateFeet();
+    const p = eventView.plankEnd;
+    return Math.hypot(feet.x - p.x, feet.z - p.z) <= TUNING.travel.trader.interactRange && Math.abs(feet.y - p.y) <= TUNING.turret.interactMaxHeight;
+  };
+  /** Hinterhalt: Nebenwelle beginnen (Beidrehen bzw. Laden) */
+  const startAmbush = () => {
+    const ev = tripEvent();
+    if (!ev || ev.kind !== 'ambush' || ev.outcome) return;
+    const a = ambushSetup(ev.seed);
+    mission.startSide(a.dirOffset, a.reward);
+  };
+  /** Nach dem Laden: Ereignis-Zustand herstellen (Wrack anlegen, Hinterhalt ab der Vorwarnung) */
+  const restoreEvent = () => {
+    wreck.clear();
+    eventView.hideWreck();
+    heartConfirm = false;
+    const ev = tripEvent();
+    if (!ev) return;
+    if (ev.kind === 'wreck' && voyage.trip!.status === 'event') ensureWreck();
+    if (ev.kind === 'ambush' && voyage.trip!.status === 'event' && !ev.outcome) {
+      const sd = sim.mission.side;
+      if (sd) mission.startSide(sd.dirOffset, sd.reward); else startAmbush();
+    }
+  };
+  // geladener Stand: Ereignis herstellen (Wrack liegt an, Hinterhalt beginnt ab der Vorwarnung)
+  restoreEvent();
   /** Reise-Ereignisse (Ton, Toast, Speichern, Ankunft an einem Missions-Wegpunkt) */
   const handleVoyageEvents = () => {
     if (voyage.events.length === 0) return;
     for (const e of voyage.events) {
       if (e.kind === 'undock' || e.kind === 'docking') sfx.ropeCreak();
-      else if (e.kind === 'arrived') {
+      else if (e.kind === 'heave') {
+        // 5.3 Beidrehen: Glocke ×2, Toast mit Ereignisart, Speichern; der Hinterhalt beginnt sofort mit der Vorwarnung
+        sfx.bell(); bellAgain = TUNING.travel.plan.bellGap;
+        heartConfirm = false;
+        if (e.event === 'ambush') startAmbush();
+        else {
+          toastNow({ text: TUNING.travel.plan.heaveToast[e.event] ?? 'Insel dreht bei', time: TUNING.ui.toastTime, calm: true });
+          if (e.event === 'wreck') ensureWreck();
+          saveDirty = true; doSave();
+        }
+      } else if (e.kind === 'eventReady') {
+        sfx.ropeCreak();
+        queueToast(e.event === 'wreck' ? 'Wrack liegt an – Kisten an Deck, Treibgut per Gleiter' : 'Krämerfloß liegt an – an der Kante handeln', TUNING.ui.toastTime, true);
+      } else if (e.kind === 'resume') {
+        visitorAway0 = voyage.trip ? voyage.trip.away : 0;
+        heartConfirm = false;
+        if (menu.open && menu.socket === TRADER) closeMenu();
+        queueToast('Weiterfahrt', TUNING.ui.toastTime, true);
+        saveDirty = true; doSave();
+      } else if (e.kind === 'arrived') {
+        // Treibgut, das noch am Haken hängt, wird spätestens jetzt abgeliefert
+        deliverHooked();
+        wreck.clear(); eventView.hideWreck(); eventView.showRaft(false);
         sfx.bell();
         saveDirty = true;
         const d = nodeDef(e.node);
@@ -1715,7 +2081,7 @@ async function boot() {
     let n = 0;
     const ph = sim.mission.phase;
     if (ph === 'warning') {
-      const w = mission.waves[mission.wave - 1];
+      const w = mission.waveDef();
       if (w) {
         for (const g of w.groups) {
           if (n >= markerCand.length) break;
@@ -1911,6 +2277,8 @@ async function boot() {
       nearSocketNow = live ? nearestSocket() : -1;
       nearHeartNow = live && nearSocketNow < 0 && nearHeart();
       nearGliderNow = live && nearSocketNow < 0 && !nearHeartNow && nearGlider();
+      nearTraderNow = live && nearSocketNow < 0 && !nearHeartNow && !nearGliderNow && nearTrader();
+      if (bellAgain >= 0) { bellAgain -= dt; if (bellAgain < 0) sfx.bell(); }
       if (live) {
 
       if (mapWasOpen) {
@@ -1990,8 +2358,10 @@ async function boot() {
           // automatisch schließen: zu weit weg
           updateFeet();
           const B = TUNING.build;
-          const mx = s ? baseView.sockets[menu.socket].bottom.x : 0, mz = s ? baseView.sockets[menu.socket].bottom.z : 0;
-          const r0 = s ? B.interactBaseRadius : HT.radius;
+          const trader = menu.socket === TRADER;
+          const mx = s ? baseView.sockets[menu.socket].bottom.x : trader ? eventView.plankEnd.x : 0, mz = s ? baseView.sockets[menu.socket].bottom.z : trader ? eventView.plankEnd.z : 0;
+          const r0 = s ? B.interactBaseRadius : trader ? TUNING.travel.trader.interactRange - B.interactRange : HT.radius;
+          if (trader && !activeEvent('trader')) closeMenu();
           if (menu.open && Math.hypot(feet.x - mx, feet.z - mz) > r0 + B.interactRange + B.buildingMenu.closeExtraRange) closeMenu();
         }
         if (!menu.open) contextChanged = true;
@@ -2014,6 +2384,8 @@ async function boot() {
           openMenu(near, false); contextChanged = menu.open;
         } else if ((input.pressed('interact') || input.pressed('buildingMenu')) && nearHeartNow) {
           openHeartMenu(); contextChanged = true;
+        } else if (input.pressed('interact') && nearTraderNow) {
+          contextChanged = openTrader();
         } else if (input.pressed('interact') && nearGliderNow) {
           // M3.1 5: beschädigt im Kampf – Tippen = fliegen, Halten = Reparatur jetzt (ausdrücklicher Auftrag)
           if (sim.glider.held) gliderHoldT = 0;
@@ -2126,6 +2498,7 @@ async function boot() {
         mission.reportThreat();
         sim.endStep(h);
         stepAnchors(h);
+        stepEvents(h);
         player.beforePhysics();
         world.step();
         player.afterPhysics();
@@ -2158,6 +2531,15 @@ async function boot() {
       if (combat.events.length) spareCombatEvents = drainEvents(combat, spareCombatEvents, handleCombatEvent);
       if (mission.events.length) spareMissionEvents = drainEvents(mission, spareMissionEvents, handleMissionEvent);
       if (menu.open && menu.socket >= 0 && sim.sockets[menu.socket].state === 'empty') closeMenu();
+      // M5 8.2: Funkenstrom der Plünderung – Funken wandern vom Herzstein zu den abdrehenden Räubern
+      if (plunderStream > 0 && simDt > 0) {
+        plunderStream -= simDt;
+        const u = (realClock * TUNING.travel.plan.plunderFxRate) % 1;
+        for (const en of combat.enemies) {
+          if (!en.alive) continue;
+          burstAt('spark', en.x * u, heartBase + HT.height + (en.y - heartBase - HT.height) * u, en.z * u, 1, 1.5);
+        }
+      }
       // Niederlage-Sequenz (Echtzeit), danach Tafel
       if (defeatTimer >= 0) { defeatTimer += dt; if (defeatTimer >= TUNING.mission.defeatTime - 1e-9) endDefeat(); }
       pumpToasts();
@@ -2203,10 +2585,13 @@ async function boot() {
       const spd = tr ? tr.speed : 0, hd = tr ? tripHeading(voyage) : 0;
       sky.setTravelOffset(travelOx, travelOz);
       streaks.update(spd, hd, simDt, paused ? 0 : dt);
+      // M5 6: Kisten, Treibgut (Lichtsäulen) und Haken-Seile
+      if (wreck.active) eventView.syncParts(wreck, !!eventView.wreck, gameTime, glider.x, glider.y, glider.z);
       baseView.windFromDeg = apparentWindDeg(spd, hd);
       if (!paused) sfx.setTravelWind(spd);
       if (anchorsDirty) { anchorsDirty = false; crownFade.recenter(); }
       if (skyMap.isOpen) {
+        if (mapAlertT > 0) { mapAlertT -= dt; if (mapAlertT <= 0) skyMap.setAlert(''); }
         mapUiTimer -= dt;
         if (mapUiTimer <= 0) { mapUiTimer = 0.2; skyMap.update(buildMapModel(), mapInfo(skyMap.selected)); }
       }
@@ -2370,7 +2755,7 @@ async function boot() {
     energy: { stored: 0, capacity: 0, netSmoothed: 0, starved: false, wind: 0 },
     time: { step: 'normal', display: 1, sinceChange: 0, reserve: 0, reserveMax: 0, denied: false },
     belt: { slots: [], selected: 0, stackLimit: 0 },
-    viewOpen: false, menuOpen: false,
+    viewOpen: false, menuOpen: false, tradeOpen: false,
   };
   /** Gleiter-HUD: Werte, Fadenkreuz in Konvergenzentfernung (warm über Gegnern im Zielhilfe-Kegel), Lenkpunkt der Maus */
   const ghState = { speed: 0, speedMax: GL.speedBoost, boosting: false, boost: 1, heat: 0, overheated: false, hp: 1, reticle: null as { x: number; y: number } | null, warm: false, steer: null as { x: number; y: number } | null };
@@ -2427,8 +2812,11 @@ async function boot() {
     // M4 8.3: Missionsname in Ruhe (ab Mission 2; Touch ohne Namen)
     const named = mission.id !== TUNING.missions.order[0] && !input.usingTouch ? `${mission.name} · ` : '';
     if (d.phase === 'calm') { waveOut[0] = `${named}Welle ${Math.min(n, d.wavesDone + 1)}/${n} in ${mss(d.timer)}`; waveOut[1] = ''; }
+    else if (d.side && d.phase === 'warning') { waveOut[0] = `Hinterhalt · ${mss(d.timer)}`; waveOut[1] = 'warn'; }
+    else if (d.side && d.phase === 'attack') { const k = mission.enemiesLeft; waveOut[0] = `Hinterhalt · ${k} Räuber`; waveOut[1] = ''; }
     else if (d.phase === 'warning') { waveOut[0] = `Räuber im Anflug · ${mss(d.timer)}`; waveOut[1] = 'warn'; }
     else if (d.phase === 'attack') { const k = mission.enemiesLeft; waveOut[0] = `Welle ${d.wavesDone + 1}/${n} · ${k} ${k === 1 ? 'Räuber' : 'Räuber'}`; waveOut[1] = ''; }
+    else if (d.phase === 'won' && sim.voyage.trip?.status === 'event') { const ev = sim.voyage.trip.event!; waveOut[0] = ev.kind === 'wreck' ? 'Beigedreht · Wrack' : ev.kind === 'trader' ? 'Beigedreht · Krämerfloß' : ev.resume >= 0 ? `Weiterfahrt in ${Math.ceil(ev.resume)} s` : 'Beigedreht'; waveOut[1] = ''; }
     else if (d.phase === 'won' && sim.voyage.trip) { const tr = sim.voyage.trip; waveOut[0] = `Fahrt: ${nodeName(tr.to)} · ${Math.round(Math.min(1, tr.dist / tr.length) * 100)} %`; waveOut[1] = ''; }
     else if (d.phase === 'won') { waveOut[0] = mission.id === TUNING.missions.order[0] ? 'Insel gehalten' : `${mission.name} gehalten`; waveOut[1] = 'won'; }
     else { waveOut[0] = 'Herzstein zerbrochen'; waveOut[1] = 'warn'; }
@@ -2453,6 +2841,7 @@ async function boot() {
       else if (ns.state === 'building') touchLabel = '⚙ Baustelle';
       else if (ns.state === 'ready') touchLabel = ns.type === 'turret' ? 'Turm besetzen' : ns.type === 'pylon' ? 'Schild an/aus' : '⚙ Gebäude';
     } else if (nearHeartNow && mode === 'foot' && !view.open && !menu.open) touchLabel = '⚙ Herzstein';
+    else if (nearTraderNow && !view.open && !menu.open) touchLabel = 'Handeln';
     if (panel !== 'none' || defeatTimer >= 0) touchLabel = '';
     const gear = !!ns && mode === 'foot' && !view.open && !menu.open && ns.state === 'ready' && (ns.type === 'turret' || ns.type === 'pylon');
     // Kontextobjekte werden wiederverwendet (keine Speicheranlage je Bild, Review R7)
@@ -2476,6 +2865,7 @@ async function boot() {
       else if (ns && ns.type === 'pylon') h = `${E} Schild an/aus · <span class="holdkey">${E}<i></i></span> halten: Gebäude`;
       else if (ns) h = `${E} Gebäude`;
       else if (nearHeartNow) h = `${E} Herzstein`;
+      else if (nearTraderNow) h = `${E} Handeln`;
       else if (nearGliderNow && sim.glider.held) h = `${E} fliegen · <span class="holdkey">${E}<i></i></span> halten: reparieren · ≈ ${Math.max(1, Math.round((GL.hp - sim.glider.hp) * GL.dockRepairCostPerHp))} E`;
       else if (nearGliderNow) h = `${E} Gleiter fliegen`;
       else if (sim.glider.state === 'rebuilding' && sim.glider.held && nearPad()) h = `Nachbau nach der Welle · <span class="holdkey">${E}<i></i></span> halten: Nachbau jetzt · ${Math.round(sim.glider.rebuildLeft * GL.rebuildCost / GL.rebuildTime)} E`;
@@ -2512,7 +2902,7 @@ async function boot() {
     hs.belt.slots = vaultView ? sim.vault.slots : sim.belt.slots; hs.belt.selected = view.open ? view.relicSlot : sim.belt.selected;
     hs.belt.stackLimit = vaultView ? sim.vault.stackLimit : sim.belt.stackLimit;
     hs.belt.store = vaultView ? 'vault' : 'belt'; hs.belt.vaultTab = view.open && sim.vaultSocket() >= 0;
-    hs.viewOpen = view.open; hs.menuOpen = menu.open;
+    hs.viewOpen = view.open; hs.menuOpen = menu.open; hs.tradeOpen = menu.open && menu.socket === TRADER;
     hud.update(dt, hs);
     hud.setGlider(mode === 'glider' ? gliderHud() : null);
     // M3.1 4.7: Energie-Weiche
@@ -2553,8 +2943,10 @@ async function boot() {
     if (menu.open || menu.anim > 0) {
       if (menu.socket === WORKBENCH) {
         hud.setMenu(workbenchHeader(sim.progress), menuRowsCache, menu.hovered, menu.glutArmed, menu.shakeRow, menu.anim, input.usingTouch);
+      } else if (menu.socket === TRADER) {
+        hud.setMenu({ title: 'Krämerfloß', variant: '', socket: -2, hp: 0, maxHp: 0, rate: traderGiving ? 'Welches Relikt gibst du?' : '', progress: null, paused: false, pylon: '', sub: `Speicher ${Math.floor(sim.storedNet)} E` }, menuRowsCache, menu.hovered, menu.glutArmed, menu.shakeRow, menu.anim, input.usingTouch);
       } else if (menu.socket === HEART_MENU) {
-        const wave = sim.mission.phase === 'won' ? mission.wavesTotal : Math.min(mission.wavesTotal, sim.mission.wavesDone + 1);
+        const wave = sim.mission.phase === 'won' || sim.mission.side ? mission.wavesTotal : Math.min(mission.wavesTotal, sim.mission.wavesDone + 1);
         hud.setMenu(heartMenuHeader(sim.heartHp, wave, mission.wavesTotal), menuRowsCache, menu.hovered, menu.glutArmed, menu.shakeRow, menu.anim, input.usingTouch);
       } else {
         const s = sim.sockets[menu.socket];
@@ -2642,6 +3034,17 @@ async function boot() {
           trip: tr ? { leg: tr.leg, dir: tr.dir, from: tr.from, to: tr.to, dist: tr.dist, length: tr.length, speed: tr.speed, supply: tr.supply, demand: tr.demand, status: tr.status, drawn: tr.drawn, event: tr.event } : null,
           anchor: an ? { node: an.id, x: an.pos.x, z: an.pos.z, colliders: an.collidersOn, present: an.present } : null,
         },
+        wreck: wreck.active ? {
+          parts: wreck.parts.map((q, i) => ({ id: q.id, kind: q.kind, x: wreck.pos[i].x, y: wreck.pos[i].y, z: wreck.pos[i].z, key: q.key, taken: wreck.taken.includes(q.id), hooked: wreck.hooked.includes(q.id), returning: wreck.returning(i), homeX: wreck.home[i].x, homeY: wreck.home[i].y, homeZ: wreck.home[i].z })),
+          gap: eventView.wreck ? edgeGap(eventView.wreckPos.x, eventView.wreckPos.z, island.edge, eventView.wreck.edge) : -1,
+          x: eventView.wreckPos.x, y: eventView.wreckPos.y, z: eventView.wreckPos.z, visitorOff: visitor.off, outside: wreck.outside(), confirm: heartConfirm,
+        } : null,
+        trader: tripEvent()?.kind === 'trader' ? {
+          open: menu.open && menu.socket === TRADER, near: nearTraderNow, giving: traderGiving,
+          rows: menu.open && menu.socket === TRADER ? traderRowsCache.map((r) => ({ kind: r.kind, key: r.key ?? null, label: r.label, enabled: r.enabled, reason: r.reason })) : [],
+          sold: tripEvent()!.sold, bought: tripEvent()!.bought, part: tripEvent()!.part, offer: traderOffer(tripEvent()!.seed),
+          gap: eventView.raftGap, plank: { x: eventView.plankEnd.x, y: eventView.plankEnd.y, z: eventView.plankEnd.z }, raft: { x: eventView.raftPos.x, y: eventView.raftPos.y, z: eventView.raftPos.z, visible: eventView.raft.visible },
+        } : null,
         map: {
           open: skyMap.isOpen, selected: skyMap.selected, reachable: voyage.reachable(),
           nodes: rc ? Object.entries(rc.nodes).map(([id, r]) => ({ id, ...r })) : [],
@@ -2712,6 +3115,7 @@ async function boot() {
           kills: sim.mission.stats.kills, escaped: sim.mission.stats.escaped, lost: sim.mission.stats.lost, time: sim.mission.stats.time,
           paused: mission.paused, checkpoint: !!sim.checkpoint, attackTime: mission.attackTime,
           id: mission.id, name: mission.name, missionStart: !!sim.missionStart, missionsWon: [...sim.missionsWon],
+          side: sim.mission.side ? { ...sim.mission.side } : null,
         },
         heart: (() => {
           const hr = Math.max(0, sim.heartHp / HT.hp);
@@ -2761,7 +3165,7 @@ async function boot() {
         reserve: { value: timeCtl.reserve, max: timeCtl.reserveMax, regenPerSec: timeCtl.regenPerSec, sinceSlow: timeCtl.sinceSlow },
         audio: { lowpass: sfx.fxLowpass, drums: sfx.drums, horn: sfx.horn, voices: sfx.voiceCount, chimes: sfx.chimes },
         hud: {
-          toast: hud.toastText, slowmo: document.body.classList.contains('slowmo'),
+          toast: hud.toastText, slowmo: document.body.classList.contains('slowmo'), heldToasts: hud.heldToasts, mapAlert: skyMap.alert,
           scoreText: document.getElementById('score-box')?.textContent?.replace(/\s+/g, ' ').trim() ?? '',
           waveText: hud.waveText, heartText: hud.heartTextValue, markers: markerSnapshot(), markersShown,
           overlay: panel === 'none' ? 'none' : panel, map: skyMap.isOpen, panelSel, panelArmed, panelButtons: panel === 'none' ? [] : panelButtons(),
@@ -2842,7 +3246,12 @@ async function boot() {
     setStick: (x: number, y: number) => { input.stickOverride = { x, y }; },
     clearStick: () => { input.stickOverride = null; },
     save: () => doSave(true),
-    load: () => { const r = doLoad(); timeCtl.configureReserve(sim.reserveMax, sim.reserveRegen, true); forceDockGlider(); return r; },
+    load: () => {
+      const r = doLoad(); timeCtl.configureReserve(sim.reserveMax, sim.reserveRegen, true); forceDockGlider();
+      if (sim.mission.side) combat.clearAll();
+      restoreEvent(); anchors.update(voyage, null, carry);
+      return r;
+    },
     clearSave: () => { try { store?.removeItem(TUNING.save.key); } catch { /* egal */ } },
     hudRects: () => {
       const r = (sel: string) => { const el = document.querySelector(sel) as HTMLElement | null; if (!el) return null; const b = el.getBoundingClientRect(); return { x: b.x, y: b.y, w: b.width, h: b.height, visible: getComputedStyle(el).display !== 'none' && b.width > 0 }; };
@@ -2984,7 +3393,34 @@ async function boot() {
     /** gezeichnete Bilder seit dem Start (M5 R7: Karte auf Touch nur jedes 2. Bild) */
     renderCount: () => renderCount,
     setVoyageSeed: (seed: number) => { voyage.setSeed(seed); return voyage.seed; },
-    voyagePlan: () => JSON.parse(JSON.stringify(voyage.plan)),
+    /** Plan des Spielstands bzw. (mit Seed) Plan berechnen ohne Wirkung (M5 14) */
+    voyagePlan: (seed?: number) => JSON.parse(JSON.stringify(seed === undefined ? voyage.plan : computePlan(seed >>> 0))),
+    /** M5 14: Ereignis auf dem laufenden Teilstück jetzt */
+    forceEvent: (kind: string) => {
+      const k = EVENT_KINDS.find((q) => q === kind);
+      if (!k || !voyage.forceEvent(k)) return false;
+      handleVoyageEvents();
+      return true;
+    },
+    /** M5 14: Fahrthebel (Stufe; freigeschaltet ab Mission 3 – Debug setzt ihn unabhängig davon) */
+    setDrive: (stage: string) => { const st = DRIVE_STAGES.find((q) => q === stage); if (!st) return false; voyage.drive = st; return true; },
+    /** M5 14: Treibgut i an den Haken (ohne Flug) */
+    snagDrift: (i: number) => {
+      if (!activeEvent('wreck')) return false;
+      ensureWreck();
+      const d = wreck.parts.filter((p) => p.kind === 'drift')[i];
+      if (!d || !wreck.open(wreck.index(d.id)) || wreck.hooked.length >= GL.snag.max) return false;
+      wreck.hooked.push(d.id);
+      return true;
+    },
+    /** M5 14: Tausch-Tafel öffnen (wie „Handeln“) bzw. Zeile antippen */
+    traderOpen: () => openTrader(),
+    traderTap: (row: number) => { if (!menu.open || menu.socket !== TRADER) return false; menu.hovered = row; execMenuRow(row); return true; },
+    /** M5 14: wie „Weiterfahren“ (Rückfrage: 'confirm'; zweiter Aufruf mit confirm: true bestätigt) */
+    continueTrip: (opts: { confirm?: boolean } = {}) => doContinue(!!opts.confirm),
+    /** Herzstein-Menü öffnen (Debug, ohne Weg) */
+    heartMenuOpen: () => { openHeartMenu(); return menuRowsCache.map((r) => r.id); },
+    heartTap: (row: number) => { if (!menu.open || menu.socket !== HEART_MENU) return false; menu.hovered = row; execMenuRow(row); return true; },
     // ----- M4 -----
     learnKniff: (id: string, n = 1) => (isKniffId(id) ? sim.learnKniff(id, n, 'debug') : 0),
     completeKniff: (id: string, n = 1) => {

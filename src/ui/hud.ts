@@ -81,6 +81,8 @@ export interface HudState {
    */
   belt: { slots: readonly (BeltSlot | null)[]; selected: number; stackLimit: number; store?: 'belt' | 'vault'; vaultTab?: boolean };
   viewOpen: boolean; menuOpen: boolean;
+  /** M5 R50: Tausch-Tafel offen – Gürtel ausblenden */
+  tradeOpen?: boolean;
 }
 
 /** M4 3.4: Touch-Gürtel ein- oder zweireihig (reine Rechnung, Werte aus tuning.ts). */
@@ -563,7 +565,27 @@ export class Hud {
     if (t >= 0) this.holdRing.style.setProperty('--hold', String(Math.min(1, t)));
   }
 
+  /**
+   * M5 L1: Bei offener Himmelskarte werden Toasts zurückgehalten (sie lägen sonst über dem oberen Kartenrand) und nach dem
+   * Schließen nachgeholt; Dringendes zeigt die Karte selbst als Hinweisband (SkyMap.setAlert).
+   */
+  private held: { text: string; time: number }[] = [];
+  private holding = false;
+  get holdToasts() { return this.holding; }
+  set holdToasts(on: boolean) {
+    this.holding = on;
+    if (on && this.toastTimer > 0) { this.held.push({ text: this.toastEl.textContent ?? '', time: Math.max(1.5, this.toastTimer) }); this.hideToast(); }
+  }
+  /** zurückgehaltene Toasts übernehmen (älteste zuerst) */
+  takeHeld(): { text: string; time: number }[] { const h = this.held; this.held = []; return h; }
+  get heldToasts(): readonly string[] { return this.held.map((h) => h.text); }
+
   toast(text: string, time: number = TUNING.ui.toastTime) {
+    if (this.holding) {
+      this.held.push({ text, time });
+      if (this.held.length > TUNING.travel.map.heldToasts) this.held.shift();
+      return;
+    }
     this.toastEl.textContent = text;
     this.toastEl.classList.add('show');
     this.toastTimer = time;
@@ -684,7 +706,7 @@ export class Hud {
     this.pulseTimer = Math.max(0, this.pulseTimer - dt);
     this.slotEls.forEach((el, i) => el.classList.toggle('pulse', this.pulseTimer > 0 && i === this.pulseSlot));
     // M4 3.4: Touch – Gürtel ausgeblendet, solange Gebäudemenü oder Werkbank-Tafel offen sind
-    const beltVisible = (s.mode === 'foot' || s.viewOpen) && !(s.touch && s.menuOpen);
+    const beltVisible = (s.mode === 'foot' || s.viewOpen) && !(s.touch && s.menuOpen) && !s.tradeOpen;
     this.beltTouchTimer = Math.max(0, this.beltTouchTimer - dt);
     // M4 Nachbesserung L1: zweireihig → eingeklappt (Reihe des gewählten Platzes) mit Lasche; im Kampf kompakt und gedämpft
     const cols = TUNING.belt.touchLayout.cols2Row;

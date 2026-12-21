@@ -212,6 +212,7 @@ body.touch-mode #bmenu { left: auto; right: calc(16px + env(safe-area-inset-righ
 body.touch-mode #bmenu .bm-title { font-size: 15px; margin-bottom: 2px; }
 body.touch-mode #bmenu .bm-rows { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; margin-top: 5px; }
 body.touch-mode #bmenu .bm-row { pointer-events: auto; margin-top: 0; flex-direction: column; align-items: flex-start; justify-content: center; padding: 0 8px; line-height: 1.15; }
+body.touch-mode #bmenu .bm-row > span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
 body.touch-mode #bmenu .bm-row small { margin-left: 0; text-align: left; font-size: 10px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
 body.touch-mode #bmenu .bm-row.armed small { white-space: normal; }
 /* Toast bei offenem Gebäudemenü unten, damit er das Menü nicht verdeckt */
@@ -466,7 +467,16 @@ body.touch-mode #panel.three .pn-btn { min-height: 64px; font-size: 14px; paddin
 #skymap .sm-trip { z-index: 1; position: absolute; width: 22px; height: 22px; margin: -11px 0 0 -11px; border-radius: 50%; background: #fff3c4; box-shadow: 0 0 0 2px #2f4a6e; display: flex; align-items: center; justify-content: center; pointer-events: none; }
 #skymap .sm-trip path { fill: none; stroke: #2f4a6e; stroke-width: 2; }
 #skymap .sm-info { flex: none; display: flex; flex-direction: column; gap: 4px; min-width: 0; padding: 4px 2px 0; text-align: left; }
-#skymap .sm-title { font-size: 19px; font-weight: bold; text-shadow: 0 2px 4px #000a; padding-right: calc(var(--sm-close, 40px) + 4px); min-height: var(--sm-close, 40px); display: flex; align-items: center; }
+#skymap .sm-title { font-size: 19px; font-weight: bold; text-shadow: 0 2px 4px #000a; padding-right: calc(var(--sm-close, 40px) + 4px); min-height: var(--sm-close, 40px); display: flex; align-items: center;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* L2: Art und Relikte klein unter dem Namen (kein Umbruch des Titels bei 640 px) */
+#skymap .sm-sub { font-size: 12px; margin-top: -6px; opacity: .85; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding-right: calc(var(--sm-close, 40px) + 4px); }
+/* L1: dringender Hinweis bei offener Karte (Hinterhalt, Vorwarnung) – im Infofeld statt Toast über dem Kartenrand */
+#skymap .sm-alert { display: none; font-size: 13px; font-weight: bold; line-height: 1.3; color: #2b1d12; background: #ffcf6b; border-radius: 6px; padding: 4px 6px;
+  margin-right: calc(var(--sm-close, 40px) + 4px); box-shadow: 0 0 0 2px #b8432e; }
+#skymap .sm-alert.on { display: block; }
+#skymap .sm-region.ev circle { fill: #fff3c4; stroke: #8a3b22; }
+#skymap .sm-region.ev path { stroke: #8a3b22; }
 #skymap .sm-text { font-size: 13px; line-height: 1.45; opacity: .95; }
 #skymap .sm-warn { font-size: 12.5px; line-height: 1.35; color: #ffcf6b; }
 #skymap .sm-warn.blocked { color: #ffb0a0; }
@@ -479,8 +489,7 @@ body.touch-mode #skymap .sm-warn { margin-bottom: auto; }
 #skymap .sm-close { position: absolute; top: 8px; right: 8px; width: var(--sm-close, 40px); height: var(--sm-close, 40px); border-radius: 8px; border: 2px solid #c9a24a;
   background: #3a2616; color: #fff3dc; font-size: 20px; line-height: 1; cursor: pointer; padding: 0; }
 @media (max-height: 400px) { #skymap .sm-title { font-size: 16px; } #skymap .sm-text { font-size: 12px; line-height: 1.35; } }
-/* Karte offen: HUD ausgeblendet, Toasts über der Tafel (oben Mitte) */
-#hud.map > :not(#toast) { visibility: hidden; }
+/* Karte offen: HUD ausgeblendet; Toasts werden zurückgehalten (L1) – Dringendes zeigt das Hinweisband im Infofeld */
+#hud.map > * { visibility: hidden; }
 #hud.map { z-index: 31; }
-#hud.map #toast, body.touch-mode #hud.map #toast { top: calc(14px + env(safe-area-inset-top)); bottom: auto; }
 body.map-open #touch { visibility: hidden; }
