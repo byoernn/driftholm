@@ -6,7 +6,8 @@ import RAPIER from '@dimforge/rapier3d-compat';
 import * as THREE from 'three/webgpu';
 import { TUNING } from '../../src/config/tuning';
 import { DEG, Rng } from '../../src/core/math';
-import { BaseSim } from '../../src/systems/base';
+import { BaseSim, CIRCLES } from '../../src/systems/base';
+import type { EnergyCircle } from '../../src/config/tuning';
 import { CombatSim, leadPoint } from '../../src/systems/combat';
 import { Mission } from '../../src/systems/mission';
 import { neighborPlacement } from '../../src/systems/geometry';
@@ -38,6 +39,37 @@ export interface Scenario {
   /** Automatik dieser Türme aus (Menü-Schalter) */
   autoOff?: number[];
   trace?: string[];
+  /** M3.1: Vorrang-Stellung zu Beginn */
+  priority?: EnergyCircle;
+  /** M3.1: Vorrang zu festen Zeitpunkten (s seit Angriffsbeginn der jeweiligen Welle) */
+  priorityScript?: { t: number; priority: EnergyCircle }[];
+  /**
+   * M3.1: Vorrang-Regel des Bots: 'bomber60' = Schild vor, solange ein Bomber ≤ 60 m vom Herz ist, sonst Abwehr vor;
+   * 'shieldOnWarn' = ab der ersten Schild-Vorwarnung Schild vor.
+   */
+  priorityRule?: 'bomber60' | 'shieldOnWarn';
+  /** M3.1: Gleiter zu diesem Zeitpunkt (s seit Angriffsbeginn) zerstört */
+  gliderDestroyedAt?: number;
+  /** M3.1: Herz-Reparatur zu diesem Zeitpunkt (s seit Angriffsbeginn) ausdrücklich beauftragen */
+  repairHeartAt?: number;
+  /** M3.1: Kampagne – Wellen 1…wave nacheinander, je mit Ruhephase (calmTime s, echte Missionsabfolge inkl. Vorwarnung) */
+  campaign?: boolean;
+  calmTime?: number;
+  /** Kampagne: Herz in jeder Ruhe reparieren */
+  repairHeartInCalm?: boolean;
+  /** Herz-HP vor dem Start */
+  heartHp?: number;
+  /** nach Wellenende so viele s weiterlaufen (Ruhe) */
+  tail?: number;
+}
+
+export interface CircleStats {
+  /** Zeit gedrosselt mit Bedarf (s, nur Angriff) */
+  throttled: number;
+  /** erste Vorwarnung / erste Drosselung (s seit Angriffsbeginn; -1 = nie), Vorwarnzeit dazwischen */
+  firstWarn: number; firstThrottle: number; lead: number;
+  /** mittlere und kleinste Versorgung (got/Bedarf) in Schritten mit Bedarf */
+  supplyAvg: number; supplyMin: number;
 }
 
 export interface Result {
@@ -48,7 +80,22 @@ export interface Result {
   hits: { auto: { swarmer: number; bomber: number }; manned: { swarmer: number; bomber: number } };
   bySt: { approach: { shots: number; hits: number }; circle: { shots: number; hits: number } };
   turretsLost: number; buildingDmg: number; energyEnd: number; minEnergy: number;
+  /** M3.1 */
+  circles: Record<EnergyCircle, CircleStats>;
+  /** mittlere Kuppel-Versorgung (Schild-supply) im Angriff */
+  shieldSupplyAvg: number;
+  /** Kampagne: Ergebnis je Welle */
+  waves: { wave: number; phase: string; heartDmg: number; energyEnd: number }[];
+  heartEnd: number;
+  /** Welle, in der verloren (0 = nicht verloren) */
+  lostWave: number;
+  /** Gleiter: am Wellenende wartend; Nachbau läuft in der Ruhe danach (Sekunden bis Start, -1 = nie im tail) */
+  gliderHeldAtEnd: boolean; gliderRebuildStart: number;
+  /** Vorrang-Wechsel */
+  switches: number;
 }
+
+const newCs = (): CircleStats => ({ throttled: 0, firstWarn: -1, firstThrottle: -1, lead: -1, supplyAvg: 1, supplyMin: 1 });
 
 let island: ReturnType<typeof createIsland> | null = null;
 let nb: ReturnType<typeof createIsland> | null = null;
@@ -66,6 +113,11 @@ export async function runScenario(sc: Scenario): Promise<Result> {
   const heartBase = island.heightAt(0, 0);
   const sim = new BaseSim();
   sim.groundAt = island.heightAt;
+  // M3.1: wie im Spiel (main.ts setzt beides außerhalb des Testmodus)
+  sim.autoMaintenance = true;
+  // Ruhebetrieb der Kuppeln nur in der Kampagne (Einzelwellen starten ohne Vorwarnung, Kuppeln wie hochgefahren)
+  sim.calmRules = !!sc.campaign;
+  if (sc.priority) sim.setPriority(sc.priority);
   const insideEdge = (x: number, z: number, edge: (a: number) => number) => Math.hypot(x, z) <= edge(Math.atan2(z, x));
   const bottoms = TUNING.build.sockets.map((s) => new THREE.Vector3(s.x, island!.heightAt(s.x, s.z) - 0.15, s.z));
   const combat = new CombatSim(sim, {
@@ -78,6 +130,7 @@ export async function runScenario(sc: Scenario): Promise<Result> {
   for (const id of sc.remove ?? []) sim.demolish(id, { instant: true });
   for (const b of sc.builds ?? []) sim.build(b.socket, b.type, b.variant, { instant: true, free: true });
   if (sc.energy !== undefined) sim.setEnergy(sc.energy);
+  if (sc.heartHp !== undefined) sim.heartHp = sc.heartHp;
   for (const id of sc.autoOff ?? []) sim.setTurretAuto(id, false);
 
   const turrets = new Map<number, Turret>();
@@ -108,7 +161,11 @@ export async function runScenario(sc: Scenario): Promise<Result> {
   const res: Result = {
     phase: '', heartDmg: 0, time: 0, kills: 0, escaped: 0, shots: { auto: 0, manned: 0 }, shotsAt: { auto: { swarmer: 0, bomber: 0 }, manned: { swarmer: 0, bomber: 0 } },
     hits: { auto: { swarmer: 0, bomber: 0 }, manned: { swarmer: 0, bomber: 0 } }, bySt: { approach: { shots: 0, hits: 0 }, circle: { shots: 0, hits: 0 } }, turretsLost: 0, buildingDmg: 0, energyEnd: 0, minEnergy: Infinity,
+    circles: { defense: newCs(), shield: newCs(), maintenance: newCs() }, shieldSupplyAvg: 1, waves: [], heartEnd: 0, lostWave: 0,
+    gliderHeldAtEnd: false, gliderRebuildStart: -1, switches: 0,
   };
+  const supSum = { defense: 0, shield: 0, maintenance: 0 }, supN = { defense: 0, shield: 0, maintenance: 0 };
+  let shieldSum = 0, shieldN = 0;
 
   const autoCtx: AutoTurretCtx = { combat, sim, los: losFrom, rnd: spreadRnd, pivot };
   const autoShot = newAutoShot();
@@ -156,6 +213,8 @@ export async function runScenario(sc: Scenario): Promise<Result> {
     else autoTrack(t.state, h, -1);
     rotateTurret(t.state, h, true);
     const starved = !sim.canPayShot();
+    // wie main.ts: will feuern, darf nicht zahlen → Bedarf melden (Einnahme-Teilung)
+    if (starved && want) sim.requestShot(h, T.fireInterval);
     const shot = t.step(h, want, { intervalMul: starved ? TUNING.build.buildings.turret.starvedIntervalMul : 1, heatMul: buildingStats('turret', s.variant!).heatMul });
     if (shot) {
       if (e) res.shotsAt.manned[e.type]++;
@@ -170,8 +229,28 @@ export async function runScenario(sc: Scenario): Promise<Result> {
   // wie der E2E-Ablauf: 1 s vorlaufen, dann Welle ohne Vorwarnung
   const h = TUNING.physics.fixedStep;
   let simT = 0;
+  /** Zeit seit Angriffsbeginn der laufenden Welle */
+  let atk = -1;
+  let scriptI = 0, shieldWarned = false;
+  const setPrio = (c: EnergyCircle) => { if (sim.priority !== c) { sim.setPriority(c); res.switches++; } };
+  const bot = () => {
+    if (mission.phase !== 'attack') return;
+    const sp = sc.priorityScript;
+    while (sp && scriptI < sp.length && sp[scriptI].t <= atk + 1e-9) setPrio(sp[scriptI++].priority);
+    if (sc.priorityRule === 'bomber60') {
+      let near = false;
+      for (const e of combat.enemies) if (e.alive && e.type === 'bomber' && Math.hypot(e.x, e.z) <= 60) { near = true; break; }
+      setPrio(near ? 'shield' : 'defense');
+    } else if (sc.priorityRule === 'shieldOnWarn' && !shieldWarned && sim.circle('shield').warn) { shieldWarned = true; setPrio('shield'); }
+    if (sc.gliderDestroyedAt !== undefined && Math.abs(atk - sc.gliderDestroyedAt) < h / 2) {
+      sim.glider = { state: 'rebuilding', hp: 0, rebuildLeft: TUNING.glider.rebuildTime, held: false };
+    }
+    if (sc.repairHeartAt !== undefined && Math.abs(atk - sc.repairHeartAt) < h / 2) sim.repairHeart();
+  };
   const step = () => {
     simT += h;
+    if (atk >= 0) atk += h;
+    bot();
     sim.beginStep(h);
     for (const s of sim.sockets) {
       if (s.state !== 'ready' || s.type !== 'turret') { turrets.delete(s.id); continue; }
@@ -193,26 +272,75 @@ export async function runScenario(sc: Scenario): Promise<Result> {
       else if (ev.kind === 'damage' && ev.target.kind === 'socket') res.buildingDmg += ev.amount;
     }
     combat.events = [];
+    for (const ev of mission.events) if (ev.kind === 'attack') { atk = 0; scriptI = 0; shieldWarned = false; }
     mission.events = [];
     if (sc.infiniteEnergy) sim.setEnergy(sim.capacity);
     res.minEnergy = Math.min(res.minEnergy, sim.stored);
+    if (mission.phase === 'attack' && atk >= 0) {
+      for (const c of CIRCLES) {
+        const k = sim.circle(c), st = res.circles[c];
+        if (k.warn && st.firstWarn < 0) st.firstWarn = atk;
+        if (k.active) { st.throttled += h; if (st.firstThrottle < 0) st.firstThrottle = atk; }
+        if (k.demand > TUNING.energy.priority.demandMin) { supSum[c] += k.supply; supN[c]++; st.supplyMin = Math.min(st.supplyMin, k.supply); }
+      }
+      for (const s of sim.sockets) if (s.state === 'ready' && s.type === 'pylon' && s.on) { shieldSum += s.supply * s.spin; shieldN++; }
+      res.gliderHeldAtEnd = !!sim.glider.held;
+    }
   };
   for (let i = 0; i < 60; i++) step();
   const towers0 = sim.sockets.filter((s) => s.state === 'ready' && s.type === 'turret').length;
   const hp0 = sim.heartHp;
-  mission.startWave(sc.wave, { skipWarning: true });
-  let t = 0;
   const maxT = sc.maxTime ?? 200;
-  while (mission.phase === 'attack' && t < maxT) { step(); t += h; }
+  let t = 0;
+  const runAttack = () => {
+    const hpW = sim.heartHp;
+    t = 0;
+    while (mission.phase === 'attack' && t < maxT) { step(); t += h; }
+    res.waves.push({ wave: sim.mission.wavesDone + (mission.phase === 'attack' || mission.phase === 'lost' ? 1 : 0), phase: mission.phase, heartDmg: Math.round(hpW - sim.heartHp), energyEnd: Math.round(sim.stored) });
+  };
+  if (sc.campaign) {
+    // echte Abfolge: Ruhe (calmTime) → Vorwarnung → Angriff → Ruhe …; Herz-HP wird übernommen
+    const calm = sc.calmTime ?? 90;
+    mission.startWave(1, { skipCalm: false });
+    sim.mission.timer = calm;
+    for (;;) {
+      if (sc.repairHeartInCalm) sim.repairHeart();
+      while (mission.phase === 'calm' || mission.phase === 'warning') step();
+      if (mission.phase !== 'attack') break;
+      runAttack();
+      const ph = mission.phase as string;
+      if (ph === 'lost') { res.lostWave = sim.mission.wavesDone + 1; break; }
+      if (ph !== 'calm' || sim.mission.wavesDone >= sc.wave) break;
+      sim.mission.timer = calm;
+    }
+  } else {
+    mission.startWave(sc.wave, { skipWarning: true });
+    runAttack();
+    if (mission.phase === 'lost') res.lostWave = sc.wave;
+  }
+  res.energyEnd = Math.round(sim.stored);
+  if (sc.tail && mission.phase === 'calm') {
+    const full = TUNING.glider.rebuildTime;
+    for (let i = 0, n = Math.round(sc.tail / h); i < n; i++) {
+      step();
+      if (res.gliderRebuildStart < 0 && sim.glider.state === 'rebuilding' && sim.glider.rebuildLeft < full - 1e-9) res.gliderRebuildStart = i * h;
+    }
+  }
   res.phase = mission.phase;
   res.heartDmg = Math.round(hp0 - sim.heartHp);
+  res.heartEnd = Math.round(sim.heartHp);
   res.time = Math.round(t);
   res.kills = sim.mission.stats.kills;
   res.escaped = sim.mission.stats.escaped;
   res.turretsLost = towers0 - sim.sockets.filter((s) => s.state === 'ready' && s.type === 'turret').length;
   res.buildingDmg = Math.round(res.buildingDmg);
-  res.energyEnd = Math.round(sim.stored);
   res.minEnergy = Math.round(res.minEnergy);
+  for (const c of CIRCLES) {
+    const st = res.circles[c];
+    st.supplyAvg = supN[c] ? supSum[c] / supN[c] : 1;
+    st.lead = st.firstWarn >= 0 && st.firstThrottle >= 0 ? st.firstThrottle - st.firstWarn : -1;
+  }
+  res.shieldSupplyAvg = shieldN ? shieldSum / shieldN : 1;
   world.free();
   return res;
 }

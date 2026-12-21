@@ -5,6 +5,7 @@ import { BaseSim } from '../../src/systems/base';
 import { CombatSim } from '../../src/systems/combat';
 import { aimError, anglesFromDir, autoTrack, createTurretState, rotateTurret } from '../../src/turret/turretLogic';
 import { runScenario, type Scenario } from '../sim/harness';
+import { M1, M5 } from '../sim/m31scenarios';
 
 /**
  * M3 Balance (Spezifikation 9.5): kopfloses Harness mit denselben Logik-Modulen wie das Spiel (Insel-Gelände, Rapier-Sichtlinie,
@@ -132,5 +133,25 @@ describe('M3 Balance (Harness, Seeds 1–8)', () => {
     const hits = r.reduce((a, q) => a + q.hits.auto.swarmer, 0), shots = r.reduce((a, q) => a + q.shotsAt.auto.swarmer, 0);
     expect(hits / shots).toBeGreaterThan(0.25);
     expect(hits / shots).toBeLessThan(0.6);
+  });
+});
+
+describe('M3.1 Energie-Vorrang: Regression (Spezifikation M3-1 6.3)', () => {
+  it('M2: Abwehr vor = altes Verhalten – passive Einzelwellen bitgleich zu M3 9.5 (Herzschaden je Seed)', async () => {
+    const want: Record<number, number[]> = {
+      3: [292, 292, 242, 292, 292, 292, 292, 292],
+      4: [292, 292, 292, 292, 292, 292, 292, 292],
+      5: [434, 434, 434, 434, 434, 434, 434, 434],
+    };
+    for (const wave of [3, 4, 5]) expect((await runAll((seed) => ({ wave, seed }))).map((q) => q.heartDmg)).toEqual(want[wave]);
+    expect((await runAll((seed) => ({ wave: 5, seed, manned: 0 }))).map((q) => q.heartDmg)).toEqual([44, 289, 189, 145, 189, 145, 145, 144]);
+  });
+  it('M1: passive Kampagne W1–5 (Ruhe, Auto-Wartung, keine Herz-Reparatur) – W1–4 überstanden, verloren in Welle 5', async () => {
+    const r = await runAll(M1);
+    for (const q of r) expect(q.lostWave).toBe(5);
+  });
+  it('M5: aktive Kampagne (Turm 0 bemannt, 1 Kuppel, Herz in jeder Ruhe repariert, Schild bei Bomber ≤ 60 m) – gewonnen, Herz ≥ 40 %', async () => {
+    const r = await runAll(M5);
+    for (const q of r) { expect(q.phase).toBe('won'); expect(q.heartEnd).toBeGreaterThanOrEqual(0.4 * TUNING.heart.hp); }
   });
 });
