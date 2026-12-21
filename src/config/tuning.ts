@@ -207,8 +207,9 @@ export const TUNING = {
       warnEta: 10, warnNet: -0.1, warnHysteresis: 0.02,
       /** Vorwarnung erlischt erst wieder über dieser Prognose (s Sim) – kein Flackern */
       warnEtaClear: 12,
-      /** Glättung des Kuppel-Versorgungsgrads (s) */
+      /** Glättung des Kuppel-Versorgungsgrads (s): Anstieg; Abfall (Nachklingen, M3.1 Nachtrag) */
       supplySmoothing: 0.5,
+      supplyFall: 1.5,
       /** Glättung von Bedarf und Zuteilung je Kreis (s) – Grundlage der Einnahme-Teilung und der Anzeige */
       demandSmoothing: 0.5,
       /** Bedarf unter diesem Wert (E/s) gilt als „kein Bedarf“ */
@@ -441,6 +442,16 @@ export const TUNING = {
         absorb: 0.6,
         /** Energie je abgefangenem HP, dem nächstgelegenen deckenden Pylon belastet */
         absorbCost: 0.05,
+        /**
+         * M3.1 Nachtrag: Überladung bei Vorrang „Schild“ im Kampf – Dämpfung boostAbsorb statt absorb, Grundlast × boostDrainMul
+         * (Spezifikation M3-1 6.4)
+         */
+        boostAbsorb: 0.9,
+        boostDrainMul: 1.5,
+        /** Überladung hoch-/herunterfahren (s, linear); Kuppel leuchtet dabei um diesen Anteil kräftiger */
+        boostUp: 0.5,
+        boostDown: 2,
+        domeBoostGlow: 0.6,
         /** M3.1: Ruhebetrieb (E/s je Kuppel in calm/won), Hochfahren bei Vorwarnung (s, Dämpfung und Last linear 0 → voll) */
         calmDrain: 0,
         spinUp: 2,
@@ -840,7 +851,16 @@ export const TUNING = {
       feedForward: 1,
       /** Schussabstand = turret.fireInterval × intervalMul */
       intervalMul: 2,
-      energyPerShot: 0.25,
+      /**
+       * M3.1 Nachtrag (Spezifikation M3-1 6.4): Vollbetrieb kostet 1,25 E je Schuss (vorher 0,25) – Energie verdoppelt die
+       * Feuerrate der Automatik; ohne Energie läuft sie im Notbetrieb weiter.
+       */
+      energyPerShot: 1.25,
+      /**
+       * Notbetrieb: darf der Kreis Abwehr den Schuss nicht zahlen, feuert die Automatik kostenlos mit Abstand × Faktor
+       * (½ Rate); gemischt mit bezahlten Schüssen ist die Rate ≈ ½ + ½ · Versorgung – nie stumm.
+       */
+      starvedIntervalMul: 2,
     },
     /** Hit-Stop bei Bomber-Abschuss (s, Echtzeit) */
     hitStop: 0.04,

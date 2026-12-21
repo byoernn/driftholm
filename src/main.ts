@@ -1313,8 +1313,7 @@ async function boot() {
       // bemannt: volle Feuerrate, Notbetrieb ohne Energie (M2), Zielhilfe für Gamepad/Touch (M3 5.2)
       autoRuns[s.id].target = -1; autoRuns[s.id].firing = false;
       // M3.1 4.3: darf der Kreis Abwehr nicht zahlen → Notbetrieb (⅓ Rate, kostenlos); Bedarf melden (Einnahme-Teilung)
-      const starved = !sim.canPayShot();
-      if (starved && firing) sim.requestShot(h, TUNING.turret.fireInterval);
+      const starved = sim.shotStarved(h, TUNING.turret.fireInterval, firing);
       const shot = t.step(h, firing, {
         intervalMul: starved ? TUNING.build.buildings.turret.starvedIntervalMul : 1,
         heatMul: buildingStats('turret', s.variant!).heatMul,
@@ -1993,6 +1992,7 @@ async function boot() {
             rank: k.rank, floor: k.floor, demand: k.demand, got: k.got, supply: k.supply, throttled: k.throttled, active: k.active, warn: k.warn, eta: k.eta, credit: k.credit, held: k.held,
           }])),
           pylons: sim.sockets.filter((q) => q.state === 'ready' && q.type === 'pylon').map((q) => ({ socket: q.id, on: q.on, supply: q.supply, spin: q.spin, absorbEff: sim.absorbEff(q) })),
+          shieldBoost: sim.boost,
         },
         belt: sim.belt.snapshot(),
         inventory: sim.belt.totals(),

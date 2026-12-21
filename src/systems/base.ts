@@ -223,6 +223,8 @@ export class BaseSim {
   private stepProduced = 0;
   private stepConsumed = 0;
   private wasCombat = false;
+  /** M3.1 Nachtrag: Überladung der Kuppeln (0..1), folgt Vorrang Schild im Kampf mit Rampe (boostUp/boostDown) */
+  boost = 0;
 
   constructor() { this.reset(); }
 
@@ -258,6 +260,7 @@ export class BaseSim {
     this.priority = TUNING.energy.priority.default;
     this.gliderOrdered = false;
     this.wasCombat = false;
+    this.boost = 0;
     this.resetCircles();
   }
 
@@ -389,10 +392,22 @@ export class BaseSim {
     }
   }
 
-  /** Kuppel eines Pylons: wirksame Dämpfung (0..absorb) nach Versorgung und Hochfahren. */
+  /**
+   * M3.1 Nachtrag: Bei Vorrang Schild im Kampf sind die Kuppeln **überladen** – stärkere Dämpfung (boostAbsorb statt absorb),
+   * dafür höhere Grundlast (drain · boostDrainMul). Der Grad `boost` folgt der Stellung mit Rampe (boostUp hoch, boostDown ab),
+   * damit Bomben, die beim Zurückschalten noch fallen, gedämpft werden und Hin-und-her-Tippen nichts bringt.
+   */
+  get shieldBoost(): boolean { return this.inCombat && this.priority === 'shield'; }
+  /** Grundlast einer eingeschalteten Kuppel im Kampf (E/s), inkl. Überladung. */
+  pylonDrain(): number {
+    const P = TUNING.build.buildings.pylon;
+    return P.drain * (1 + (P.boostDrainMul - 1) * this.boost);
+  }
+  /** Kuppel eines Pylons: wirksame Dämpfung (0..absorb bzw. boostAbsorb) nach Versorgung und Hochfahren. */
   absorbEff(s: SocketSim): number {
     if (s.state !== 'ready' || s.type !== 'pylon' || !s.on) return 0;
-    return TUNING.build.buildings.pylon.absorb * s.supply * s.spin;
+    const P = TUNING.build.buildings.pylon;
+    return (P.absorb + (P.boostAbsorb - P.absorb) * this.boost) * s.supply * s.spin;
   }
 
   /**
@@ -475,7 +490,8 @@ export class BaseSim {
   /** Momentaner Dauerverbrauch (eingeschaltete, versorgte Pylone) in E/s. */
   pylonDrainRate(): number {
     let d = 0;
-    for (const s of this.sockets) if (s.state === 'ready' && s.type === 'pylon' && s.on) d += TUNING.build.buildings.pylon.drain;
+    const per = this.pylonDrain();
+    for (const s of this.sockets) if (s.state === 'ready' && s.type === 'pylon' && s.on) d += per;
     return d;
   }
 
@@ -505,12 +521,14 @@ export class BaseSim {
     const P = TUNING.build.buildings.pylon, PR = TUNING.energy.priority;
     let want = 0;
     const rest = this.calmRules && !combat;
+    this.boost = this.shieldBoost ? Math.min(1, this.boost + h / P.boostUp) : Math.max(0, this.boost - h / P.boostDown);
+    const drain = this.pylonDrain();
     for (const s of this.sockets) {
       if (s.state !== 'ready' || s.type !== 'pylon' || !s.on) continue;
       if (!this.calmRules) s.spin = 1;
       else if (rest) s.spin = 0;
       else s.spin = Math.min(1, s.spin + h / P.spinUp);
-      want += (rest ? P.calmDrain : P.drain * s.spin) * h;
+      want += (rest ? P.calmDrain : drain * s.spin) * h;
     }
     let ratio = 1;
     if (want > 0) {
@@ -520,11 +538,12 @@ export class BaseSim {
         for (const s of this.sockets) if (s.state === 'ready' && s.type === 'pylon' && s.on) this.pylonOff(s.id);
       }
     }
-    const k = 1 - Math.exp(-h / PR.supplySmoothing);
+    // Versorgungsgrad glätten: steigt mit supplySmoothing, fällt mit supplyFall (Kuppel klingt nach, kein Schlag beim Umschalten)
+    const kUp = 1 - Math.exp(-h / PR.supplySmoothing), kDown = 1 - Math.exp(-h / PR.supplyFall);
     for (const s of this.sockets) {
       if (s.state !== 'ready' || s.type !== 'pylon') continue;
       if (!s.on) { s.powered = false; continue; }
-      s.supply += (ratio - s.supply) * k;
+      s.supply += (ratio - s.supply) * (ratio > s.supply ? kUp : kDown);
       if (ratio >= 1 && s.supply > 1 - 1e-6) s.supply = 1;
       s.powered = s.spin > 0 && s.supply > 1e-3;
     }
@@ -541,18 +560,29 @@ export class BaseSim {
   }
 
   /** Schritt 3: ein Turmschuss (Kreis Abwehr). true = bezahlt; false = Notbetrieb/keine Freigabe. */
-  payShot(): boolean {
-    const c = TUNING.build.buildings.turret.energyPerShot;
-    if (!this.canPayShot()) { this.request('defense', c); return false; }
-    this.draw('defense', c);
+  payShot(cost: number = TUNING.build.buildings.turret.energyPerShot): boolean {
+    if (!this.canPayShot(cost)) { this.request('defense', cost); return false; }
+    this.draw('defense', cost);
     return true;
   }
 
   /** Darf der Kreis Abwehr einen Schuss bezahlen? */
-  canPayShot(): boolean { return this.available('defense') >= TUNING.build.buildings.turret.energyPerShot; }
+  canPayShot(cost: number = TUNING.build.buildings.turret.energyPerShot): boolean { return this.available('defense') >= cost; }
 
   /** Turm will feuern, darf aber nicht zahlen: Bedarf je Schritt (Schussabstand interval). */
-  requestShot(h: number, interval: number) { this.request('defense', TUNING.build.buildings.turret.energyPerShot * h / interval); }
+  requestShot(h: number, interval: number, cost: number = TUNING.build.buildings.turret.energyPerShot) { this.request('defense', cost * h / interval); }
+
+  /**
+   * M3.1 4.3: Schussfreigabe eines Turms (bemannt und Automatik, gemeinsam für Spiel und Harness). Darf der Kreis Abwehr den
+   * Schuss zahlen → voller Takt, Schuss wird mit payShot bezahlt. Sonst **Notbetrieb**: kostenlos mit verlängertem Abstand;
+   * will der Turm feuern, meldet er seinen vollen Bedarf (Einnahme-Teilung). Gemischt ergibt das eine Feuerrate von etwa
+   * Notbetrieb + (1 − Notbetrieb) · Versorgung – nie stumm. Gibt true zurück, wenn der Turm im Notbetrieb ist.
+   */
+  shotStarved(h: number, interval: number, want: boolean, cost: number = TUNING.build.buildings.turret.energyPerShot): boolean {
+    const starved = !this.canPayShot(cost);
+    if (starved && want) this.requestShot(h, interval, cost);
+    return starved;
+  }
 
   /** Grund des Notbetriebs: Kreis mit Vorrang, wenn nicht Abwehr (für „Notbetrieb – Schild hat Vorrang“). */
   starveReason(): EnergyCircle | null { return this.priority !== 'defense' && this.inCombat ? this.priority : null; }

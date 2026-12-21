@@ -17,6 +17,17 @@ import { Turret } from '../../src/turret/turret';
 import { aimError, anglesFromDir, autoTarget, autoTrack, rotateTurret } from '../../src/turret/turretLogic';
 import { newAutoRuns, newAutoShot, stepAutoTurret, type AutoTurretCtx } from '../../src/turret/autoTurret';
 
+/** Tuning-Überschreibungen für Messreihen: "enemies.swarmer.weaveDeg=0;combat.autoTurret.spreadDeg=2" (Zahlen; Listen als 1,2,3). */
+export function applyOverrides(ov: string | undefined) {
+  for (const kv of (ov ?? '').split(';').filter(Boolean)) {
+    const [path, v] = kv.split('=');
+    const keys = path.split('.');
+    let o: Record<string, unknown> = TUNING as unknown as Record<string, unknown>;
+    for (const k of keys.slice(0, -1)) o = o[k] as Record<string, unknown>;
+    o[keys[keys.length - 1]] = v.includes(',') ? v.split(',').map(Number) : Number(v);
+  }
+}
+
 let rapierReady: Promise<void> | null = null;
 export const initRapier = () => (rapierReady ??= RAPIER.init());
 
@@ -66,7 +77,10 @@ export interface Scenario {
 export interface CircleStats {
   /** Zeit gedrosselt mit Bedarf (s, nur Angriff) */
   throttled: number;
-  /** erste Vorwarnung / erste Drosselung (s seit Angriffsbeginn; -1 = nie), Vorwarnzeit dazwischen */
+  /**
+   * erste Vorwarnung / erste Drosselung (s seit Angriffsbeginn; -1 = nie); Vorwarnzeit = kleinster Abstand Vorwarnung → Drosselung
+   * je Welle (nur Drosselungen ohne Vorrang-Wechsel in den letzten 2 s – ein Wechsel drosselt absichtlich sofort; -1 = nie)
+   */
   firstWarn: number; firstThrottle: number; lead: number;
   /** mittlere und kleinste Versorgung (got/Bedarf) in Schritten mit Bedarf */
   supplyAvg: number; supplyMin: number;
@@ -74,12 +88,15 @@ export interface CircleStats {
 
 export interface Result {
   phase: string; heartDmg: number; time: number; kills: number; escaped: number;
-  shots: { auto: number; manned: number };
+  /** autoFree = Automatik-Schüsse im Notbetrieb (kostenlos) */
+  shots: { auto: number; manned: number; autoFree: number };
   /** Schüsse je Zieltyp zum Schusszeitpunkt */
   shotsAt: { auto: { swarmer: number; bomber: number }; manned: { swarmer: number; bomber: number } };
   hits: { auto: { swarmer: number; bomber: number }; manned: { swarmer: number; bomber: number } };
   bySt: { approach: { shots: number; hits: number }; circle: { shots: number; hits: number } };
   turretsLost: number; buildingDmg: number; energyEnd: number; minEnergy: number;
+  /** Herzschaden nach Quelle (Bomben / Bolzen, Rohschaden > Bolzenschaden = Bombe) und von Kuppeln abgefangen */
+  heartBy: { bomb: number; bolt: number; absorbed: number };
   /** M3.1 */
   circles: Record<EnergyCircle, CircleStats>;
   /** mittlere Kuppel-Versorgung (Schild-supply) im Angriff */
@@ -91,8 +108,8 @@ export interface Result {
   lostWave: number;
   /** Gleiter: am Wellenende wartend; Nachbau läuft in der Ruhe danach (Sekunden bis Start, -1 = nie im tail) */
   gliderHeldAtEnd: boolean; gliderRebuildStart: number;
-  /** Vorrang-Wechsel */
-  switches: number;
+  /** Vorrang-Wechsel; Angriffszeit (s) mit Vorrang Schild */
+  switches: number; shieldTime: number;
 }
 
 const newCs = (): CircleStats => ({ throttled: 0, firstWarn: -1, firstThrottle: -1, lead: -1, supplyAvg: 1, supplyMin: 1 });
@@ -159,10 +176,10 @@ export async function runScenario(sc: Scenario): Promise<Result> {
   const lead = { x: 0, y: 0, z: 0, t: 0 };
   const shotDir = { x: 0, y: 0, z: 0 };
   const res: Result = {
-    phase: '', heartDmg: 0, time: 0, kills: 0, escaped: 0, shots: { auto: 0, manned: 0 }, shotsAt: { auto: { swarmer: 0, bomber: 0 }, manned: { swarmer: 0, bomber: 0 } },
+    phase: '', heartDmg: 0, time: 0, kills: 0, escaped: 0, shots: { auto: 0, manned: 0, autoFree: 0 }, shotsAt: { auto: { swarmer: 0, bomber: 0 }, manned: { swarmer: 0, bomber: 0 } },
     hits: { auto: { swarmer: 0, bomber: 0 }, manned: { swarmer: 0, bomber: 0 } }, bySt: { approach: { shots: 0, hits: 0 }, circle: { shots: 0, hits: 0 } }, turretsLost: 0, buildingDmg: 0, energyEnd: 0, minEnergy: Infinity,
     circles: { defense: newCs(), shield: newCs(), maintenance: newCs() }, shieldSupplyAvg: 1, waves: [], heartEnd: 0, lostWave: 0,
-    gliderHeldAtEnd: false, gliderRebuildStart: -1, switches: 0,
+    gliderHeldAtEnd: false, gliderRebuildStart: -1, switches: 0, shieldTime: 0, heartBy: { bomb: 0, bolt: 0, absorbed: 0 },
   };
   const supSum = { defense: 0, shield: 0, maintenance: 0 }, supN = { defense: 0, shield: 0, maintenance: 0 };
   let shieldSum = 0, shieldN = 0;
@@ -179,6 +196,7 @@ export async function runScenario(sc: Scenario): Promise<Result> {
       const r = stepAutoTurret(run, t, s.variant!, s.auto, h, autoCtx, autoShot);
       if (r.fired) {
         res.shots.auto++;
+        if (r.starved) res.shots.autoFree++;
         const e = r.target;
         if (e) {
           res.shotsAt.auto[e.type]++;
@@ -212,9 +230,8 @@ export async function runScenario(sc: Scenario): Promise<Result> {
     }
     else autoTrack(t.state, h, -1);
     rotateTurret(t.state, h, true);
-    const starved = !sim.canPayShot();
-    // wie main.ts: will feuern, darf nicht zahlen → Bedarf melden (Einnahme-Teilung)
-    if (starved && want) sim.requestShot(h, T.fireInterval);
+    // wie main.ts: will feuern, darf nicht zahlen → Notbetrieb, Bedarf melden (Einnahme-Teilung)
+    const starved = sim.shotStarved(h, T.fireInterval, want);
     const shot = t.step(h, want, { intervalMul: starved ? TUNING.build.buildings.turret.starvedIntervalMul : 1, heatMul: buildingStats('turret', s.variant!).heatMul });
     if (shot) {
       if (e) res.shotsAt.manned[e.type]++;
@@ -232,7 +249,10 @@ export async function runScenario(sc: Scenario): Promise<Result> {
   /** Zeit seit Angriffsbeginn der laufenden Welle */
   let atk = -1;
   let scriptI = 0, shieldWarned = false;
-  const setPrio = (c: EnergyCircle) => { if (sim.priority !== c) { sim.setPriority(c); res.switches++; } };
+  let lastSwitch = -Infinity;
+  const setPrio = (c: EnergyCircle) => { if (sim.priority !== c) { sim.setPriority(c); res.switches++; lastSwitch = simT; } };
+  /** je Welle: Zeitpunkt der ersten Vorwarnung, Drosselung schon gezählt */
+  const wWarn = { defense: -1, shield: -1, maintenance: -1 }, wThr = { defense: false, shield: false, maintenance: false };
   const bot = () => {
     if (mission.phase !== 'attack') return;
     const sp = sc.priorityScript;
@@ -259,9 +279,10 @@ export async function runScenario(sc: Scenario): Promise<Result> {
     combat.step(h);
     mission.step(h);
     sim.endStep(h);
+    if (sc.trace) for (const ev of sim.events) if (ev.kind === 'circleWarn' || ev.kind === 'circleThrottled') sc.trace.push(`${atk.toFixed(1)} W${sim.mission.wavesDone + 1} E${sim.stored.toFixed(0)} net${sim.netSmoothed.toFixed(1)} ${sim.priority[0]} ${ev.kind} ${ev.circle}`);
     sim.events.length = 0;
     for (const ev of combat.events) {
-      if (sc.trace && (ev.kind === 'bombDropped' || (ev.kind === 'kill' && ev.type === 'bomber') || (ev.kind === 'damage' && ev.target.kind !== 'socket') )) sc.trace.push(`${(simT).toFixed(1)} ${ev.kind} ${'x' in ev ? `${ev.x.toFixed(0)},${ev.z.toFixed(0)}` : ''} ${ev.kind === 'damage' ? ev.amount.toFixed(0) : ''}`);
+      if (sc.trace && (ev.kind === 'bombDropped' || (ev.kind === 'kill' && ev.type === 'bomber') || (ev.kind === 'damage' && ev.target.kind !== 'socket') )) sc.trace.push(`${atk.toFixed(1)} E${sim.stored.toFixed(0)} ${sim.priority[0]} ${ev.kind} ${'x' in ev ? `${ev.x.toFixed(0)},${ev.z.toFixed(0)}` : ''} ${ev.kind === 'damage' ? ev.amount.toFixed(0) : ''}`);
       if (ev.kind === 'kill') mission.countKill();
       else if (ev.kind === 'escaped') mission.countEscaped();
       else if (ev.kind === 'enemyHit' && (ev.source === 'auto' || ev.source === 'manned')) {
@@ -270,9 +291,16 @@ export async function runScenario(sc: Scenario): Promise<Result> {
         if (ev.source === 'auto' && ev.type === 'swarmer' && en) res.bySt[en.state === 'approach' ? 'approach' : 'circle'].hits++;
       }
       else if (ev.kind === 'damage' && ev.target.kind === 'socket') res.buildingDmg += ev.amount;
+      else if (ev.kind === 'damage' && ev.target.kind === 'heart') {
+        res.heartBy[ev.amount + ev.absorbed > TUNING.enemies.swarmer.boltDamage + 0.5 ? 'bomb' : 'bolt'] += ev.amount;
+        res.heartBy.absorbed += ev.absorbed;
+      }
     }
     combat.events = [];
-    for (const ev of mission.events) if (ev.kind === 'attack') { atk = 0; scriptI = 0; shieldWarned = false; }
+    for (const ev of mission.events) if (ev.kind === 'attack') {
+      atk = 0; scriptI = 0; shieldWarned = false;
+      for (const c of CIRCLES) { wWarn[c] = -1; wThr[c] = false; }
+    }
     mission.events = [];
     if (sc.infiniteEnergy) sim.setEnergy(sim.capacity);
     res.minEnergy = Math.min(res.minEnergy, sim.stored);
@@ -280,11 +308,17 @@ export async function runScenario(sc: Scenario): Promise<Result> {
       for (const c of CIRCLES) {
         const k = sim.circle(c), st = res.circles[c];
         if (k.warn && st.firstWarn < 0) st.firstWarn = atk;
+        if (k.warn && wWarn[c] < 0) wWarn[c] = atk;
         if (k.active) { st.throttled += h; if (st.firstThrottle < 0) st.firstThrottle = atk; }
+        if (k.active && !wThr[c]) {
+          wThr[c] = true;
+          if (simT - lastSwitch > 2) { const l = wWarn[c] >= 0 ? atk - wWarn[c] : 0; st.lead = st.lead < 0 ? l : Math.min(st.lead, l); }
+        }
         if (k.demand > TUNING.energy.priority.demandMin) { supSum[c] += k.supply; supN[c]++; st.supplyMin = Math.min(st.supplyMin, k.supply); }
       }
       for (const s of sim.sockets) if (s.state === 'ready' && s.type === 'pylon' && s.on) { shieldSum += s.supply * s.spin; shieldN++; }
       res.gliderHeldAtEnd = !!sim.glider.held;
+      if (sim.priority === 'shield') res.shieldTime += h;
     }
   };
   for (let i = 0; i < 60; i++) step();
@@ -338,7 +372,6 @@ export async function runScenario(sc: Scenario): Promise<Result> {
   for (const c of CIRCLES) {
     const st = res.circles[c];
     st.supplyAvg = supN[c] ? supSum[c] / supN[c] : 1;
-    st.lead = st.firstWarn >= 0 && st.firstThrottle >= 0 ? st.firstThrottle - st.firstWarn : -1;
   }
   res.shieldSupplyAvg = shieldN ? shieldSum / shieldN : 1;
   world.free();

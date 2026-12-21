@@ -4,6 +4,9 @@ import { BaseSim, type SimEvent } from '../../src/systems/base';
 import { CombatSim } from '../../src/systems/combat';
 import { applySave, snapshot } from '../../src/systems/save';
 import { menuRows } from '../../src/systems/buildingMenu';
+import * as THREE from 'three/webgpu';
+import { createTurretState, fireTurret } from '../../src/turret/turretLogic';
+import { newAutoRuns, newAutoShot, stepAutoTurret, type AutoTurretCtx } from '../../src/turret/autoTurret';
 
 /**
  * M3.1 – Energie im Kampf (Spezifikation docs/specs/M3-1-energie.md): Kreise, Vorrang, Schwellen, Einnahme-Teilung,
@@ -417,5 +420,96 @@ describe('M3.1 Speicherstand (E20)', () => {
     expect(applySave(e, cp, true)).toBe(true);
     expect(e.priority).toBe('maintenance');
     expect(e.glider.held).toBe(true);
+  });
+});
+
+describe('M3.1 Nachtrag: Notbetrieb der Automatik, Überladung bei Vorrang Schild (Spezifikation 6.4)', () => {
+  const A = TUNING.combat.autoTurret, P = TUNING.build.buildings.pylon;
+  /** Automatik-Turm im Ursprung (Drehpunkt 2 m) gegen einen stehenden Bomber in 40 m – derselbe Schritt wie Spiel und Harness */
+  function autoRig(energy: number) {
+    const { sim, combat } = setup();
+    sim.setEnergy(energy);
+    combat.spawn('bomber', 0, 20, -40, { target: 'heart' });
+    const state = createTurretState(0);
+    const o = new THREE.Vector3(), d = new THREE.Vector3();
+    const t = {
+      state,
+      getPivot: (out: THREE.Vector3) => out.set(0, 2, 0),
+      step: (dt: number, want: boolean, opts?: { intervalMul?: number; heatMul?: number }) => (fireTurret(state, dt, want, opts) ? { origin: o.set(0, 2, 0), dir: d.set(0, 0, -1) } : null),
+    };
+    const run = newAutoRuns(1)[0];
+    const ctx: AutoTurretCtx = { combat, sim, los: () => true, rnd: () => 0.5, pivot: new THREE.Vector3() };
+    const out = newAutoShot();
+    let paid = 0, free = 0;
+    const steps = (sec: number) => {
+      for (let i = 0; i < Math.round(sec / H); i++) {
+        sim.beginStep(H);
+        const r = stepAutoTurret(run, t as never, 'crystal', true, H, ctx, out);
+        if (r.fired) { if (r.starved) free++; else paid++; }
+        sim.endStep(H);
+      }
+    };
+    return { sim, steps, get paid() { return paid; }, get free() { return free; } };
+  }
+  it('N1: mit Energie Vollbetrieb (Abstand 0,22 s, 1,25 E/Schuss); ohne Energie Notbetrieb (½ Rate, kostenlos) statt stumm', () => {
+    const full = autoRig(200);
+    full.steps(1); // Ausrichten
+    const p0 = full.paid, e0 = full.sim.stored;
+    full.steps(2);
+    const n = full.paid - p0;
+    expect(full.free).toBe(0);
+    expect(n).toBeGreaterThanOrEqual(Math.floor(2 / AUTO_INT) - 1);
+    expect(e0 - full.sim.stored + 2 * TUNING.energy.baseIncome).toBeCloseTo(n * A.energyPerShot, 6);
+    const empty = autoRig(0);
+    empty.steps(1);
+    const f0 = empty.free + empty.paid;
+    empty.steps(4);
+    const shots = empty.free + empty.paid - f0;
+    // ≈ 4 s / (0,22 s · 2) = 9 Notbetrieb-Schüsse, dazu höchstens die vom Grundstrom bezahlten
+    expect(empty.free).toBeGreaterThanOrEqual(Math.floor(4 / (AUTO_INT * A.starvedIntervalMul)) - 1);
+    expect(shots).toBeLessThan(4 / AUTO_INT);
+    expect(empty.paid).toBeLessThanOrEqual(Math.ceil((5 * TUNING.energy.baseIncome) / A.energyPerShot));
+  });
+  it('N2: Vorrang Schild im Kampf überlädt die Kuppel – Dämpfung boostAbsorb, Grundlast × boostDrainMul; Rampe hoch/runter; in Ruhe nie', () => {
+    const { sim } = setup({ gen: true });
+    sim.build(3, 'pylon', 'crystal', { instant: true, free: true });
+    sim.setEnergy(200);
+    run(sim, 1);
+    expect(sim.absorbEff(sim.sockets[3])).toBeCloseTo(P.absorb, 6);
+    expect(sim.drain).toBeCloseTo(P.drain, 6);
+    sim.setPriority('shield');
+    run(sim, P.boostUp + 0.05);
+    expect(sim.boost).toBe(1);
+    expect(sim.absorbEff(sim.sockets[3])).toBeCloseTo(P.boostAbsorb, 6);
+    expect(sim.drain).toBeCloseTo(P.drain * P.boostDrainMul, 6);
+    // zurück auf Abwehr: Überladung klingt über boostDown aus (fallende Bomben werden noch gedämpft)
+    sim.setPriority('defense');
+    run(sim, P.boostDown / 2);
+    expect(sim.boost).toBeCloseTo(0.5, 1);
+    expect(sim.absorbEff(sim.sockets[3])).toBeGreaterThan(P.absorb);
+    run(sim, P.boostDown / 2 + 0.05);
+    expect(sim.boost).toBe(0);
+    // Ruhe: Vorrang Schild überlädt nicht
+    sim.setPriority('shield');
+    sim.mission.phase = 'calm';
+    run(sim, 1);
+    expect(sim.boost).toBe(0);
+  });
+  it('N3: Kuppel-Versorgung steigt mit supplySmoothing, fällt langsamer mit supplyFall (Nachklingen)', () => {
+    const { sim } = setup();
+    sim.build(3, 'pylon', 'crystal', { instant: true, free: true });
+    sim.setEnergy(0);
+    run(sim, 6);
+    const low = sim.sockets[3].supply;
+    expect(low).toBeLessThan(0.7);
+    sim.setEnergy(100);
+    run(sim, PR.supplySmoothing);
+    const up = sim.sockets[3].supply - low;
+    sim.setEnergy(0);
+    const top = sim.sockets[3].supply;
+    run(sim, PR.supplySmoothing);
+    const down = top - sim.sockets[3].supply;
+    expect(PR.supplyFall).toBeGreaterThan(PR.supplySmoothing);
+    expect(down).toBeLessThan(up);
   });
 });

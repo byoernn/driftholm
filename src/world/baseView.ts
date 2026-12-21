@@ -211,6 +211,8 @@ export class BaseView {
     const matte = sim.calmRules && !sim.inCombat;
     let k = matte ? P.domeMatte : Math.max(P.domeMatte, level);
     if (!matte && level < TUNING.energy.priority.flickerBelow) k *= 0.6 + 0.4 * Math.abs(Math.sin(sim.time * P.domeFlickerHz * Math.PI));
+    // M3.1 Nachtrag: überladen (Vorrang Schild) leuchtet die Kuppel kräftiger
+    if (!matte) k *= 1 + P.domeBoostGlow * sim.boost * level;
     this.mats.dome.opacity = (P.domeOpacity + P.domeBreathAmp * Math.sin(sim.time * Math.PI * 2 * P.domeBreathHz)) * k + P.domeFlashOpacity * this.domeFlash;
     this.updateDebris(simDt);
   }

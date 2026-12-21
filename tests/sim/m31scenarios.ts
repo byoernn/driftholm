@@ -24,3 +24,12 @@ export const M8 = (seed: number): Scenario => ({ wave: 5, seed, manned: 0, energ
 /** Knappe Festung (Messung 6.3, Zusatz): 4 Türme, 2 Kuppeln, kein Erzeuger, Start 100 E */
 export const KNAPP = (seed: number): Scenario => ({ wave: 5, seed, manned: 0, energy: 100, builds: FESTUNG.slice(0, 4) });
 
+
+/**
+ * Entscheidungs-Messung (6.4, Nachtrag): je Festung drei Spielweisen – statisch Abwehr vor, statisch Schild vor, situativ
+ * (Schild vor, solange ein Bomber ≤ 60 m vom Herz ist, sonst Abwehr vor).
+ */
+export type Stance = 'abwehr' | 'schild' | 'situativ';
+export const STANCES: readonly Stance[] = ['abwehr', 'schild', 'situativ'];
+export const stance = (sc: Scenario, s: Stance): Scenario =>
+  s === 'abwehr' ? { ...sc, priority: 'defense' } : s === 'schild' ? { ...sc, priority: 'shield' } : { ...sc, priorityRule: 'bomber60' };

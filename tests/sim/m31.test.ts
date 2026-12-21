@@ -1,16 +1,17 @@
 import { it } from 'vitest';
-import { runScenario, type Result, type Scenario } from './harness';
-import { KNAPP, M1, M3, M4, M5, M6, M7, M8 } from './m31scenarios';
+import { applyOverrides, runScenario, type Result, type Scenario } from './harness';
+import { KNAPP, M1, M3, M4, M5, M6, M7, M8, STANCES, stance } from './m31scenarios';
 import { TUNING } from '../../src/config/tuning';
 
 /**
  * M3.1 Messplan M1–M9 (Spezifikation M3-1-energie.md 6.3): `npm run balance -- tests/sim/m31.test.ts`.
  * Kein Abnahmetest – misst und protokolliert; Regressionen stehen in tests/unit/m3balance.test.ts.
- * Umgebungsvariablen: SEEDS="1,2,3", RUNS="M1,M3".
+ * Umgebungsvariablen: SEEDS="1,2,3", RUNS="M1,M3", OV="build.buildings.pylon.drain=2" (Tuning-Überschreibung).
  */
 const env = (globalThis as { process?: { env: Record<string, string | undefined> } }).process?.env ?? {};
+applyOverrides(env.OV);
 const SEEDS = (env.SEEDS ?? '1,2,3,4,5,6,7,8,9,10').split(',').map(Number);
-const RUNS = (env.RUNS ?? 'M1,M3,M4,M5,M6,M7,M8,K,M9').split(',');
+const RUNS = (env.RUNS ?? 'M1,M3,M4,M5,M6,M7,M8,K,E,M9').split(',');
 
 const mean = (a: number[]) => (a.length ? a.reduce((x, y) => x + y, 0) / a.length : NaN);
 const f = (n: number, d = 0) => (Number.isFinite(n) ? n.toFixed(d) : '-');
@@ -18,9 +19,9 @@ const all = (g: (s: number) => Scenario) => Promise.all(SEEDS.map((s) => runScen
 const line = (name: string, r: Result[]) => {
   const c = (k: 'defense' | 'shield' | 'maintenance') => {
     const w = r.map((q) => q.circles[k].firstWarn).filter((x) => x >= 0), t = r.map((q) => q.circles[k].firstThrottle).filter((x) => x >= 0);
-    return `${k[0].toUpperCase()}: warn ${w.length}×Ø${f(mean(w))}s thr ${t.length}×Ø${f(mean(t))}s dur Ø${f(mean(r.map((q) => q.circles[k].throttled)))}s sup Ø${f(100 * mean(r.map((q) => q.circles[k].supplyAvg)))}%/min${f(100 * Math.min(...r.map((q) => q.circles[k].supplyMin)))}%`;
+    return `${k[0].toUpperCase()}: warn ${w.length}×Ø${f(mean(w))}s thr ${t.length}×Ø${f(mean(t))}s dur Ø${f(mean(r.map((q) => q.circles[k].throttled)))}s sup Ø${f(100 * mean(r.map((q) => q.circles[k].supplyAvg)))}%/min${f(100 * Math.min(...r.map((q) => q.circles[k].supplyMin)))}% Vorwarnzeit min ${f(Math.min(...r.map((q) => q.circles[k].lead).filter((x) => x >= 0)), 1)}s`;
   };
-  console.log(`${name}: ${r.map((q) => q.phase).join(',')} | heartDmg Ø${f(mean(r.map((q) => q.heartDmg)))} [${r.map((q) => q.heartDmg).join(',')}] heartEnd Ø${f(mean(r.map((q) => q.heartEnd)))} | bldDmg Ø${f(mean(r.map((q) => q.buildingDmg)))} turretsLost Ø${f(mean(r.map((q) => q.turretsLost)), 1)} | minE Ø${f(mean(r.map((q) => q.minEnergy)))} Eend Ø${f(mean(r.map((q) => q.energyEnd)))} | shieldSup Ø${f(100 * mean(r.map((q) => q.shieldSupplyAvg)))}% switches Ø${f(mean(r.map((q) => q.switches)))}\n   ${c('defense')}\n   ${c('shield')}\n   ${c('maintenance')}`);
+  console.log(`${name}: ${r.map((q) => q.phase).join(',')} | heartDmg Ø${f(mean(r.map((q) => q.heartDmg)))} [${r.map((q) => q.heartDmg).join(',')}] heartEnd Ø${f(mean(r.map((q) => q.heartEnd)))} (Bomben Ø${f(mean(r.map((q) => q.heartBy.bomb)))} Bolzen Ø${f(mean(r.map((q) => q.heartBy.bolt)))} gedämpft Ø${f(mean(r.map((q) => q.heartBy.absorbed)))}) | bldDmg Ø${f(mean(r.map((q) => q.buildingDmg)))} turretsLost Ø${f(mean(r.map((q) => q.turretsLost)), 1)} | minE Ø${f(mean(r.map((q) => q.minEnergy)))} Eend Ø${f(mean(r.map((q) => q.energyEnd)))} | shieldSup Ø${f(100 * mean(r.map((q) => q.shieldSupplyAvg)))}% switches Ø${f(mean(r.map((q) => q.switches)))} Schild-Zeit Ø${f(mean(r.map((q) => q.shieldTime)))}s | Schüsse auto Ø${f(mean(r.map((q) => q.shots.auto)))} (Notbetrieb Ø${f(mean(r.map((q) => q.shots.autoFree)))}) T Ø${f(mean(r.map((q) => q.time)))}s\n   ${c('defense')}\n   ${c('shield')}\n   ${c('maintenance')}`);
   if (r[0].waves.length > 1) console.log(`   Wellen: ${r.map((q) => q.waves.map((w) => `${w.wave}:${w.phase[0]}${w.heartDmg}`).join(' ')).join(' | ')}`);
 };
 
@@ -45,6 +46,37 @@ it('M3.1 Messplan', async () => {
   if (RUNS.includes('K')) {
     // Zusatz: knappe Festung (kein Erzeuger) – Abwehr vor / Schild ab Vorwarnung / Schild nur bei Bomber ≤ 60 m
     for (const [n, rule] of [['Abwehr vor', undefined], ['Schild ab Vorwarnung', 'shieldOnWarn'], ['bomber60', 'bomber60']] as const) line(`K knapp ${n}`, await all((s) => ({ ...KNAPP(s), priorityRule: rule })));
+  }
+  if (RUNS.includes('E')) {
+    // Entscheidung: Festung und knappe Festung, je statisch Abwehr / statisch Schild / situativ (bomber60)
+    for (const [fn, g] of [['Festung', M3], ['knapp', KNAPP]] as const) {
+      const hd: Record<string, number> = {};
+      for (const st of STANCES) {
+        const r = await all((s) => stance(g(s), st));
+        hd[st] = mean(r.map((q) => q.heartDmg));
+        line(`E ${fn} ${st}`, r);
+      }
+      const best = Math.min(hd.abwehr, hd.schild);
+      console.log(`   E ${fn}: Herz Ø Abwehr ${f(hd.abwehr)} / Schild ${f(hd.schild)} / situativ ${f(hd.situativ)} → situativ ${f(100 * (1 - hd.situativ / best))} % besser als beste statische`);
+    }
+    // je nach Lage: reine Bomber- bzw. Schwärmer-Welle (W5 ersetzt) in der knappen Festung, statisch Abwehr vs. Schild
+    const list = TUNING.waves.list as unknown as { groups: unknown[]; reward: unknown }[];
+    const w5 = list[4];
+    for (const [n, groups] of [
+      ['Bomber-Lage (3 Bomber + 4 Schwärmer)', [{ t: 0, dir: 90, swarmers: 4, bombers: 1 }, { t: 10, dir: 250, swarmers: 0, bombers: 2 }]],
+      ['Schwärmer-Lage (16 Schwärmer)', [{ t: 0, dir: 90, swarmers: 8, bombers: 0 }, { t: 10, dir: 250, swarmers: 8, bombers: 0 }]],
+    ] as const) {
+      list[4] = { groups: groups as unknown as unknown[], reward: w5.reward };
+      for (const [fn, g] of [['Festung', M3], ['knapp', KNAPP]] as const) {
+        const out: string[] = [];
+        for (const st of STANCES) {
+          const r = await all((s) => stance(g(s), st));
+          out.push(`${st}: Herz Ø${f(mean(r.map((q) => q.heartDmg)))} Gebäude Ø${f(mean(r.map((q) => q.buildingDmg)))} Dauer Ø${f(mean(r.map((q) => q.time)))}s Eend Ø${f(mean(r.map((q) => q.energyEnd)))}`);
+        }
+        console.log(`   E ${fn} ${n}: ${out.join(' | ')}`);
+      }
+    }
+    list[4] = w5;
   }
   if (RUNS.includes('M9')) {
     const PR = TUNING.energy.priority as unknown as { floors: number[]; weights: number[] };

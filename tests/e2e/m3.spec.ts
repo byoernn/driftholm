@@ -426,13 +426,19 @@ test.describe('M3 Kampf (E2E)', () => {
     const mean = gaps.reduce((a, b) => a + b, 0) / gaps.length;
     expect(Math.abs(mean - 0.22)).toBeLessThanOrEqual(0.02);
     await call(page, 'killAllEnemies');
-    // C24: Energie 0,25 E je Schuss; ohne Energie kein Automatik-Feuer
+    // C24: Energie A.energyPerShot je Schuss; ohne Energie Notbetrieb (kostenlos, Rate ÷ starvedIntervalMul) statt Stille (M3.1 Nachtrag)
+    const AT = TUNING.combat.autoTurret;
     id = await call(page, 'spawnEnemy', 'bomber', await outward(page, 0, 60, 8));
     await adv(page, 60);
     await call(page, 'setEnergy', 0);
+    const nStarve = (await st(page)).turrets.find((q: S) => q.socket === 0).shotsFired;
+    for (let i = 0; i < 120; i++) { await call(page, 'setEnergy', 0.2); await adv(page, 1); }
+    const starvedShots = (await st(page)).turrets.find((q: S) => q.socket === 0).shotsFired - nStarve;
+    const fullRate = 2 / (TUNING.turret.fireInterval * AT.intervalMul);
+    log('C24 Notbetrieb-Schüsse in 2 s (volle Rate)', [starvedShots, fullRate.toFixed(1)]);
+    expect(starvedShots).toBeGreaterThanOrEqual(1);
+    expect(starvedShots).toBeLessThanOrEqual(fullRate / AT.starvedIntervalMul + 1.5);
     const n0 = (await st(page)).turrets.find((q: S) => q.socket === 0).shotsFired;
-    for (let i = 0; i < 24; i++) { await call(page, 'setEnergy', 0.2); await adv(page, 1); }
-    expect((await st(page)).turrets.find((q: S) => q.socket === 0).shotsFired).toBe(n0);
     await call(page, 'setEnergy', 100);
     const e0 = (await st(page)).energy.stored;
     await adv(page, 60);
@@ -440,7 +446,8 @@ test.describe('M3 Kampf (E2E)', () => {
     const shots = s.turrets.find((q: S) => q.socket === 0).shotsFired - n0;
     const used = e0 - s.energy.stored + TUNING.energy.baseIncome;
     log('C24 Schüsse / Energie in 1 s', [shots, used.toFixed(3)]);
-    expect(used).toBeCloseTo(shots * 0.25, 1);
+    // < ½ Schuss Abweichung (Nachfüllen des Abwehr-Guthabens nach dem Notbetrieb kostet einige Zehntel E)
+    expect(Math.abs(used - shots * AT.energyPerShot)).toBeLessThanOrEqual(0.4 * AT.energyPerShot);
     await call(page, 'killAllEnemies');
     // C26: eingefrorener Bomber 60 m → Abschuss nach hp/Schaden Treffern (480/10 = 48), mit einer Überhitzungspause
     const T = TUNING.turret, A = TUNING.combat.autoTurret, BHP = TUNING.enemies.bomber.hp;
@@ -796,7 +803,7 @@ test.describe('M3 Kampf (E2E)', () => {
       if (pylon) await call(page, 'build', 3, 'pylon', 'crystal', { instant: true, free: true });
       await call(page, 'startWave', 5, { skipWarning: true });
       for (let i = 0; i < 60 && (await st(page)).mission.phase === 'attack'; i++) {
-        if (pylon) await call(page, 'setEnergy', 100); // „genug Energie“
+        await call(page, 'setEnergy', 100); // „genug Energie“ – Kampfbalance ohne Energieknappheit (Knappheit: M3.1, tests/sim/m31.test.ts)
         await adv(page, 3 * 60);
       }
       const s = await st(page);

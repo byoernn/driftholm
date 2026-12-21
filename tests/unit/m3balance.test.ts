@@ -5,7 +5,7 @@ import { BaseSim } from '../../src/systems/base';
 import { CombatSim } from '../../src/systems/combat';
 import { aimError, anglesFromDir, autoTrack, createTurretState, rotateTurret } from '../../src/turret/turretLogic';
 import { runScenario, type Scenario } from '../sim/harness';
-import { M1, M5 } from '../sim/m31scenarios';
+import { KNAPP, M1, M5, stance } from '../sim/m31scenarios';
 
 /**
  * M3 Balance (Spezifikation 9.5): kopfloses Harness mit denselben Logik-Modulen wie das Spiel (Insel-Gelände, Rapier-Sichtlinie,
@@ -99,11 +99,12 @@ describe('M3 Balance (Harness, Seeds 1–8)', () => {
     const r = await runAll((seed) => ({ wave: 1, seed, remove: [1] }));
     for (const q of r) expect(q.heartDmg).toBe(0);
   });
-  it('Welle 5 passiv: schwer beschädigt; Kuppel ≤ 45 %; 4 Türme bzw. bemannter Turm deutlich besser', async () => {
-    const p2 = await runAll((seed) => ({ wave: 5, seed }));
+  it('Welle 5 passiv (Energie unbegrenzt, Feuerkraft wie M3 9.5): schwer beschädigt; Kuppel ≤ 45 %; 4 Türme bzw. bemannter Turm deutlich besser', async () => {
+    // M3.1 Nachtrag (M3-1 6.4): Automatik-Vollbetrieb kostet 1,25 E/Schuss – die Feuerkraft-Balance aus M3 9.5 gilt bei voller Versorgung
+    const p2 = await runAll((seed) => ({ wave: 5, seed, infiniteEnergy: true }));
     const p2k = await runAll((seed) => ({ wave: 5, seed, infiniteEnergy: true, builds: [{ socket: 3, type: 'pylon', variant: 'crystal' }] }));
-    const p4 = await runAll((seed) => ({ wave: 5, seed, builds: [{ socket: 2, type: 'turret', variant: 'crystal' }, { socket: 5, type: 'turret', variant: 'crystal' }] }));
-    const m2 = await runAll((seed) => ({ wave: 5, seed, manned: 0 }));
+    const p4 = await runAll((seed) => ({ wave: 5, seed, infiniteEnergy: true, builds: [{ socket: 2, type: 'turret', variant: 'crystal' }, { socket: 5, type: 'turret', variant: 'crystal' }] }));
+    const m2 = await runAll((seed) => ({ wave: 5, seed, manned: 0, infiniteEnergy: true }));
     p2.forEach((q, i) => {
       expect(q.heartDmg).toBeGreaterThanOrEqual(250);
       expect(p2k[i].heartDmg).toBeLessThanOrEqual(0.45 * q.heartDmg + 1);
@@ -113,6 +114,12 @@ describe('M3 Balance (Harness, Seeds 1–8)', () => {
     expect(d).toBeLessThanOrEqual(640);
     expect(mean(p4.map((q) => q.heartDmg))).toBeLessThanOrEqual(0.25 * d);
     expect(mean(m2.map((q) => q.heartDmg))).toBeLessThanOrEqual(0.7 * d);
+  });
+  it('Welle 5 passiv ohne Erzeuger (Start 60 E): Automatik läuft nach dem Speicher im Notbetrieb weiter – 4 Türme schlechter versorgt als mit Energie', async () => {
+    const p2 = await runAll((seed) => ({ wave: 5, seed }));
+    const p4 = await runAll((seed) => ({ wave: 5, seed, builds: [{ socket: 2, type: 'turret', variant: 'crystal' }, { socket: 5, type: 'turret', variant: 'crystal' }] }));
+    for (const q of [...p2, ...p4]) expect(q.shots.autoFree).toBeGreaterThan(0);
+    expect(mean(p4.map((q) => q.heartDmg))).toBeLessThan(0.7 * mean(p2.map((q) => q.heartDmg)));
   });
   it('Wellen 3 und 4 passiv: Herzstein nimmt Schaden, aber kein Verlust', async () => {
     for (const wave of [3, 4]) {
@@ -137,14 +144,15 @@ describe('M3 Balance (Harness, Seeds 1–8)', () => {
 });
 
 describe('M3.1 Energie-Vorrang: Regression (Spezifikation M3-1 6.3)', () => {
-  it('M2: Abwehr vor = altes Verhalten – passive Einzelwellen bitgleich zu M3 9.5 (Herzschaden je Seed)', async () => {
+  it('M2: passive Einzelwellen – Referenzwerte nach dem M3.1-Nachtrag (Automatik 1,25 E/Schuss, Notbetrieb ½; Spezifikation M3-1 6.4)', async () => {
+    // W3/W4 wie M3 9.5 (bis auf Seed 5 in W4); W5 ab 60 E ohne Erzeuger jetzt verloren (vorher 434) – gewollt: Energie zählt
     const want: Record<number, number[]> = {
-      3: [292, 292, 242, 292, 292, 292, 292, 292],
-      4: [292, 292, 292, 292, 292, 292, 292, 292],
-      5: [434, 434, 434, 434, 434, 434, 434, 434],
+      3: [292, 292, 292, 292, 292, 292, 292, 292],
+      4: [292, 292, 292, 292, 338, 292, 292, 292],
+      5: [800, 800, 800, 800, 800, 726, 800, 800],
     };
     for (const wave of [3, 4, 5]) expect((await runAll((seed) => ({ wave, seed }))).map((q) => q.heartDmg)).toEqual(want[wave]);
-    expect((await runAll((seed) => ({ wave: 5, seed, manned: 0 }))).map((q) => q.heartDmg)).toEqual([44, 289, 189, 145, 189, 145, 145, 144]);
+    expect((await runAll((seed) => ({ wave: 5, seed, manned: 0 }))).map((q) => q.heartDmg)).toEqual([44, 380, 189, 145, 189, 145, 191, 289]);
   });
   it('M1: passive Kampagne W1–5 (Ruhe, Auto-Wartung, keine Herz-Reparatur) – W1–4 überstanden, verloren in Welle 5', async () => {
     const r = await runAll(M1);
@@ -153,5 +161,11 @@ describe('M3.1 Energie-Vorrang: Regression (Spezifikation M3-1 6.3)', () => {
   it('M5: aktive Kampagne (Turm 0 bemannt, 1 Kuppel, Herz in jeder Ruhe repariert, Schild bei Bomber ≤ 60 m) – gewonnen, Herz ≥ 40 %', async () => {
     const r = await runAll(M5);
     for (const q of r) { expect(q.phase).toBe('won'); expect(q.heartEnd).toBeGreaterThanOrEqual(0.4 * TUNING.heart.hp); }
+  });
+  it('Entscheidung (6.4): knappe Festung – situativ (Schild bei Bomber ≤ 60 m) ≥ 15 % weniger Herzschaden als die beste statische Stellung', async () => {
+    const hd = async (st: 'abwehr' | 'schild' | 'situativ') => mean((await runAll((seed) => stance(KNAPP(seed), st))).map((q) => q.heartDmg));
+    const a = await hd('abwehr'), sh = await hd('schild'), x = await hd('situativ');
+    expect(Math.min(a, sh)).toBeGreaterThan(0);
+    expect(x).toBeLessThanOrEqual(0.85 * Math.min(a, sh));
   });
 });

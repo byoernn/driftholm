@@ -118,6 +118,12 @@ Jeder Rang hat eine **Schwelle** (Anteil der Kapazität) und ein **Gewicht**:
 ### 4.3 Verhalten der Verbraucher bei Drosselung
 - **Automatik-Türme:** feuern, wenn der Kreis einen Schuss zahlen darf; sonst warten sie (keine Freigabe). Gedrosselt ergibt das
   eine sichtbar langsamere Feuerfolge (Rate ≈ Anteil / 0,25 E Schüsse/s, auf alle Automaten verteilt).
+  **Nachtrag (6.4):** ersetzt durch **Notbetrieb der Automatik** – darf der Kreis Abwehr den Schuss nicht zahlen, feuert der
+  Automat kostenlos mit halber Rate (`starvedIntervalMul` 2) weiter; Vollbetrieb kostet 1,25 E je Schuss. Gemischt ergibt das eine
+  Rate ≈ ½ + ½ · Versorgung, nie unter ½ – gedrosselte Türme werden langsamer, aber nie stumm.
+- **Überladung (Nachtrag 6.4):** Vorrang „Schild“ im Kampf überlädt die Kuppeln: Dämpfung 60 → 90 % (`boostAbsorb`), Grundlast
+  × 1,5 (`boostDrainMul`), hoch in 0,5 s, herunter in 2 s; die Kuppel leuchtet kräftiger (`domeBoostGlow`). Kuppel-Versorgung
+  fällt langsamer als sie steigt (`supplyFall` 1,5 s) – kurzes Umschalten auf „Abwehr“ lässt den Schild nachklingen.
 - **Bemannter Turm:** Darf Abwehr nicht zahlen → **Notbetrieb** wie M2 (⅓ Rate, kostenlos). Hitzeleiste zeigt „Notbetrieb –
   Schild hat Vorrang“ bzw. „… Wartung hat Vorrang“, wenn der Grund der Vorrang ist.
 - **Kuppeln: Teilversorgung statt Abschalten.** Versorgungsgrad `supply` = bezahlte / gewünschte Grundlast, geglättet
@@ -133,8 +139,9 @@ Jeder Rang hat eine **Schwelle** (Anteil der Kapazität) und ein **Gewicht**:
 
 ### 4.4 Verhalten bei 0 Energie
 Alle Kreise sind gedrosselt und teilen nur die Einnahme (mindestens Grundstrom 0,5 E/s). Mit Abwehr vor und Bedarf in allen
-Kreisen: Abwehr 0,25 E/s (= 1 Automatik-Schuss/s), Schild 0,17, Wartung 0,08 E/s. Die Insel ist nie ganz wehrlos, aber deutlich
-schwach – das soll man fühlen. Die Energieleiste pulsiert rot wie M2 (`starved`).
+Kreisen: Abwehr 0,25 E/s (= 1 Schuss/s à 0,25 E), Schild 0,17, Wartung 0,08 E/s. Die Insel ist nie ganz wehrlos, aber deutlich
+schwach – das soll man fühlen. **Nachtrag:** Automaten feuern bei 0 E im Notbetrieb (½ Rate, kostenlos) plus die wenigen
+bezahlten Schüsse (0,25 E/s ÷ 1,25 E); der bemannte Turm wie bisher ⅓ Rate kostenlos. Die Energieleiste pulsiert rot wie M2 (`starved`).
 
 ### 4.5 Vorwarnung
 - **Prognose** je Kreis mit Bedarf: `eta = (stored − Schwelle) / −netSmoothed`, nur wenn `netSmoothed < −0,1 E/s`.
@@ -271,6 +278,14 @@ invertPitch: true,       // Kapitel 8
 `EnergyCircle = 'defense' | 'shield' | 'maintenance'`. Unverändert: Schusskosten 0,25 E, Kuppel 1 E/s und 0,05 E/HP, alle
 Reparaturraten, Nachbau 30 E / 20 s.
 
+**Nachtrag (6.4) – zusätzliche Werte:**
+```ts
+energy.priority.supplyFall: 1.5,               // Kuppel-Versorgung fällt langsamer (s)
+build.buildings.pylon: { boostAbsorb: 0.9, boostDrainMul: 1.5, boostUp: 0.5, boostDown: 2, domeBoostGlow: 0.6 },
+combat.autoTurret: { energyPerShot: 1.25 /* war 0,25 */, starvedIntervalMul: 2 /* Notbetrieb ½ Rate */ },
+```
+Bemannter Turm unverändert (0,25 E, Notbetrieb ⅓). Kuppel-Grundlast 1 E/s und 0,05 E/HP unverändert.
+
 **Stellschrauben bei der Messung** (in dieser Reihenfolge): `floors` (Rang 2: 0,10–0,20; Rang 3: 0,30–0,45), `weights`
 (3/2/1 ↔ 4/2/1), `warnEta` (8–12 s). Schusskosten nur anfassen, wenn E8 ohne Wartung im Kampf nie drosselt.
 
@@ -339,6 +354,71 @@ Automaten im Notbetrieb wie der bemannte Turm (⅓ Rate, kostenlos), damit „Sc
 mit echtem Bonus (z. B. Dämpfung 60 → 80 %); (c) Wirtschaft in W5 knapper (Kuppel 1 → 1,5 E/s) – sonst bleibt der Vorrang ein
 Sicherheitsnetz, das selten greift.
 
+#### 6.4.1 Nachtrag: Notbetrieb der Automatik, knappere Wirtschaft, Überladung (Entscheidung Lead: a + c, b falls nötig)
+
+Ziel: echte Entscheidung – Bomber-Phasen sprechen für „Schild vor“, Schwärmer-Phasen für „Abwehr vor“; ein situatives Skript
+(Schild vor, solange ein Bomber ≤ 60 m vom Herz ist, sonst Abwehr vor) schlägt beide statischen Stellungen um ≥ 15 % Herzschaden
+(Seeds 1–10). Harness: `RUNS=E` misst Festung und knappe Festung je in den drei Stellungen `abwehr` / `schild` / `situativ`
+(`tests/sim/m31scenarios.ts`, `stance()`), dazu eine Phasen-Probe (W5 ersetzt durch „Bomber-Lage“ 3 Bomber + 4 Schwärmer bzw.
+„Schwärmer-Lage“ 16 Schwärmer). `OV="pfad=wert;…"` überschreibt Tuning-Werte für Sweeps (gemeinsam mit `sweep.test.ts`).
+Spiel und Harness nutzen dieselbe Logik (`BaseSim.shotStarved`, `stepAutoTurret`).
+
+**Hebel und Werte**
+- **(a) Notbetrieb der Automatik**, kostenlos, **½ Rate** (`starvedIntervalMul` 2). ⅓ wie beim bemannten Turm war zu schwach: in
+  der knappen Festung lag der Herzschaden dann in allen drei Stellungen bei 350–420, „situativ“ hatte nichts zu verteilen.
+- **(c) Wirtschaft knapper über die Schusskosten der Automatik: 0,25 → 1,25 E** (Vollbetrieb verdoppelt die Feuerrate gegenüber
+  dem Notbetrieb). Kuppel-Grundlast höher (1,25–1,5 E/s) oder Turm-Unterhalt brachen M5 (magere Wirtschaft, 1 Kuppel) bzw. M1;
+  höhere `absorbCost` wirkte verkehrt (die Kuppel konnte Bomben nicht mehr bezahlen). Verglichen (knapp-Vorteil situativ / Festung
+  drosselt / kürzeste Vorwarnzeit knapp): 1,0 E → 57 % / nein / 13,8 s; **1,25 E → 52 % / ja / 4,5 s**; 1,1 E → 50 % / teils /
+  6,2 s; 0,75 E + Kuppel 1,5 E/s → 11 % ✘. Gewählt 1,25, weil nur damit die Festung in W5 tatsächlich drosselt (Auftrag c).
+- **(b) Überladung bei „Schild vor“ war nötig:** Mit (a)+(c) allein blieb „Schild vor“ schlechter (die Kuppel bekam bei leerem
+  Speicher nur ihren Einnahme-Anteil, die Dämpfung stieg kaum). Mit Überladung 90 % Dämpfung zu 1,5 × Grundlast lohnt Schild in
+  Bomber-Lagen. Rampe 0,5 s hoch / 2 s herunter und `supplyFall` 1,5 s verhindern, dass „situativ“ beim Zurückschalten noch
+  fallende Bomben ungedämpft abbekommt.
+
+**Vorher (Stand vor dem Nachtrag) → nachher, Seeds 1–10**
+
+| # | vorher | nachher | Ziel | |
+|---|---|---|---|---|
+| M1 | verloren W5 10/10, W1–4 10/10 | verloren W5 10/10, W1–4 10/10 (W3 292, W4 292–438) | ≥ 8/10 | ✔ |
+| M3 Festung, Abwehr vor | Herz 0, nie gedrosselt (min Ø 180 E) | Herz 0, Gebäude 59; Schild gedrosselt 10/10 (ab Ø 60 s, Vorwarnzeit min 18,7 s), Abwehr nie (min 12 % Versorgung) | knapp in W5 | ✔ (Schild) |
+| M4 Festung, Schild ab Vorwarnung | = M3 | Herz 0, Gebäude 56; Abwehr gedrosselt 10/10 ab Ø 45 s, Vorwarnzeit min 18,0 s | Abwägung | ~ (Herz bleibt 0) |
+| M5 aktiv, bomber60 | gewonnen 10/10, Herz Ø 95 % (min 91) | **gewonnen 10/10, Herz Ø 66 % (min 54)** | 10/10, ≥ 40 % | ✔ |
+| M6 nie umschalten | Herz Ø 95 %, Δ 0 Pp | Herz Ø 40 %, **Δ zu M5 = 26 Pp** | Δ ≥ 10 Pp | ✔ (vorher ✘) |
+| M7 Gleiter zerstört | Δ 0 E | Δ 0 E, Nachbau in Ruhe 10/10 | ± 1 E | ✔ |
+| M8 ausgewogen + Herz-Reparatur | keine Wartungs-Drosselung (min 187 E) | keine Wartungs-Drosselung (min Ø 102 E), Abwehr 100 % | ≥ 1 Drosselung | ✘ unverändert offen |
+| M9 floors ±0,05 / weights 4/2/1 | M1, M5 halten | M1 10/10 verloren W5; M5 10/10 gewonnen, Herz Ø 61–66 % | halten | ✔ |
+
+**Entscheidungsmessung (Herzschaden Ø, Seeds 1–10; aller Herzschaden stammt von Bomben, Schwärmer-Bolzen treffen das Herz nicht)**
+
+| Szenario | Abwehr vor | Schild vor | situativ | situativ vs. beste statische |
+|---|---|---|---|---|
+| knappe Festung vorher | 0 | 281 | 281 | – (Abwehr vor dominiert) |
+| **knappe Festung nachher** | 144 (Gebäude 85) | 188 (Gebäude 87) | **69** (Gebäude 75) | **−52 %** ✔ (Ziel ≥ 15 %) |
+| Festung nachher | 0 (Gebäude 59) | 0 (Gebäude 59) | 0 (Gebäude 51) | Herz nicht unterscheidbar |
+| Phase knapp: Bomber-Lage | 138 | **92** | 98 | Schild vor schlägt Abwehr vor um 33 % ✔ |
+| Phase knapp: Schwärmer-Lage | Herz 0, Gebäude 89, E-Ende 2 | Herz 0, Gebäude 58, E-Ende 4 | = Abwehr | ✘ Schild vor auch hier besser (Gebäude) |
+| Phase Festung: Schwärmer-Lage | Herz 0, Gebäude 65, **E-Ende 124** | Herz 0, Gebäude 53, E-Ende 108 | = Abwehr | Abwehr spart Energie, Schild schützt Gebäude |
+
+Unit-Regel (`tests/unit/m3balance.test.ts`): knapp, Seeds 1–8, situativ ≤ 0,85 × beste statische Stellung.
+
+**Vorwarnzeit (Vorwarnung → erste Drosselung, Minimum je Welle, Drosselungen ≤ 2 s nach einem Umschalten ausgenommen):** Einzelwellen
+≥ 10 s (Festung 17,6–18,7 s, knapp Abwehr vor 12,3/16,4 s, M7 20,8 s) – **Ausnahme:** knapp „Schild vor“, Kreis Abwehr min 4,5 s
+(Ø-Vorwarnung 10 s, Drosselung Ø 20 s; die teuren Automaten-Salven leeren den Speicher schneller, als die geglättete Prognose
+nachzieht). Kampagne M5/M6, Kreis Schild: min 1,0–1,6 s, weil der Speicher am Ende der Ruhe mit wenig Reserve in die Welle geht.
+Eine pegelbasierte Zusatz-Vorwarnung und `warnEta` 12/14 s änderten das nicht messbar (verworfen). Kein Totalausfall: Automaten
+bleiben im Notbetrieb aktiv, Kuppeln teilversorgt.
+
+**Bewusste Regression (Einzelwellen-Sweep p2/m2/p2k/p4, Seeds 1–20, echte Energie):** p2 W2 jetzt mit etwas Herzschaden (7/20),
+p2 W5 ab 60 E Start verloren 19/20 (vorher Ø 434), p4 ohne Erzeuger W3 ≈ 250 (vorher 0), W5 434 (vorher 0). Mit unbegrenzter
+Energie sind alle Werte bitgleich zu vorher. Folge des Auftrags (c): Ohne Erzeuger reicht der Speicher für Automaten-Vollbetrieb
+nicht mehr; Unit-Goldwerte (M2) und E2E C22 (jetzt mit „genug Energie“ in beiden Läufen) angepasst.
+
+**Lesart:** Die Entscheidung ist jetzt echt, wo die Energie knapp ist: Bomber im Anflug → Schild vor (Überladung), sonst Abwehr vor
+(doppelte Feuerrate) – das Skript schlägt beide festen Stellungen deutlich. In der reich versorgten Festung entscheidet der Vorrang
+über Energie und Gebäudeschaden, nicht über den Herzschaden (alle Bomber fallen vor dem Abwurf). In der Schwärmer-Lage ist „Abwehr
+vor“ nur beim Energie-Rest besser; den Gebäudeschaden senkt auch dort die Überladung (offen, Kapitel 13).
+
 **Weitere Umsetzungs-Abweichungen (Engineer):**
 - Herz-Medaillon (3.2): Steht die Figur weiter als 2,6 m vom Herzstein, zeigt ein Tipp statt eines Pfeils den Hinweis
   „Herzstein: zur Inselmitte gehen“ (kein Weg-Pfeil umgesetzt).
@@ -383,6 +463,7 @@ je Sockel `repairAuto: boolean`, `heartRepairing` wie bisher, `glider.held: bool
 |---|---|---|---|
 | Energie als Speicher | Insel-Energie liegt in einem Speicher; aus ihm werden Bau, Neubau zerstörter Gebäude und Reparaturen bezahlt; der Spieler muss den Stand im Auge behalten [N1, Fan-Leitfaden – unsicher]. Bau-/Reparaturkosten hängen von Stufe und Größe des Gebäudes ab [N1]. | ein Speicher, Reparatur kostet Energie | Kosten fest je Gebäudetyp (M2) |
 | Energie für Türme | Kraftwerke versorgen die Insel, Geschütze kosten Energie [O1, M2 Q7/Q12] | Schüsse kosten Energie | – |
+| Gemeinsame Versorgung der Gebäude | Alle Gebäude hängen an einer gemeinsamen Energieversorgung der Insel – ein Genre-übliches Muster (Aufbau- und Verteidigungsspiele): wird es knapp, leiden alle Verbraucher zugleich (Angabe Lead, ohne Quelle); wie die Knappheit im Original verteilt wird, ist **unbekannt** | ein gemeinsamer Speicher für alle Gebäude | Knappheit macht die Abwehr langsamer statt stumm (Notbetrieb) und der Spieler lenkt sie mit dem Vorrang (Nachtrag 6.4) |
 | Verteilung/Vorrang bei Mangel | **unbekannt** (kein Beleg, dass der Spieler Energie lenken konnte) | – | **eigene Lösung:** drei Kreise, ein Vorrang-Schalter, Schwellen mit Vorwarnung – Antwort auf PO-Feedback und auf die Genre-Kritik „Mikromanagement“ (GDD 5) |
 | Automatische Reparatur | **unbekannt**; belegt ist nur Reparatur über das Gebäudemenü (M2 Q2) | Reparatur per Menü | Auto-Wartung in Ruhe (Komfort, Handy), Herzstein bewusst von Hand |
 | Kern-Reparatur | Inselzerfall, wenn der „Leuchtturm“ nicht rechtzeitig repariert wird [O1, O2] | Kern muss aktiv repariert werden | Herzstein; keine Automatik, damit die Entscheidung bleibt |
@@ -422,7 +503,7 @@ https://en.wikipedia.org/wiki/Project_Nomads (auch https://wikimili.com/en/Proje
 | `src/config/tuning.ts` | 6.2 |
 | `src/systems/base.ts` | Kreise, Ränge, Schwellen, Einnahme-Teilung, Guthaben; `payShot`/`canPayShot` je Kreis; Kuppel `supply` statt Abschalten; Ruhebetrieb; `held`/`auto` je Auftrag; Prognose und Ereignisse `circleWarn`, `circleThrottled`, `circleRecovered` |
 | `src/systems/combat.ts` | Absorption mit `absorb · supply`, Kosten über Kreis Schild |
-| `src/turret/autoTurret.ts` | Freigabe über `sim.canPayShot('defense')` (gemeinsam mit Harness) |
+| `src/turret/autoTurret.ts` | Freigabe über `sim.shotStarved()` (gemeinsam mit Harness und bemanntem Turm); Nachtrag: Notbetrieb statt Warten |
 | `src/systems/mission.ts` | Phasenwechsel melden (Kuppeln hochfahren, Auto-Wartung starten, `held` aufheben) |
 | `src/input/input.ts`, `touch.ts` | Aktionen 4.6, Touch-Weiche |
 | `src/ui/hud.ts`, `src/audio/audio.ts` | 4.5, 4.7 |
@@ -447,7 +528,7 @@ https://en.wikipedia.org/wiki/Project_Nomads (auch https://wikimili.com/en/Proje
 | E6 | Wasserstand: wie E5, aber Wartung ohne Bedarf → Abwehr 0,30 ± 0,01, Schild 0,20 ± 0,01 E/s | ja |
 | E7 | Kuppel bei leerem Speicher schaltet **nicht** ab (`on` bleibt true, kein `pylonAutoOff`); `supply` = got/Bedarf ± 0,05; nach 15 s bei 0 E (Schild-Guthaben voll) `damageHeart(100)` unter der Kuppel bei `supply` 0,5 → −70 ± 2 HP | ja |
 | E8 | Keine Sackgasse: Kuppel an, Speicher 0, nur Grundstrom, Bau eines Windrads läuft → Bau wird fertig (≤ 20 E / 0,083 E/s + 5 %) | ja |
-| E9 | Automatik bei 0 E, Abwehr vor, Grundstrom allein, Bedarf in allen drei Kreisen (Kuppel an, Bau läuft, Gegner in Reichweite): zusammen 1,0 ± 0,1 Schuss/s über 20 s; ohne Schild-/Wartungsbedarf 2,0 ± 0,1 | ja |
+| E9 | Bezahlte Schüsse à 0,25 E bei 0 E, Abwehr vor, Grundstrom allein, Bedarf in allen drei Kreisen (Kuppel an, Bau läuft, Gegner in Reichweite): zusammen 1,0 ± 0,1 Schuss/s über 20 s; ohne Schild-/Wartungsbedarf 2,0 ± 0,1 (Automaten zahlen seit dem Nachtrag 1,25 E und feuern zusätzlich im Notbetrieb, E26) | ja |
 | E10 | Bemannter Turm, Schild vor, Speicher 20 E (< 30): Notbetrieb (⅓ Rate, keine Kosten), Text „Notbetrieb – Schild hat Vorrang“; bei Abwehr vor volle Rate mit Kosten | ja |
 | E11 | Ruhe: Kuppel `on` zieht 0 E/s; Eintritt `warning` → nach 2,0 ± 0,1 s volle Dämpfung und 1 E/s | ja |
 | E12 | Auto-Wartung: Turm auf 150 HP bei Wellenende → Reparatur startet in `calm` ohne Eingabe; Herzstein mit Schaden wird **nicht** repariert, Toast „Herzstein beschädigt …“ genau 1× je Ruhephase | ja |
@@ -461,8 +542,11 @@ https://en.wikipedia.org/wiki/Project_Nomads (auch https://wikimili.com/en/Proje
 | E20 | Speicherstand: `priority` und `glider.held` gespeichert; ungültiger Wert → `defense`; Laden in `calm` hebt `held` auf | ja |
 | E21 | Gleiter: frischer Stand → `invertPitch = true`, `steerY = 1` → Nickrate −75 ± 3°/s, `steerX = 1` → Kurve rechts wie bisher; Schalter im Pausemenü → +75°/s, bleibt nach Neuladen; gespeichertes `'0'`/`'1'` wird respektiert | ja |
 | E22 | Balance M1, M2, M5 aus 6.3 erfüllt (Unit-Test `m3balance`) | ja |
-| E23 | Balance M3, M4, M6–M9 erfüllt bzw. Abweichung mit Begründung dokumentiert | Messung |
+| E23 | Balance M3, M4, M6–M9 erfüllt bzw. Abweichung mit Begründung dokumentiert (Stand nach Nachtrag: 6.4.1) | Messung |
 | E24 | Regression: M1 A1–A16, M2 B1–B62 (außer B39/B41 → E7/E8), M3 C1–C61 (außer C24/C30 → E7/E9; C39 mit `invertPitch: false`) bestanden | ja |
+| E26 | Automatik (Nachtrag): mit Energie Schussabstand 0,22 s und 1,25 E je Schuss; Kreis Abwehr darf nicht zahlen → Notbetrieb mit doppeltem Abstand, 0 E Kosten, nie stumm (Unit N1, E2E C24) | ja |
+| E27 | Überladung: Vorrang Schild im Kampf → Dämpfung 90 %, Grundlast × 1,5, Rampe 0,5 s hoch / 2 s herunter; in Ruhe keine Überladung (Unit N2); Kuppel-Versorgung fällt mit 1,5 s, steigt mit 0,5 s (N3) | ja |
+| E28 | Entscheidung: knappe Festung, situativ ≤ 0,85 × beste statische Stellung (Herzschaden, Seeds 1–8, Unit `m3balance`) | ja |
 | E25 | Spielgefühl: Energie-Engpass wird vor dem Eintreten bemerkt, Vorrang ist mitten im Kampf ohne Hinsehen umschaltbar (Handy, Gamepad), Gleiter-Invertierung fühlt sich natürlich an | Playtest |
 
 ---
@@ -480,3 +564,9 @@ https://en.wikipedia.org/wiki/Project_Nomads (auch https://wikimili.com/en/Proje
    Standard: Wartung, damit eine Baustelle nicht die Türme leer saugt.
 6. **Gleiter-Invertierung für die Maus** gilt mit – oder soll die Maus „direkt“ bleiben und nur Stick/Touch invertiert sein?
    Standard: alle gleich (ein Schalter).
+7. **Nachtrag 6.4.1 – offen:** (a) Ohne Erzeuger (Einzelwellen p2/p4) ist die Automatik jetzt deutlich schwächer – gewollt als
+   Druck zum Bau von Erzeugern, oder Start-Speicher erhöhen? (b) Vorwarnzeit in der Kampagne für den Schild nur 1–2 s und in der
+   knappen Festung bei „Schild vor“ für die Abwehr 4,5 s – Ziel ≥ 8 s dort verfehlt; Vorschlag: Prognose mit Schuss-Bedarf statt
+   geglätteter Bilanz. (c) M8 drosselt die Wartung weiterhin nie. (d) In der reich versorgten Festung bleibt der Herzschaden in
+   jeder Stellung 0 – die Entscheidung wirkt dort nur auf Energie und Gebäude. (e) In Schwärmer-Lagen senkt die Überladung auch
+   den Gebäudeschaden; soll sie nur gegen Bomben wirken?
