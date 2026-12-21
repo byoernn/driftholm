@@ -14,7 +14,9 @@ export const ICONS: Record<BuildingType, string> = {
   vault: '<svg viewBox="0 0 24 24"><path d="M4 10l8-6 8 6" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round"/><rect x="5" y="11" width="14" height="9" rx="1.5" fill="currentColor"/><rect x="10.5" y="13.5" width="3" height="3.4" rx=".8" fill="#2a1d14"/></svg>',
   hailTower: '<svg viewBox="0 0 24 24"><rect x="6" y="14" width="12" height="7" rx="2" fill="currentColor"/><g fill="currentColor"><rect x="7" y="4" width="2.2" height="10" rx="1"/><rect x="10.9" y="2.5" width="2.2" height="11.5" rx="1"/><rect x="14.8" y="4" width="2.2" height="10" rx="1"/></g></svg>',
 };
-const LOCK = '<svg viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="10" rx="2" fill="currentColor"/><path d="M8 11V8a4 4 0 0 1 8 0v3" fill="none" stroke="currentColor" stroke-width="2.4"/></svg>';
+export const LOCK_ICON = '<svg viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="10" rx="2" fill="currentColor"/><path d="M8 11V8a4 4 0 0 1 8 0v3" fill="none" stroke="currentColor" stroke-width="2.4"/></svg>';
+/** M4: kleiner Messing-Hammer (eigenes Symbol) */
+const HAMMER = '<svg viewBox="0 0 24 24"><rect x="4" y="4" width="12" height="6" rx="1.5" fill="currentColor"/><rect x="10" y="9" width="3" height="12" rx="1.2" fill="currentColor" transform="rotate(-20 11.5 15)"/></svg>';
 const FIGURE = '<svg viewBox="0 0 24 24"><circle cx="12" cy="5.5" r="3.2" fill="currentColor"/><path d="M7 22l1.5-9h7L17 22zM6 13h12" stroke="currentColor" stroke-width="2.4" fill="currentColor"/></svg>';
 const HOURGLASS = '<svg viewBox="0 0 16 22"><path d="M2 1h12M2 21h12M3 1c0 6 5 7 5 10S3 15 3 21M13 1c0 6-5 7-5 10s5 4 5 10" fill="none" stroke="currentColor" stroke-width="2"/></svg>';
 const NO_POWER = '<svg viewBox="0 0 24 24"><path d="M13 2L5 13h6l-2 9 8-11h-6z" fill="currentColor"/><path d="M3 3l18 18" stroke="#c8452f" stroke-width="2.6"/></svg>';
@@ -71,8 +73,25 @@ export interface HudState {
   attack: boolean;
   energy: { stored: number; capacity: number; netSmoothed: number; starved: boolean; wind: number };
   time: { step: 'slow' | 'normal' | 'fast'; display: number; sinceChange: number; reserve: number; reserveMax: number; denied: boolean };
-  belt: { slots: readonly (BeltSlot | null)[]; selected: number; stackLimit: number };
+  /**
+   * M4: Leiste zeigt immer belt.slotsMax Felder; Plätze ab slots.length sind gesperrt (Schloss). store 'vault' = Bauansicht zeigt die
+   * Truhen-Fächer; vaultTab = Reiter „Truhe/Gürtel“ (Bauansicht mit Truhenhaus).
+   */
+  belt: { slots: readonly (BeltSlot | null)[]; selected: number; stackLimit: number; store?: 'belt' | 'vault'; vaultTab?: boolean };
   viewOpen: boolean; menuOpen: boolean;
+}
+
+/** M4 3.4: Touch-Gürtel ein- oder zweireihig (reine Rechnung, Werte aus tuning.ts). */
+export function beltTouchLayout(vw: number, prioRight: number): { rows: 1 | 2; cols: number; x: number; w: number; h: number } {
+  const B = TUNING.belt, L = B.touchLayout;
+  const s = B.slotPxTouch, n = B.slotsMax;
+  const w1 = n * s + (n - 1) * L.gapPx + 2 * L.padPx;
+  const left = prioRight + L.sideMarginPx, right = vw - L.rightPx - L.ctxReservePx - L.sideMarginPx;
+  const x1 = (vw - w1) / 2;
+  if (x1 >= left && x1 + w1 <= right) return { rows: 1, cols: n, x: x1, w: w1, h: s + 4 };
+  const c = L.cols2Row;
+  const w2 = c * s + (c - 1) * L.gapPx + 2 * L.padPx;
+  return { rows: 2, cols: c, x: (vw - w2) / 2, w: w2, h: 2 * s + L.gapPx + 4 };
 }
 
 /** Eintrag über einem Sockel/Gebäude in Bildschirmkoordinaten (vom Spiel projiziert). */
@@ -138,6 +157,11 @@ export class Hud {
   private holdRing = $('hold-ring');
   private labelsEl = $('labels');
   private slotEls: HTMLElement[] = [];
+  /** M4: Reiter „Truhe/Gürtel“ (Bauansicht) und Layout-Signatur des Touch-Gürtels */
+  readonly storeTab = document.createElement('div');
+  private layoutSig = '';
+  /** Ergebnis der Layout-Rechnung 3.4 (Debug state().belt.layout) */
+  beltLayout = { rows: 1, cols: 8 };
   private labelEls: { root: HTMLElement; mark: HTMLElement; ring: SVGCircleElement; ringBox: HTMLElement; hp: HTMLElement; hpFill: HTMLElement; icon: HTMLElement; last: string; shown: boolean; lx: number; ly: number; lprog: number; lhp: number }[] = [];
   private lastHint = '';
   private hitTimer = 0;
@@ -184,6 +208,8 @@ export class Hud {
   private notchesEl = $('energy-notches');
   private flowEl = $('energy-flow');
   private heartWrench = $('heart-wrench');
+  private heartHammer = $('heart-hammer');
+  private hammerOn = false;
   /** je Kreis-Symbol die zuletzt geschriebenen Werte (Zahlen-Schlüssel – Texte nur bei Änderung bauen) */
   private prioBtns: { el: HTMLElement; dot: HTMLElement; cnt: HTMLElement; label: HTMLElement; circle: EnergyCircle; key: number; held: number; textKey: number; rank: number }[] = [];
   private notchEls: { el: HTMLElement; circle: EnergyCircle; f: number; key: number }[] = [];
@@ -203,6 +229,16 @@ export class Hud {
 
   constructor() {
     document.documentElement.style.setProperty('--slot-touch', `${TUNING.belt.slotPxTouch}px`);
+    // M4 3.4: Maße des Touch-Gürtels und Höchstbreite des Kontextknopfs aus tuning.ts
+    const TL = TUNING.belt.touchLayout;
+    document.documentElement.style.setProperty('--belt-gap', `${TL.gapPx}px`);
+    document.documentElement.style.setProperty('--belt-pad', `${TL.padPx}px`);
+    document.documentElement.style.setProperty('--ctx-max', `${TL.ctxReservePx}px`);
+    document.documentElement.style.setProperty('--locked-opacity', String(TUNING.belt.lockedOpacity));
+    document.documentElement.style.setProperty('--store-tab', `${TL.storeTabPx}px`);
+    this.storeTab.className = 'store-tab';
+    this.storeTab.innerHTML = '<span></span>';
+    this.beltEl.appendChild(this.storeTab);
     // M3.1 Weiche (Touch): Tippziel und Deckkraft in Turm/Gleiter aus tuning.ts
     document.documentElement.style.setProperty('--prio-touch', `${TUNING.energy.priority.touchTargetPx}px`);
     document.documentElement.style.setProperty('--prio-dim', String(TUNING.energy.priority.touchDimOpacity));
@@ -293,6 +329,7 @@ export class Hud {
     this.prioEl.appendChild(this.prioEta);
     this.prioEl.addEventListener('pointerdown', (e) => e.stopPropagation());
     this.heartWrench.innerHTML = CIRCLE_ICONS.maintenance;
+    this.heartHammer.innerHTML = HAMMER;
     this.heartMedal.addEventListener('pointerdown', (e) => {
       if (!document.body.classList.contains('touch-mode')) return;
       e.preventDefault(); e.stopPropagation();
@@ -387,6 +424,13 @@ export class Hud {
     this.heartWrench.classList.toggle('on', on);
   }
 
+  /** M4 2.4: Messing-Hammer am Herz-Medaillon (lernbarer Kniff, kein Auftrag, Ruhe). */
+  setHeartHammer(on: boolean) {
+    if (on === this.hammerOn) return;
+    this.hammerOn = on;
+    this.heartHammer.classList.toggle('on', on);
+  }
+
   /** Herz-Medaillon: Anteil 0..1, Prozenttext, Farbe, Treffer-Blitz, Warnzustand. */
   setHeart(ratio: number, text: string, color: string, flash: boolean, low: boolean) {
     const sig = `${Math.round(ratio * 200)}|${text}|${color}|${flash}|${low}`;
@@ -463,6 +507,14 @@ export class Hud {
 
   /** Gürtelplatz-Element (Touch-Tippen wird vom Spiel verdrahtet). */
   slotElement(i: number) { return this.slotEls[i]; }
+
+  /** M4 (Debug state().belt.rects): Feld-Rechtecke in CSS-px */
+  beltRects(lockedFrom: number) {
+    return this.slotEls.map((el, i) => {
+      const b = el.getBoundingClientRect();
+      return { slot: i, x: Math.round(b.x * 10) / 10, y: Math.round(b.y * 10) / 10, w: Math.round(b.width * 10) / 10, h: Math.round(b.height * 10) / 10, locked: i >= lockedFrom };
+    });
+  }
 
   setBackend(name: string) { this.backend.textContent = name; }
 
@@ -552,25 +604,51 @@ export class Hud {
     document.body.classList.toggle('slowmo', t.step === 'slow');
 
     // Gürtel
-    const sig = s.belt.slots.map((x) => (x ? `${x.key}:${x.n}` : '-')).join('|') + '#' + s.belt.selected + '/' + s.belt.stackLimit;
+    const store = s.belt.store ?? 'belt';
+    const sig = s.belt.slots.map((x) => (x ? `${x.key}:${x.n}` : '-')).join('|') + '#' + s.belt.selected + '/' + s.belt.stackLimit + store + (s.belt.vaultTab ? 'T' : '');
     if (sig !== this.beltSig) {
       this.beltSig = sig;
       this.beltIdle = 0;
-      s.belt.slots.forEach((slot, i) => {
-        const el = this.slotEls[i];
+      const locked = store === 'belt' && TUNING.belt.showLocked;
+      this.slotEls.forEach((el, i) => {
+        const slot = i < s.belt.slots.length ? s.belt.slots[i] : null;
+        const lock = i >= s.belt.slots.length;
         const k = slot ? parseRelicKey(slot.key) : null;
-        el.className = 'slot' + (k ? ' ' + k.variant : ' empty') + (i === s.belt.selected ? ' sel' : '');
-        (el.querySelector('.icon') as HTMLElement).innerHTML = k ? ICONS[k.type] : '';
+        el.className = 'slot' + (lock ? ' locked' + (locked ? '' : ' hidden-slot') : k ? ' ' + k.variant : ' empty') + (!lock && i === s.belt.selected ? ' sel' : '') + (store === 'vault' ? ' vault' : '');
+        (el.querySelector('.icon') as HTMLElement).innerHTML = lock ? LOCK_ICON : k ? ICONS[k.type] : '';
         const nEl = el.querySelector('.n') as HTMLElement;
         nEl.innerHTML = slot ? `${slot.n}<small>/${s.belt.stackLimit}</small>` : '';
         nEl.classList.toggle('full', !!slot && slot.n >= s.belt.stackLimit);
-        el.title = k ? `${VARIANT_NAMES[k.variant]}-Relikt: ${BUILDING_NAMES[k.type]}` : 'leer';
+        el.title = lock ? `Platz ${i + 1} gesperrt` : k ? `${VARIANT_NAMES[k.variant]}-Relikt: ${BUILDING_NAMES[k.type]}` : 'leer';
       });
-      this.slotEls.forEach((el, i) => el.classList.toggle('hidden-slot', i >= s.belt.slots.length));
+      this.storeTab.classList.toggle('on', !!s.belt.vaultTab);
+      const tabText = store === 'vault' ? 'Gürtel' : 'Truhe';
+      const span = this.storeTab.firstElementChild as HTMLElement;
+      if (span.textContent !== tabText) span.textContent = tabText;
+      this.beltEl.classList.toggle('vault', store === 'vault');
     } else this.beltIdle += dt;
+    // M4 3.4: Touch-Layout nur bei Größenänderung/Drehung/Moduswechsel neu rechnen (nie durch Freischalten)
+    const lsig = `${innerWidth}x${innerHeight}|${s.touch}|${s.viewOpen}`;
+    if (lsig !== this.layoutSig) {
+      this.layoutSig = lsig;
+      let two = false;
+      if (s.touch) {
+        const pr = document.getElementById('prio');
+        const b = pr ? pr.getBoundingClientRect() : null;
+        const prioRight = b && b.width > 0 ? b.right : 66 + 3 * TUNING.energy.priority.touchTargetPx + 12;
+        const L = beltTouchLayout(innerWidth, prioRight);
+        this.beltLayout = { rows: L.rows, cols: L.cols };
+        two = L.rows === 2 && !s.viewOpen;
+        const bottom = TUNING.belt.touchLayout.topPx + (two ? L.h : TUNING.belt.slotPxTouch + 4);
+        document.documentElement.style.setProperty('--toast-top', `${Math.max(TUNING.belt.touchLayout.toastMinTopPx, bottom + TUNING.belt.touchLayout.toastGapPx)}px`);
+        if (s.viewOpen) this.beltLayout = { rows: 1, cols: TUNING.belt.slotsMax };
+      } else this.beltLayout = { rows: 1, cols: TUNING.belt.slotsMax };
+      this.beltEl.classList.toggle('belt-2row', two);
+    }
     this.pulseTimer = Math.max(0, this.pulseTimer - dt);
     this.slotEls.forEach((el, i) => el.classList.toggle('pulse', this.pulseTimer > 0 && i === this.pulseSlot));
-    const beltVisible = s.mode === 'foot' || s.viewOpen;
+    // M4 3.4: Touch – Gürtel ausgeblendet, solange Gebäudemenü oder Werkbank-Tafel offen sind
+    const beltVisible = (s.mode === 'foot' || s.viewOpen) && !(s.touch && s.menuOpen);
     this.beltTouchTimer = Math.max(0, this.beltTouchTimer - dt);
     let bo = '1';
     if (!beltVisible) bo = '0';
@@ -580,6 +658,7 @@ export class Hud {
     this.beltEl.classList.toggle('hidden', !beltVisible);
     // Touch: im Turm und im Gleiter ganz aus (Nachbesserung M3)
     this.beltEl.classList.toggle('gone', s.touch && !beltVisible);
+    this.storeTab.style.display = s.viewOpen && s.belt.vaultTab ? '' : 'none';
     const bh = s.gamepad && beltVisible && !s.viewOpen ? '<kbd>←</kbd><kbd>→</kbd> · <kbd>X</kbd> Bauen' : '';
     if (this.beltHint.innerHTML !== bh) this.beltHint.innerHTML = bh;
 
@@ -604,13 +683,15 @@ export class Hud {
 
   /** Gebäudemenü rendern (nur bei Änderung). */
   setMenu(head: MenuHeader, rows: readonly MenuRow[], hovered: number, glutArmed: boolean, shakeRow: string | null, anim: number, touch: boolean) {
-    const hp = head.progress === null ? `<div class="bm-hp"><div style="transform:scaleX(${head.maxHp ? head.hp / head.maxHp : 0})"></div><span>HP ${head.hp} / ${head.maxHp}</span></div>` : '';
-    const prog = head.progress !== null ? `<div class="bm-line">Bau ${Math.round(head.progress * 100)} %${head.paused ? ' · <em>pausiert</em>' : ''}</div>` : '';
-    const html = `<div class="bm-title">${head.title} <small>${head.sub ?? `${head.variant} · Sockel ${head.socket + 1}`}</small></div>${hp}${prog}<div class="bm-line">${head.rate}</div>${head.pylon ? `<div class="bm-line">Schild ${head.pylon}</div>` : ''}`;
+    // M4: Werkbank-Tafel (socket −2) ohne HP-Leiste; Fortschritt eines Auftrags als Zeile
+    const bench = head.socket === -2;
+    const hp = bench ? '' : head.progress === null ? `<div class="bm-hp"><div style="transform:scaleX(${head.maxHp ? head.hp / head.maxHp : 0})"></div><span>HP ${head.hp} / ${head.maxHp}</span></div>` : '';
+    const prog = bench ? '' : head.progress !== null ? `<div class="bm-line">Bau ${Math.round(head.progress * 100)} %${head.paused ? ' · <em>pausiert</em>' : ''}</div>` : '';
+    const html = `<div class="bm-title">${head.title} <small>${head.sub ?? `${head.variant} · Sockel ${head.socket + 1}`}</small></div>${hp}${prog}${head.rate ? `<div class="bm-line">${head.rate}</div>` : ''}${head.pylon ? `<div class="bm-line">Schild ${head.pylon}</div>` : ''}`;
     const rowsHtml = rows.map((r, i) => {
       const armed = glutArmed && r.glutLoss && i === hovered;
       const cls = ['bm-row', i === hovered ? 'hov' : '', r.enabled ? '' : 'off', armed ? 'armed' : '', shakeRow === r.id ? 'shake' : ''].join(' ');
-      const sub = armed ? 'Glut geht verloren – nochmal bestätigen' : r.enabled ? r.sub : r.reason;
+      const sub = armed ? (r.id === 'mission' ? 'Wellen kommen – nochmal bestätigen' : 'Glut geht verloren – nochmal bestätigen') : r.enabled ? r.sub : r.reason;
       return `<div class="${cls}" data-i="${i}" data-id="${r.id}"><span>${r.label}</span><small>${sub}</small></div>`;
     }).join('');
     const sig = html + rowsHtml + touch;
@@ -638,7 +719,7 @@ export class Hud {
         el.last = sig;
         el.mark.style.display = l.mark ? '' : 'none';
         el.mark.className = 'mark ' + (l.mark ?? '') + (l.selected ? ' sel' : '') + (l.touched ? ' touched' : '');
-        el.icon.innerHTML = l.mark === 'occupied' && l.occupiedType ? ICONS[l.occupiedType] : l.mark === 'unsuitable' ? LOCK : l.mark === 'blocked' ? FIGURE : '';
+        el.icon.innerHTML = l.mark === 'occupied' && l.occupiedType ? ICONS[l.occupiedType] : l.mark === 'unsuitable' ? LOCK_ICON : l.mark === 'blocked' ? FIGURE : '';
         el.ringBox.style.display = l.progress >= 0 ? '' : 'none';
         el.ringBox.classList.toggle('paused', l.paused);
         el.hp.style.display = l.hp >= 0 ? '' : 'none';

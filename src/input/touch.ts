@@ -4,13 +4,15 @@ import { TUNING } from '../config/tuning';
 export const TOUCH_CODES = {
   jump: 'TouchJump', fire: 'TouchFire', aim: 'TouchAim', interact: 'TouchInteract',
   nextTurret: 'TouchNext', pause: 'TouchPause', sprint: 'TouchSprint',
-  /** Gürtelplatz 1–5: 'TouchBelt1' … 'TouchBelt5' */
+  /** Gürtelplatz 1–8: 'TouchBelt1' … 'TouchBelt8' */
   belt: 'TouchBelt',
   buildingMenu: 'TouchBuildingMenu', confirm: 'TouchConfirm', cancel: 'TouchCancel', drop: 'TouchDrop',
   timeSlow: 'TouchTimeSlow', timeNormal: 'TouchTimeNormal', timeFast: 'TouchTimeFast',
   boost: 'TouchBoost', brake: 'TouchBrake', home: 'TouchHome',
   /** M3.1: Kreis-Symbole der Energie-Weiche (Vorrang direkt wählen) */
   prioDefense: 'TouchPrioDefense', prioShield: 'TouchPrioShield', prioMaint: 'TouchPrioMaint',
+  /** M4 4.3: Reiter „Truhe/Gürtel“ an der Leiste der Bauansicht */
+  storeToggle: 'TouchStoreToggle',
 } as const;
 
 export const isTouchDevice = () =>
@@ -32,6 +34,8 @@ export interface TouchContext {
   reserveLow?: boolean;
   timeDenied?: boolean;
   paused: boolean;
+  /** M4 4.3: Beschriftung von „Ablegen“ (mit Truhenhaus „Einlagern“/„Auslagern“) */
+  dropLabel?: string;
 }
 
 /**
@@ -234,6 +238,8 @@ export class TouchControls {
     show(this.buttons.gear, ctx.gear && foot);
     show(this.buttons.confirm, view);
     show(this.buttons.drop, view);
+    const dl = ctx.dropLabel ?? 'Ablegen';
+    if (this.buttons.drop.dataset.label !== dl) { this.buttons.drop.dataset.label = dl; this.buttons.drop.innerHTML = `<small>${dl}</small>`; }
     show(this.buttons.cancel, view || ctx.mode === 'menu');
     this.buttons.confirm.classList.toggle('disabled', !ctx.canConfirm);
     for (const b of this.timeButtons) b.classList.toggle('on', b.dataset.step === ctx.timeStep);

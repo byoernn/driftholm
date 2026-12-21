@@ -173,7 +173,9 @@ body.touch-mode #energy { top: calc(8px + env(safe-area-inset-top)); }
 body.touch-mode #energy-bar { width: 150px; }
 body.touch-mode #time-display, body.touch-mode #time-hint { display: none; }
 /* Nachbesserung M3: Gürtel kompakt direkt unter Energie-/Wellenzeile (Bildmitte bleibt frei), Plätze --slot-touch (40 px) */
-body.touch-mode #belt { top: calc(50px + env(safe-area-inset-top)); bottom: auto; padding: 2px 5px; gap: 3px; border-radius: 12px; pointer-events: auto; }
+body.touch-mode #belt { top: calc(50px + env(safe-area-inset-top)); bottom: auto; padding: 2px var(--belt-pad, 5px); gap: var(--belt-gap, 3px); border-radius: 12px; pointer-events: auto; }
+/* M4 3.4: zweireihig (2 × 4), wenn das einreihige Band nicht zwischen Weiche und Kontextknopf-Reserve passt (Klasse von hud.ts) */
+body.touch-mode #belt.belt-2row { display: grid; grid-template-columns: repeat(4, var(--slot-touch, 40px)); }
 body.touch-mode #belt .slot { width: var(--slot-touch, 40px); height: var(--slot-touch, 40px); border-width: 2px; }
 body.touch-mode #belt .slot.sel { transform: none; box-shadow: inset 0 2px 5px #000c, 0 0 0 2px #fff3c4; }
 body.touch-mode #belt .slot .icon svg { width: 20px; height: 20px; }
@@ -183,7 +185,7 @@ body.touch-mode #belt .slot .n small { font-size: 9px; }
 #belt.gone { display: none; }
 body.touch-mode #view-info { bottom: calc(8px + env(safe-area-inset-bottom)); max-width: calc(100vw - 250px); min-width: 0; font-size: 11px; line-height: 1.3; padding: 4px 9px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 body.touch-mode #view-info > div { overflow: hidden; text-overflow: ellipsis; }
-body.touch-mode #toast { bottom: auto; top: calc(124px + env(safe-area-inset-top)); }
+body.touch-mode #toast { bottom: auto; top: calc(var(--toast-top, 124px) + env(safe-area-inset-top)); }
 body.touch-mode #wind-pennant { display: none; }
 body.touch-mode #energy-net { min-width: 46px; font-size: 12px; }
 /* Touch-Gebäudemenü (QA F3): unter dem Gürtel und dem ✕-Knopf, rechtsbündig, Zeilen zweispaltig (je 48 px hoch);
@@ -199,7 +201,7 @@ body.touch-mode #bmenu .bm-row.armed small { white-space: normal; }
 body.touch-mode #hud.menu #toast { top: auto; bottom: calc(10px + env(safe-area-inset-bottom)); }
 /* Touch-Bauansicht (B13/H7): Gürtel unten zwischen „Ablegen“ und „Bauen ✓“, Infofeld oben unter der Energieleiste;
    der Toast liegt über dem Infofeld und verdeckt so keine Sockel. Die Kamera passt sich an die tatsächlichen Flächen an. */
-body.touch-mode.build-view #belt { top: auto; bottom: calc(2px + env(safe-area-inset-bottom)); padding: 3px 7px; }
+body.touch-mode.build-view #belt { top: auto; bottom: calc(2px + env(safe-area-inset-bottom)); padding: 2px var(--belt-pad, 5px); }
 body.touch-mode.build-view #view-info { bottom: auto; top: calc(50px + env(safe-area-inset-top)); left: calc(210px + env(safe-area-inset-left)); right: calc(76px + env(safe-area-inset-right));
   transform: none; max-width: none; text-align: center; padding: 2px 8px; line-height: 1.25; }
 body.touch-mode.build-view #view-info > div { display: inline; }
@@ -381,3 +383,20 @@ body.touch-mode #prio .peta { font-size: 11px; }
 /* Touch: Energieleiste am oberen Bildrand – Kerben-Symbole in die Leiste, links neben der Kerbe (weg von der mittigen Zahl,
    L2); die Zahl liegt darüber (z-index) und bleibt mit Schatten lesbar */
 body.touch-mode #energy-notches .notch svg { left: -12px; top: auto; bottom: 1px; width: 10px; height: 10px; opacity: .85; }
+
+/* ---------- M4: gesperrte Gürtelplätze, Truhen-Leiste, Reiter, Kontextknopf-Höchstbreite ---------- */
+#belt .slot.locked { opacity: var(--locked-opacity, .45); border-style: dashed; border-color: #8a6f4a; background: radial-gradient(circle, #2e2318, #17100a); color: #c9a24a; }
+#belt .slot.locked .icon svg { width: 18px; height: 18px; }
+body.touch-mode #belt .slot.locked .icon svg { width: 14px; height: 14px; }
+#belt.vault { background: #24324ad9; border-color: #8fd0ff88; }
+#belt .slot.vault { border-radius: 10px; }
+#belt .store-tab { width: 60px; height: 60px; border-radius: 10px; border: 2px solid #c9a24a; background: #3a2a1c; color: #fff3dc; font-size: 12px; font-weight: bold;
+  display: flex; align-items: center; justify-content: center; box-sizing: border-box; cursor: pointer; pointer-events: auto; }
+#belt .store-tab.on { box-shadow: 0 0 6px #c9a24a88; }
+#belt.vault .store-tab { border-color: #8fd0ff; background: #1d3550; }
+body.touch-mode #belt .store-tab { width: var(--store-tab, 40px); height: var(--store-tab, 40px); font-size: 10px; }
+.tbtn-interact { max-width: var(--ctx-max, 160px); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Werkbank-Tafel und Missionszeile nutzen das Gebäudemenü; Messing-Hammer am Herz-Medaillon (lernbarer Kniff) */
+#heart-hammer { position: absolute; left: -6px; bottom: -4px; width: 16px; height: 16px; color: #e6c46a; display: none; filter: drop-shadow(0 0 2px #000); }
+#heart-hammer.on { display: block; }
+#heart-hammer svg { width: 100%; height: 100%; }
