@@ -404,3 +404,5 @@ body.touch-mode #belt .store-tab { width: var(--store-tab, 40px); height: var(--
 #panel.three .pn-btns { gap: 6px; }
 #panel.three .pn-btn { min-height: 48px; font-size: 16px; }
 @media (max-height: 400px) { #panel.three { padding: 10px 14px 8px; } #panel.three .pn-title { font-size: 20px; margin-bottom: 2px; } #panel.three .pn-stats { font-size: 12px; line-height: 1.35; margin-bottom: 6px; } #panel.three .pn-btn { min-height: 44px; } }
+/* Touch: Knöpfe nebeneinander – die Höhe bleibt beim Tippziel der Tafeln (64 px, M3 17), auch mit drei Knöpfen */
+body.touch-mode #panel.three .pn-btn { min-height: 64px; font-size: 14px; padding: 6px 8px; }

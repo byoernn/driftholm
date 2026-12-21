@@ -82,8 +82,8 @@ async function beltInfo(page: Page) {
     return { display: getComputedStyle(b).display, opacity: b.style.opacity, top: r.top, bottom: r.bottom, slots, aboveBottom: Math.max(0, ...above.map((q) => q.bottom)) };
   });
 }
-async function tapEl(page: Page, sel: string) {
-  const b = (await page.locator(sel).first().boundingBox())!;
+async function tapEl(page: Page, sel: string, nth = 0) {
+  const b = (await page.locator(sel).nth(nth).boundingBox())!;
   await page.touchscreen.tap(b.x + b.width / 2, b.y + b.height / 2);
 }
 /** Gegner rund um die Kamera, damit Randmarker in alle Richtungen erscheinen */
@@ -134,7 +134,8 @@ test.describe('QA M3 Touch – Kampf und Gleiter', () => {
       for (const w of belt.slots) { expect(w).toBeGreaterThanOrEqual(40); expect(w).toBeLessThanOrEqual(44); }
       expect(belt.top).toBeGreaterThanOrEqual(belt.aboveBottom - 0.5);
       expect(belt.top - belt.aboveBottom).toBeLessThan(16);
-      expect(belt.bottom).toBeLessThan(size.height * 0.3);
+      // M4 3.4: bei 640×360 zwei Reihen à 4 (Unterkante 50 + 87 px), sonst einreihig
+      expect(belt.bottom).toBeLessThan(size.height < 380 && size.width < 700 ? TUNING.belt.touchLayout.topPx + 2 * TUNING.belt.slotPxTouch + 20 : size.height * 0.3);
       expect(Number(belt.opacity)).toBeCloseTo(TUNING.belt.attackOpacityTouch, 2);
       // Trefferbox zeigt in der Mission die besiegten Räuber, nicht Ballontreffer
       expect((await st(page)).hud.scoreText).toMatch(/^Räuber besiegt: \d+$/);
@@ -205,7 +206,9 @@ test.describe('QA M3 Touch – Kampf und Gleiter', () => {
       expect((await st(page)).hud.overlay).toBe('victory');
       await check('sieg');
       for (const b of await page.locator('#panel .pn-btn').all()) expect((await b.boundingBox())!.height).toBeGreaterThanOrEqual(64);
-      await tapEl(page, '#panel .pn-btn');
+      // M4: drei Knöpfe, „Weiter bauen“ ist der zweite (der erste startet die Sturmkante)
+      await expect(page.locator('#panel .pn-btn').nth(1)).toHaveText('Weiter bauen');
+      await tapEl(page, '#panel .pn-btn', 1);
       await adv(page, 2);
       s = await st(page);
       expect(s.hud.overlay).toBe('none');

@@ -7,7 +7,6 @@ import { test, expect, devices, type Page } from '@playwright/test';
 import { TUNING } from '../../src/config/tuning';
 import { SHOTS, type S, boot, reload, st, adv, advQ, call, advUntil, log, tap, press, release, finishWave, nearSocket } from './m3-qa-helpers';
 
-const CI = !!(globalThis as { process?: { env: Record<string, string | undefined> } }).process?.env.CI;
 const phoneDev = devices['Pixel 7 landscape'] ?? { ...devices['Pixel 7'], viewport: { width: 863, height: 360 } };
 const { defaultBrowserType: _dbt, ...phone } = phoneDev as typeof phoneDev & { defaultBrowserType?: string };
 void _dbt;
@@ -461,7 +460,7 @@ test.describe('M4 Ausbau (Desktop/Gamepad)', () => {
 
   test('T8: Sieg Mission 1 → „Weiter: Sturmkante“, Wellen der Sturmkante, Neubeginn lädt den Missions-Startstand (G36–G40)', async ({ page }) => {
     test.setTimeout(240_000);
-    test.skip(CI, 'Lange Simulation – läuft lokal vor jedem Merge (CI-Runner zu langsam)');
+    test.skip(!!(globalThis as { process?: { env: Record<string, string | undefined> } }).process?.env.CI, 'Lange Simulation – läuft lokal vor jedem Merge (CI-Runner zu langsam)');
     const errors = await boot(page);
     await call(page, 'startWave', 5, { skipWarning: true });
     await adv(page, 2);
@@ -635,7 +634,7 @@ test.describe('M4 Ausbau (Touch)', () => {
     const twoRow = !!vp && vp.width === 640;
     test(`TT1/TT2 ${label}: Gürtel ${twoRow ? '2 × 4' : 'einreihig'}, keine Überlappung zu Fuß, in Zeitlupe und mit Randmarkern (G16, G17)`, async ({ page }) => {
       test.setTimeout(180_000);
-      test.skip(CI, 'Lange Simulation – läuft lokal vor jedem Merge (CI-Runner zu langsam)');
+      test.skip(!!(globalThis as { process?: { env: Record<string, string | undefined> } }).process?.env.CI, 'Lange Simulation – läuft lokal vor jedem Merge (CI-Runner zu langsam)');
       if (vp) await page.setViewportSize(vp);
       const errors = await boot(page);
       await expect(page.locator('#touch')).toHaveClass(/active/);
@@ -772,7 +771,16 @@ test.describe('M4 Ausbau (Touch)', () => {
       await adv(page, 30);
       s = await st(page);
       expect(s.mode).toBe('turret');
-      expect(await page.locator('#belt').evaluate((el) => getComputedStyle(el).display === 'none' || Number(getComputedStyle(el).opacity) < 0.05)).toBe(true);
+      const beltGone = () => page.locator('#belt').evaluate((el) => getComputedStyle(el).display === 'none' || Number(getComputedStyle(el).opacity) < 0.05);
+      expect(await beltGone()).toBe(true);
+      // Gleiter: Gürtel ausgeblendet
+      await tapEl(page, '.tbtn-interact');
+      await adv(page, 30);
+      expect((await st(page)).mode).toBe('foot');
+      expect(await call(page, 'gliderBoard')).toBeTruthy();
+      await adv(page, 30);
+      expect((await st(page)).mode).toBe('glider');
+      expect(await beltGone()).toBe(true);
       expect(errors).toEqual([]);
     });
   }

@@ -30,6 +30,10 @@ async function progressTo4(page: Page) {
     await adv(page, 2);
     await finishWave(page);
   }
+  // M4: Welle 3 lehrt den Kniff Uhrfeder (statt sofort +2 s) – hier gleich an der Werkbank ausgebaut, damit der Vorlauf wie in M3 bei 8 s endet
+  expect((await st(page)).progress.learned.reserve).toBe(1);
+  await call(page, 'completeKniff', 'reserve', 1);
+  await adv(page, 1);
   const s = await st(page);
   expect(s.mission.wavesDone).toBe(3);
   expect(s.reserve.max).toBeCloseTo(8, 5);
@@ -420,8 +424,12 @@ test.describe('QA M3 – Zeitsteuerung im Kampf', () => {
     for (let i = 0; i < 3; i++) { const q = await call(page, 'spawnEnemy', 'bomber', { x: 150, y: 40, z: i * 10 }); await call(page, 'killEnemy', q); }
     await adv(page, 1);
     expect((await st(page)).reserve.value).toBeCloseTo(6, 6);
-    // nach Welle 3 Kapazität 8
+    // nach Welle 3: Kniff Uhrfeder gelernt, Kapazität bleibt 6 bis zum Ausbau (M4), danach 8
     for (const n of [1, 2, 3]) { await call(page, 'startWave', n, { skipWarning: true }); await adv(page, 2); await finishWave(page); }
+    s = await st(page);
+    expect(s.reserve.max).toBeCloseTo(6, 6);
+    await call(page, 'completeKniff', 'reserve', 1);
+    await adv(page, 1);
     s = await st(page);
     expect(s.reserve.max).toBeCloseTo(8, 6);
     await call(page, 'setReserve', 7.5);
@@ -702,7 +710,7 @@ test.describe('QA M3 – Randfälle', () => {
     await call(page, 'setEnergy', 0);
     await tap(page, 'KeyE');
     let s = await st(page);
-    expect(s.buildingMenu.rows).toEqual(['repair', 'close']);
+    expect(s.buildingMenu.rows).toEqual(['repair', 'workbench', 'close']); // M4: Werkbank-Zeile am Herzstein
     await tap(page, 'KeyE');
     s = await st(page);
     expect(s.heart.repairing).toBe(true);

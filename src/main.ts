@@ -2525,8 +2525,9 @@ async function boot() {
     /** Zeitreserve setzen (Wert in s; optional Kapazität/Aufladerate als Fortschritt) */
     setReserve: (value: number, opts: { max?: number; regenPerSec?: number } = {}) => {
       if (opts.max !== undefined || opts.regenPerSec !== undefined) {
-        sim.reserveMax = opts.max ?? sim.reserveMax;
-        sim.reserveRegen = opts.regenPerSec ?? sim.reserveRegen;
+        // nur die angegebenen Werte festsetzen – der andere folgt weiter den Kniffen
+        if (opts.max !== undefined) sim.reserveMax = opts.max;
+        if (opts.regenPerSec !== undefined) sim.reserveRegen = opts.regenPerSec;
         timeCtl.configureReserve(sim.reserveMax, sim.reserveRegen);
       }
       timeCtl.reserve = Math.max(0, Math.min(timeCtl.reserveMax, value));
