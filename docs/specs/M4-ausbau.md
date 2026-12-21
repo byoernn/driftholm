@@ -190,7 +190,14 @@ und den Kontextknopf überdecken.**
 - **Toast** (Touch, zu Fuß) sitzt bei `top = max(124 px, Gürtel-Unterkante + 6 px)` → 143 px bei 640×360, 124 px sonst.
 - **Gebäudemenü und Werkbank-Tafel:** Solange eine Tafel offen ist, ist der Gürtel ausgeblendet (dort braucht man ihn nicht);
   die Tafel bleibt an ihrem M2-Platz (rechtsbündig ab y = 126 px, unter ✕ und Kontextknopf).
-- **Turm und Gleiter:** Gürtel ausgeblendet (wie M3 17). Im Angriff Deckkraft 0,75, nach Berührung 2 s voll (wie M3 17).
+- **Turm und Gleiter:** Gürtel ausgeblendet (wie M3 17). ~~Im Angriff Deckkraft 0,75~~ – ersetzt durch die Kampf-Regel unten (11.3.3 L1).
+- **Nachbesserung L1 (Lead-Playtest, verbindlich):** Auf Touch zeigt der zweireihige Gürtel (640×360) **eingeklappt nur eine Reihe**
+  – die Reihe des gewählten Platzes (Plätze 1–4 bzw. 5–8) – und rechts daneben eine **Lasche „+4“** (`belt.fold.tabPx` 40 × 44 px,
+  Abstand `gapPx`). Antippen klappt die andere Reihe für `fold.expandTime` 4 s (Echtzeit) auf (Lasche „▴“, erneutes Antippen klappt
+  zu); jede Berührung des Gürtels verlängert. In **Vorwarnung und Angriff** ist der Touch-Gürtel (alle Größen) **kompakt**: sichtbarer
+  Ring `combatSlotPx` 32 px in unverändert 40-px-Tippfeldern (Innenabstand), ohne Lederband, Deckkraft `combatOpacityTouch` 0,55,
+  nach Berührung `touchFullTime` 2 s voll. Das Layout (Feld-Rechtecke der sichtbaren Plätze) ändert sich dadurch nicht; der Toast
+  bleibt unter der aufgeklappten Höhe (143 px bei 640×360), damit er nie verdeckt wird.
 - **Richtungsmarker** halten 56 px Abstand zu allen Bedienelementen – der Gürtel zählt dazu (M3 8.1).
 - **Touch-Bauansicht:** Gürtel **immer einreihig** unten Mitte (dort ist Platz: zwischen „Ablegen“ x ≤ 92 und „Bauen ✓“ x ≥ 534
   liegen bei 640 px 442 px). Mit Truhenhaus kommt links an der Leiste der **Reiter „Truhe“** (40 × 40 px, 3 px Abstand) dazu:
@@ -357,7 +364,7 @@ Wellen und Gegner **unverändert** (M3 4.2). `reward` wird zur Liste `rewards` (
 ### 8.2 Mission 2 „Sturmkante“
 Ruhe vor Welle 1 **150 s**, danach **90 s**, Vorwarnung 15 s, Timeout 180 s (wie M3). **Stand nach der Nachmessung (11.3):**
 W1–W3 führen ein (gestaffelte Gruppen, damit die Wellen nicht in 20 s vorbei sind), W4–W6 sind die eigentliche Steigerung:
-bomberlastig aus mehreren Richtungen und mit **Sturm-Härte** (`hpMul` 1,45 – alle Gegner der Welle haben 45 % mehr
+bomberlastig aus mehreren Richtungen und mit **Sturm-Härte** (`hpMul` 1,3 seit 11.3.3, vorher 1,45 – alle Gegner der Welle haben 30 % mehr
 Trefferpunkte). Dort wird die Energie knapp; Vorrang (M3.1), Erzeuger-Ausbau und Hagelturm entscheiden.
 
 | Welle | Gruppen (Zeit · Richtung · Inhalt) | gesamt | Härte | Belohnung |
@@ -365,9 +372,9 @@ Trefferpunkte). Dort wird die Energie knapp; Vorrang (M3.1), Erzeuger-Ausbau und
 | 1 | 0 s · 100° · 6 S; 15 s · 140° · 6 S; 30 s · 120° · 4 S | 16 S | 1 | Relikt **Kristall-Hagelturm** |
 | 2 | 0 s · 250° · 8 S + 1 B; 32 s · 290° · 8 S | 16 S, 1 B | 1 | Kniff `windmill` |
 | 3 | 0 s · 30° · 10 S; 10 s · 30° · 2 B; 40 s · 210° · 8 S | 18 S, 2 B | 1 | Kniff **`generator`** (vorher nach W5) |
-| 4 | 0 s · 160° · 8 S + 2 B; 0 s · 340° · 8 S + 2 B; 20 s · 70° · 6 S + 2 B; 40 s · 250° · 8 S | 30 S, 6 B | 1,45 | Kniff `reserve` |
-| 5 | 0 s · 200° · 10 S; 12 s · 200° · 3 B; 25 s · 20° · 8 S + 2 B; 40 s · 110° · 8 S; 55 s · 290° · 6 S | 32 S, 5 B | 1,45 | Kniff **`beltSlot`** (vorher nach W3) |
-| 6 | 0 s · 90° · 6 S + 4 B; 15 s · 270° · 6 S + 4 B; 35 s · 180° · 6 S + 4 B; 55 s · 0° · 4 S + 4 B | 22 S, 16 B | 1,45 | Kniff `stack` · Relikt **Glut-Hagelturm** + Sieg |
+| 4 | 0 s · 160° · 8 S + 2 B; 0 s · 340° · 8 S + 2 B; 20 s · 70° · 6 S + 2 B; 40 s · 250° · 8 S | 30 S, 6 B | 1,3 (vorher 1,45) | Kniff `reserve` |
+| 5 | 0 s · 200° · 10 S; 12 s · 200° · 3 B; 25 s · 20° · 8 S + 2 B; 40 s · 110° · 8 S; 55 s · 290° · 6 S | 32 S, 5 B | 1,3 (vorher 1,45) | Kniff **`beltSlot`** (vorher nach W3) |
+| 6 | 0 s · 90° · 6 S + 4 B; 15 s · 270° · 6 S + 4 B; 35 s · 180° · 6 S + 4 B; 55 s · 0° · 4 S + 4 B | 22 S, 16 B | 1,3 (vorher 1,45) | Kniff `stack` · Relikt **Glut-Hagelturm** + Sieg |
 
 **Gegner-Pool:** Gleichzeitig höchstens `combat.maxEnemies` = 24 (unverändert); eine fällige Gruppe, für die kein Platz ist, wartet,
 bis Plätze frei werden (bestehendes Verhalten von `Mission.step`). Die Wellen-Zeile zählt erschienene **und** wartende Räuber.
@@ -437,7 +444,7 @@ zählt Hagelturm (Abwehr) und Werkbank-Auftrag (Wartung) als Verbraucher (M3.1 6
 | `time.reserve.regenPerSec` | 0,2 (Grundwert; + Kniffe) | unverändert als Basis |
 | `waves.list[*].reward` → `rewards` | Liste, neue Art `{ kind: 'kniff', id }` | 8.1 |
 | `missions` | `{ order: ['m1', 'm2'], m2: { name: 'Sturmkante', calmFirst: 150, calmBetween: 90, list: […8.2] } }` | Mission 2 |
-| `waves.list[*].hpMul`, `missions.m2.list[*].hpMul` | optional, Standard 1; M2 W4–W6 **1,45** | Sturm-Härte (Nachmessung 11.3) |
+| `waves.list[*].hpMul`, `missions.m2.list[*].hpMul` | optional, Standard 1; M2 W4–W6 **1,3** (11.3.3 B1; vorher 1,45) | Sturm-Härte (Nachmessung 11.3) |
 | `combat.maxEnemies` | 24 (unverändert) | gleichzeitig; spätere Gruppen warten (8.2) |
 | `save.version` | **4** | |
 | `save.maxDropped` | **144** (8 Plätze × 9 + 8 Fächer × 9) | |
@@ -464,7 +471,7 @@ der Gruppen in W1–W3 und die Reihenfolge der Kniff-Belohnungen.
 - `reserveModel: true`: Zeitreserve in Echtzeit mitrechnen (Zeitlupe-Schritt = Sim-Schritt / 0,3), Bot-Regel `slowGreedy`
   (Zeitlupe an, sobald ≥ 1 s Reserve und ein Gegner ≤ 75 m vom Herz ist).
 - Nachmessung: Vorrang-Regel `active` (Schild vor, solange ein Bomber ≤ 60 m vom Herz ist **oder** der Speicher ≥ 40 % hält, sonst
-  Abwehr vor – Konstante `ACTIVE_SHIELD_SHARE` im Harness), `rebuildInCalm` (zerstörte Gebäude werden in der Ruhe mit dem
+  Abwehr vor – Konstante `ACTIVE_SHIELD_SHARE` im Harness; **ersetzt in 11.3.3 B1** durch `ACTIVE_RULE`), `rebuildInCalm` (zerstörte Gebäude werden in der Ruhe mit dem
   zurückgekehrten Kristall-Relikt aus dem Gürtel wieder aufgebaut, Energie wie ein normaler Bau; Glut-Relikte sind verloren),
   `waveStats` zusätzlich mit `used` (gezogene Energie), `time`, `minEnergy`, `income` (mittlere Einnahme im Angriff), `hail` mit
   `byKind`/`watchTime`/`idleTime`/`busyTime`, Ergebnisfeld `rebuilt`.
@@ -597,6 +604,103 @@ W2 8 S + 1 B / 8 S, W3 10 S / 2 B / 8 S (gesamt 12 / 17 / 20 Gegner, Grenze 22 b
 - Regressionen in `tests/unit/m4balance.test.ts`: S1-Auszug, S2, S3 (10/10, Herz 50–75 %, Drosselung W4–W6 ≥ 7/10), S4b,
   Erzeuger-Kniffe ≥ +25 %, S6.
 
+
+#### 11.3.3 Nachbesserung (Lead-Playtest L1/L2, Review R1–R6, Balance B1, Leistung G47)
+
+**Lead-Playtest**
+- **L1 Touch-Gürtel verdeckt den Himmel – erledigt** (Regel in 3.4 „Nachbesserung L1“): 640×360 eingeklappt eine Reihe (Reihe des
+  gewählten Platzes) + Lasche „+4“, aufgeklappt 4 s; Vorwarnung/Angriff auf allen Touch-Größen kompakt (Ring 32 px im 40-px-Tippfeld,
+  ohne Lederband, Deckkraft 0,55 bis zur Berührung). Belegte Fläche oben Mitte bei 640×360 zu Fuß: 87 → 44 px Höhe (Reihe) + Lasche;
+  im Kampf nur noch vier gedämpfte Ringe. Werte `belt.combatSlotPx`, `belt.combatOpacityTouch`, `belt.fold` (ersetzt
+  `attackOpacityTouch` 0,75). Debug `state().belt.view` = `{ shownRows, folded, expanded, compact, tab }`. TT1/TT3 und M3 QA-T1 prüfen
+  eingeklappt, aufgeklappt (Überlappung, Tippziel Lasche ≥ 40 px) und kompakt (Ring 32 px, Deckkraft 0,55).
+- **L2 – erledigt:** Backend-Kennung (WebGL2/WebGPU) auf Touch nur mit `?debug`, Desktop unverändert.
+
+**Review**
+- **R1 – erledigt:** `applySave(…, inCheckpoint)` behält den vorhandenen Missions-Startstand; `saveCheckpoint` (Vorrang-Wechsel im
+  Kampf) schreibt ihn mit; „Mission neu beginnen“ in einer späteren Mission ohne Startstand beginnt **dieselbe** Mission mit der
+  jetzigen Insel neu (Herzstein voll), nie Mission 1. Tests: Unit „Review R1“ (Checkpoint laden, Speicher im Kampf, Neubeginn aus dem
+  Startstand), E2E T8b (Neuladen im Kampf, „Welle wiederholen“, Neubeginn → Sturmkante mit Startstand-Sockeln).
+- **R2 – erledigt:** `Vault.snapshot()` zählt Funken im Flug als eingelagert (Platz war beim Abflug reserviert; passt ausnahmsweise
+  nichts, wird hinter den 8 Fächern angehängt und beim Laden abgelegt – nie verloren). Test: Unit „Review R2“ (Fund gesammelt +
+  Relikt in der Truhe nach Laden, auch auf bestehendem Stapel und mit mehreren Funken).
+- **R3 – erledigt:** Kniff-Wirkungs-/Ergebnistexte aus `TUNING.progress.kniffe` formatiert (`deNum`).
+- **R4 – erledigt:** `Progress.ready`/`readyMask()` ohne Array; Herzstein-/Werkbank-Zeilen prüfen Änderungen über `Sig` (Werte statt
+  Zeichenketten je Bild).
+- **R5 – erledigt:** Fund-Aufbau (`progress.findLayout`, Moosfels mit einem Radius für Darstellung und Collider), Feil-Klang
+  (`progress.fileSoundLift`), Funken-Ablage (`vault.spillLandShare`), zweiter Flügelkranz (`windmill.rotor2SpeedMul`), Truhen-Glimmer
+  (`vault.glimmerSpin`), Wache-Glimmen (`hailTower.watchGlow`), Wache-Zielhöhe (`combat.hail.watchAimHeight`) in `tuning.ts`;
+  Bot-Reichweiten im Harness als benannte Konstanten (`BOMBER_NEAR_RANGE`, `SLOW_GREEDY_RANGE` – Bot-Regeln, keine Spielwerte).
+- **R6 – erledigt:** Abgedrehte Gegner (`countedOut`) zählen weder für die Bombenwache noch als Gruppennachbarn.
+- **Kleinigkeiten – erledigt:** Fuß-Hinweis „1–<Plätze>“; Tafel-Bestätigung in späteren Missionen „Wirklich? Zurück zum
+  Missionsbeginn“; Werkbank-Auftrag startet nicht in `lost`; `typeCount`/`atMaxCount` nur noch in `types.ts`; toter Filter in
+  `m4.spec.ts` entfernt.
+
+**B1 – „immer Schild“ war dominant (Lead-Entscheidung).** In c2391f8 war „fest Schild vor“ mit 10/10 und Herz 71 % genauso gut wie
+situatives Umschalten – die Überladung (0,9 statt 0,6 Dämpfung) kostete nur Grundlast × 1,5, bei vollem Speicher also nichts.
+
+*Gewählte Stellschraube: Die Überladung ermüdet* (`build.buildings.pylon.fatigue*`): Dauerbetrieb zählt als Last (s, gewichtet mit
+dem Überladungsgrad). Bis `fatigueHold` **12 s** wirkt sie voll, dann sinkt ihr Zusatz in `fatigueFade` **6 s** auf `fatigueFloor`
+**0,5** (Dämpfung 0,9 → 0,75); ohne Überladung erholt sie sich mit `fatigueRecover` **4 s/s** (nach 3 s Abwehr vor wieder frisch).
+Die Grundlast × 1,5 läuft weiter. Ausgleich: Sturmkante W4–W6 `hpMul` 1,45 → **1,3** (die Dauer-Überladung trug vorher die Mission).
+
+*Warum diese und nicht die anderen:* **Höhere Grundlast** (gemessen × 3 / 5 / 8) trifft situatives Spiel genauso – in der
+Sturmkante sind fast immer Bomber nah –, ab × 5 verlieren alle Spielweisen die Mission und die knappe Festung kippt (situativ −15 %
+schlechter als statisch). **Energie je abgefangenem Schaden** verteuert genau die Momente, in denen auch der situative Spieler
+schaltet, und unterscheidet „immer“ nicht von „im richtigen Moment“. Die **Ermüdung** bestraft nur den Dauerbetrieb und belohnt den
+Rhythmus, der sich gut anfühlt: Bomber über der Insel → Schild vor, Kuppel leuchtet auf; Welle der Schwärmer → Abwehr vor, Kuppel
+erholt sich. Lesbar ohne Erklärung über das Kuppel-Leuchten (folgt der *wirksamen* Überladung `boostEff`), dazu einmal je Mission
+der Toast „Überladung ermüdet – kurz Abwehr vor, dann ist sie wieder frisch“.
+
+*Hinweis zu Beginn der Sturmkante:* Zu Beginn der ersten Vorwarnung in Mission 2 kommt einmal je Missionsbeginn (Toast-Warteschlange,
+direkt hinter dem Vorwarnungs-Toast mit Vorrang) „Bomber über der Insel: Schild vor [V] – die Überladung ermüdet, dazwischen Abwehr
+vor“ (`missions.m2.prioHintTime` 5 s).
+
+*Aktiver Spieler im Harness (Regel `active`, ersetzt „Schild vor bei Bomber ≤ 60 m oder Speicher ≥ 40 %“):* Schild vor, solange eine
+Bombe fällt oder ein Bomber ≤ 25 m (horizontal) vom Herz ist; ist die Überladung ermüdet, Abwehr vor, bis die Last ≤ 50 % von
+`fatigueHold` ist (`ACTIVE_RULE`). Robustheit der Regel (nur Reichweite variiert): 20 m 10/10 · 76 %, 25 m 10/10 · 73 %, 30 m
+10/10 · 72 %, 35 m 10/10 · 76 %, 45 m 10/10 · 69 %.
+
+**Messtabelle B1** (Seeds 1–10, Herz am Ende in % von 800; „vorher“ = c2391f8):
+
+| Szenario | Ziel | vorher | nachher | erfüllt |
+|---|---|---|---|---|
+| M2 situativ (`active`, S3) | 10/10, Herz 50–75 % | 10/10, 71 % | **10/10, 73 %** (66–77) | ja |
+| M2 fest Schild | situativ ≥ +10 Pp oder ≥ +2 Siege | 10/10, 71 % (Δ 0) | 10/10, **38 %** (26–48) → **Δ 35 Pp** | ja |
+| M2 fest Abwehr („nie umschalten“) | darf verlieren | 2/10, 1 % | 8/10, 12 % (Δ 61 Pp) | ja |
+| M2 M3.1-Regel `bomber60` (Info) | – | 10/10, 70 % | 10/10, 43 % (hält zu lange – ermüdet) | – |
+| knappe Festung (M3.1 6.4) | situativ ≥ 15 % besser als beste statische | Abwehr 144 / Schild 187 / situativ 69 → 52 % | Abwehr 144 / Schild 206 / situativ 73 → **49 %** | ja |
+| M3.1 M1 passiv | verliert W5 ≥ 8/10 | 10/10 | **10/10** (bitgleich, keine Kuppel) | ja |
+| M3.1 M5 aktiv `bomber60` | 10/10, Herz ≥ 40 % | 10/10, 67 % (min 57) | **10/10, 65 %** (min 55) | ja |
+| M3.1 M6 nie umschalten | Abstand ≥ 10 Pp | 37 % → Δ 30 Pp | 37 % → **Δ 27 Pp** | ja |
+| M3.1 Vorwarnzeit (Tabelle 6.4.2) | ≥ 8 s überall | kürzeste wie vorher | unverändert bis auf M4 Festung Schild ab Vorwarnung, Abwehr: min 22,9 → 11,6 s; alle ≥ 8 s, nie ohne Vorwarnung | ja |
+| M3.1 M9 Robustheit | M1/M5 halten | M5 61–66 % | M5 59–63 % | ja |
+
+**Folgen für die M4-Ziele (Nachmessung erneut, `npm run balance -- tests/sim/m4.test.ts`):**
+
+| # | Ziel | nachher (11.3.3) | erfüllt |
+|---|---|---|---|
+| S1 | ~~bitgleich~~ (aufgegeben, Lead) – M3.1-Ziele halten | M1 bitgleich, Rest siehe Tabelle B1 | ja |
+| S2 | passiv verloren bis W3 ≥ 8/10 | 9/10 (L3 ×9, L4 ×1) | ja |
+| S3 | 10/10, Herz 50–75 %, Abwehr-Drossel Ø ≤ 20 s | 10/10, 73 %, Abwehr-Drossel 0/0/0/0/0/9,8 s, Drosselung W4–6 in 8/10 | ja |
+| S3 fest | (N, Nachmessung) Drosselung W4–6 ≥ 7/10 | Schild 6/10, Abwehr 3/10 – **ersetzt** durch das B1-Ziel (feste Stellung verliert jetzt am Herz, nicht an der Energie) | ersetzt |
+| S4 | ≥ 8/10; W4+W6 Hagel ≥ 15 % weniger | 10/10 (Herz 18 %); Hagel **18 %** weniger | ja |
+| S4b | gegen Schwärmer Turm besser | Turm 22 % weniger Gebäudeschaden | ja |
+| S5 | Drossel × ≥ 2, W5/W6 ≥ 6/10, ≥ 8/10 gewonnen | × 3,9; 10/10; **8/10** gewonnen (Herz 17 %); Erzeuger-Kniffe +32 % | ja (knapp) |
+| S6 | 1,0–1,8 je Überflug; Herz −25 … −65 % | Sockel 7 1,50 / −64 %, Sockel 2 1,25 / −57 % (unverändert) | ja |
+| S7 | ≤ 60 %; Energie ≥ +25 % | 0 %; +6 % (unverändert) | teilweise (wie 11.3.2) |
+| S8 | a) ≤ 10 %, b) ≤ 15 %, Δ ≥ 2 Pp | a) max 10,0 %, b) max 14,2 %, Δ 3,1 Pp; Siege a) 5/10 b) 5/10 (Info: ohne Erzeuger-Kniffe wie S5 knapp) | ja |
+| S9 | S3 hält; Abwägung ≥ 4/6 | S3 hält 6/6 (10/10, 65–75 %); Abwägung 5/6 (verfehlt `reload` 1,55: 13 %) | ja |
+| S10 | ≥ 8/10, 0, ≤ 35 % | 10/10, 0, 6 % | ja |
+
+Regressionen: `tests/unit/m4balance.test.ts` (S1-Auszug neu gefasst, B1 situativ vs. feste Stellung), `tests/unit/m31energy.test.ts`
+(Ermüdung: voll bis 12 s, Abfall auf 0,5, Erholung), `tests/unit/m3balance.test.ts` (M5, knappe Festung) unverändert grün.
+
+**G47 Leistung (Mission 2 Welle 6, 24 Gegner gleichzeitig – 16 Bomber + 8 Schwärmer, Pool laufend aufgefüllt –, 2 Hageltürme,
+Kuppel, Automaten):** Playwright `advanceQuiet` (voller Spiel-Tick ohne Zeichnen: Simulation, Kampf, Hagel, Ansichten, HUD),
+Chromium/SwiftShader im Container, 6 Blöcke à 300 Ticks: **Ø 0,45–0,82 ms/Tick**, Spitzen 2,1–4,2 ms. Reines Harness (Node, nur
+Systeme): ≈ 0,03 ms/Tick. Unter der Grenze 1,5 ms – keine Optimierung nötig; die Bildrate auf dem Pixel 7 bleibt Playtest (Zeichnen).
+
 ---
 
 ## 12. Speicherstand (Version 4)
@@ -673,6 +777,7 @@ Gebäudenamen, Grafik, Musik oder UI des Vorbilds; alle Begriffe in Driftholm (�
 | Stärkere Energieerzeugung | Im Vorbild gab es Kraftwerke/Erzeuger (M2 11 [Q5, Q7]); Ausbau: **unbekannt** | Erzeuger als Schlüssel der Wirtschaft | Ausbau als Kniff, damit der Energiedruck aus M3.1 eine Antwort bekommt, die man sich verdient |
 | Zeitsteuerung | Im Vorbild **nicht belegt** (M2 11) | – | eigene Mechanik; jetzt mit ausbaubarer Reserve |
 | Mehrere Missionen nacheinander | Genre-Standard; Kampagnenstruktur des Vorbilds im Detail **unbekannt** | Missionsfolge mit übernommener Insel | Missions-Startstand statt Neustart der ganzen Kampagne (Frust vermeiden, GDD 5) |
+| Schild-Überladung ermüdet (11.3.3 B1) | Ob das Vorbild Schilde überladen oder ermüden ließ: **unbekannt** (keine Quelle). Genre-üblich: begrenzte Spezialfähigkeiten mit Abklingzeit/Hitze | begrenzte Dauer einer starken Abwehr | weiche Ermüdung statt harter Abklingzeit (kein Abschalten, nur Wirkung sinkt; Erholung durch Umschalten) – macht den Vorrang zur wiederkehrenden Entscheidung statt zur Dauerstellung |
 
 Übernommen werden nur Mechaniken; Formen, Symbole, Klänge, Begriffe und HUD sind eigen (ESSENCE 6.5, ART-DIRECTION).
 
@@ -731,8 +836,8 @@ Gebäudenamen, Grafik, Musik oder UI des Vorbilds; alle Begriffe in Driftholm (�
 | G13 | Tasten 6–8 öffnen die Bauansicht mit freigeschaltetem Platz; gesperrter Platz: keine Bauansicht, Hinweis höchstens 1× je 3 s Echtzeit; Steuerkreuz ←/→ überspringt gesperrte | ja |
 | G14 | Nach `stack` Stufe 1: Stapellimit 5, 6. Aufnahme derselben Art scheitert („Stapel voll“), Anzeige „n/5“; bestehende Stapel bleiben; Truhe übernimmt das Limit | ja |
 | G15 | Neuer Platz hängt rechts an; Plätze 1–5 behalten Inhalt und Position | ja |
-| G16 | **Touch 640×360**, zu Fuß in `calm` und in `attack` mit Randmarkern: Gürtel 2 × 4 (Reihe 1 = Plätze 1–4); jedes Feld ≥ 40 × 40 px; Abstand ≥ 4 px (Bounding-Box) zu Pause, Zeitschalter, Weiche (auch aufgeklappt in Zeitlupe mit Prognose-Text), Energieleiste inkl. Wellenzeile und Kerben-Symbolen, Herz-Medaillon, Trefferbox, Kontextknopf (längster Text, Breite ≤ 160 px), „⚙“, Toast, Feuer/Sprung/Zoom/Turm-Knöpfen; Randmarker ≥ 56 px | ja |
-| G17 | **Touch 844×390 und Pixel 7 quer (863×360):** Gürtel einreihig 8 Felder, gleiche Prüfungen wie G16 | ja |
+| G16 | **Touch 640×360**, zu Fuß in `calm` und in `attack` mit Randmarkern: Gürtel 2 × 4 (Reihe 1 = Plätze 1–4), **eingeklappt eine Reihe + Lasche, aufgeklappt 4 s beide Reihen (L1)**; im Kampf Ring 32 px, Deckkraft 0,55; jedes Feld ≥ 40 × 40 px; Abstand ≥ 4 px (Bounding-Box) zu Pause, Zeitschalter, Weiche (auch aufgeklappt in Zeitlupe mit Prognose-Text), Energieleiste inkl. Wellenzeile und Kerben-Symbolen, Herz-Medaillon, Trefferbox, Kontextknopf (längster Text, Breite ≤ 160 px), „⚙“, Toast, Feuer/Sprung/Zoom/Turm-Knöpfen; Randmarker ≥ 56 px | ja |
+| G17 | **Touch 844×390 und Pixel 7 quer (863×360):** Gürtel einreihig 8 Felder (keine Lasche), im Kampf kompakt wie G16, gleiche Prüfungen wie G16 | ja |
 | G18 | Layout konstant: Feld-Rechtecke (`belt.rects`) vor und nach `completeKniff('beltSlot', 3)` gleich (± 0 px); `belt.layout` ändert sich nur bei Größenänderung | ja |
 | G19 | Touch-Bauansicht (alle drei Größen), mit Truhenhaus: Leiste einreihig unten mit Reiter „Truhe“, Abstand ≥ 12 px zu „Ablegen/Einlagern“ und „Bauen ✓“; Kamerahöhe ≤ 50 m; kein Sockel-Marker unter einem Bedienelement; kleinster Sockelabstand ≥ `touchHitPx` | ja |
 | G20 | Touch: Gebäudemenü oder Werkbank-Tafel offen → Gürtel ausgeblendet; Tafel überlappt ✕ und Kontextknopf nicht; Zeilen ≥ 48 px; Toast bei 640×360 zu Fuß bei `top` ≥ Gürtel-Unterkante + 6 px | ja |
@@ -779,10 +884,10 @@ Gebäudenamen, Grafik, Musik oder UI des Vorbilds; alle Begriffe in Driftholm (�
 | G41 | v4 speichern/laden (`?test&save`): Kniffe, Auftrag (Fortschritt ± 0,01, `drawn` ± 0,1), Truhe, Funde, `missionId`, `missionStart`; Platzzahl/Stapellimit/Reserve stimmen mit den Kniffen überein | ja |
 | G42 | Migration v3 (Welle 3 überstanden) → `reserve` learned = done = 1, Kniffe von W1 als gelernt; v3 in `won` → Truhenhaus-Relikt am Herzstein; Bauten/Gürtel erhalten | ja |
 | G43 | Härtung: `done > learned`, `learned > levels`, unbekannte IDs, Truhe mit 20 Fächern, Stapel 50, `missionId 'x'`, verschachtelter `missionStart` → begrenzt bzw. verworfen, kein Fehler, nichts gelöscht außer über `maxDropped` | ja |
-| G44 | Balance S2, S3, S6 erfüllt (Unit `m4balance`), S1 bitgleich | ja |
+| G44 | Balance S2, S3, S6 erfüllt (Unit `m4balance`); ~~S1 bitgleich~~ → M1 bitgleich, M3.1-Ziele M1/M5/M6/Entscheidung halten, B1 situativ ≥ beste feste Stellung + 10 Pp (11.3.3) | ja |
 | G45 | Balance S4, S5, S7–S10 erfüllt bzw. Abweichung mit Begründung in 11.3 dokumentiert | Messung |
 | G46 | Regression: M1 A1–A16, M2 B1–B62, M3 C1–C61 (C17/C19 angepasst), M3.1 E1–E34 (E19 mit 8 Feldern) bestanden | ja |
-| G47 | Leistung M2 Welle 6 (24 Gegner gleichzeitig, 2 Hageltürme, Salven): Desktop-Referenz 60 FPS, Smartphone ≥ 45 FPS bei 1×; Partikel ≤ `maxParticles` | Playtest |
+| G47 | Leistung M2 Welle 6 (24 Gegner gleichzeitig, 2 Hageltürme, Salven): Desktop-Referenz 60 FPS, Smartphone ≥ 45 FPS bei 1×; Partikel ≤ `maxParticles`; Spiel-Tick ohne Zeichnen ≤ 1,5 ms (gemessen 11.3.3) | Playtest |
 | G48 | Spielgefühl: Fortschritt fühlt sich verdient an; Werkbank ist eine echte Wahl gegen Bau/Reparatur; 8er-Gürtel am Handy treffsicher; Hagelturm und Bombenwache sind ohne Erklärung lesbar | Playtest |
 
 ---
