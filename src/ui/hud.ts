@@ -1,4 +1,4 @@
-import { TUNING } from '../config/tuning';
+import { TUNING, type EnergyCircle } from '../config/tuning';
 import type { BeltSlot } from '../systems/belt';
 import type { Mark } from '../systems/buildView';
 import type { MenuHeader, MenuRow } from '../systems/buildingMenu';
@@ -17,6 +17,36 @@ const FIGURE = '<svg viewBox="0 0 24 24"><circle cx="12" cy="5.5" r="3.2" fill="
 const HOURGLASS = '<svg viewBox="0 0 16 22"><path d="M2 1h12M2 21h12M3 1c0 6 5 7 5 10S3 15 3 21M13 1c0 6-5 7-5 10s5 4 5 10" fill="none" stroke="currentColor" stroke-width="2"/></svg>';
 const NO_POWER = '<svg viewBox="0 0 24 24"><path d="M13 2L5 13h6l-2 9 8-11h-6z" fill="currentColor"/><path d="M3 3l18 18" stroke="#c8452f" stroke-width="2.6"/></svg>';
 
+/** M3.1: Symbole der Energie-Kreise (eigene Prägesymbole: Geschützrohr, Kuppelbogen, Schraubenschlüssel). */
+export const CIRCLE_ICONS: Record<EnergyCircle, string> = {
+  defense: '<svg viewBox="0 0 24 24"><rect x="3" y="14" width="11" height="7" rx="2" fill="currentColor"/><path d="M9 15L20 6" stroke="currentColor" stroke-width="3.4" stroke-linecap="round"/></svg>',
+  shield: '<svg viewBox="0 0 24 24"><path d="M3 19a9 9 0 0 1 18 0" fill="none" stroke="currentColor" stroke-width="2.6"/><path d="M7 19a5 5 0 0 1 10 0" fill="none" stroke="currentColor" stroke-width="1.6" opacity=".6"/><path d="M2 20h20" stroke="currentColor" stroke-width="2"/></svg>',
+  maintenance: '<svg viewBox="0 0 24 24"><path d="M14.5 3.5a5 5 0 0 0-5.2 6.6L3.6 15.8a2 2 0 0 0 2.8 2.8l5.7-5.7a5 5 0 0 0 6.6-5.2l-3 3-2.6-.6-.6-2.6z" fill="currentColor"/></svg>',
+};
+export const CIRCLE_NAMES: Record<EnergyCircle, string> = { defense: 'Abwehr', shield: 'Schild', maintenance: 'Wartung' };
+
+/** M3.1: Energie-Weiche (Spezifikation M3-1 4.7) – vom Spiel je Bild befüllt (Objekte wiederverwendet). */
+export interface PrioCircleHud {
+  circle: EnergyCircle; rank: number;
+  /** full = voll versorgt · throttled = gedrosselt · idle = kein Bedarf */
+  state: 'full' | 'throttled' | 'idle';
+  warn: boolean; held: number;
+  /** Versorgung 0..100 (%) und Prognose (s) oder −1 */
+  pct: number; eta: number;
+}
+export interface PrioHud {
+  visible: boolean; priority: EnergyCircle; expanded: boolean; touch: boolean;
+  /** Touch in Turm/Gleiter: gedimmt */
+  dim: boolean;
+  /** Kampf (Kerben scharf) */
+  combat: boolean;
+  circles: PrioCircleHud[];
+  /** Kerben: Schwelle als Anteil der Kapazität je Kreis (Rang 1 = keine Kerbe) */
+  notch: Record<EnergyCircle, number>;
+  /** stärkster Verbraucher bei Drosselung (Symbol vor der Bilanz) oder null */
+  flow: EnergyCircle | null;
+}
+
 /** Gleiter-HUD (M3 8.1): Geschwindigkeit, Boost, MG-Hitze, HP; Fadenkreuz in Konvergenzentfernung, Lenkpunkt der Maus. */
 export interface GliderHud {
   speed: number; speedMax: number; boosting: boolean; boost: number; heat: number; overheated: boolean; hp: number;
@@ -29,6 +59,8 @@ export interface GliderHud {
 export interface HudState {
   mode: 'foot' | 'turret' | 'glider';
   fuel: number; heat: number; overheated: boolean; turretStarved: boolean;
+  /** M3.1: Grund des Notbetriebs (Kreis mit Vorrang) oder null */
+  starveReason: EnergyCircle | null;
   score: number; barrel?: { x: number; y: number } | null; gamepad: boolean; touch: boolean;
   /** Beschriftung des Zählers oben rechts: „Treffer“ (Übungsballons) bzw. „Räuber besiegt:“ (Mission läuft) */
   scoreLabel: string;
@@ -143,6 +175,23 @@ export class Hud {
   private reticle = $('glider-reticle');
   private steerDot = $('glider-steer');
   private ghSig = '';
+  private prioEl = $('prio');
+  private prioList = document.createElement('div');
+  private prioEta = document.createElement('div');
+  private notchesEl = $('energy-notches');
+  private flowEl = $('energy-flow');
+  private heartWrench = $('heart-wrench');
+  private prioBtns: { el: HTMLElement; dot: HTMLElement; cnt: HTMLElement; label: HTMLElement; circle: EnergyCircle; cls: string; held: number; text: string }[] = [];
+  private notchEls: { el: HTMLElement; circle: EnergyCircle; left: string; cls: string }[] = [];
+  private prioTouch: boolean | null = null;
+  private prioCls = '';
+  private prioFlow: EnergyCircle | null | undefined = undefined;
+  private prioTouchTimer = 0;
+  private wrenchOn = false;
+  /** Touch/Maus tippt auf ein Kreis-Symbol der Weiche (Code der Aktion) */
+  onPrioPress: ((circle: EnergyCircle, down: boolean) => void) | null = null;
+  /** Touch tippt auf das Herz-Medaillon */
+  onHeartTap: (() => void) | null = null;
   /** Touch/Maus wählt einen Knopf der Sieg-/Niederlage-Tafel */
   onPanelButton: ((index: number) => void) | null = null;
   /** Touch/Maus tippt auf eine Menüzeile */
@@ -198,6 +247,114 @@ export class Hud {
       const b = (e.target as HTMLElement).closest('.pn-btn') as HTMLElement | null;
       if (b) this.onPanelButton?.(Number(b.dataset.i));
     });
+    // M3.1: Energie-Weiche (drei Kreis-Symbole, aufklappbare Liste) und Kerben
+    this.prioList.className = 'plist';
+    for (const c of TUNING.energy.priority.order) {
+      const el = document.createElement('button');
+      el.type = 'button';
+      el.className = 'pc';
+      el.dataset.c = c;
+      el.innerHTML = `<span class="pi">${CIRCLE_ICONS[c]}</span><i class="dot"></i><b class="cnt"></b>`;
+      const label = document.createElement('div');
+      label.className = 'pl';
+      label.dataset.c = c;
+      this.prioList.appendChild(label);
+      el.addEventListener('pointerdown', (e) => {
+        e.preventDefault(); e.stopPropagation();
+        this.prioTouchTimer = TUNING.energy.priority.touchFullTime;
+        this.onPrioPress?.(c, true);
+      });
+      const up = (e: PointerEvent) => { e.preventDefault(); e.stopPropagation(); this.onPrioPress?.(c, false); };
+      el.addEventListener('pointerup', up);
+      el.addEventListener('pointercancel', up);
+      el.addEventListener('contextmenu', (e) => e.preventDefault());
+      this.prioEl.appendChild(el);
+      this.prioBtns.push({ el, dot: el.querySelector('.dot')!, cnt: el.querySelector('.cnt')!, label, circle: c, cls: '', held: -1, text: '' });
+      const n = document.createElement('i');
+      n.className = 'notch';
+      n.dataset.c = c;
+      n.innerHTML = CIRCLE_ICONS[c];
+      n.style.transition = `left ${TUNING.energy.priority.notchMoveTime}s ease-in-out`;
+      this.notchesEl.appendChild(n);
+      this.notchEls.push({ el: n, circle: c, left: '', cls: '' });
+    }
+    this.prioEl.appendChild(this.prioList);
+    this.prioEta.className = 'peta';
+    this.prioEl.appendChild(this.prioEta);
+    this.prioEl.addEventListener('pointerdown', (e) => e.stopPropagation());
+    this.heartWrench.innerHTML = CIRCLE_ICONS.maintenance;
+    this.heartMedal.addEventListener('pointerdown', (e) => {
+      if (!document.body.classList.contains('touch-mode')) return;
+      e.preventDefault(); e.stopPropagation();
+      this.onHeartTap?.();
+    });
+  }
+
+  /** M3.1: Energie-Weiche, Kerben, Fluss-Symbol (schreibt nur bei Änderung). */
+  setPriority(p: PrioHud, dt: number) {
+    // Touch: Weiche unter den Zeitschalter (oben links), sonst rechts an der Energieleiste
+    if (p.touch !== this.prioTouch) {
+      this.prioTouch = p.touch;
+      if (p.touch) this.root.appendChild(this.prioEl);
+      else this.energyBox.insertBefore(this.prioEl, this.timeBox);
+    }
+    this.prioTouchTimer = Math.max(0, this.prioTouchTimer - dt);
+    const dim = p.dim && this.prioTouchTimer <= 0;
+    const cls = `${p.visible ? '' : 'gone'} ${p.expanded ? 'expanded' : ''} ${dim ? 'dim' : ''} ${p.combat ? 'combat' : 'calm'}`;
+    if (cls !== this.prioCls) { this.prioCls = cls; this.prioEl.className = cls; }
+    for (let i = 0; i < this.prioBtns.length; i++) {
+      const b = this.prioBtns[i];
+      const c = p.circles[i];
+      const bc = `pc r${c.rank} ${c.state}${c.warn ? ' warn' : ''}${c.held > 0 ? ' held' : ''}${c.circle === p.priority ? ' first' : ''}`;
+      if (bc !== b.cls) { b.cls = bc; b.el.className = bc; }
+      if (c.held !== b.held) { b.held = c.held; b.cnt.textContent = c.held > 0 ? String(c.held) : ''; }
+      if (p.expanded) {
+        const name = CIRCLE_NAMES[c.circle];
+        let text: string;
+        if (c.state === 'idle') text = `${name}: kein Bedarf`;
+        else if (c.state === 'throttled') text = `${name}: ${c.pct} %`;
+        else if (c.eta >= 0) text = `${name} drosselt in ${Math.floor(c.eta / 60)}:${String(Math.floor(c.eta % 60)).padStart(2, '0')}`;
+        else text = `${name}: ${c.pct} %`;
+        if (c.held > 0) text += ` · ${c.held} wartet`;
+        if (text !== b.text) { b.text = text; b.label.textContent = text; }
+        b.label.className = `pl ${c.state}${c.warn ? ' warn' : ''}`;
+      }
+    }
+    for (let i = 0; i < this.notchEls.length; i++) {
+      const n = this.notchEls[i];
+      const f = p.notch[n.circle];
+      const vis = f > 0;
+      const left = vis ? `${(f * 100).toFixed(2)}%` : '';
+      if (left !== n.left) { n.left = left; if (vis) n.el.style.left = left; }
+      const c = p.circles[i];
+      const nc = `notch${vis ? '' : ' gone'}${c.warn ? ' warn' : ''}${c.state === 'throttled' ? ' throttled' : ''}`;
+      if (nc !== n.cls) { n.cls = nc; n.el.className = nc; }
+    }
+    if (p.flow !== this.prioFlow) {
+      this.prioFlow = p.flow;
+      this.flowEl.innerHTML = p.flow ? CIRCLE_ICONS[p.flow] : '';
+    }
+  }
+  /** Bildschirm-x der Kerben (Debug-API) */
+  notchPositions(): { circle: EnergyCircle; x: number }[] {
+    return this.notchEls.filter((n) => !n.el.classList.contains('gone')).map((n) => {
+      const r = n.el.getBoundingClientRect();
+      return { circle: n.circle, x: r.left + r.width / 2 };
+    });
+  }
+  /** Rechteck des Energiebalkens (Debug-API, Kerben-Prüfung) */
+  energyBarRect() { const r = $('energy-bar').getBoundingClientRect(); return { x: r.x, y: r.y, w: r.width, h: r.height }; }
+  /** Rang-1-Vorwarnung „Speicher leer in 0:08“ unter der Weiche ('' = aus). */
+  setPrioEta(text: string) { if (this.prioEta.textContent !== text) this.prioEta.textContent = text; }
+  get prioEtaText() { return this.prioEta.textContent ?? ''; }
+  get prioExpanded() { return this.prioEl.classList.contains('expanded'); }
+  get prioVisible() { return !this.prioEl.classList.contains('gone'); }
+
+  /** M3.1 3.2: Schraubenschlüssel am Herz-Medaillon (Herzstein beschädigt in Ruhe). */
+  setHeartWrench(on: boolean) {
+    if (on === this.wrenchOn) return;
+    this.wrenchOn = on;
+    this.heartWrench.classList.toggle('on', on);
   }
 
   /** Herz-Medaillon: Anteil 0..1, Prozenttext, Farbe, Treffer-Blitz, Warnzustand. */
@@ -289,10 +446,10 @@ export class Hud {
     if (t >= 0) this.holdRing.style.setProperty('--hold', String(Math.min(1, t)));
   }
 
-  toast(text: string) {
+  toast(text: string, time: number = TUNING.ui.toastTime) {
     this.toastEl.textContent = text;
     this.toastEl.classList.add('show');
-    this.toastTimer = TUNING.ui.toastTime;
+    this.toastTimer = time;
   }
   get toastVisible() { return this.toastTimer > 0; }
   get toastText() { return this.toastTimer > 0 ? this.toastEl.textContent ?? '' : ''; }
@@ -309,7 +466,7 @@ export class Hud {
     this.heatFill.style.transform = `scaleX(${s.heat})`;
     this.heat.classList.toggle('over', s.overheated);
     this.heat.classList.toggle('starved', s.turretStarved);
-    const ht = s.turretStarved ? 'Notbetrieb' : 'Hitze';
+    const ht = s.turretStarved ? (s.starveReason ? `Notbetrieb – ${CIRCLE_NAMES[s.starveReason]} hat Vorrang` : 'Notbetrieb') : 'Hitze';
     if (this.heatText.textContent !== ht) this.heatText.textContent = ht;
     this.crosshair.style.opacity = s.mode === 'turret' ? '1' : '0';
     if (s.barrel && s.mode === 'turret') {

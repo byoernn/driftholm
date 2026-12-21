@@ -1,6 +1,6 @@
 import * as THREE from 'three/webgpu';
 import RAPIER from '@dimforge/rapier3d-compat';
-import { TUNING } from './config/tuning';
+import { TUNING, type EnergyCircle } from './config/tuning';
 import { isTouchDevice, TOUCH_CODES, type TouchContext } from './input/touch';
 import { BELT_ACTIONS, Input, requestPointerLockSafe, type Action } from './input/input';
 import { FOOT_QUERY_GROUPS, ROCK_GROUPS } from './core/physicsGroups';
@@ -21,9 +21,9 @@ import { GliderSim, forwardOf, type CastHit, type GliderInput } from './systems/
 import { CombatSim, type CombatEvent } from './systems/combat';
 import { Mission, type MissionEvent } from './systems/mission';
 import { crackStage, heartPercent, mss } from './systems/heart';
-import { Hud, newWorldLabel, type EdgeMarker, type EnemyBar, type HudState, type WorldLabel } from './ui/hud';
+import { CIRCLE_NAMES, Hud, newWorldLabel, type EdgeMarker, type EnemyBar, type HudState, type PrioHud, type WorldLabel } from './ui/hud';
 import { Sfx } from './audio/audio';
-import { BaseSim, type SimEvent, type SpawnPoint } from './systems/base';
+import { BaseSim, CIRCLES, type SimEvent, type SpawnPoint } from './systems/base';
 import { BaseView } from './world/baseView';
 import { RelicsView } from './world/relicsView';
 import { CrownFade } from './world/crownFade';
@@ -176,9 +176,16 @@ async function boot() {
   const gliderView = new GliderView(scene);
   /** Debug: Gleiter-Eingabe überschreiben (gliderInput) */
   let gliderOverride: GliderInput | null = null;
-  try { glider.invertPitch = localStorage.getItem('driftholm.opt.invertPitch') === '1'; } catch { /* egal */ }
+  // M3.1 8: gespeicherte Wahl des Spielers gilt; fehlt sie, der Standard aus tuning.ts (Flugzeug-Logik)
+  try {
+    const v = localStorage.getItem('driftholm.opt.invertPitch');
+    glider.invertPitch = v === '1' ? true : v === '0' ? false : TUNING.glider.invertPitch;
+  } catch { /* egal */ }
   // ?test: Mission angehalten, damit M1/M2-Tests unverändert laufen (M3 14)
   mission.paused = testMode;
+  // M3.1 3.2: Auto-Wartung und Ruhebetrieb der Kuppeln – im Testmodus aus (M2-Verhalten), per Debug schaltbar
+  sim.autoMaintenance = !testMode && TUNING.maintenance.autoInCalm;
+  sim.calmRules = !testMode;
   const combatView = new CombatView(scene, touchDevice);
 
   const player = new Player(RAPIER, world, spawn);
@@ -275,9 +282,9 @@ async function boot() {
     sfx.start();
     if (pendingToast) { hud.toast(pendingToast); pendingToast = ''; }
   };
-  // Pausemenü: Schalter „Gleiter: Nicken umkehren“ (M3 6.5), eigener Speicherschlüssel
+  // Pausemenü: Schalter „Gleiter-Nicken“ (M3 6.5, M3.1 8), eigener Speicherschlüssel
   const invertBtn = document.getElementById('opt-invert');
-  const invertLabel = () => { if (invertBtn) invertBtn.textContent = `Gleiter: Nicken umkehren – ${glider.invertPitch ? 'an' : 'aus'}`; };
+  const invertLabel = () => { if (invertBtn) invertBtn.textContent = glider.invertPitch ? 'Gleiter-Nicken: Flugzeug (hoch = runter)' : 'Gleiter-Nicken: Direkt (hoch = hoch)'; };
   invertLabel();
   invertBtn?.addEventListener('click', (e) => {
     e.stopPropagation();
@@ -388,6 +395,15 @@ async function boot() {
     return Math.hypot(p.x - glider.f.x, p.z - glider.f.z) <= GL.boardRange + GL.padHintExtra;
   };
   let nearGliderNow = false;
+  /** M3.1 5: Halten von E/Y am Steg (≥ 0 = läuft, Echtzeit) */
+  let gliderHoldT = -1;
+  const orderGlider = () => {
+    const rebuild = sim.glider.state === 'rebuilding';
+    if (!sim.orderGlider()) return false;
+    sfx.woodClick();
+    hud.toast(rebuild ? `Nachbau läuft · ${GL.rebuildCost} E` : 'Gleiter wird repariert');
+    return true;
+  };
   const enterGlider = (): boolean => {
     if (!glider.board()) return false;
     closeOverlays();
@@ -470,7 +486,7 @@ async function boot() {
             leaveGlider({ x: e.x, y: e.y, z: e.z }, { x: e.vx * GL.bailSpeedFactor, y: GL.ejectUpSpeed, z: e.vz * GL.bailSpeedFactor });
             rig.addShake(GL.fx.destroyShake);
           }
-          hud.toast(`Gleiter zerstört – Nachbau am Steg (${GL.rebuildCost} E)`);
+          hud.toast(sim.isHeldAuto() ? 'Gleiter zerstört – Nachbau nach der Welle' : `Gleiter zerstört – Nachbau am Steg (${GL.rebuildCost} E)`);
           saveDirty = true;
           break;
         }
@@ -502,7 +518,7 @@ async function boot() {
   /** Kamera-Ziel vor dem Einpassen (Inselmitte, zur Figur hin verschoben) */
   const viewBaseFocus = { x: 0, y: 0, z: 0 };
   /** Touch-Bedienflächen der Bauansicht (CSS-px), die keinen Sockel-Marker verdecken dürfen (B13). */
-  const TOUCH_BLOCKERS = ['#belt', '#energy', '.time-switch', '.tbtn-pause', '.tbtn-cancel', '.tbtn-confirm', '.tbtn-drop', '#view-info'];
+  const TOUCH_BLOCKERS = ['#belt', '#energy', '.time-switch', '.tbtn-pause', '.tbtn-cancel', '.tbtn-confirm', '.tbtn-drop', '#view-info', '#prio'];
   const touchBlockers = (): PxRect[] => {
     const out: PxRect[] = [];
     for (const sel of TOUCH_BLOCKERS) {
@@ -583,6 +599,59 @@ async function boot() {
   /** M2: keine Gegner. */
   const enemiesActive = () => mission.enemiesActive;
 
+  // ---------- M3.1: Energie-Vorrang ----------
+  const PRI = TUNING.energy.priority;
+  /** Hinweis „[T] Zeitlupe · [V] Vorrang“ schon gezeigt (einmal je Mission) */
+  let prioHintShown = false;
+  let prioHintText = '';
+  let prioHintUntil = -1;
+  /** Drossel-Toast je Kreis und Welle, Klang-Sperre je Kreis (Echtzeit) */
+  const prioToasted = [false, false, false];
+  const prioSoundAt = [-1e9, -1e9, -1e9];
+  let warnTickTimer = 0;
+  /** Herzstein-Erinnerung in dieser Ruhephase schon gezeigt */
+  let heartReminded = false;
+  const prioKey = () => (input.usingTouch ? '' : input.usingGamepad ? ' [View]' : ' [V]');
+  const setPriority = (c: EnergyCircle) => {
+    sim.setPriority(c);
+    sfx.leverClack();
+    hud.toast(`Vorrang: ${CIRCLE_NAMES[c]}`, PRI.switchToastTime);
+    saveDirty = true;
+  };
+  /** V / View weiterschalten, Symbol antippen/anklicken wählt direkt – in allen Modi, nicht in Pause/Tafeln (Aufrufer). */
+  const handlePriority = () => {
+    if (input.pressed('priorityNext')) setPriority(CIRCLES[(CIRCLES.indexOf(sim.priority) + 1) % CIRCLES.length]);
+    if (input.pressed('priorityDefense')) setPriority('defense');
+    if (input.pressed('priorityShield')) setPriority('shield');
+    if (input.pressed('priorityMaintenance')) setPriority('maintenance');
+  };
+  const PRIO_CODES: Record<EnergyCircle, string> = { defense: TOUCH_CODES.prioDefense, shield: TOUCH_CODES.prioShield, maintenance: TOUCH_CODES.prioMaint };
+  hud.onPrioPress = (c, down) => {
+    // Maus: nur bei freiem Zeiger (gesperrter Zeiger klickt ins Spiel); Touch immer
+    if (down && !input.usingTouch && input.pointerLocked) return;
+    input.simulate(PRIO_CODES[c], down);
+  };
+  hud.onHeartTap = () => {
+    if (paused || panel !== 'none' || mode !== 'foot' || player.dead) return;
+    updateFeet();
+    if (Math.hypot(feet.x, feet.z) - HT.radius <= TUNING.maintenance.heartMedalRange) openHeartMenu();
+    else hint('Herzstein: zur Inselmitte gehen');
+  };
+  const throttleText = (c: EnergyCircle, rank: number) => rank === 1 ? `${CIRCLE_NAMES[c]} gedrosselt – Speicher leer` : `${CIRCLE_NAMES[c]} gedrosselt – unter ${Math.round(PRI.floors[rank - 1] * 100)} %`;
+  const onCircleEvent = (e: SimEvent) => {
+    if (e.kind !== 'circleThrottled' && e.kind !== 'circleRecovered') return;
+    const i = CIRCLES.indexOf(e.circle);
+    if (realClock - prioSoundAt[i] >= PRI.soundCooldown) { prioSoundAt[i] = realClock; sfx.throttle(i, e.kind === 'circleThrottled'); }
+    if (e.kind !== 'circleThrottled') return;
+    if (!prioToasted[i]) { prioToasted[i] = true; queueToast(throttleText(e.circle, e.rank)); }
+    if (!prioHintShown) {
+      prioHintShown = true;
+      prioHintText = input.usingTouch ? 'Zeitlupe · Symbol antippen' : input.usingGamepad ? '[↑] Zeitlupe · [View] Vorrang wechseln' : '[T] Zeitlupe · [V] Vorrang wechseln';
+      prioHintUntil = realClock + PRI.hintTime;
+      queueToast(prioHintText, PRI.hintTime);
+    }
+  };
+
   const selectViewSocket = (id: number) => {
     if (id < 0 || id === view.socket) return;
     view.socket = id;
@@ -624,7 +693,7 @@ async function boot() {
   const refreshMenuRows = (s: (typeof sim.sockets)[number], force = false) => {
     const P = menuSigParts;
     P.length = 0;
-    P.push(s.id, s.state, s.type, s.variant, s.on, s.repairing, Math.round(s.hp), Math.round(s.drawn), s.auto);
+    P.push(s.id, s.state, s.type, s.variant, s.on, s.repairing, Math.round(s.hp), Math.round(s.drawn), s.auto, s.held);
     let same = !force && P.length === menuLast.length;
     for (let i = 0; same && i < P.length; i++) if (P[i] !== menuLast[i]) same = false;
     if (same) return;
@@ -804,6 +873,11 @@ async function boot() {
       case 'dropped': sfx.plop(); saveDirty = true; break;
       case 'pylonAutoOff': sfx.deny(); hint('Schild abgeschaltet – keine Energie', 0); saveDirty = true; break;
       case 'gliderRebuilt': sfx.bell(); hud.toast('Gleiter nachgebaut – bereit am Steg'); saveDirty = true; break;
+      case 'circleWarn': break;
+      case 'circleThrottled': case 'circleRecovered': onCircleEvent(e); break;
+      case 'maintenanceStart':
+        queueToast(`Wartung läuft: ${[e.buildings > 0 ? `${e.buildings} ${e.buildings === 1 ? 'Gebäude' : 'Gebäude'}` : '', e.glider ? 'Gleiter' : ''].filter(Boolean).join(', ')} · ≈ ${Math.round(e.cost)} E`);
+        saveDirty = true; break;
       default: saveDirty = true;
     }
   };
@@ -818,8 +892,8 @@ async function boot() {
   /** HP-Leiste je Sockel nach Treffer sichtbar (Echtzeit) */
   const hpShow: number[] = sim.sockets.map(() => 0);
   /** Zweiter Toast nach dem ersten (Wellenende → Belohnung) */
-  const toastQueue: string[] = [];
-  const queueToast = (t: string) => { if (!hud.toastVisible && toastQueue.length === 0) hud.toast(t); else toastQueue.push(t); };
+  const toastQueue: { text: string; time: number }[] = [];
+  const queueToast = (t: string, time: number = TUNING.ui.toastTime) => { if (!hud.toastVisible && toastQueue.length === 0) hud.toast(t, time); else toastQueue.push({ text: t, time }); };
   const autoRuns: AutoTurretRun[] = newAutoRuns(sim.sockets.length);
   const spreadRng = new Rng(TUNING.mission.seed + 101);
   const spreadRnd = () => spreadRng.next();
@@ -923,6 +997,10 @@ async function boot() {
           sfx.setTimeStep('normal'); sfx.timeChange('normal');
           hud.toast('Angriff naht! Zeit normal');
         }
+        // M3.1 4.6: Vorrang im Vorwarnungs-Toast (niemand geht mit vergessenem „Wartung vor“ in die Welle)
+        queueToast(`Räuber im Anflug · Vorrang: ${CIRCLE_NAMES[sim.priority]}${prioKey()}`);
+        prioToasted.fill(false);
+        heartReminded = false;
         sfx.hornBlast();
         sfx.setDrums(true);
         targets.setEnabled(false);
@@ -935,7 +1013,7 @@ async function boot() {
         sim.checkpoint = null;
         hud.toast(`Welle ${e.wave} überstanden`);
         toastQueue.length = 0;
-        toastQueue.push(`Belohnung: ${rewardText(e.reward)}`);
+        toastQueue.push({ text: `Belohnung: ${rewardText(e.reward)}`, time: TUNING.ui.toastTime });
         if (e.reward.kind === 'reserve') timeCtl.configureReserve(sim.reserveMax, sim.reserveRegen);
         sfx.hornBlast(1, true);
         sfx.setDrums(false);
@@ -1021,6 +1099,7 @@ async function boot() {
     player.setPosition(spawn);
     rig.yaw = 0;
     for (let i = 0; i < hpShow.length; i++) hpShow[i] = 0;
+    prioHintShown = false; prioToasted.fill(false); heartReminded = false;
     if (store && saveEnabled) saveTo(store, sim, Date.now());
     hud.toast(START_TOAST);
   };
@@ -1074,7 +1153,7 @@ async function boot() {
     for (let x = mg; x <= W - mg; x += EDGE_STEP) { push(x, mg); push(x, H - mg); }
     for (let y = mg; y <= H - mg; y += EDGE_STEP) { push(mg, y); push(W - mg, y); }
   };
-  const TOUCH_CONTROLS = ['.tbtn', '.time-switch', '#belt', '#energy', '#heart-medal'];
+  const TOUCH_CONTROLS = ['.tbtn', '.time-switch', '#belt', '#energy', '#heart-medal', '#prio .pc'];
   let markersShown = 0;
   const updateMarkers = (dt: number) => {
     let n = 0;
@@ -1230,7 +1309,9 @@ async function boot() {
       }
       // bemannt: volle Feuerrate, Notbetrieb ohne Energie (M2), Zielhilfe für Gamepad/Touch (M3 5.2)
       autoRuns[s.id].target = -1; autoRuns[s.id].firing = false;
+      // M3.1 4.3: darf der Kreis Abwehr nicht zahlen → Notbetrieb (⅓ Rate, kostenlos); Bedarf melden (Einnahme-Teilung)
       const starved = !sim.canPayShot();
+      if (starved && firing) sim.requestShot(h, TUNING.turret.fireInterval);
       const shot = t.step(h, firing, {
         intervalMul: starved ? TUNING.build.buildings.turret.starvedIntervalMul : 1,
         heatMul: buildingStats('turret', s.variant!).heatMul,
@@ -1267,7 +1348,7 @@ async function boot() {
       jumpEdge = false;
     } else if (!paused && !toggled) {
       const live = defeatTimer < 0;
-      if (live) handleTime();
+      if (live) { handleTime(); handlePriority(); }
       nearSocketNow = live ? nearestSocket() : -1;
       nearHeartNow = live && nearSocketNow < 0 && nearHeart();
       nearGliderNow = live && nearSocketNow < 0 && !nearHeartNow && nearGlider();
@@ -1363,7 +1444,12 @@ async function boot() {
         } else if ((input.pressed('interact') || input.pressed('buildingMenu')) && nearHeartNow) {
           openHeartMenu(); contextChanged = true;
         } else if (input.pressed('interact') && nearGliderNow) {
-          contextChanged = enterGlider();
+          // M3.1 5: beschädigt im Kampf – Tippen = fliegen, Halten = Reparatur jetzt (ausdrücklicher Auftrag)
+          if (sim.glider.held) gliderHoldT = 0;
+          else contextChanged = enterGlider();
+        } else if (input.pressed('interact') && sim.glider.state === 'rebuilding' && sim.glider.held && nearPad()) {
+          // Nachbau jetzt: Halten (Touch: der Kontextknopf „Nachbau jetzt“ ist selbst die Bestätigung)
+          if (input.usingTouch) orderGlider(); else gliderHoldT = 0;
         } else {
           let opened = false;
           BELT_ACTIONS.forEach((a, i) => {
@@ -1395,6 +1481,17 @@ async function boot() {
         if (hold.active && (nearSocketNow !== hold.socket || mode !== 'foot')) hold.cancel();
       }
       if (player.dead && view.open) closeBuildView();
+      // M3.1 5: Halten von E/Y am Steg
+      if (gliderHoldT >= 0) {
+        if (mode !== 'foot' || player.dead || !sim.glider.held) gliderHoldT = -1;
+        else if (input.held('interact')) {
+          gliderHoldT += dt;
+          if (gliderHoldT >= TUNING.maintenance.holdTime) { gliderHoldT = -1; orderGlider(); }
+        } else {
+          gliderHoldT = -1;
+          if (nearGliderNow) contextChanged = enterGlider();
+        }
+      }
 
       // Blick / Zielen (Echtzeit)
       if (mode === 'foot' && !view.open && !menu.open) rig.look(input.look.x, input.look.y);
@@ -1488,8 +1585,9 @@ async function boot() {
       if (menu.open && menu.socket !== HEART_MENU && sim.sockets[menu.socket].state === 'empty') closeMenu();
       // Niederlage-Sequenz (Echtzeit), danach Tafel
       if (defeatTimer >= 0) { defeatTimer += dt; if (defeatTimer >= TUNING.mission.defeatTime - 1e-9) endDefeat(); }
-      if (!hud.toastVisible && toastQueue.length) hud.toast(toastQueue.shift()!);
+      if (!hud.toastVisible && toastQueue.length) { const q = toastQueue.shift()!; hud.toast(q.text, q.time); }
       heartWarnings(dt);
+      if (live) energyCues(dt);
 
       // Speichern
       saveTimer += dt;
@@ -1568,6 +1666,25 @@ async function boot() {
   };
 
   const defeatCam = { x: 0, y: 0, z: 0 };
+  const prioHud: PrioHud = {
+    visible: true, priority: 'defense', expanded: false, touch: false, dim: false, combat: false,
+    circles: CIRCLES.map((c) => ({ circle: c, rank: 1, state: 'full' as const, warn: false, held: 0, pct: 100, eta: -1 })),
+    notch: { defense: 0, shield: 0, maintenance: 0 }, flow: null,
+  };
+  /** M3.1 3.2: Herzstein beschädigt in Ruhe (Auto-Wartung an, keine Reparatur läuft) */
+  const heartReminderOn = () => sim.autoMaintenance && !sim.inCombat && sim.mission.phase !== 'lost' && sim.heartHp < HT.hp - 0.5 && !sim.heartRepairing;
+  /** Herz-Erinnerung (Toast einmal je Ruhephase) und Ticken der Vorwarnung (Echtzeit) */
+  const energyCues = (dt: number) => {
+    if (heartReminderOn() && !heartReminded) {
+      heartReminded = true;
+      queueToast(`Herzstein beschädigt – reparieren ≈ ${Math.round(sim.heartRepairCost())} E`);
+    }
+    let warn = false;
+    for (const k of sim.circles) if (k.warn) warn = true;
+    if (!warn) { warnTickTimer = 0; return; }
+    warnTickTimer -= dt;
+    if (warnTickTimer <= 0) { warnTickTimer = 1 / PRI.tickHz; sfx.warnTick(); }
+  };
   /** Herzstein unter lowWarn: Insel knarzt alle 4 s + Mini-Shake (zu Fuß/Turm), dumpfer Doppelschlag alle 1,5 s (Echtzeit). */
   const heartWarnings = (dt: number) => {
     const H = TUNING.heart;
@@ -1588,7 +1705,7 @@ async function boot() {
       const d = Math.hypot(b.x - player.position.x, b.z - player.position.z);
       if (s.type === 'generator') hum = Math.max(hum, 1 - d / TUNING.audio.humRange);
       if (s.type === 'windmill' && d < nearestMill) { nearestMill = d; millPos = b; }
-      if (s.repairing) {
+      if (s.repairing && !s.held) {
         const t = (repairTimers.get(s.id) ?? 0) - simDt;
         if (t <= 0) {
           const sp = spatial(b.x, b.y, b.z);
@@ -1607,7 +1724,7 @@ async function boot() {
 
   const touchCtx: TouchContext = { mode: 'foot', paused: false, interactLabel: '', gear: false, timeStep: 'normal', reserve: 1, reserveLow: false, timeDenied: false, canConfirm: false };
   const hudCtx: HudState = {
-    mode: 'foot', fuel: 1, heat: 0, overheated: false, turretStarved: false, score: 0, scoreLabel: 'Treffer', attack: false, barrel: null, gamepad: false, touch: false,
+    mode: 'foot', fuel: 1, heat: 0, overheated: false, turretStarved: false, starveReason: null, score: 0, scoreLabel: 'Treffer', attack: false, barrel: null, gamepad: false, touch: false,
     energy: { stored: 0, capacity: 0, netSmoothed: 0, starved: false, wind: 0 },
     time: { step: 'normal', display: 1, sinceChange: 0, reserve: 0, reserveMax: 0, denied: false },
     belt: { slots: [], selected: 0, stackLimit: 0 },
@@ -1682,6 +1799,7 @@ async function boot() {
     if (mode === 'turret') touchLabel = 'Aussteigen';
     else if (mode === 'glider') touchLabel = glider.piloted && glider.state !== 'launching' ? 'Abspringen' : '';
     else if (nearGliderNow && !view.open && !menu.open) touchLabel = 'Gleiter fliegen';
+    else if (mode === 'foot' && sim.glider.state === 'rebuilding' && sim.glider.held && !view.open && !menu.open && nearPad()) touchLabel = 'Nachbau jetzt';
     else if (ns && !player.dead && !view.open && !menu.open) {
       if (ns.state === 'empty') touchLabel = 'Bauen';
       else if (ns.state === 'building') touchLabel = '⚙ Baustelle';
@@ -1709,7 +1827,9 @@ async function boot() {
       else if (ns && ns.type === 'pylon') h = `${E} Schild an/aus · <span class="holdkey">${E}<i></i></span> halten: Gebäude`;
       else if (ns) h = `${E} Gebäude`;
       else if (nearHeartNow) h = `${E} Herzstein`;
+      else if (nearGliderNow && sim.glider.held) h = `${E} fliegen · <span class="holdkey">${E}<i></i></span> halten: reparieren · ≈ ${Math.max(1, Math.round((GL.hp - sim.glider.hp) * GL.dockRepairCostPerHp))} E`;
       else if (nearGliderNow) h = `${E} Gleiter fliegen`;
+      else if (sim.glider.state === 'rebuilding' && sim.glider.held && nearPad()) h = `Nachbau nach der Welle · <span class="holdkey">${E}<i></i></span> halten: Nachbau jetzt · ${Math.round(sim.glider.rebuildLeft * GL.rebuildCost / GL.rebuildTime)} E`;
       else if (sim.glider.state === 'rebuilding' && nearPad()) h = `Gleiter wird nachgebaut · ${Math.ceil(sim.glider.rebuildLeft)} s`;
       else h = `${keyHint('WASD', 'L')} Laufen · ${keyHint('Leertaste', 'A')} Springen (halten: Jetpack) · ${keyHint('Shift', 'L3')} Sprinten · ${keyHint('1–5', 'X')} Bauen`;
       hud.setHint(lockHint + h);
@@ -1721,13 +1841,14 @@ async function boot() {
     } else {
       hud.setHint(lockHint + `${keyHint('Maus', 'R')} Zielen · ${keyHint('LMB', 'RT')} Feuer · ${keyHint('RMB', 'LT')} Zoom · ${keyHint('Q', 'LB/RB')} Nächster Turm · ${E} Aussteigen`);
     }
-    hud.setHold(hold.active ? Math.min(1, hold.t / TUNING.build.menuHoldTime) : -1);
+    hud.setHold(hold.active ? Math.min(1, hold.t / TUNING.build.menuHoldTime) : gliderHoldT >= 0 ? Math.min(1, gliderHoldT / TUNING.maintenance.holdTime) : -1);
 
     const t = activeTurretObj;
     const e = sim.energySnapshot();
     const hs = hudCtx;
     hs.mode = mode; hs.fuel = player.state.fuel; hs.heat = t ? t.heatRatio : 0; hs.overheated = t ? t.isOverheated : false;
     hs.turretStarved = mode === 'turret' && sim.turretStarved;
+    hs.starveReason = sim.starveReason();
     // Zähler oben rechts: in der laufenden Mission Abschüsse, sonst (?test angehalten) Übungsballon-Treffer wie in M1
     const missionLive = !mission.paused;
     hs.score = missionLive ? sim.mission.stats.kills : targets.score;
@@ -1741,6 +1862,32 @@ async function boot() {
     hs.viewOpen = view.open; hs.menuOpen = menu.open;
     hud.update(dt, hs);
     hud.setGlider(mode === 'glider' ? gliderHud() : null);
+    // M3.1 4.7: Energie-Weiche
+    const ph = prioHud;
+    ph.visible = panel === 'none' && defeatTimer < 0;
+    ph.priority = sim.priority; ph.touch = input.usingTouch; ph.combat = sim.inCombat;
+    ph.expanded = timeCtl.step === 'slow' && ph.visible;
+    ph.dim = input.usingTouch && (mode === 'turret' || mode === 'glider');
+    let anyActive = false;
+    for (let i = 0; i < 3; i++) {
+      const k = sim.circles[i], c = ph.circles[i];
+      c.rank = k.rank;
+      c.state = k.demand <= PRI.demandMin ? 'idle' : k.throttled ? 'throttled' : 'full';
+      c.warn = k.warn; c.held = k.held;
+      c.pct = Math.round(k.supply * 100);
+      c.eta = k.eta ?? -1;
+      ph.notch[k.circle] = k.rank > 1 ? PRI.floors[k.rank - 1] : 0;
+      if (k.active) anyActive = true;
+    }
+    // stärkster Verbraucher vor der Bilanz, solange ein Kreis gedrosselt ist
+    let strongest = -1, sGot = 0;
+    for (let i = 0; i < 3; i++) if (sim.circles[i].got > sGot) { sGot = sim.circles[i].got; strongest = i; }
+    ph.flow = anyActive && strongest >= 0 ? CIRCLES[strongest] : null;
+    hud.setPriority(ph, dt);
+    // Rang-1-Vorwarnung: „Speicher leer in 0:08“
+    const r1 = sim.circle(sim.priority);
+    hud.setPrioEta(r1.warn && r1.eta !== null && !ph.expanded ? `Speicher leer in ${mss(r1.eta)}` : '');
+    hud.setHeartWrench(heartReminderOn());
     if (view.open) {
       const info = viewInfoHtml();
       hud.setViewInfo(info.html, view.denyTimer > 0, info.amber);
@@ -1785,7 +1932,7 @@ async function boot() {
       const maxHp = s.type ? buildingStats(s.type, s.variant!).hp : 1;
       l.hp = s.state === 'ready' && (s.hp < maxHp - 1e-6 || s.repairing || d <= B.hpBarRange || hpShow[s.id] > 0) && !view.open ? s.hp / maxHp : -1;
       l.autoOff = s.state === 'ready' && s.type === 'turret' && !s.auto && !view.open;
-      l.repairing = s.repairing;
+      l.repairing = s.repairing && !s.held;
       l.noPower = s.state === 'ready' && s.type === 'pylon' && s.on && !s.powered;
       const vis = l.mark !== null || l.progress >= 0 || l.hp >= 0 || l.noPower || l.autoOff;
       if (view.open) anchor.set(socketTops[s.id].x, socketTops[s.id].y + 0.2, socketTops[s.id].z);
@@ -1810,7 +1957,7 @@ async function boot() {
   // ---------- Debug-API für QA (Playwright) ----------
   const sockState = () => sim.sockets.map((s) => {
     const b = baseView.socketBottom(s.id);
-    return { id: s.id, x: s.x, y: baseView.socketTop(s.id), z: s.z, bottom: b.y, state: s.state, type: s.type, variant: s.variant, progress: s.progress, hp: s.hp, on: s.on, powered: s.powered, repairing: s.repairing, waiting: s.waiting };
+    return { id: s.id, x: s.x, y: baseView.socketTop(s.id), z: s.z, bottom: b.y, state: s.state, type: s.type, variant: s.variant, progress: s.progress, hp: s.hp, on: s.on, powered: s.powered, repairing: s.repairing, waiting: s.waiting, repairAuto: s.repairAuto, held: s.held, supply: s.supply, spin: s.spin };
   });
   const firstTurret = () => (activeTurret >= 0 && isReadyTurret(activeTurret) ? activeTurret : readyTurrets()[0] ?? -1);
   (window as unknown as { __driftholm: unknown }).__driftholm = {
@@ -1835,7 +1982,15 @@ async function boot() {
         score: targets.score, shots: combat.shotCount, shotsFired,
         nearTurret: near >= 0 && isReadyTurret(near) ? near : -1,
         nearSocket: near,
-        energy: { stored: e.stored, capacity: e.capacity, income: e.income, drain: e.drain, net: e.net, netSmoothed: e.netSmoothed, wind: e.wind, starved: e.starved },
+        energy: {
+          stored: e.stored, capacity: e.capacity, income: e.income, drain: e.drain, net: e.net, netSmoothed: e.netSmoothed, wind: e.wind, starved: e.starved,
+          // M3.1 10
+          priority: sim.priority, free: sim.freeStored, autoMaintenance: sim.autoMaintenance, calmRules: sim.calmRules,
+          circles: Object.fromEntries(sim.circles.map((k) => [k.circle, {
+            rank: k.rank, floor: k.floor, demand: k.demand, got: k.got, supply: k.supply, throttled: k.throttled, active: k.active, warn: k.warn, eta: k.eta, credit: k.credit, held: k.held,
+          }])),
+          pylons: sim.sockets.filter((q) => q.state === 'ready' && q.type === 'pylon').map((q) => ({ socket: q.id, on: q.on, supply: q.supply, spin: q.spin, absorbEff: sim.absorbEff(q) })),
+        },
         belt: sim.belt.snapshot(),
         inventory: sim.belt.totals(),
         buildView: {
@@ -1893,7 +2048,7 @@ async function boot() {
             launchT: glider.launchT, autoLevel: glider.autoLevel, invertPitch: glider.invertPitch, damp: f.damp,
             near: nearGliderNow, canBail: glider.canBail(), heightAboveGround: ground === null ? null : f.y - ground,
             distHome: Math.hypot(f.x, f.z), distPad: Math.hypot(f.x - launchPad.tip.x, f.z - launchPad.tip.z),
-            input: { ...glider.input }, override: !!gliderOverride,
+            input: { ...glider.input }, override: !!gliderOverride, held: !!sim.glider.held, ordered: sim.gliderOrdered,
           };
         })(),
         launchPad: {
@@ -1908,6 +2063,11 @@ async function boot() {
           scoreText: document.getElementById('score-box')?.textContent?.replace(/\s+/g, ' ').trim() ?? '',
           waveText: hud.waveText, heartText: hud.heartTextValue, markers: markerSnapshot(), markersShown,
           overlay: panel === 'none' ? 'none' : panel, panelSel, panelArmed, panelButtons: panel === 'none' ? [] : panelButtons(),
+          priority: {
+            visible: hud.prioVisible, expanded: hud.prioExpanded, notches: hud.notchPositions(), bar: hud.energyBarRect(),
+            hint: realClock < prioHintUntil ? prioHintText : '', eta: hud.prioEtaText, heartWrench: heartReminderOn(),
+          },
+          heat: document.querySelector('#heat span')?.textContent ?? '',
         },
         hold: hold.active ? hold.t : -1,
       };
@@ -1937,7 +2097,13 @@ async function boot() {
       return sim.build(socket, type, variant, { instant: !!opts.instant, free: !!opts.free, player: { x: p.x, z: p.z } });
     },
     demolish: (socket: number, opts: { instant?: boolean } = {}) => sim.demolish(socket, opts),
-    repair: (socket: number) => sim.repair(socket),
+    repair: (socket: number, opts: { auto?: boolean } = {}) => sim.repair(socket, opts),
+    // ----- M3.1 -----
+    setPriority: (c: EnergyCircle) => { if (!CIRCLES.includes(c)) return false; setPriority(c); return true; },
+    setAutoMaintenance: (on: boolean) => { sim.autoMaintenance = on; },
+    setCalmRules: (on: boolean) => { sim.calmRules = on; },
+    gliderDestroy: () => { if (!glider.present) return false; if (mode === 'glider') leaveGlider(null, null); glider.destroy(); handleGliderEvents(); return true; },
+    gliderOrder: () => sim.orderGlider(),
     giveRelic: (type: string, variant = 'crystal', n = 1) => (isBuildingType(type) && isVariant(variant) ? sim.addRelic(relicKey(type, variant), n) : 0),
     setEnergy: (n: number) => sim.setEnergy(n),
     setWind: (v: number | null) => { sim.windOverride = v; },
@@ -1982,6 +2148,7 @@ async function boot() {
         gear: r('.tbtn-gear'), interact: r('.tbtn-interact'), jump: r('.tbtn-jump'), pause: r('.tbtn-pause'), timeSwitch: r('.time-switch'),
         menu: r('#bmenu'), viewInfo: r('#view-info'), time: r('#time-display'),
         fire: r('.tbtn-fire'), boost: r('.tbtn-boost'), brake: r('.tbtn-brake'), home: r('.tbtn-home'), gliderHud: r('#glider-hud'), heartMedal: r('#heart-medal'),
+        prio: r('#prio'), prioDefense: r('#prio .pc[data-c="defense"]'), prioShield: r('#prio .pc[data-c="shield"]'), prioMaint: r('#prio .pc[data-c="maintenance"]'),
       };
     },
     // ----- M3 -----

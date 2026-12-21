@@ -10,6 +10,8 @@ export interface SaveSocket {
   progress?: number; drawn?: number; hp?: number; on?: boolean; free?: boolean; repairing?: boolean;
   /** M3: Schaden an einer Baustelle */
   siteDamage?: number;
+  /** M3.1: Reparatur ist ein automatischer Auftrag */
+  repairAuto?: boolean;
 }
 export interface SaveData {
   version: number;
@@ -32,7 +34,9 @@ export interface SaveData {
   /** M3: Turm-Automatik je Sockel */
   turretAuto?: Record<string, boolean>;
   /** M3: Gleiter (steht nach dem Laden am Steg oder wird nachgebaut) */
-  glider?: { state: string; hp: number; rebuildLeft: number };
+  glider?: { state: string; hp: number; rebuildLeft: number; held?: boolean };
+  /** M3.1: Vorrang-Stellung (ungültig/fehlend → Abwehr) */
+  priority?: string;
   /** M3: Wellen-Checkpoint – vollständiger v3-Stand vom Beginn der Vorwarnung (ohne eigenen Checkpoint) */
   checkpoint?: SaveData | null;
 }
@@ -46,7 +50,8 @@ export function snapshot(sim: BaseSim, savedAt: number): SaveData {
     ...serializeBase(sim, savedAt),
     mission: { id: m.id, wavesDone: m.wavesDone, phase: m.phase, calmLeft: m.timer, heartHp: sim.heartHp, heartRepairing: sim.heartRepairing, stats: { ...m.stats } },
     turretAuto,
-    glider: { state: sim.glider.state, hp: sim.glider.hp, rebuildLeft: sim.glider.rebuildLeft },
+    glider: { state: sim.glider.state, hp: sim.glider.hp, rebuildLeft: sim.glider.rebuildLeft, held: !!sim.glider.held },
+    priority: sim.priority,
     checkpoint: null,
   };
 }
@@ -81,6 +86,7 @@ function serializeBase(sim: BaseSim, savedAt: number): SaveData {
       if (s.state === 'ready' || s.state === 'demolishing') o.hp = s.hp;
       if (s.type === 'pylon') o.on = s.on;
       if (s.repairing) o.repairing = true;
+      if (s.repairing && s.repairAuto) o.repairAuto = true;
       if (s.free) o.free = true;
       return o;
     }),
@@ -200,6 +206,7 @@ export function applySave(sim: BaseSim, raw: unknown, inCheckpoint = false): boo
     s.drawn = so.state === 'building' ? (num(so.drawn) ? Math.min(st.cost, Math.max(0, so.drawn)) : s.progress * st.cost) : so.state === 'ready' ? st.cost : 0;
     s.hp = num(so.hp) ? Math.min(st.hp, Math.max(0, so.hp)) : so.state === 'building' ? 0 : st.hp;
     s.repairing = so.state === 'ready' && !!so.repairing && s.hp < st.hp;
+    s.repairAuto = s.repairing && so.repairAuto === true;
     s.on = so.type === 'pylon' && so.state !== 'building' ? so.on !== false : false;
     s.powered = s.on;
     s.waiting = false;
@@ -253,7 +260,7 @@ export function applySave(sim: BaseSim, raw: unknown, inCheckpoint = false): boo
   fresh.mission = ms.mission;
   fresh.heartHp = ms.heartHp;
   fresh.heartRepairing = ms.heartRepairing;
-  const gl = d.glider as { state?: unknown; hp?: unknown; rebuildLeft?: unknown } | undefined;
+  const gl = d.glider as { state?: unknown; hp?: unknown; rebuildLeft?: unknown; held?: unknown } | undefined;
   if (gl && typeof gl === 'object') {
     const G = TUNING.glider;
     const rebuilding = gl.state === 'rebuilding' || gl.state === 'destroyed';
@@ -261,8 +268,12 @@ export function applySave(sim: BaseSim, raw: unknown, inCheckpoint = false): boo
       state: rebuilding ? 'rebuilding' : 'docked',
       hp: num(gl.hp) ? Math.max(1, Math.min(G.hp, gl.hp)) : G.hp,
       rebuildLeft: rebuilding && num(gl.rebuildLeft) ? Math.max(0, Math.min(G.rebuildTime, gl.rebuildLeft)) : 0,
+      // M3.1 7: Laden in Ruhe hebt das Warten auf (Auto-Wartung läuft); im Checkpoint (Vorwarnung) bleibt es
+      held: gl.held === true && (fresh.mission.phase === 'warning' || fresh.mission.phase === 'attack'),
     };
   }
+  // M3.1: Vorrang (ungültig/fehlend → Standard)
+  fresh.priority = d.priority === 'defense' || d.priority === 'shield' || d.priority === 'maintenance' ? d.priority : TUNING.energy.priority.default;
   fresh.checkpoint = null;
   copyInto(sim, fresh);
   return true;
@@ -289,6 +300,9 @@ function copyInto(sim: BaseSim, fresh: BaseSim) {
   sim.mission = fresh.mission;
   sim.glider = fresh.glider;
   sim.checkpoint = fresh.checkpoint;
+  sim.setPriority(fresh.priority);
+  sim.gliderOrdered = false;
+  for (const k of sim.circles) k.credit = 0;
 }
 
 /** Minimal-Schnittstelle von localStorage (für Tests ersetzbar). */

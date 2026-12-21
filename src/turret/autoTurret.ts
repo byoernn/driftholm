@@ -58,7 +58,10 @@ export function stepAutoTurret(run: AutoTurretRun, t: Pick<Turret, 'state' | 'ge
       const dx = lead.x - o.x, dy = lead.y - o.y + 0.5 * T.projectileGravity * lead.t * lead.t, dz = lead.z - o.z;
       const ang = anglesFromDir(dx, dy, dz);
       autoTrack(t.state, h, e.id, ang.yaw, ang.pitch);
-      want = aimError(t.state, dx, dy, dz) < A.fireErrorDeg * DEG && sim.canPayShot();
+      // Feuerfreigabe nur, wenn der Kreis Abwehr den Schuss zahlen darf (M3.1 4.3); sonst Bedarf melden und warten
+      const aimed = aimError(t.state, dx, dy, dz) < A.fireErrorDeg * DEG;
+      want = aimed && sim.canPayShot();
+      if (aimed && !want) sim.requestShot(h, TUNING.turret.fireInterval * A.intervalMul);
     } else autoTrack(t.state, h, -1);
   } else { run.target = -1; run.timer = 0; autoTrack(t.state, h, -1); }
   rotateTurret(t.state, h, true);

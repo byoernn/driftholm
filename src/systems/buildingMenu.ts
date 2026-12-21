@@ -44,7 +44,9 @@ export function menuRows(s: SocketSim, sim: Pick<BaseSim, 'demolishRefund' | 're
     }
     if (s.type === 'pylon') row('toggle', s.on ? 'Schild aus' : 'Schild an');
     const full = s.hp >= st.hp - 1e-6;
-    if (s.repairing) row('repair', 'Reparieren', '', false, `Wird repariert – ${Math.round((s.hp / st.hp) * 100)} %`);
+    // M3.1 3.1: wartender automatischer Auftrag (im Kampf) – „Reparieren“ startet ihn jetzt (ausdrücklich)
+    if (s.repairing && s.held) row('repair', 'Reparieren', `jetzt statt nach der Welle · ≈ ${Math.round(sim.repairCost(s.id))} E`);
+    else if (s.repairing) row('repair', 'Reparieren', '', false, `Wird repariert – ${Math.round((s.hp / st.hp) * 100)} %`);
     else if (full) row('repair', 'Reparieren', '', false, 'Unbeschädigt');
     else row('repair', 'Reparieren', `≈ ${Math.round(sim.repairCost(s.id))} E`);
     const refund = Math.round(sim.demolishRefund(s.type, s.variant!));
@@ -99,7 +101,7 @@ export function menuHeader(s: SocketSim, wind: number): MenuHeader {
     rate: rateText(type, variant, type === 'windmill' ? wind : undefined),
     progress: s.state === 'building' ? s.progress : null,
     paused: s.state === 'building' && s.waiting,
-    pylon: type === 'pylon' && s.state === 'ready' ? `${s.on ? 'an' : 'aus'} · ${s.powered ? 'mit Strom' : 'ohne Strom'}` : '',
+    pylon: type === 'pylon' && s.state === 'ready' ? `${s.on ? 'an' : 'aus'} · ${!s.on ? 'ohne Strom' : s.spin <= 0 ? 'Ruhebetrieb' : `Versorgung ${Math.round(s.supply * 100)} %`}` : '',
   };
 }
 

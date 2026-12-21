@@ -343,6 +343,34 @@ export class Sfx {
     this.tone(this.ui, ctx.currentTime, 'sine', 2000, 2000, 0.012, 0.08, 0.001);
   }
 
+  /** M3.1: Vorrang umgeschaltet – Schalthebel-Klack (Holz + Metallzunge). */
+  leverClack() {
+    const ctx = this.ctx; if (!ctx) return;
+    const t = ctx.currentTime;
+    this.noiseBurst(this.ui, t, 0.05, 'bandpass', 2600, 1800, 3, 0.35);
+    this.tone(this.ui, t + 0.035, 'triangle', 420, 300, 0.08, 0.22);
+  }
+
+  /** M3.1: Vorwarnung – leises Holzklöppel-Ticken (ein Schlag). */
+  warnTick() {
+    const ctx = this.ctx; if (!ctx) return;
+    const t = ctx.currentTime;
+    this.tone(this.ui, t, 'sine', 1150, 900, 0.035, 0.07, 0.001);
+    this.noiseBurst(this.ui, t, 0.02, 'bandpass', 1800, 1500, 4, 0.06);
+  }
+
+  /** M3.1: Kreis gedrosselt (fallend) bzw. erholt (steigend) – zwei Messingtöne, Tonhöhe je Kreis (0, 1, 2). */
+  throttle(circle: number, down: boolean) {
+    const ctx = this.ctx; if (!ctx) return;
+    const t = ctx.currentTime, base = TUNING.audio.throttleHz[circle] ?? 440;
+    const a = down ? base : base * 0.75, b = down ? base * 0.75 : base;
+    for (const [i, f] of [[0, a], [1, b]] as const) {
+      const ti = t + i * 0.16;
+      this.tone(this.ui, ti, 'triangle', f, f, 0.22, 0.13, 0.004);
+      this.tone(this.ui, ti, 'sine', f * 2.01, f * 2.01, 0.14, 0.04, 0.004);
+    }
+  }
+
   /** Bestätigen: satter „Thunk“. */
   thunk() {
     const ctx = this.ctx; if (!ctx) return;

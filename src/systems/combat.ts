@@ -340,11 +340,11 @@ export class CombatSim {
 
   // ---------- Schaden ----------
 
-  /** Mittelpunkt des Ziels liegt in einer eingeschalteten, versorgten Kuppel → nächster deckender Pylon, sonst −1. */
+  /** Mittelpunkt des Ziels liegt in einer eingeschalteten, versorgten (hochgefahrenen) Kuppel → nächster deckender Pylon, sonst −1. */
   coveringPylon(x: number, z: number): number {
     let best = -1, bestD = Infinity;
     for (const s of this.sim.sockets) {
-      if (s.state !== 'ready' || s.type !== 'pylon' || !s.on || !s.powered) continue;
+      if (s.state !== 'ready' || s.type !== 'pylon' || !s.on || !s.powered || s.spin <= 0) continue;
       const d = Math.hypot(x - s.x, z - s.z);
       if (d <= buildingStats('pylon', s.variant!).domeRadius && d < bestD) { bestD = d; best = s.id; }
     }
@@ -352,8 +352,8 @@ export class CombatSim {
   }
 
   /**
-   * Schaden an einem Ziel nach Kuppel-Regel (M3 5.3): in versorgter Kuppel −60 %, Kosten 0,05 E je abgefangenem HP beim
-   * nächsten Pylon; reicht der Speicher nicht, schaltet der Pylon ab und der Schaden bleibt ungedämpft. Mehrere Kuppeln stapeln nicht.
+   * Schaden an einem Ziel nach Kuppel-Regel (M3 5.3, M3.1 4.3): in versorgter Kuppel −60 % × Versorgung, Kosten 0,05 E je
+   * abgefangenem HP über den Kreis Schild; nur der bezahlbare Teil wird gedämpft. Mehrere Kuppeln stapeln nicht.
    */
   applyDamage(target: DamageTarget, amount: number): { applied: number; absorbed: number } {
     if (amount <= 0) return { applied: 0, absorbed: 0 };
@@ -365,9 +365,13 @@ export class CombatSim {
     // Kuppel schützt Herzstein, Gebäude und den angedockten Gleiter – nicht den fliegenden (Nachbesserung M3)
     const pylon = target.kind === 'glider' && this.glider?.airborne ? -1 : this.coveringPylon(g.x, g.z);
     if (pylon >= 0) {
-      const a = amount * P.absorb;
-      if (this.sim.spend(a * P.absorbCost)) { absorbed = a; this.absorbedEnergy += a * P.absorbCost; }
-      else this.sim.pylonOff(pylon);
+      // M3.1 4.3: Dämpfung = absorb · Versorgung · Hochfahren; Kosten trägt der Kreis Schild – reicht es nicht, wird nur der
+      // bezahlbare Teil gedämpft (kein Abschalten mehr)
+      const a = amount * this.sim.absorbEff(this.sim.sockets[pylon]);
+      const paid = this.sim.payAbsorb(a * P.absorbCost);
+      absorbed = Math.min(a, paid / P.absorbCost);
+      this.absorbedEnergy += paid;
+      if (P.autoOffWhenEmpty && paid < a * P.absorbCost - 1e-9) this.sim.pylonOff(pylon);
     }
     let dmg = amount - absorbed;
     if (target.kind === 'heart') {
