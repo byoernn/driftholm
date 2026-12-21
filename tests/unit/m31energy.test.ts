@@ -532,3 +532,37 @@ describe('M3.1 Nachtrag: Notbetrieb der Automatik, Überladung bei Vorrang Schil
     expect(down).toBeLessThan(up);
   });
 });
+
+describe('M4 Nachbesserung B1: Überladung ermüdet', () => {
+  const P = TUNING.build.buildings.pylon;
+  it('voll bis fatigueHold, dann in fatigueFade auf fatigueFloor; Grundlast bleibt × boostDrainMul; Abwehr vor erholt mit fatigueRecover', () => {
+    const { sim } = setup({ gen: true });
+    sim.build(3, 'pylon', 'crystal', { instant: true, free: true });
+    sim.setEnergy(200);
+    sim.setPriority('shield');
+    const pyl = sim.sockets[3];
+    run(sim, P.boostUp);
+    expect(sim.boost).toBeCloseTo(1, 6);
+    // gewichtete Last: während der Rampe zählt sie halb – nach fatigueHold s Dauerbetrieb noch frisch
+    run(sim, P.fatigueHold - P.boostUp);
+    expect(sim.boostStamina).toBe(1);
+    expect(sim.absorbEff(pyl)).toBeCloseTo(P.boostAbsorb, 6);
+    run(sim, P.boostUp / 2 + P.fatigueFade / 2);
+    const half = 1 - (1 - P.fatigueFloor) * 0.5;
+    expect(sim.boostStamina).toBeCloseTo(half, 2);
+    run(sim, P.fatigueFade);
+    expect(sim.boostStamina).toBeCloseTo(P.fatigueFloor, 6);
+    expect(sim.absorbEff(pyl)).toBeCloseTo(P.absorb + (P.boostAbsorb - P.absorb) * P.fatigueFloor, 6);
+    expect(sim.pylonDrain()).toBeCloseTo(P.drain * P.boostDrainMul, 6);
+    // Abwehr vor: Last sinkt mit fatigueRecover s/s – nach fatigueFade / fatigueRecover s wieder volle Kraft
+    sim.setPriority('defense');
+    run(sim, P.fatigueFade / P.fatigueRecover + H);
+    expect(sim.boostStamina).toBe(1);
+    expect(sim.boostStrain).toBeLessThanOrEqual(P.fatigueHold);
+    // nicht im Kampf: keine Überladung, keine Last
+    sim.setPriority('shield');
+    sim.mission.phase = 'calm';
+    run(sim, 30);
+    expect(sim.boostStrain).toBe(0);
+  });
+});

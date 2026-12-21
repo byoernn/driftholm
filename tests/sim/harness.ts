@@ -176,8 +176,12 @@ export interface Result {
 export const falseAlarmWindow = 20;
 /** Vorwarnzeit: Drosselungen bis zu so vielen s nach einem Vorrang-Wechsel zählen gesondert (Folge des Wechsels) */
 export const switchWindow = 5;
-/** M4 Vorrang-Regel 'active': Schild vor auch ohne nahen Bomber, solange Speicher ≥ dieser Anteil der Kapazität */
-export const ACTIVE_SHIELD_SHARE = 0.4;
+/**
+ * M4 Nachbesserung B1 – Regel 'active' (situativ, mit Ermüdung der Überladung): Schild vor, solange eine Bombe fällt oder ein
+ * Bomber ≤ range m (horizontal) vom Herz ist; ist die Überladung ermüdet (Kraft < 1), Abwehr vor, bis die Last auf
+ * recoverShare × fatigueHold gesunken ist. Veränderbar für Messreihen.
+ */
+export const ACTIVE_RULE = { range: 25, recoverShare: 0.5, swarmRange: 0 };
 /** Bot-Regeln (keine Spielwerte, darum nicht in tuning.ts): Bomber „nah“ (Regeln bomber60/active) bzw. Gegner nah für slowGreedy (m) */
 export const BOMBER_NEAR_RANGE = 60;
 export const SLOW_GREEDY_RANGE = 75;
@@ -337,7 +341,7 @@ export async function runScenario(sc: Scenario): Promise<Result> {
   let simT = 0;
   /** Zeit seit Angriffsbeginn der laufenden Welle */
   let atk = -1;
-  let scriptI = 0, shieldWarned = false;
+  let scriptI = 0, shieldWarned = false, activeRest = false;
   let lastSwitch = -Infinity;
   const setPrio = (c: EnergyCircle) => { if (sim.priority !== c) { sim.setPriority(c); res.switches++; lastSwitch = simT; } };
   /** je Welle: Beginn der laufenden Vorwarnung (simT, -1 = keine), Drosselung schon gezählt; Kampf im letzten Schritt */
@@ -389,11 +393,17 @@ export async function runScenario(sc: Scenario): Promise<Result> {
     if (mission.phase !== 'attack') return;
     const sp = sc.priorityScript;
     while (sp && scriptI < sp.length && sp[scriptI].t <= atk + 1e-9) setPrio(sp[scriptI++].priority);
-    if (sc.priorityRule === 'bomber60' || sc.priorityRule === 'active') {
+    if (sc.priorityRule === 'active') {
+      const P = TUNING.build.buildings.pylon;
+      if (sim.boostStamina < 1) activeRest = true;
+      else if (activeRest && sim.boostStrain <= ACTIVE_RULE.recoverShare * P.fatigueHold) activeRest = false;
+      let threat = false;
+      for (const b of combat.bombs) if (b.alive) { threat = true; break; }
+      if (!threat) for (const e of combat.enemies) if (e.alive && Math.hypot(e.x, e.z) <= (e.type === 'bomber' ? ACTIVE_RULE.range : ACTIVE_RULE.swarmRange)) { threat = true; break; }
+      setPrio(threat && !activeRest ? 'shield' : 'defense');
+    } else if (sc.priorityRule === 'bomber60') {
       let near = false;
       for (const e of combat.enemies) if (e.alive && e.type === 'bomber' && Math.hypot(e.x, e.z) <= BOMBER_NEAR_RANGE) { near = true; break; }
-      // M4 'active': zusätzlich Schild vor (Überladung), solange der Speicher reicht – Abwehr vor erst, wenn es knapp wird
-      if (sc.priorityRule === 'active' && sim.stored >= ACTIVE_SHIELD_SHARE * sim.capacity) near = true;
       setPrio(near ? 'shield' : 'defense');
     } else if (sc.priorityRule === 'shieldOnWarn' && !shieldWarned && sim.circle('shield').pre) { shieldWarned = true; setPrio('shield'); }
     if (sc.gliderDestroyedAt !== undefined && Math.abs(atk - sc.gliderDestroyedAt) < h / 2) {

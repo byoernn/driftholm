@@ -312,6 +312,8 @@ export class BaseSim {
   private wasCombat = false;
   /** M3.1 Nachtrag: Überladung der Kuppeln (0..1), folgt Vorrang Schild im Kampf mit Rampe (boostUp/boostDown) */
   boost = 0;
+  /** M4 Nachbesserung B1: Last der Überladung (s Dauerbetrieb, gewichtet mit boost; 0..fatigueHold + fatigueFade) */
+  boostStrain = 0;
 
   constructor() { this.reset(); }
 
@@ -356,6 +358,7 @@ export class BaseSim {
     this.shotDemand = this.stepShotDemand = this.hpRemoved = this.fightT = this.fightInc = this.fightDrop = 0;
     this.threatAll = this.stepThreat = -1; this.nearNeed = Infinity; this.fightPaid.fill(0);
     this.boost = 0;
+    this.boostStrain = 0;
     this.resetCircles();
   }
 
@@ -537,11 +540,20 @@ export class BaseSim {
     const P = TUNING.build.buildings.pylon;
     return P.drain * (1 + (P.boostDrainMul - 1) * this.boost);
   }
+  /** M4 Nachbesserung B1: verbleibende Kraft der Überladung (1 = frisch, fatigueFloor = ermüdet). */
+  get boostStamina(): number {
+    const P = TUNING.build.buildings.pylon;
+    const over = this.boostStrain - P.fatigueHold;
+    if (over <= 0) return 1;
+    return Math.max(P.fatigueFloor, 1 - (1 - P.fatigueFloor) * Math.min(1, over / P.fatigueFade));
+  }
+  /** Wirksamer Überladungsgrad (Rampe × Kraft) – bestimmt Dämpfung und Leuchten; die Grundlast folgt `boost`. */
+  get boostEff(): number { return this.boost * this.boostStamina; }
   /** Kuppel eines Pylons: wirksame Dämpfung (0..absorb bzw. boostAbsorb) nach Versorgung und Hochfahren. */
   absorbEff(s: SocketSim): number {
     if (s.state !== 'ready' || s.type !== 'pylon' || !s.on) return 0;
     const P = TUNING.build.buildings.pylon;
-    return (P.absorb + (P.boostAbsorb - P.absorb) * this.boost) * s.supply * s.spin;
+    return (P.absorb + (P.boostAbsorb - P.absorb) * this.boostEff) * s.supply * s.spin;
   }
 
   /**
@@ -803,6 +815,9 @@ export class BaseSim {
     let want = 0;
     const rest = this.calmRules && !combat;
     this.boost = this.shieldBoost ? Math.min(1, this.boost + h / P.boostUp) : Math.max(0, this.boost - h / P.boostDown);
+    // B1: Dauerbetrieb ermüdet die Überladung, ohne Überladung erholt sie sich
+    if (this.shieldBoost) this.boostStrain = Math.min(P.fatigueHold + P.fatigueFade, this.boostStrain + h * this.boost);
+    else if (this.boostStrain > 0) this.boostStrain = Math.max(0, this.boostStrain - h * P.fatigueRecover);
     const drain = this.pylonDrain();
     for (const s of this.sockets) {
       if (s.state !== 'ready' || s.type !== 'pylon' || !s.on) continue;

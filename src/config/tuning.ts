@@ -474,6 +474,16 @@ export const TUNING = {
          */
         boostAbsorb: 0.9,
         boostDrainMul: 1.5,
+        /**
+         * M4 Nachbesserung B1: Überladung **ermüdet**. Dauerbetrieb zählt als Last (s, gewichtet mit dem Überladungsgrad); bis
+         * fatigueHold s wirkt sie voll, danach sinkt der Überladungs-Anteil der Dämpfung in fatigueFade s auf fatigueFloor
+         * (0 = normale Kuppel). Ohne Überladung (anderer Vorrang, Ruhe) erholt sie sich mit fatigueRecover s je s. Die Grundlast
+         * × boostDrainMul läuft weiter – „immer Schild“ zahlt, ohne mehr zu schützen.
+         */
+        fatigueHold: 12,
+        fatigueFade: 6,
+        fatigueFloor: 0.5,
+        fatigueRecover: 4,
         /** Überladung hoch-/herunterfahren (s, linear); Kuppel leuchtet dabei um diesen Anteil kräftiger */
         boostUp: 0.5,
         boostDown: 2,
@@ -944,11 +954,13 @@ export const TUNING = {
     m2: {
       name: 'Sturmkante',
       victoryTitle: 'Die Sturmkante hält',
+      /** M4 Nachbesserung B1: einmaliger Vorrang-Hinweis zu Beginn der ersten Vorwarnung (s Anzeige, hinter dem Vorwarnungs-Toast) */
+      prioHintTime: 5,
       calmFirst: 150,
       calmBetween: 90,
       list: [
         // Nachmessung 11.3: W1–W3 gestaffelt (längere Wellen, Zeitlupe-Anteil ≤ 15 %), Kniff `generator` schon nach W3 (Erzeuger-Ausbau
-        // wirkt in W4–W6), W4–W6 bomberlastig mit Sturm-Härte hpMul 1,45 – Energie wird knapp, Vorrang und Hagelturm tragen
+        // wirkt in W4–W6), W4–W6 bomberlastig mit Sturm-Härte hpMul 1,3 (Nachbesserung B1: vorher 1,45 – die Überladung ermüdet jetzt) – Energie wird knapp, Vorrang und Hagelturm tragen
         { groups: [{ t: 0, dir: 100, swarmers: 6, bombers: 0 }, { t: 15, dir: 140, swarmers: 6, bombers: 0 }, { t: 30, dir: 120, swarmers: 4, bombers: 0 }], rewards: [{ kind: 'relic', key: 'hailTower:crystal' }] },
         { groups: [{ t: 0, dir: 250, swarmers: 8, bombers: 1 }, { t: 32, dir: 290, swarmers: 8, bombers: 0 }], rewards: [{ kind: 'kniff', id: 'windmill' }] },
         {
@@ -957,15 +969,15 @@ export const TUNING = {
         },
         {
           groups: [{ t: 0, dir: 160, swarmers: 8, bombers: 2 }, { t: 0, dir: 340, swarmers: 8, bombers: 2 }, { t: 20, dir: 70, swarmers: 6, bombers: 2 }, { t: 40, dir: 250, swarmers: 8, bombers: 0 }],
-          rewards: [{ kind: 'kniff', id: 'reserve' }], hpMul: 1.45,
+          rewards: [{ kind: 'kniff', id: 'reserve' }], hpMul: 1.3,
         },
         {
           groups: [{ t: 0, dir: 200, swarmers: 10, bombers: 0 }, { t: 12, dir: 200, swarmers: 0, bombers: 3 }, { t: 25, dir: 20, swarmers: 8, bombers: 2 }, { t: 40, dir: 110, swarmers: 8, bombers: 0 }, { t: 55, dir: 290, swarmers: 6, bombers: 0 }],
-          rewards: [{ kind: 'kniff', id: 'beltSlot' }], hpMul: 1.45,
+          rewards: [{ kind: 'kniff', id: 'beltSlot' }], hpMul: 1.3,
         },
         {
           groups: [{ t: 0, dir: 90, swarmers: 6, bombers: 4 }, { t: 15, dir: 270, swarmers: 6, bombers: 4 }, { t: 35, dir: 180, swarmers: 6, bombers: 4 }, { t: 55, dir: 0, swarmers: 4, bombers: 4 }],
-          rewards: [{ kind: 'kniff', id: 'stack' }, { kind: 'relic', key: 'hailTower:glut' }], hpMul: 1.45,
+          rewards: [{ kind: 'kniff', id: 'stack' }, { kind: 'relic', key: 'hailTower:glut' }], hpMul: 1.3,
         },
       ] as readonly WaveDef[],
     },

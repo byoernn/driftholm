@@ -701,6 +701,9 @@ async function boot() {
   const prioHintQueued = () => toastQueue.some((q) => q.tag === PRIO_HINT_TAG);
   let prioHintText = '';
   let prioHintUntil = -1;
+  /** M4 Nachbesserung B1: Sturmkante-Hinweis zum Vorrang (einmal je Missionsbeginn) und „Überladung ermüdet“ (einmal je Mission) */
+  let stormHintShown = false;
+  let fatigueToasted = false;
   /** Drossel-Toast je Kreis und Welle, Klang-Sperre je Kreis (Echtzeit) */
   const prioToasted = [false, false, false];
   const prioSoundAt = [-1e9, -1e9, -1e9];
@@ -1253,6 +1256,12 @@ async function boot() {
         // M3.1 4.6: Vorrang im Vorwarnungs-Toast (niemand geht mit vergessenem „Wartung vor“ in die Welle)
         // vor allen anderen wartenden Toasts (F6)
         queueToast(`Räuber im Anflug · Vorrang: ${CIRCLE_NAMES[sim.priority]}${prioKey()}`, TUNING.ui.toastTime, false, { front: true });
+        // B1: Sturmkante setzt den Vorrang voraus – einmal zu Beginn der ersten Vorwarnung erklären (hinter dem Vorwarnungs-Toast)
+        if (mission.id === 'm2' && e.wave === 1 && !stormHintShown) {
+          stormHintShown = true;
+          const key = input.usingTouch ? 'Schild antippen' : `Schild vor${prioKey()}`;
+          toastQueue.splice(1, 0, { text: `Bomber über der Insel: ${key} – die Überladung ermüdet, dazwischen Abwehr vor`, time: TUNING.missions.m2.prioHintTime, calm: false });
+        }
         prioToasted.fill(false);
         heartReminded = false;
         benchToasted = false;
@@ -1358,6 +1367,7 @@ async function boot() {
     sfx.stopDrums();
     prioHintShown = false; prioToasted.fill(false); heartReminded = false;
     benchToasted = false; benchSkipCalm = false;
+    stormHintShown = false; fatigueToasted = false;
     toastQueue.length = 0;
     if (menu.open) closeMenu();
   };
@@ -2053,6 +2063,11 @@ async function boot() {
   const benchHammerOn = () => !sim.inCombat && sim.mission.phase !== 'lost' && !sim.progress.job && sim.progress.ready > 0;
   /** Herz-Erinnerung (Toast einmal je Ruhephase) und Ticken der Vorwarnung (Echtzeit) */
   const energyCues = (dt: number) => {
+    // M4 Nachbesserung B1: erste Ermüdung der Überladung je Mission erklären (Kuppel-Leuchten sinkt gleichzeitig)
+    if (!fatigueToasted && sim.inCombat && sim.boostStamina < 1) {
+      fatigueToasted = true;
+      queueToast(`Überladung ermüdet – kurz Abwehr vor${prioKey()}, dann ist sie wieder frisch`);
+    }
     // M4 2.4: einmal je Ruhephase „Werkbank: n Kniffe bereit“ (nicht in der ersten Ruhe nach „Kniff gelernt“)
     if (benchHammerOn() && !benchToasted && sim.mission.phase !== 'warning') {
       benchToasted = true;
@@ -2393,7 +2408,7 @@ async function boot() {
             users: k.users, shown: k.shown, etaMeasured: k.etaMeasured, rearm: k.rearm,
           }])),
           pylons: sim.sockets.filter((q) => q.state === 'ready' && q.type === 'pylon').map((q) => ({ socket: q.id, on: q.on, supply: q.supply, spin: q.spin, absorbEff: sim.absorbEff(q) })),
-          shieldBoost: sim.boost,
+          shieldBoost: sim.boost, boostEff: sim.boostEff, boostStamina: sim.boostStamina, boostStrain: sim.boostStrain,
         },
         belt: (() => {
           const b = sim.belt.snapshot() as unknown as Record<string, unknown>;

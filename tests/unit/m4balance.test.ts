@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { TUNING } from '../../src/config/tuning';
 import { runScenario, type Scenario } from '../sim/harness';
 import { M1, M5 } from '../sim/m31scenarios';
-import { S2, S3, S4B, S6, STANDARD } from '../sim/m4scenarios';
+import { S2, S3, S3_ABWEHR, S3_SCHILD, S4B, S6, STANDARD } from '../sim/m4scenarios';
 import { BaseSim } from '../../src/systems/base';
 
 /**
@@ -14,11 +14,20 @@ const runAll = (f: (seed: number) => Scenario, seeds = SEEDS) => Promise.all(see
 const mean = (a: number[]) => a.reduce((x, y) => x + y, 0) / a.length;
 
 describe('M4 Balance', { timeout: 60_000 }, () => {
-  it('S1 (Auszug): M1/M5 aus M3.1 bitgleich – Belohnungen wirken nur über Kniffe', async () => {
+  it('S1 (Auszug): M1 aus M3.1 bitgleich; M5 hält die M3.1-Ziele (Nachbesserung B1: Ermüdung der Überladung, nicht mehr bitgleich)', async () => {
     const S = [1, 2, 3, 4, 5, 6, 7, 8];
     const a = await runAll(M1, S), b = await runAll(M5, S);
+    // M1 hat keine Kuppel – von der Ermüdung unberührt, weiter bitgleich zu M3.1
     expect(a.map((q) => [q.lostWave, q.heartDmg, q.kills, q.energyEnd])).toEqual([[5, 800, 47, 3], [5, 800, 43, 1], [5, 800, 47, 0], [5, 800, 47, 0], [5, 800, 46, 4], [5, 800, 46, 1], [5, 800, 46, 1], [5, 800, 46, 1]]);
-    expect(b.map((q) => [q.phase, q.heartEnd, q.kills, q.energyEnd])).toEqual([['won', 592, 52, 14], ['won', 466, 52, 15], ['won', 549, 52, 14], ['won', 536, 52, 13], ['won', 583, 52, 13], ['won', 527, 52, 21], ['won', 452, 52, 19], ['won', 578, 52, 14]]);
+    for (const q of b) expect(q.phase).toBe('won');
+    expect(Math.min(...b.map((q) => q.heartEnd))).toBeGreaterThanOrEqual(0.4 * TUNING.heart.hp);
+  });
+  it('B1: Mission 2 – situativ (Regel active) schlägt die beste feste Stellung um ≥ 10 Pp Herz oder ≥ 2 Siege', async () => {
+    const act = await runAll(S3), sh = await runAll(S3_SCHILD), ab = await runAll(S3_ABWEHR);
+    const won = (r: typeof act) => r.filter((q) => q.phase === 'won').length;
+    const heart = (r: typeof act) => 100 * mean(r.map((q) => q.heartEnd)) / TUNING.heart.hp;
+    const best = [sh, ab].reduce((x, y) => (heart(y) > heart(x) ? y : x));
+    expect(heart(act) - heart(best) >= 10 || won(act) - won(best) >= 2).toBe(true);
   });
   it('S2: Mission 2 passiv (nur Start-Türme, keine Reparatur) fällt spätestens in Welle 3 in ≥ 8/10', async () => {
     const r = await runAll(S2);
