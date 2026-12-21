@@ -4,6 +4,7 @@ import { TUNING, type NodeId } from '../config/tuning';
 import type { Voyage } from '../systems/voyage';
 import { legDef } from '../systems/voyage';
 import type { IslandData } from './island';
+import { edgeGap } from '../systems/geometry';
 
 const DEG = Math.PI / 180;
 
@@ -49,15 +50,21 @@ export function tripHeading(v: Voyage): number {
  */
 export class AnchorPlace {
   readonly anchors = new Map<NodeId, Anchor>();
+  /** dieselben Ankerinseln als Liste (Schleifen je Schritt ohne Iterator-Objekte) */
+  private readonly list: Anchor[] = [];
   private points: AnchoredPoint[] = [];
   /** Verschiebung dieses Schritts der Ankerinsel, auf der die Figur steht (für das Mitnehmen) */
   private readonly prev = new THREE.Vector3();
   /** true, wenn sich in diesem Schritt eine Ankerinsel bewegt hat (Kronen neu zentrieren) */
   moved = false;
+  private readonly tv = { x: 0, y: 0, z: 0 };
+
+  constructor(private homeEdge: (a: number) => number) {}
 
   add(id: NodeId, data: IslandData, dock: THREE.Vector3, edgeGap: number): Anchor {
     const a: Anchor = { id, data, dock: dock.clone(), pos: dock.clone(), present: true, collidersOn: true, colliders: [], edgeGap };
     this.anchors.set(id, a);
+    this.list.push(a);
     return a;
   }
 
@@ -71,7 +78,8 @@ export class AnchorPlace {
 
   /** Ankerinsel, über der (x, z) liegt (nur anwesende), sonst null */
   at(x: number, z: number): Anchor | null {
-    for (const a of this.anchors.values()) {
+    for (let i = 0; i < this.list.length; i++) {
+      const a = this.list[i];
       if (!a.present) continue;
       const lx = x - a.pos.x, lz = z - a.pos.z;
       if (Math.hypot(lx, lz) <= a.data.edge(Math.atan2(lz, lx))) return a;
@@ -103,7 +111,8 @@ export class AnchorPlace {
     if (under) this.prev.copy(under.pos);
     const hOut = tr ? clampDir(tripHeading(v) + 180) * DEG : 0;
     const hIn = tr ? clampDir(tripHeading(v)) * DEG : 0;
-    for (const a of this.anchors.values()) {
+    for (let i = 0; i < this.list.length; i++) {
+      const a = this.list[i];
       let off = -1, dir = 0;
       if (!tr) { if (a.id === v.node) off = 0; }
       else if (a.id === tr.from && tr.away < K.spawnDistance) { off = tr.away; dir = hOut; }
@@ -116,13 +125,19 @@ export class AnchorPlace {
         a.pos.set(x, a.dock.y, z);
         a.data.group.position.copy(a.pos);
         this.moved = true;
-        for (const c of a.colliders) c.c.setTranslation({ x: c.lx + a.pos.x, y: c.ly + a.pos.y, z: c.lz + a.pos.z });
+        for (let k = 0; k < a.colliders.length; k++) {
+          const c = a.colliders[k];
+          this.tv.x = c.lx + a.pos.x; this.tv.y = c.ly + a.pos.y; this.tv.z = c.lz + a.pos.z;
+          c.c.setTranslation(this.tv);
+        }
       }
-      const on = off + a.edgeGap < K.colliderDrop;
+      // Collider nur nahe am Ankerplatz (echter Kantenabstand, auch bei schräger Ab-/Anfahrt)
+      const on = off === 0 || edgeGap(a.pos.x, a.pos.z, this.homeEdge, a.data.edge) < K.colliderDrop;
       if (on !== a.collidersOn) this.setColliders(a, on);
     }
     if (under && underOk && under.present) out.subVectors(under.pos, this.prev);
-    for (const q of this.points) {
+    for (let i = 0; i < this.points.length; i++) {
+      const q = this.points[i];
       const a = q.anchor;
       q.p.hidden = !a.present;
       if (a.pos.x === a.dock.x && a.pos.z === a.dock.z) { q.p.x = q.x0; q.p.y = q.y0; q.p.z = q.z0; }
@@ -132,7 +147,7 @@ export class AnchorPlace {
 
   private setColliders(a: Anchor, on: boolean) {
     a.collidersOn = on;
-    for (const c of a.colliders) c.c.setEnabled(on);
+    for (let i = 0; i < a.colliders.length; i++) a.colliders[i].c.setEnabled(on);
   }
 }
 
@@ -167,6 +182,9 @@ export class TravelStreaks {
     }
     scene.add(this.mesh);
   }
+
+  /** Windlinien sichtbar (Debug-API) */
+  get visible(): boolean { return this.mesh.visible; }
 
   /** speed m/s, heading Grad (Kurs; Linien ziehen entgegen), dt Simulationszeit */
   update(speed: number, headingDeg: number, dt: number, realDt: number) {
