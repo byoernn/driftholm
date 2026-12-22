@@ -2939,9 +2939,10 @@ async function boot() {
   };
   /** M5 25: Torwache bei jetziger Fahrzeit („Torwache 19“, Touch „Tor 19“) */
   const gateWord = () => `${input.usingTouch ? 'Tor' : 'Torwache'} ${gateSize(gateGrowth(sim.mission.passage?.time ?? 0))}`;
-  /** Zeitlupe: „ · Torwache 19 · +1 in 0:08“ (bis die Höchststufe erreicht ist) */
+  /** Zeitlupe: „ · Torwache 19 · +1 in 0:08“ (bis die Höchststufe erreicht ist); Touch kurz „ · Tor 19“ (schmale Weichen-Liste) */
   const gateGrowText = () => {
     const t = sim.mission.passage?.time ?? 0, nx = gateNextGrowth(t);
+    if (input.usingTouch) return ` · ${gateWord()}`;
     return ` · Torwache ${gateSize(gateGrowth(t))}${Number.isFinite(nx) ? ` · +1 in ${mss(nx - t)}` : ''}`;
   };
   const waveLine = (): [string, '' | 'warn' | 'won'] => {

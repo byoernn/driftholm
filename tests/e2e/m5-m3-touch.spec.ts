@@ -78,7 +78,7 @@ test.describe('M5 Reisen – Etappe 3: Mission 3 (Touch)', () => {
       s = await st(page);
       const line = await page.locator('#prio .pdrive').evaluate((el) => el.textContent ?? '');
       log(`TT3 ${label} Zeitlupe-Zeile`, { line, step: s.timeScale.step });
-      expect(line).toMatch(/^Antrieb: \d+ % · \d+,\d m\/s · Tor in \d+:\d\d$/);
+      expect(line).toMatch(/^Antrieb: \d+ % · \d+,\d m\/s · Tor in \d+:\d\d · Tor \d+$/);
       await checkLever(page, `${label} Zeitlupe`);
       await page.screenshot({ path: `${SHOTS}/m5-m3-zeitlupe-touch-${label}.png` });
       await call(page, 'setTimeScale', 'normal');
