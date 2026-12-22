@@ -624,6 +624,77 @@ Plünderungen sind mit den erlaubten Stellschrauben (12.1/2) nicht erreichbar; d
 kostet Gebäude-HP 46–92 und Energie für die Abwehr). Vorschlag an den Designer: Hinterhalt-Härte über `hpMul` oder einen eigenen
 Bomber-Anteil neu festlegen (Etappe 3).
 
+### 13.5 Ergebnisse (Etappe 3: V1, V4/V5 neu, V8–V13, V15)
+
+Gemessen mit `npm run balance -- tests/sim/m5.test.ts` (Seeds 1–10), Regressionen in `tests/unit/m5balance.test.ts`. Harness neu:
+`passage: true` (Passage D→E wie im Spiel: `mission.begin('m3')`, `voyage.depart('E', …, true)`, Wellen nach Fahrzeit, Tor, Ankunft
+= Sieg), `driveRule` (`fixed:drift|cruise|full`, `rhythm`, `dash` laut 13.1; `rhythm` treibt, solange eine Vorwarnung läuft oder ein
+Räuber der laufenden Welle lebt), `repairHeart`, `starveAtGate` (V13); Ergebnisfeld `passage { arriveTime, gateTime, wavesFaced,
+wavesSkipped, lootE, rewardsTaken, supplyCalm, supplyCombat, storedAtGate, heartGate, heartMin, heartEnd, won }`. Insel: „M3-Insel“
+(13.1, Standard-Insel M4 11.2 + M4-Kniffe + `sail` 1, kein Turm bemannt, Regel `active`, Neubau in Ruhe). **„Herz am Ende“ = nach
+der Torwelle** (`heartGate`): Der Bot repariert laut 13.1 in jeder Ruhe, also auch auf den letzten 100 m – bei Ankunft stünde sonst
+immer ≈ 100 %.
+
+**Hinterhalt neu (Leitentscheidung V4/V5, Designer-Freigabe):** Die Hauptgruppe kommt aus der **am schwächsten verteidigten
+Richtung** (`ambush.weakSide`: fertige Türme Gewicht 1, Pylone 0,5, Glut × 1,5, cos-gewichtet; geprüft in 45°-Schritten
+`dirOffsets`; Gleichstand → die Richtung näher am **Heck**). Zusammensetzung 8 S + 4 B, nach 15 s 6 S + 3 B 40° daneben (vorher 6 S
+/ 4 S + 1 B, Drehung per Los), Härte `hpMul` 1,2 + 0,05 je befahrenem Teilstück (höchstens 3 → 1,35; Streckenfortschritt der Reise).
+Die Härte steht im Checkpoint (`side.hpMul`, gekappt). Harness: Kurs A–C (340°), 0 Teilstücke.
+
+| # | Ergebnis | Ziel |
+|---|---|---|
+| V1 | `m31.test.ts`, `m4.test.ts`, `sweep.test.ts`: alle 168 Messzeilen **zeichengleich** zu vor Etappe 3 (sortiert verglichen mit einem Worktree von HEAD); Unit V1-Auszug unverändert | bitgleich ✓ |
+| V4 | aktiv: **Sieg 10/10**, Herzverlust Ø **12,4 %** (max 13,3 %), Dauer Ø 69,8 s, Speicher am Ende min 56,7 %; Seeds 11–20: 12,3 % | 5–20 % ✓, ≤ 90 s ✓, ≥ 25 % ✓ |
+| V5 | passiv: **Plünderung 5/10** (Seeds 11–20: 5/10), Herz nie < 20 %; aktive Regel plündert 0/10 | 2–6/10 ✓; aktiv ≤ 1/10 ✓ |
+| V8 | `rhythm`: **Sieg 10/10**, Herz nach Tor Ø **58,9 %**, Tor Ø 232 s, **Ankunft Ø 387 s** | Sieg ✓, Herz ✓, Ankunft 200–320 s **verfehlt** |
+| V9 | `fixed:drift` 10/10, **65,4 %**; `fixed:cruise` 10/10, 57,3 %; `fixed:full` **7/10**, 15,5 % | ≥ 10 Pp oder ≥ 2 Siege: gegen `full` ✓ (−43 Pp, −3 Siege), gegen `cruise` (−1,6 Pp) und `drift` (+6,5 Pp) **verfehlt** |
+| V10 | `dash`: **Sieg 6/10**, Herz 8,5 %, Ankunft Ø 380 s; Lead „immer Volle Fahrt“ (`fixed:full`) **7/10** | ≤ 7/10 ✓; Ankunft ≤ 180 s **verfehlt** |
+| V11 | `fixed:drift`: Sieg 10/10, Beute Ø **389 E** = 2,0 × `dash` (190 E) | ≥ 8/10 ✓, ≥ 1,5 × ✓ |
+| V12 | passiv (`fixed:cruise`, keine Reparatur/Regel/Neubau/Kniffe): **verloren 10/10** | ≥ 7/10 ✓ |
+| V13 | Speicher 0 und alle Erzeuger zerstört ab Torwelle: 10/10 enden (Niederlage in der Torwelle), **nie hängend**; Ankunft 0/10 | keine Sackgasse ✓; „Ankunft 10/10“ **verfehlt** (s. u.) |
+| V15 | Spiel-Tick ohne Zeichnen (`advanceQuiet`, SwiftShader, Testinsel): Welle 1 in Fahrt 0,41–0,53 ms; **Welle 5 in Fahrt** (11 Räuber, 4 m/s) 0,46–0,52 ms; **Torwelle mit 24 Räubern** (Höchstzahl `combat.maxEnemies`) 0,16–0,56 ms; Fahrt-Kulisse: +1 Draw Call (Nadeln, eine InstancedMesh) + 2 Torfelsen-Gruppen (je ~8 Meshes, nur in der Passage sichtbar) | ≤ 1,5 ms ✓; Draw Calls: Torfelsen nicht zusammengeführt (s. u.) |
+
+**Stellschrauben (Abweichung von 12.1, mit Messreihe):** Mit den Spezifikationswerten (passWindMul 2, full.rate 2,5, Wellen 9.3) war
+Mission 3 gegen die M3-Insel wirkungslos: alle Hebel-Regeln 10/10, Herz nach Tor 97–100 %, Versorgung immer 1,00 (Einnahme ≈ 6 E/s >
+Bedarf Volle Fahrt 4 E/s; der Speicher blieb voll). Messreihe (Seeds 1–10, Herz nach Tor `rhythm / drift / cruise / full / dash`):
+
+| Werte | Ergebnis |
+|---|---|
+| Spezifikation (pw 2, full 2,5) | 100 / 100 / 97 / 98 / 98 %, alle 10/10 |
+| alle Wellen hpMul 1,3, Bomber +1–3 | 84 / 85 / 84 / 83 / 83 %, alle 10/10 |
+| + pw 4, full 3 | 84 / 85 / 83 / 78 / 78 % |
+| + Tor 3 × (6–8 S + 6 B), hpMul 1,3 | 56 / 53 / 54 / 45 / 45 %, alle 10/10 |
+| + Tor 3 × 10 B | 39 / 44 / 37 / 0,1 (1/10) / 3,5 % (1/10) |
+| pw 6, full 2,5, W3–W5 + Tor stärker | 58 / 46 / 50 / 22 (8/10) / 21 % (8/10) |
+| Tor ≤ 24 Räuber (z. B. 2 S + 6 B je Gruppe), pw 5, full 3 | 60–71 / 59–71 / 60–72 / 41–66 / 40–63 %, **alle 10/10** |
+| **gewählt:** pw 5, full 3, W2 −1 B, W4/W5 +1 B je Gruppe, Tor 6 S + 8 B / 4 S + 8 B / 6 S + 4 B, hpMul 1,3 | 59 / 65 / 57 / 16 (7/10) / 9 % (6/10) |
+
+Gewählt wurde die Reihe, die V8 (Sieg, Herz), V10 (Sieg), V11, V12 und die Lead-Ziele „immer Volle Fahrt ≤ 7/10“ und „Treiben ≥ 8/10“
+gleichzeitig erfüllt. Werte außerhalb 12.1: `passWindMul` **5** (2,5), Tor-Bomber **+6/+6/+4** (± 1); im Rahmen: `full.rate` 3,
+Tor-Härte 1,3, W2/W4/W5 ± 1 Bomber. Die Torwelle hat damit 36 Räuber; gleichzeitig fliegen höchstens 24 (`combat.maxEnemies`), der
+Rest erscheint, sobald Platz ist – deshalb dauert sie lange (s. Ankunft).
+
+**Warum V9 (gegen Treiben/Fahrt) und die Ankunftszeiten strukturell nicht erreichbar sind:**
+1. Der Bot repariert laut 13.1 in jeder Ruhe, Gebäude werden neu gebaut – Schaden aus W1–W5 ist bis zum Tor verheilt. Das Herz nach
+   dem Tor hängt nur an der **Torwelle** und am **Speicher bei Torbeginn**; am Tor hält die Insel, der Antrieb braucht dort 0 E/s.
+2. Treiben verbraucht nichts und kommt immer mit vollem Speicher (400 E) an; Fahrt verbraucht 2 × 0,8 × 5 = 4 E/s < Einnahme und
+   kommt fast voll an (329 E). Der Rhythmus fährt in der Ruhe Volle Fahrt (12 E/s, gedrosselt) und kommt mit weniger an (231 E).
+   Solange die Einnahme über dem Fahrt-Bedarf liegt, kann keine Hebel-Regel mit Antrieb im Herz besser sein als Treiben. Liegt der
+   Fahrt-Bedarf darüber (pw ≥ 8), wird Volle Fahrt so stark gedrosselt, dass sie nicht mehr schneller ist (Messreihe pw 6).
+3. Die Wellen kommen nach Fahrzeit (W1 bei 40 s … W5 bei 320 s); jede Regel sieht dieselben Wellen bis zum Tor. Der Vorteil
+   schnellen Fahrens ist „weniger Wellen“ – bei verheilendem Schaden ist das nur Zeit, kein Herz.
+4. Ankunft 200–320 s (V8) bzw. ≤ 180 s (V10) verlangen eine Torwelle von ≤ 60 s; eine Torwelle, die das Herz auf 45–75 % drückt,
+   dauert mit 24 gleichzeitigen Räubern 120–150 s.
+Der Hebel ist trotzdem eine Entscheidung: Volle Fahrt/`dash` verlieren 3–4 von 10 (leerer Speicher am Tor), Treiben ist sicher, aber
+dauert 602 s statt 387 s und bringt die doppelte Beute. **Vorschlag an den Designer:** Torwelle mit der Fahrzeit härter machen
+(„Verfolger holen auf“: `gate.hpMul` + k · max(0, Fahrzeit − 200 s)) – dann kostet Treiben Herz, und der Rhythmus wird messbar
+besser. Das ist eine neue Regel (nicht in 12.1) und wurde nicht eingebaut.
+
+**V13:** Ohne Speicher und Erzeuger kann die M3-Insel die Torwelle (36 Räuber) nicht halten; die Mission endet in 10/10 mit der
+Niederlage in der Torwelle („Welle wiederholen“ lädt den Checkpoint vom Vorwarnungsbeginn mit Speicher). Eine Sackgasse (Insel steht
+am Tor, Welle endet nie) gibt es nicht: Die Torwelle endet spätestens nach `attackTimeout` 180 s, die Grundfahrt (4 m/s) trägt die
+letzten 100 m auch ohne Energie (Unit `passage.test.ts`, Ankunft nach der Torwelle mit Speicher 0).
+
 
 ---
 
@@ -1014,3 +1085,58 @@ Unit `voyage`/`trader`/`ambush`/`m5save`/`m5balance`, Harness `ambush`, E2E T4�
 Offen für Etappe 3: Mission 3 „Schleierpass“ mit Fahrthebel (Bedienelement; `setDrive` existiert nur als Debug), Härte des
 Hinterhalts (V4 Herzverlust 0 %, V5 keine Plünderung – 13.4, Entscheidung Designer), sichtbares Zugsegel, R29-Teil „Werkbank
 `held` im Hinterhalt“ nur über die bestehende Kampf-Logik (kein eigener E2E-Schritt).
+
+---
+
+## 24. Umsetzungsnotizen Etappe 3 (Gameplay-Engineer)
+
+Umgesetzt: Teilstück D–E offen, Mission 3 „Schleierpass“ (9.1–9.6: Wellen nach Fahrzeit, Mindestabstand, Tor mit Halt, entfallende
+Wellen, Torwelle, Restweg, Ankunft = Sieg „Durch den Schleier“), Fahrthebel als Bedienelement (R34, R49), Sieg/Niederlage/Checkpoint/
+Neubeginn für die Passage (R37, R40), Speicher v5 mit Passage (Fahrzeit, Tor-Zustand, entfallene Wellen; gehärtet), Hinweis-Toasts,
+sichtbares Zugsegel, Passage-Kulisse, Hinterhalt neu (Leitentscheidung V4/V5). Tests: Unit `passage.test.ts` (7), Ergänzungen
+`ambush`/`voyage`/`m5balance` (Etappe 3), Harness `passage`/`driveRule`, Messung `m5.test.ts` V8–V13; E2E `m5-m3.spec.ts` (T8, T8b,
+R29) und `m5-m3-touch.spec.ts` (TT3/TT5 je 640×360, Pixel 7, 844×390). Ergebnisse in 13.5. Abweichungen und Entscheidungen:
+
+1. **Missionsbeginn (R33/R40):** „Mission beginnen“ (Karte, Infofeld „Die Mission beginnt mit dem Ablegen“, Schätzung mit
+   `passWindMul`) beginnt Mission 3, schaltet den Hebel frei und schreibt `missionStart` **angelegt an D** (Mission begonnen, noch
+   nicht abgelegt); danach Ablegen und Speichern. „Mission neu beginnen“ lädt diesen Stand und **legt sofort wieder ab**. Die Fahrzeit
+   der Passage läuft nur, solange die Insel unterwegs ist (ein geladener Stand „angelegt an D“ bringt keine Wellen). Der Debug-Aufruf
+   `travelTo('E')` nimmt denselben Weg.
+2. **Tor (R37):** Die Insel bremst linear in `gateBrake` 6 s und steht **genau** bei `gateAt` (das Bremsen beginnt bei
+   gateAt − v · gateBrake / 2). Läuft beim Erreichen eine Welle, wird sie zu Ende gekämpft; danach entfallen die nicht begonnenen
+   (Toast „Die Verfolger fallen zurück – n Wellen entfallen“) und die Torwelle beginnt. Toast „Das Tor – die Insel hält, bis die
+   Torwelle vorbei ist“ (vorn in der Schlange), danach „Tor frei – Kurs Stille Bucht“. Niederlage: Die Insel hält an (`halted`).
+3. **Wellenzeile:** „Schleierpass · 1040/1800 m · Welle 3 in 0:24“ (Touch ohne Namen), vor dem Tor „… · Tor in 0:12“, danach
+   „… · Ankunft in 0:09“; Angriff „Welle 3/6 · 12 Räuber · 1040/1800 m“, Torwelle „Torwelle · 36 Räuber · 1700/1800 m“ (Zahl inkl.
+   noch nicht erschienener); Sieg „Schleierpass durchquert“. Zeitlupe (Weiche aufgeklappt): vierte Zeile „Antrieb: 54 % · 6,2 m/s ·
+   Tor in 1:52“. Während der Fahrt trägt das Wartungs-Symbol ein kleines Segel (Antrieb = Wartungsverbraucher).
+4. **Fahrthebel (R34, R49):** Aktion `driveNext` (C / R3 = `Pad11` / Touch-Knopf `TouchDrive`), drift → cruise → full → drift, Toast
+   „Fahrthebel: Volle Fahrt“ 1,2 s, Hebelklang; in allen Modi (Fuß, Turm, Gleiter, Bauansicht, Karte), nicht in Pause, Tafeln und
+   Niederlage-Sequenz. Desktop: 28-px-Symbol in der Energieleiste rechts neben der Weiche. Touch: **eckiger** 44-px-Knopf links unter
+   dem Pause-Knopf (14/64 px, 8 px zur Weiche, Messingrahmen, Stufe als kleine Beschriftung darunter) – rund wie die Weiche sah er im
+   ersten Screenshot wie ein vierter Weichen-Knopf aus. Zustandspunkt bernstein, wenn der Antrieb gedrosselt ist; in Turm/Gleiter
+   80 % Deckkraft; Randmarker meiden ihn (`TOUCH_CONTROLS`). Der Hinweis-Toast „Fahrthebel [C]: Treiben spart, Volle Fahrt eilt –
+   Wartung vor gibt dem Antrieb Vorrang“ kommt einmal je Sitzung beim ersten Ablegen in die Passage (nicht im Spielstand).
+5. **R35:** Antriebs-Bedarf in der Passage jetzt Fahrt **5,0** / Volle Fahrt **15,0** E/s (× 0,8 mit `sail` 1), weil `passWindMul`
+   5 und `full.rate` 3 (13.5). `full.rate` gilt für jede Fahrt mit freigeschaltetem Hebel (also erst nach Mission 3 außerhalb der
+   Passage), V2/V3 messen „Fahrt“ und sind unverändert.
+6. **Hinterhalt (Leitentscheidung):** `ambushSetup(seed, ctx)` wählt die Richtung der Hauptgruppe nach Abwehr-Gewicht
+   (`sideDefense`, schwächste Seite, Gleichstand → Heck) und die Härte nach befahrenen Teilstücken; das Relikt kommt weiter aus dem
+   Seed. Ohne Kontext (alte Tests) bleibt die Drehung per Los. Spielstand: `side.hpMul` (gekappt auf hpMul … hpMul + 3 · hpPerLeg),
+   `dirOffsets` jetzt in 45°-Schritten (Speicher prüft weiter gegen die Liste).
+7. **R29-Rest:** E2E-Schritt „Werkbank `held` im Hinterhalt“ (Fortschritt steht, Zeit schnell → normal, Checkpoint) und „läuft nach
+   dem Sieg weiter“ (`m5-m3.spec.ts`).
+8. **Sichtbares Zugsegel:** Steuerpult an der Herzstein-Wiege (eigene Form: Pult mit schrägem Kartentisch, Messing-Steuerrad seitlich,
+   kurzer Mast mit zwei Rahen, `travel.helm`); `sail` 1 = Rahsegel, `sail` 2 = zusätzlich Toppsegel; das Rad pendelt, solange die
+   Insel fährt. Kein Collider (Deko im Herzstein-Bereich).
+9. **Kulisse (3.4/9.6):** Felsnadeln als **eine** InstancedMesh (36 Desktop / 20 Touch), Spitzen −22 … −36 m, seitlich 90–160 m,
+   nur ± 420 m um die Insel gesetzt; zwei Torfelsen bei 1700 m, ± 70 m seitlich, gleiten nach der Torwelle in 4 s um 40 m auseinander;
+   alles nur in der Passage sichtbar. Wasserfall an der Stillen Bucht (Wasserband über die Kante zur Heimatinsel hin, Gischt).
+   **Nicht umgesetzt:** Wolkenschleier/warmes Licht nach dem Tor (9.6) – nur das Öffnen der Felsen.
+10. **Debug-API:** `passageState()` (`{ drive, unlocked, dist, gate, passage, speed, supply, demand, time, skipped, scenery, sails }`),
+    `state().mission.passage` = Spielstand-Feld `{ time, lastEnd, skipped }` (statt der Felder aus 14), `state().voyage.trip.passage/
+    gate`, `state().voyage.driveActive/driveVisible`, `hudRects().drive`; `travelTo('E')` beginnt die Passage wie die Karte.
+11. **Balance:** 13.5 – V4/V5 jetzt erfüllt; V8 (Ankunft), V9 (gegen Treiben/Fahrt), V10 (Ankunft), V13 (Ankunft) mit Begründung
+    und Messreihe verfehlt; Vorschlag „Torwelle härter mit der Fahrzeit“ an den Designer.
+12. **Beobachtung (bestand vorher):** Bei 640×360 überdeckt die aufgeklappte Weichen-Liste in der Zeitlupe den Anfang eines
+    gleichzeitigen Toasts; die neue Antriebs-Zeile verlängert die Liste um eine Zeile.
