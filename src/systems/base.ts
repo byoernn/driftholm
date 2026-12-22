@@ -1,4 +1,4 @@
-import { TUNING, type EnergyCircle, type KniffId } from '../config/tuning';
+import { TUNING, type DriveStage, type EnergyCircle, type KniffId } from '../config/tuning';
 import { windAt } from './wind';
 import { Belt } from './belt';
 import { socketBlocked } from './geometry';
@@ -69,9 +69,10 @@ export interface MissionData {
   side?: SideWave | null;
   /**
    * M5 9: Passage (Mission 3) – Fahrzeit seit dem Ablegen (s), Ende der letzten Welle in Fahrzeit (s, −1 = noch keine), entfallene
-   * Wellen (1-basiert). Strecke und Tor-Zustand stehen in der Fahrt (voyage.trip).
+   * Wellen (1-basiert), gateT = Fahrzeit beim Erreichen des Tors (legt die Größe der Torwache fest, gateGrow; fehlt = noch nicht am
+   * Tor). Strecke und Tor-Zustand stehen in der Fahrt (voyage.trip).
    */
-  passage?: { time: number; lastEnd: number; skipped: number[] } | null;
+  passage?: { time: number; lastEnd: number; skipped: number[]; gateT?: number } | null;
 }
 
 export interface SideWave { kind: 'ambush'; dirOffset: number; reward: string; prev: MissionPhase; /** Etappe 3: Härte nach Streckenfortschritt (fehlt = travel.ambush.hpMul) */ hpMul?: number }
@@ -452,6 +453,16 @@ export class BaseSim {
   request(c: EnergyCircle, amount: number) { if (amount > 0) this.circles[CIRCLES.indexOf(c)].req += amount; }
 
   /** Vorrang setzen (wie Tippen); kostet nichts, wirkt sofort. */
+  /**
+   * Review R5: Hebel-Stufe setzen – wie der Vorrang eine Spielerentscheidung: der Checkpoint übernimmt sie („Welle wiederholen“,
+   * Neuladen im Kampf).
+   */
+  setDrive(stage: DriveStage) {
+    this.voyage.drive = stage;
+    const v = this.checkpoint?.voyage as { drive?: unknown } | undefined;
+    if (v && typeof v === 'object') v.drive = stage;
+  }
+
   setPriority(c: EnergyCircle): boolean {
     if (!CIRCLES.includes(c)) return false;
     // neue Schwellen: Vorwarnung Stufe 2 wieder scharf (die Lage ist neu, Spezifikation 6.4.2)

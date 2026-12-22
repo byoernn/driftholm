@@ -86,10 +86,16 @@ describe('M5 Hinterhalt (8)', () => {
     const s = setup();
     s.mission.startSide(0, 'turret:glut');
     step(s, A.warningTime + 0.1);
-    // Gegner entkommen nicht von selbst – Zeit bis zum Timeout laufen lassen, Herz geschützt
-    const ev = step(s, A.attackTimeout + 1, () => { s.sim.heartHp = TUNING.heart.hp; });
-    expect(ev.find((e) => e.kind === 'sideEnd')).toMatchObject({ outcome: expect.stringMatching(/timeout|won/) });
+    // Review R8: Gegner festhalten (Bomber behalten ihre Bomben, drehen nie ab), Herz geschützt – Ende nur durch Timeout
+    const ev = step(s, A.attackTimeout + 1, () => {
+      s.sim.heartHp = TUNING.heart.hp;
+      for (const e of s.combat.enemies) if (e.alive && e.type === 'bomber') e.bombsLeft = TUNING.enemies.bomber.bombsTotal;
+    });
+    const end = ev.find((e) => e.kind === 'sideEnd');
+    expect(end).toMatchObject({ kind: 'sideEnd', outcome: 'timeout', rewards: [] });
     expect(s.sim.mission.side).toBeNull();
+    expect(s.sim.dropped.some((d) => d.reward)).toBe(false);
+    expect(s.combat.enemies.filter((e) => e.alive && !e.countedOut).length).toBe(0);
   });
   it('Hinterhalt in einer Ruhe (prev calm) kehrt nach calm zurück, Ruhezeit neu', () => {
     const s = setup();
@@ -125,5 +131,29 @@ describe('M5 Etappe 3: Hinterhalt aus der schwächsten Richtung, Härte nach Str
     s.mission.startSide(0, 'turret:glut', hp);
     expect(s.mission.waveDef()!.hpMul).toBeCloseTo(hp);
     expect(s.sim.mission.side!.hpMul).toBeCloseTo(hp);
+  });
+  it('Review R1: die Räuber des Hinterhalts haben wirklich die Härte nach Streckenfortschritt (maxHp)', () => {
+    const s = setup();
+    const hp = A.hpMul + A.hpLegs * A.hpPerLeg;
+    s.mission.startSide(0, 'turret:glut', hp);
+    step(s, A.warningTime + 0.5);
+    const sw = s.combat.enemies.find((e) => e.alive && e.type === 'swarmer')!;
+    expect(sw.maxHp).toBeCloseTo(TUNING.enemies.swarmer.hp * TUNING.mission.difficulty.enemyHp * hp, 6);
+    step(s, 16);
+    const b = s.combat.enemies.find((e) => e.alive && e.type === 'bomber')!;
+    expect(b.maxHp).toBeCloseTo(TUNING.enemies.bomber.hp * TUNING.mission.difficulty.enemyHp * hp, 6);
+  });
+  it('Review R2: Herzstein schon ≤ Schwelle beim Beidrehen – keine Plünderung ohne Kampf; erst nach Schaden im Angriff', () => {
+    const s = setup();
+    s.sim.heartHp = TUNING.heart.hp * 0.15;
+    s.sim.setEnergy(s.sim.capacity);
+    s.mission.startSide(0, 'turret:glut');
+    const ev = step(s, A.warningTime + 1);
+    expect(ev.some((e) => e.kind === 'sideEnd')).toBe(false);
+    expect(s.sim.mission.phase).toBe('attack');
+    expect(s.sim.stored).toBeGreaterThan(s.sim.capacity * (1 - A.plunderShare) + 1);
+    s.combat.applyDamage({ kind: 'heart' }, 1);
+    const ev2 = step(s, H);
+    expect(ev2.find((e) => e.kind === 'sideEnd')).toMatchObject({ outcome: 'plundered' });
   });
 });

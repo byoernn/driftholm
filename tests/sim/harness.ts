@@ -22,6 +22,9 @@ import { aimError, anglesFromDir, autoTarget, autoTrack, rotateTurret } from '..
 import { newAutoRuns, newAutoShot, stepAutoTurret, stepMannedTurret, type AutoTurretCtx } from '../../src/turret/autoTurret';
 
 /** Tuning-Überschreibungen für Messreihen: "enemies.swarmer.weaveDeg=0;combat.autoTurret.spreadDeg=2" (Zahlen; Listen als 1,2,3). */
+/** M5 13.6: Rhythmus-Regel des Harness – nur aus sichtbaren Angaben (Phase in der Wellenzeile, Füllstand der Energieleiste) */
+export const RHYTHM = { fullMin: 0.6, calmLow: 'cruise', waveDrive: 'cruise', lowMin: 0.3 } as const satisfies NonNullable<Scenario['rhythm']>;
+
 export function applyOverrides(ov: string | undefined) {
   for (const kv of (ov ?? '').split(';').filter(Boolean)) {
     const [path, v] = kv.split('=');
@@ -106,8 +109,8 @@ export interface Scenario {
   // ----- M5 Etappe 3 (13.2 V8–V13) -----
   /**
    * Mission 3 „Schleierpass“: Passage D→E wie im Spiel (Mission.begin('m3'), voyage.depart mit Passage), Wellen nach Fahrzeit, Tor,
-   * Ankunft = Sieg. Bot-Regel des Fahrthebels (13.1): fixed:<Stufe>; rhythm = Volle Fahrt, solange kein Gegner der laufenden Welle
-   * lebt und keine Vorwarnung läuft, ab Vorwarnung bis Wellenende Treiben; dash = Volle Fahrt + Vorrang Wartung durchgehend.
+   * Ankunft = Sieg. Bot-Regel des Fahrthebels (13.1/13.6): fixed:<Stufe>; rhythm = RHYTHM (in Ruhe Volle Fahrt ab 60 % Speicher, sonst
+   * Fahrt; Vorwarnung/Welle Fahrt, unter 30 % Treiben); dash = Volle Fahrt + Vorrang Wartung durchgehend.
    */
   passage?: boolean;
   driveRule?: 'fixed:drift' | 'fixed:cruise' | 'fixed:full' | 'rhythm' | 'dash';
@@ -115,8 +118,12 @@ export interface Scenario {
   repairHeart?: boolean;
   /** V13: ab Beginn der Torwelle Speicher 0 und alle Erzeuger zerstört */
   starveAtGate?: boolean;
+  /** V13 (13.6): Herzstein fällt nie unter 1 HP – prüft nur, dass Torwelle und Restweg ohne Energie enden (keine Sackgasse) */
+  holdHeart?: boolean;
   /** Passage: Abbruch nach so vielen s Simulationszeit (Sicherheitsnetz) */
   passageMaxTime?: number;
+  /** Rhythmus-Regel (Messreihe 13.6, Standard RHYTHM): Volle Fahrt in Ruhe ab Speicher ≥ fullMin, sonst calmLow; in Wellen waveDrive, unter lowMin Treiben */
+  rhythm?: { fullMin: number; calmLow: 'cruise' | 'drift'; waveDrive: 'cruise' | 'drift'; lowMin: number };
 }
 
 export interface CircleStats {
@@ -202,7 +209,7 @@ export interface Result {
    * Beute-Energie (Abschüsse + Energie-Belohnungen, E), Relikt-/Kniff-Belohnungen, mittlere Antriebs-Versorgung je Abschnitt
    * (Ruhe / Kampf), Speicher am Tor, Herz am Ende (HP)
    */
-  passage: { arriveTime: number; gateTime: number; wavesFaced: number; wavesSkipped: number; lootE: number; rewardsTaken: number; supplyCalm: number; supplyCombat: number; storedAtGate: number; heartEnd: number; heartGate: number; heartMin: number; won: boolean } | null;
+  passage: { arriveTime: number; gateTime: number; wavesFaced: number; wavesSkipped: number; lootE: number; rewardsTaken: number; supplyCalm: number; supplyCombat: number; storedAtGate: number; heartEnd: number; heartGate: number; heartMin: number; won: boolean; /** Stufe und Räuber der Torwache (gateGrow) */ gateGrown: number; gateSize: number } | null;
 }
 
 /** Fehlalarm: Folge-Fenster nach dem Ende einer Vorwarnung (s Sim) */
@@ -429,8 +436,12 @@ export async function runScenario(sc: Scenario): Promise<Result> {
     if (rule.startsWith('fixed:')) v.drive = rule.slice(6) as 'drift' | 'cruise' | 'full';
     else if (rule === 'dash') { v.drive = 'full'; if (sim.priority !== 'maintenance') setPrio('maintenance'); }
     else {
-      // Rhythmus: ab Vorwarnung bis Wellenende Treiben, sonst Volle Fahrt
-      v.drive = ph === 'warning' || (ph === 'attack' && mission.enemiesLeft - mission.pending.length > 0) ? 'drift' : 'full';
+      // Rhythmus (13.6, nur HUD-Angaben: Wellenzeile und Energieleiste): in Ruhe Volle Fahrt ab 60 % Speicher, sonst Fahrt;
+      // ab Vorwarnung bis Wellenende Fahrt, unter 30 % Speicher Treiben
+      const R = sc.rhythm ?? RHYTHM;
+      const share = sim.stored / Math.max(1, sim.capacity);
+      const wave = ph === 'warning' || ph === 'attack';
+      v.drive = wave ? (share >= R.lowMin ? R.waveDrive : 'drift') : share >= R.fullMin ? 'full' : R.calmLow;
     }
   };
   const bot = () => {
@@ -459,6 +470,7 @@ export async function runScenario(sc: Scenario): Promise<Result> {
     }
     if (sc.repairHeartAt !== undefined && Math.abs(atk - sc.repairHeartAt) < h / 2) sim.repairHeart();
   };
+  let gateGrown = -1, gateSize = -1;
   let lootE = 0, rewardsTaken = 0, gateTime = -1, storedAtGate = -1, wavesFaced = 0, heartGate = -1, heartMin = Infinity;
   const supC = { calm: 0, calmN: 0, combat: 0, combatN: 0 };
   const step = () => {
@@ -483,6 +495,7 @@ export async function runScenario(sc: Scenario): Promise<Result> {
     }
     if (mission.phase === 'calm') res.calmIncome += sim.productionRate() * h;
     combat.step(h);
+    if (sc.holdHeart && sim.heartHp < 1) sim.heartHp = 1;
     mission.step(h);
     mission.reportThreat();
     sim.endStep(h);
@@ -534,7 +547,7 @@ export async function runScenario(sc: Scenario): Promise<Result> {
         if (ev.wave === mission.wavesTotal) heartGate = sim.heartHp;
       }
       if (ev.kind === 'gate' && sc.passage) {
-        gateTime = sim.mission.passage?.time ?? -1; storedAtGate = sim.stored;
+        gateTime = sim.mission.passage?.time ?? -1; storedAtGate = sim.stored; gateGrown = ev.grown; gateSize = ev.size;
         if (sc.starveAtGate) {
           for (const s of sim.sockets) if (s.state === 'ready' && (s.type === 'generator' || s.type === 'windmill')) sim.demolish(s.id, { instant: true });
           sim.setEnergy(0);
@@ -634,7 +647,7 @@ export async function runScenario(sc: Scenario): Promise<Result> {
     res.passage = {
       arriveTime: mission.phase === 'won' ? mt : -1, gateTime, wavesFaced, wavesSkipped: P ? P.skipped.length : 5 - wavesFaced, lootE, rewardsTaken,
       supplyCalm: supC.calmN ? supC.calm / supC.calmN : 1, supplyCombat: supC.combatN ? supC.combat / supC.combatN : 1, storedAtGate,
-      heartEnd: sim.heartHp, heartGate, heartMin, won: mission.phase === 'won',
+      heartEnd: sim.heartHp, heartGate, heartMin, won: mission.phase === 'won', gateGrown, gateSize,
     };
     t = mt;
   } else if (sc.ambush) {

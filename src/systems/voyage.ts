@@ -605,7 +605,8 @@ function saveEvent(e: TripEvent): TripEventSave {
 
 /**
  * Ereignis aus dem Speicherstand (11.1, 11.5): unbekannte Art → Stille; `taken` nur bekannte Teil-IDs; am Haken hängende Teile
- * liegen nach dem Laden wieder an ihrem Platz (nicht geborgen); `sold` ≤ sellMax. status = gespeicherter Fahrt-Abschnitt.
+ * liegen nach dem Laden wieder an ihrem Platz (nicht geborgen) – nach dem Weiterfahren (`done`) bleiben sie in `hooked` und werden
+ * beim Laden abgeliefert (Review R3); `sold` ≤ sellMax. status = gespeicherter Fahrt-Abschnitt.
  */
 function loadEvent(raw: unknown, leg: LegId, pe: PlanEntry | undefined, seed: number, status: 'event' | 'sailing' | 'docking'): TripEvent | null {
   if (!raw || typeof raw !== 'object') return null;
@@ -625,6 +626,11 @@ function loadEvent(raw: unknown, leg: LegId, pe: PlanEntry | undefined, seed: nu
   if (status === 'event' && kind !== 'calm' && !(kind === 'ambush' && (r.outcome === 'won' || r.outcome === 'plundered' || r.outcome === 'timeout'))) e.phase = 'active';
   else if (done || status === 'event') e.phase = 'done';
   else e.phase = 'pending';
+  // Review R3: nach dem Weiterfahren gespeichert, Treibgut noch am Haken → bleibt als „abzuliefern“ stehen (der Aufrufer liefert
+  // es beim Laden ab); bei laufendem Wrack liegt es wieder an seinem Platz
+  if (kind === 'wreck' && e.phase === 'done' && Array.isArray(r.hooked)) {
+    e.hooked = [...new Set(r.hooked.filter((x): x is string => typeof x === 'string' && ids.includes(x) && !e.taken.includes(x)))].slice(0, TUNING.glider.snag.max);
+  }
   return e;
 }
 

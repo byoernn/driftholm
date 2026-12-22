@@ -319,7 +319,8 @@ export class PassageScenery {
     const target = tr!.gate === 2 ? 1 : 0;
     this.open += Math.sign(target - this.open) * Math.min(Math.abs(target - this.open), dt / P.gateOpenTime);
     const dg = TUNING.missions.m3.gateAt - tr!.dist;
-    for (const g of this.rocks) {
+    for (let i = 0; i < this.rocks.length; i++) {
+      const g = this.rocks[i];
       const sgn = g.userData.sgn as number;
       const off = sgn * (P.gateSide + this.open * P.gateOpenDist);
       g.position.set(cx * dg + sx * off, 0, cz * dg + sz * off);

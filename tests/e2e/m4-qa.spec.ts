@@ -139,19 +139,25 @@ test.describe('QA M4 – Funde K1/K2 mit echter Eingabe', () => {
       expect((await st(page)).player.grounded, name).toBe(true);
       await call(page, 'setCameraYaw', yawTo(out.x, out.z, 0, 0));
       await press(page, 'Space');
-      // senkrecht hoch (nur Space); über Randhöhe zusätzlich W, Space los, sobald man über der Insel ist
-      let maxUp = -1e9, home = false, ceiling = 0, fwd = false, spaceDown = true;
-      for (let i = 0; i < 40 * 15 && !home; i++) {
-        await adv(page, 1);
-        const s = await st(page);
-        const rr = Math.hypot(s.player.x, s.player.z);
-        maxUp = Math.max(maxUp, s.player.y - k1.y);
-        if (s.player.jetpack && Math.abs(s.player.vy) < 0.05 && s.player.y - k1.y < L.below) ceiling++;
-        if (!fwd && s.player.y > k1.y + L.below + 1) { fwd = true; await press(page, 'KeyW'); }
-        if (spaceDown && rr < edge - 0.5) { spaceDown = false; await release(page, 'Space'); }
-        home = s.player.grounded && rr < edge - 1;
-        if (s.player.dead) break;
-      }
+      // senkrecht hoch (nur Space); über Randhöhe zusätzlich W, Space los, sobald man über der Insel ist.
+      // Laufzeit (M5 25): dieselbe Schleife Bild für Bild im Browser ohne Zeichnen (advanceQuiet, gleiche Spiel-Logik) und ohne zwei
+      // Rundreisen je Bild – vorher ≈ 2 min über der 120-s-Grenze, jetzt wenige Sekunden; Messwerte (maxUp, ceiling, home) unverändert
+      const { maxUp, home, ceiling } = await page.evaluate(([k1y, below, edge]) => {
+        const d = (window as any).__driftholm; // eslint-disable-line @typescript-eslint/no-explicit-any
+        let maxUp = -1e9, home = false, ceiling = 0, fwd = false, spaceDown = true;
+        for (let i = 0; i < 40 * 15 && !home; i++) {
+          d.advanceQuiet(1, 1 / 60);
+          const p = d.state().player;
+          const rr = Math.hypot(p.x, p.z);
+          maxUp = Math.max(maxUp, p.y - k1y);
+          if (p.jetpack && Math.abs(p.vy) < 0.05 && p.y - k1y < below) ceiling++;
+          if (!fwd && p.y > k1y + below + 1) { fwd = true; d.press('KeyW'); }
+          if (spaceDown && rr < edge - 0.5) { spaceDown = false; d.release('Space'); }
+          home = p.grounded && rr < edge - 1;
+          if (p.dead) break;
+        }
+        return { maxUp, home, ceiling };
+      }, [k1.y, L.below, edge] as const);
       await release(page, 'Space'); await release(page, 'KeyW');
       await advUntil(page, '!s.player.dead && s.player.grounded', 900);
       res[name] = { maxUp: maxUp.toFixed(1), ceiling, home };

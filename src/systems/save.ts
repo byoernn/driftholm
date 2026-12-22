@@ -60,7 +60,7 @@ export function snapshot(sim: BaseSim, savedAt: number): SaveData {
   for (const s of sim.sockets) if (s.type === 'turret' || s.type === 'hailTower') turretAuto[String(s.id)] = s.auto;
   return {
     ...serializeBase(sim, savedAt),
-    mission: { id: m.id, wavesDone: m.wavesDone, phase: m.phase, calmLeft: m.timer, heartHp: sim.heartHp, heartRepairing: sim.heartRepairing, stats: { ...m.stats }, ...(m.side ? { side: { ...m.side } } : {}), ...(m.passage ? { passage: { time: m.passage.time, lastEnd: m.passage.lastEnd, skipped: [...m.passage.skipped] } } : {}) },
+    mission: { id: m.id, wavesDone: m.wavesDone, phase: m.phase, calmLeft: m.timer, heartHp: sim.heartHp, heartRepairing: sim.heartRepairing, stats: { ...m.stats }, ...(m.side ? { side: { ...m.side } } : {}), ...(m.passage ? { passage: { time: m.passage.time, lastEnd: m.passage.lastEnd, skipped: [...m.passage.skipped], ...(m.passage.gateT !== undefined ? { gateT: m.passage.gateT } : {}) } } : {}) },
     turretAuto,
     glider: { state: sim.glider.state, hp: sim.glider.hp, rebuildLeft: sim.glider.rebuildLeft, held: !!sim.glider.held },
     priority: sim.priority,
@@ -220,7 +220,9 @@ function parsePassage(raw: unknown): NonNullable<MissionData['passage']> {
   const time = num(p.time) ? Math.max(0, Math.min(TUNING.save.maxStat, p.time)) : 0;
   const lastEnd = num(p.lastEnd) && p.lastEnd >= 0 ? Math.min(time, p.lastEnd) : -1;
   const skipped = Array.isArray(p.skipped) ? [...new Set(p.skipped.filter((x): x is number => num(x) && Number.isInteger(x) && x >= 1 && x < n))] : [];
-  return { time, lastEnd, skipped };
+  // Fahrzeit am Tor (Größe der Torwache): nur 0 … time gültig
+  const gateT = num(p.gateT) && p.gateT >= 0 ? Math.min(time, p.gateT) : undefined;
+  return { time, lastEnd, skipped, ...(gateT !== undefined ? { gateT } : {}) };
 }
 
 /** Missionsdaten prüfen (Härtung M3 10). allowWarning: nur im Checkpoint ist die Phase `warning` erlaubt. */

@@ -257,8 +257,11 @@ export class WreckState {
   index(id: string) { for (let i = 0; i < this.parts.length; i++) if (this.parts[i].id === id) return i; return -1; }
   /** Teil noch draußen (nicht geborgen, nicht am Haken) */
   open(i: number) { const id = this.parts[i].id; return !this.taken.includes(id) && !this.hooked.includes(id); }
-  /** Anzahl noch nicht geborgener Teile draußen (am Haken zählt nicht – wird bei der Landung abgeliefert) */
-  outside(): number { let n = 0; for (let i = 0; i < this.parts.length; i++) if (this.open(i)) n++; return n; }
+  /**
+   * Anzahl noch nicht geborgener Teile (draußen oder am Haken). Review R3: Teile am Haken zählen mit – „Weiterfahren“ fragt nach,
+   * solange der Gleiter noch Treibgut trägt.
+   */
+  outside(): number { let n = 0; for (let i = 0; i < this.parts.length; i++) if (!this.taken.includes(this.parts[i].id)) n++; return n; }
 
   /** Ruhelagen setzen (Deck: Wrackmitte + Boden; Treibgut: relativ zur Heimatinsel, Höhe über der Inselkante edgeY) */
   place(wx: number, wy: number, wz: number, groundLocal: (lx: number, lz: number) => number, edgeY: number, lift: number) {

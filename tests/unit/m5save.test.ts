@@ -183,6 +183,23 @@ describe('M5 Speicher v5 – Ereignis-Zustände (Etappe 2, 11.1/11.3)', () => {
     expect(f.voyage.trip!.event).toMatchObject({ kind: 'wreck', phase: 'active', taken: ['deck0'], hooked: [], seed: ev.seed });
     expect(f.voyage.held).toBe(true);
   });
+  it('Review R3: nach „Weiterfahren“ gespeichert, Treibgut noch am Haken – bleibt zum Abliefern stehen (nicht verloren), Härtung', () => {
+    const sim = wonSim();
+    toEvent(sim, 'wreck');
+    const ev = sim.voyage.trip!.event!;
+    ev.taken.push('deck0');
+    ev.hooked.push('drift0', 'drift1');
+    expect(sim.voyage.continueTrip()).toBe(true);
+    expect(sim.voyage.trip!.event!.phase).toBe('done');
+    const f = roundTrip(sim);
+    expect(f.voyage.trip!.event).toMatchObject({ kind: 'wreck', phase: 'done', taken: ['deck0'], hooked: ['drift0', 'drift1'] });
+    // Härtung: unbekannte/doppelte/schon genommene IDs fallen weg
+    const raw = JSON.parse(JSON.stringify(serialize(sim, 0)));
+    raw.voyage.trip.event.hooked = ['drift0', 'drift0', 'deck0', 'xyz', 7];
+    const g = new BaseSim();
+    expect(applySave(g, raw)).toBe(true);
+    expect(g.voyage.trip!.event!.hooked).toEqual(['drift0']);
+  });
   it('R43: Händler – Zähler bleiben; Härtung: sold geklemmt, unbekannte Teile/Arten verworfen', () => {
     const sim = wonSim();
     toEvent(sim, 'trader');
@@ -222,10 +239,11 @@ describe('M5 Speicher v5 – Ereignis-Zustände (Etappe 2, 11.1/11.3)', () => {
     raw.checkpoint.mission.side = { kind: 'ambush', dirOffset: 45, reward: 'rakete', prev: 'won' };
     const g = new BaseSim();
     expect(applySave(g, raw)).toBe(true);
-    if (g.mission.side) {
-      expect(TUNING.travel.ambush.dirOffsets).toContain(g.mission.side.dirOffset);
-      expect(TUNING.travel.ambush.rewardPool).toContain(g.mission.side.reward);
-    }
+    // Review R8: die Nebenwelle bleibt beim Härten erhalten (sonst wäre der Test leer)
+    expect(g.mission.side).not.toBeNull();
+    expect(g.mission.side).toBeDefined();
+    expect(TUNING.travel.ambush.dirOffsets).toContain(g.mission.side!.dirOffset);
+    expect(TUNING.travel.ambush.rewardPool).toContain(g.mission.side!.reward);
   });
   it('Zugsegel überlebt Speichern/Laden (learned/done) und wirkt nach dem Laden auf den Antrieb', () => {
     const sim = wonSim();

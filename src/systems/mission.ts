@@ -21,7 +21,9 @@ export type MissionEvent =
   | { kind: 'sideAttack' }
   | { kind: 'sideEnd'; outcome: 'won' | 'plundered' | 'timeout'; rewards: readonly WaveReward[]; plunderE: number }
   /** M5 9.2: Passage – Tor erreicht (Insel hält); skipped = entfallene Wellen (1-basiert) */
-  | { kind: 'gate'; skipped: readonly number[] };
+  | { kind: 'gate'; skipped: readonly number[]; /** Stufe und Räuber der Torwache (gateGrow) */ grown: number; size: number }
+  /** Leitentscheidung „Verfolger holen auf“: die Torwache ist um eine Stufe gewachsen (vor dem Tor) */
+  | { kind: 'gateGrow'; grown: number; size: number };
 
 interface PendingSpawn { t: number; type: EnemyType; x: number; y: number; z: number; lateral: number; yaw: number; group: number }
 
@@ -36,6 +38,43 @@ export function isMissionId(v: unknown): v is MissionId {
 export const isPassageMission = (id: string) => id === 'm3';
 /** M5 9.3: Wellen der Passage – fünf Wellen nach Fahrzeit, als sechste die Torwelle */
 export const PASSAGE_WAVES: readonly WaveDef[] = [...TUNING.missions.m3.list, TUNING.missions.m3.gate];
+
+/**
+ * Leitentscheidung „Verfolger holen auf“ (M5 13.6/25): Stufe der Torwache bei Fahrzeit `time` (s seit dem Ablegen) – ab
+ * gateGrow.from je gateGrow.every s eine Stufe, höchstens gateGrow.max. Keine Allokation (HUD je Bild).
+ */
+export function gateGrowth(time: number): number {
+  const G = TUNING.missions.m3.gateGrow;
+  if (!(time >= G.from)) return 0;
+  return Math.min(G.max, Math.floor((time - G.from) / G.every) + 1);
+}
+/** Räuber der Torwelle bei Stufe n (Grundbesetzung + Verfolger) */
+export function gateSize(n: number): number {
+  const G = TUNING.missions.m3.gateGrow;
+  let k = 0;
+  for (const g of TUNING.missions.m3.gate.groups) k += g.swarmers + g.bombers;
+  return k + n * (G.swarmers + G.bombers);
+}
+/** Fahrzeit, ab der die nächste Stufe gilt (Infinity = keine mehr) */
+export function gateNextGrowth(time: number): number {
+  const G = TUNING.missions.m3.gateGrow;
+  const n = gateGrowth(time);
+  return n >= G.max ? Infinity : G.from + n * G.every;
+}
+/**
+ * Torwelle bei Fahrzeit `time` am Tor: Grundbesetzung (m3.gate) + Verfolger-Gruppe mit n · (swarmers, bombers) aus gateGrow.dir
+ * nach gateGrow.t s, Härte hpMul + n · hpPer. Nur beim Beginn der Torwelle gebaut.
+ */
+export function passageGateWave(time: number): WaveDef {
+  const M = TUNING.missions.m3, G = M.gateGrow;
+  const n = gateGrowth(time);
+  if (n <= 0) return M.gate;
+  return {
+    groups: [...M.gate.groups, { t: G.t, dir: G.dir, swarmers: n * G.swarmers, bombers: n * G.bombers, dist: G.dist }],
+    rewards: M.gate.rewards,
+    hpMul: (M.gate.hpMul ?? 1) + n * G.hpPer,
+  };
+}
 
 /** M4 8: Wellenliste einer Mission */
 export function missionWaves(id: string): readonly WaveDef[] {
@@ -100,8 +139,20 @@ export class Mission {
   /** Definition der laufenden Welle (Nebenwelle oder Welle wavesDone+1) */
   waveDef(): WaveDef | undefined {
     const sd = this.sim.mission.side;
-    return sd ? ambushWave(sd) : this.waves[this.sim.mission.wavesDone];
+    return sd ? ambushWave(sd) : this.def(this.sim.mission.wavesDone);
   }
+  /** Definition der Welle i (0-basiert); Passage: die Torwelle wächst mit der Fahrzeit am Tor (gateGrow) */
+  def(i: number): WaveDef | undefined {
+    const d = this.sim.mission, w = this.waves;
+    if (d.passage && isPassageMission(d.id) && i === w.length - 1) {
+      const t = d.passage.gateT ?? d.passage.time;
+      if (!this.gateWave || this.gateWaveT !== t) { this.gateWave = passageGateWave(t); this.gateWaveT = t; }
+      return this.gateWave;
+    }
+    return w[i];
+  }
+  private gateWave: WaveDef | null = null;
+  private gateWaveT = -1;
   /** Wellenliste der laufenden Mission */
   get waves(): readonly WaveDef[] { return missionWaves(this.sim.mission.id); }
   get id(): string { return this.sim.mission.id; }
@@ -185,13 +236,19 @@ export class Mission {
     d.timer = TUNING.travel.ambush.attackTimeout;
     this.clearRun();
     this.pending = this.buildSpawns(this.waveDef()!);
+    this.sideHits0 = this.combat.heartHits;
     this.events.push({ kind: 'sideAttack' });
   }
+  /** Herzstein-Treffer zu Beginn des Hinterhalt-Angriffs (Review R2: Plünderung nur nach Treffer in dieser Nebenwelle) */
+  private sideHits0 = Infinity;
 
-  /** Herzstein ≤ plunderAt im Hinterhalt → Plünderung (8.2). true = ausgelöst. */
+  /** Herzstein ≤ plunderAt im Hinterhalt-Angriff nach Schaden in dieser Nebenwelle → Plünderung (8.2). true = ausgelöst. */
   checkPlunder(): boolean {
     const d = this.sim.mission;
-    if (!d.side || (d.phase !== 'warning' && d.phase !== 'attack')) return false;
+    // Review R2: nur im Angriff und nur, wenn der Herzstein in dieser Nebenwelle Schaden genommen hat (stand er schon beim
+    // Beidrehen ≤ Schwelle, plündert erst der nächste Treffer)
+    if (!d.side || d.phase !== 'attack') return false;
+    if (!(this.combat.heartHits > this.sideHits0)) return false;
     if (this.sim.heartHp > TUNING.travel.ambush.plunderAt * TUNING.heart.hp + 1e-6) return false;
     const e = this.sim.plunder(TUNING.travel.ambush.plunderShare);
     this.combat.allLeave();
@@ -231,7 +288,7 @@ export class Mission {
     d.phase = 'attack';
     d.timer = missionTimeout(d.id);
     this.clearRun();
-    this.pending = this.buildSpawns(this.waves[d.wavesDone]);
+    this.pending = this.buildSpawns(this.def(d.wavesDone)!);
     this.events.push({ kind: 'attack', wave: d.wavesDone + 1 });
   }
 
@@ -272,12 +329,13 @@ export class Mission {
       const px = -uz, pz = ux;
       const hc = rng.range(W.spawnMinHeight + W.spawnHeightJitter, W.spawnMaxHeight - W.spawnHeightJitter);
       const yaw = Math.atan2(-uz, -ux);
+      const D = g.dist ?? W.spawnDistance;
       const half = (g.swarmers - 1) / 2;
       for (let i = 0; i < g.swarmers; i++) {
         const lat = (i - half) * S.formation;
         out.push({
-          t: g.t, type: 'swarmer', x: ux * W.spawnDistance + px * lat, y: hc + rng.range(-W.spawnHeightJitter, W.spawnHeightJitter),
-          z: uz * W.spawnDistance + pz * lat, lateral: lat, yaw, group: gi,
+          t: g.t, type: 'swarmer', x: ux * D + px * lat, y: hc + rng.range(-W.spawnHeightJitter, W.spawnHeightJitter),
+          z: uz * D + pz * lat, lateral: lat, yaw, group: gi,
         });
       }
       // Bomber neben der Schwärmer-Reihe (abwechselnd links/rechts)
@@ -286,7 +344,7 @@ export class Mission {
         const lat = g.swarmers > 0
           ? (i % 2 === 0 ? 1 : -1) * (edge + Math.floor(i / 2) * S.formation * 2)
           : (i - (g.bombers - 1) / 2) * S.formation * 2;
-        out.push({ t: g.t, type: 'bomber', x: ux * W.spawnDistance + px * lat, y: hc, z: uz * W.spawnDistance + pz * lat, lateral: lat, yaw, group: gi });
+        out.push({ t: g.t, type: 'bomber', x: ux * D + px * lat, y: hc, z: uz * D + pz * lat, lateral: lat, yaw, group: gi });
       }
     });
     out.sort((p, q) => p.t - q.t);
@@ -322,7 +380,14 @@ export class Mission {
     if (this.paused) return;
     const pass = d.passage && isPassageMission(d.id) ? d.passage : null;
     // Fahrzeit läuft nur unterwegs (Stand „angelegt an D“ aus missionStart wartet auf das Ablegen)
-    if (pass && d.phase !== 'won' && this.sim.voyage.trip) pass.time += h;
+    if (pass && d.phase !== 'won' && this.sim.voyage.trip) {
+      pass.time += h;
+      // Leitentscheidung „Verfolger holen auf“: vor dem Tor wächst die Torwache mit der Fahrzeit (Rückmeldung je Stufe)
+      if (this.sim.voyage.trip.gate === 0) {
+        const n = gateGrowth(pass.time);
+        if (n > gateGrowth(pass.time - h)) this.events.push({ kind: 'gateGrow', grown: n, size: gateSize(n) });
+      }
+    }
     switch (d.phase) {
       case 'calm':
         if (pass) { this.stepPassageCalm(pass); break; }
@@ -338,7 +403,7 @@ export class Mission {
         const tmo = missionTimeout(d.id);
         d.timer = Math.max(0, tmo - this.attackTime);
         const wave = d.wavesDone + 1;
-        const hpMul = this.waves[d.wavesDone]?.hpMul;
+        const hpMul = this.def(d.wavesDone)?.hpMul;
         // fällige Gruppen erscheinen; ist kein Platz (maxEnemies), warten sie
         while (this.pending.length > 0 && this.pending[0].t <= this.attackTime + 1e-9) {
           const p = this.pending[0];
@@ -353,8 +418,10 @@ export class Mission {
           this.countEscaped(n);
           this.pending = [];
           this.endWave(true);
-        } else if (this.pending.length === 0 && this.combat.count(wave, false) === 0 && this.combat.projectiles(wave) === 0) {
+        } else if (this.pending.length === 0 && this.combat.projectiles(wave) === 0 && (this.combat.count(wave, false) === 0 || (d.passage && isPassageMission(d.id) && this.allLeaving(wave)))) {
           // Ende erst, wenn auch Bomben und Bolzen der Welle eingeschlagen bzw. verfallen sind (sonst Niederlage in calm möglich)
+          // M5 25: Passage – drehen alle Übrigen schon ab (Bomben abgeworfen), ist die Welle vorbei; sie zählen als entkommen
+          if (this.combat.count(wave, false) > 0) this.countEscaped(this.combat.allLeave());
           this.endWave(false);
         }
         break;
@@ -380,13 +447,21 @@ export class Mission {
       const skipped: number[] = [];
       for (let i = d.wavesDone; i < gateIdx; i++) skipped.push(i + 1);
       if (skipped.length) pass.skipped.push(...skipped);
-      this.events.push({ kind: 'gate', skipped });
+      // Leitentscheidung „Verfolger holen auf“: die Torwache steht mit der Fahrzeit am Tor fest (Checkpoint trägt sie)
+      pass.gateT = pass.time;
+      this.events.push({ kind: 'gate', skipped, grown: gateGrowth(pass.time), size: gateSize(gateGrowth(pass.time)) });
       this.startWarning(total);
       return;
     }
     if (d.wavesDone >= gateIdx) { d.timer = 0; return; }
     d.timer = passageWarnAt(d.wavesDone, pass.lastEnd) - pass.time;
     if (d.timer <= 1e-9) this.startWarning(d.wavesDone + 1);
+  }
+
+  /** Alle lebenden, noch nicht gezählten Räuber der Welle fliegen ab (state 'leave') */
+  private allLeaving(wave: number): boolean {
+    for (const e of this.combat.enemies) if (e.alive && e.wave === wave && !e.countedOut && e.state !== 'leave') return false;
+    return true;
   }
 
   private win() {
@@ -411,7 +486,8 @@ export class Mission {
     d.timer = Math.max(0, A.attackTimeout - this.attackTime);
     while (this.pending.length > 0 && this.pending[0].t <= this.attackTime + 1e-9) {
       const p = this.pending[0];
-      const id = this.combat.spawn(p.type, p.x, p.y, p.z, { wave, lateral: p.lateral, yaw: p.yaw, hpMul: A.hpMul });
+      // Review R1: Härte nach Streckenfortschritt (side.hpMul) – wie Bedrohungsanzeige und Checkpoint
+      const id = this.combat.spawn(p.type, p.x, p.y, p.z, { wave, lateral: p.lateral, yaw: p.yaw, hpMul: d.side?.hpMul ?? A.hpMul });
       if (id < 0) break;
       this.pending.shift();
       this.events.push({ kind: 'spawn', wave, type: p.type, id, group: p.group });
@@ -428,7 +504,7 @@ export class Mission {
   private endWave(timeout: boolean) {
     const d = this.sim.mission;
     const wave = d.wavesDone + 1;
-    const rewards = this.waves[d.wavesDone].rewards;
+    const rewards = this.def(d.wavesDone)!.rewards;
     const learned: KniffId[] = [];
     for (const r of rewards) if (applyReward(this.sim, r, wave) > 0 && r.kind === 'kniff') learned.push(r.id);
     d.wavesDone = wave;

@@ -115,5 +115,9 @@ describe('M5 Wrack (6.2)', () => {
     expect(w.deliver()).toEqual([d[0].id]);
     expect(taken).toEqual([d[0].id]);
     expect(w.outside()).toBe(W.deckCount + W.driftCount - 1);
+    // Review R3: Teile am Haken zählen als noch nicht geborgen (Rückfrage beim Weiterfahren)
+    w.snag(w.pos[i1].x, w.pos[i1].y, w.pos[i1].z);
+    expect(hooked.length).toBe(1);
+    expect(w.outside()).toBe(W.deckCount + W.driftCount - 1);
   });
 });

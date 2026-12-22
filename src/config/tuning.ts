@@ -812,7 +812,7 @@ export const TUNING = {
       { id: 'B-C', a: 'B', b: 'C', length: 480, heading: 270, region: 'crosswind', pool: { wreck: 1, trader: 1, ambush: 1 } },
       { id: 'B-D', a: 'B', b: 'D', length: 800, heading: 350, region: 'ridgeRaiders', pool: { ambush: 2, trader: 1, wreck: 1 } },
       { id: 'C-D', a: 'C', b: 'D', length: 600, heading: 30, region: 'cloudbankDrift', pool: { wreck: 2, trader: 1 } },
-      { id: 'D-E', a: 'D', b: 'E', length: 1800, heading: 0, region: 'passage', mission: 'm3' },
+      { id: 'D-E', a: 'D', b: 'E', length: 1100, heading: 0, region: 'passage', mission: 'm3' },
       { id: 'E-F', a: 'E', b: 'F', length: 0, heading: 0, region: 'locked', locked: true },
     ] as readonly TravelLegDef[],
     /** Gegend-Texte (Kartenzeichen: feather = Treibgut-Feder, lantern = Laterne + Bolzen, wind, arch, lock) */
@@ -1144,22 +1144,31 @@ export const TUNING = {
      * warningTime s vorher), fällige Welle wartet bis Wellenende + minGap; Tor bei gateAt m (Insel bremst gateBrake s, noch nicht
      * begonnene Wellen entfallen), dann Torwelle `gate`, danach die letzten Meter bis E. Antriebs-Bedarf in der Passage × passWindMul.
      * Richtungen relativ zum Kurs (0° = von vorn, 180° = von hinten). driveHintTime: einmaliger Hebel-Hinweis (s, Echtzeit).
+     * Balance Fahrthebel (M5 25): Strecke 1100 m, Tor bei 950 m, Wellen 35/120/160/200/250 s; drehen in der Passage alle Übrigen einer
+     * Welle schon ab, ist sie vorbei. Die Torwache wächst mit der Fahrzeit (gateGrow).
      */
     m3: {
       name: 'Schleierpass',
       victoryTitle: 'Durch den Schleier',
-      length: 1800, gateAt: 1700, passWindMul: 5, minGap: 10, warningTime: 15, attackTimeout: 180, gateBrake: 6, driveHintTime: 5,
+      length: 1100, gateAt: 950, passWindMul: 5, minGap: 10, warningTime: 15, attackTimeout: 180, gateBrake: 6, driveHintTime: 5,
       list: [
-        { at: 40, groups: [{ t: 0, dir: 180, swarmers: 8, bombers: 0 }], rewards: [{ kind: 'energy', amount: 20 }] },
-        { at: 110, groups: [{ t: 0, dir: 150, swarmers: 6, bombers: 0 }, { t: 10, dir: 210, swarmers: 4, bombers: 0 }], rewards: [{ kind: 'energy', amount: 20 }] },
-        { at: 180, groups: [{ t: 0, dir: 120, swarmers: 8, bombers: 1 }, { t: 15, dir: 240, swarmers: 6, bombers: 1 }], rewards: [{ kind: 'relic', key: 'turret:glut' }] },
-        { at: 250, groups: [{ t: 0, dir: 90, swarmers: 8, bombers: 2 }, { t: 15, dir: 270, swarmers: 8, bombers: 2 }], rewards: [{ kind: 'energy', amount: 30 }], hpMul: 1.15 },
-        { at: 320, groups: [{ t: 0, dir: 180, swarmers: 10, bombers: 3 }, { t: 20, dir: 60, swarmers: 6, bombers: 2 }], rewards: [{ kind: 'relic', key: 'pylon:glut' }], hpMul: 1.15 },
+        { at: 35, groups: [{ t: 0, dir: 180, swarmers: 8, bombers: 0 }], rewards: [{ kind: 'energy', amount: 20 }] },
+        { at: 120, groups: [{ t: 0, dir: 150, swarmers: 6, bombers: 0 }, { t: 10, dir: 210, swarmers: 4, bombers: 0 }], rewards: [{ kind: 'energy', amount: 20 }] },
+        { at: 160, groups: [{ t: 0, dir: 120, swarmers: 8, bombers: 1 }, { t: 15, dir: 240, swarmers: 6, bombers: 1 }], rewards: [{ kind: 'relic', key: 'turret:glut' }] },
+        { at: 200, groups: [{ t: 0, dir: 90, swarmers: 8, bombers: 2 }, { t: 15, dir: 270, swarmers: 8, bombers: 2 }], rewards: [{ kind: 'energy', amount: 30 }], hpMul: 1.15 },
+        { at: 250, groups: [{ t: 0, dir: 180, swarmers: 10, bombers: 3 }, { t: 20, dir: 60, swarmers: 6, bombers: 2 }], rewards: [{ kind: 'relic', key: 'pylon:glut' }], hpMul: 1.15 },
       ] as readonly WaveDef[],
       gate: {
-        groups: [{ t: 0, dir: 0, swarmers: 6, bombers: 8 }, { t: 15, dir: 330, swarmers: 4, bombers: 8 }, { t: 30, dir: 30, swarmers: 6, bombers: 4 }],
-        rewards: [{ kind: 'kniff', id: 'sail' }, { kind: 'relic', key: 'generator:glut' }], hpMul: 1.3,
+        // M5 25: Torwache lauert an den Torfelsen (Anflug 130 m statt 220 m), Grundbesetzung 18 – mit den Verfolgern höchstens 24
+        groups: [{ t: 0, dir: 0, swarmers: 4, bombers: 6, dist: 130 }, { t: 5, dir: 330, swarmers: 2, bombers: 6, dist: 130 }],
+        rewards: [{ kind: 'kniff', id: 'sail' }, { kind: 'relic', key: 'generator:glut' }], hpMul: 1.5,
       } as WaveDef,
+      /**
+       * Leitentscheidung „Verfolger holen auf“ (13.6, 25): Die Torwache wächst mit der Fahrzeit bis zum Tor. Ab `from` s je `every` s
+       * eine Stufe (höchstens `max`); je Stufe kommen `swarmers`/`bombers` in einer Verfolger-Gruppe (Richtung `dir`, `t` s nach
+       * Beginn der Torwelle) dazu, Härte + `hpPer`. Grundbesetzung + max Stufen ≤ combat.maxEnemies (nie mehr als 24 zugleich).
+       */
+      gateGrow: { from: 95, every: 12, max: 6, dir: 180, t: 10, dist: 130, swarmers: 0, bombers: 1, hpPer: 0.04 },
     },
   },
   /** Kampf: Grenzen, Automatik-Türme, Rückmeldung (Spezifikation 5, 8, 12) */
@@ -1455,7 +1464,8 @@ export type EnergyCircle = 'defense' | 'shield' | 'maintenance';
 export type AutoLevel = 'normal' | 'strong' | 'off';
 
 /** Welle der Mission (Spezifikation M3 4.2): Gruppen mit Zeitversatz (s nach Angriffsbeginn), Richtung (Grad) und Inhalt. */
-export interface WaveGroupDef { t: number; dir: number; swarmers: number; bombers: number }
+/** dist (M5 25): Anflug-Entfernung dieser Gruppe (m; Standard waves.spawnDistance) – die Torwache lauert näher an den Torfelsen */
+export interface WaveGroupDef { t: number; dir: number; swarmers: number; bombers: number; dist?: number }
 /** M4: Kniff-IDs (Spezifikation M4 2.2) */
 export type KniffId = 'beltSlot' | 'stack' | 'reserve' | 'regen' | 'windmill' | 'generator' | 'sail';
 export type MissionId = 'm1' | 'm2' | 'm3';

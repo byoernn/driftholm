@@ -21,7 +21,7 @@ import { createLaunchPad } from './world/launchPad';
 import { GliderView } from './world/gliderView';
 import { GliderSim, forwardOf, type CastHit, type GliderInput } from './systems/glider';
 import { CombatSim, type CombatEvent } from './systems/combat';
-import { isMissionId, isPassageMission, Mission, missionName, nextMission, type MissionEvent } from './systems/mission';
+import { gateGrowth, gateNextGrowth, gateSize, isMissionId, isPassageMission, Mission, missionName, nextMission, type MissionEvent } from './systems/mission';
 import { isKniffId, KNIFF_IDS, kniffCost, kniffName, kniffTime } from './systems/progress';
 import { crackStage, heartPercent, mss } from './systems/heart';
 import { CIRCLE_NAMES, Hud, newWorldLabel, type DriveHud, type EdgeMarker, type EnemyBar, type HudState, type PrioHud, type WorldLabel } from './ui/hud';
@@ -344,6 +344,8 @@ async function boot() {
     if (!store) return 'none';
     const r = loadFrom(store, sim, (m) => console.warn(m));
     if (r === 'migrated') doSave(true);
+    // Review R4: unlesbarer Stand → neues Spiel (sim.reset setzt den Test-Seed) mit eigenem Fahrplan-Seed
+    if (r === 'invalid' && !testMode) sim.voyage.setSeed(freshVoyageSeed());
     return r;
   };
   // M5 5.2: neues Spiel zieht einen Fahrplan-Seed (Testmodus: testSeed); ein geladener Stand bringt seinen eigenen mit
@@ -826,10 +828,12 @@ async function boot() {
     if (!input.pressed('driveNext')) return;
     if (!voyage.driveUnlocked) return;
     const i = DRIVE_STAGES.indexOf(voyage.drive);
-    voyage.drive = DRIVE_STAGES[(i + 1) % DRIVE_STAGES.length];
+    sim.setDrive(DRIVE_STAGES[(i + 1) % DRIVE_STAGES.length]);
     sfx.leverClack();
     hud.toast(`Fahrthebel: ${TUNING.travel.drive.names[voyage.drive]}`, TUNING.travel.drive.toastTime);
     saveDirty = true;
+    // Review R5: im Kampf gilt im Speicher der Checkpoint – Stellung dort nachtragen (wie der Vorrang, F3)
+    if (store && saveEnabled && sim.checkpoint && sim.mission.phase !== 'calm' && sim.mission.phase !== 'won') saveCheckpoint();
   };
   hud.onDrivePress = (down) => {
     if (down && !input.usingTouch && input.pointerLocked) return;
@@ -1388,7 +1392,7 @@ async function boot() {
         sfx.hornBlast();
         sfx.setDrums(true);
         targets.setEnabled(false);
-        const w = mission.waves[e.wave - 1];
+        const w = mission.def(e.wave - 1);
         combatView.setWarning(w ? w.groups.map((g) => g.dir) : []);
         break;
       }
@@ -1457,6 +1461,12 @@ async function boot() {
       case 'gate': {
         // M5 9.2: Tor – ausstehende Wellen entfallen, die Torwelle beginnt (Vorwarnung kam im selben Schritt)
         if (e.skipped.length) queueToast(`Die Verfolger fallen zurück – ${e.skipped.length === 1 ? '1 Welle' : `${e.skipped.length} Wellen`} entfallen`, TUNING.ui.toastTime);
+        queueToast(`Torwache: ${e.size} Räuber`, TUNING.ui.toastTime);
+        break;
+      }
+      case 'gateGrow': {
+        // M5 25: Torwache wächst mit der Fahrzeit – beim ersten Mal erklärt, danach kurz
+        queueToast(e.grown === 1 ? `Die Verfolger holen auf – Torwache wächst auf ${e.size} Räuber` : `Torwache wächst: ${e.size} Räuber`, TUNING.ui.toastTime);
         break;
       }
       case 'won': openPanel('victory'); saveDirty = true; break;
@@ -1788,6 +1798,8 @@ async function boot() {
       driveHintShown = true;
       const key = input.usingTouch ? 'Hebel antippen' : `[${input.usingGamepad ? 'R3' : 'C'}]`;
       queueToast(`Fahrthebel ${key}: Treiben spart, Volle Fahrt eilt – Wartung vor gibt dem Antrieb Vorrang`, TUNING.missions.m3.driveHintTime, true);
+      // M5 25: „Verfolger holen auf“ – die Torwache wächst ab gateGrow.from s Fahrzeit
+      queueToast(`Die Verfolger holen auf: ab ${mss(TUNING.missions.m3.gateGrow.from)} wächst die Torwache – wer trödelt, trifft am Tor auf mehr`, TUNING.missions.m3.driveHintTime, true);
     }
     saveDirty = true;
     return '';
@@ -2084,6 +2096,12 @@ async function boot() {
     heartConfirm = false;
     const ev = tripEvent();
     if (!ev) return;
+    // Review R3: nach dem Weiterfahren gespeichertes Treibgut am Haken gilt als angekommen – beim Laden abliefern
+    if (ev.kind === 'wreck' && ev.phase === 'done' && ev.hooked.length > 0) {
+      wreck.setup(ev.seed, ev.first, ev.taken, ev.hooked);
+      deliverHooked();
+      wreck.clear();
+    }
     if (ev.kind === 'wreck' && voyage.trip!.status === 'event') ensureWreck();
     if (ev.kind === 'ambush' && voyage.trip!.status === 'event' && !ev.outcome) {
       const sd = sim.mission.side;
@@ -2779,7 +2797,7 @@ async function boot() {
   const defeatCam = { x: 0, y: 0, z: 0 };
   const driveHud: DriveHud = { visible: false, stage: 'cruise', throttled: false, touch: false, dim: false, sailing: false, line: '' };
   const driveLine = (tr: NonNullable<typeof voyage.trip>) => {
-    const gate = tr.passage && tr.gate === 0 ? ` · Tor in ${mss(etaTo(TUNING.missions.m3.gateAt))}` : '';
+    const gate = tr.passage && tr.gate === 0 ? ` · Tor in ${mss(etaTo(TUNING.missions.m3.gateAt))}${gateGrowText()}` : '';
     return `Antrieb: ${Math.round(tr.supply * 100)} % · ${tr.speed.toFixed(1).replace('.', ',')} m/s${gate}`;
   };
   const prioHud: PrioHud = {
@@ -2919,6 +2937,13 @@ async function boot() {
     const v = Math.max(tr.speed, TUNING.travel.drive[sim.voyage.drive].speed * 0.25, 0.5);
     return Math.max(0, (m - tr.dist) / v);
   };
+  /** M5 25: Torwache bei jetziger Fahrzeit („Torwache 19“, Touch „Tor 19“) */
+  const gateWord = () => `${input.usingTouch ? 'Tor' : 'Torwache'} ${gateSize(gateGrowth(sim.mission.passage?.time ?? 0))}`;
+  /** Zeitlupe: „ · Torwache 19 · +1 in 0:08“ (bis die Höchststufe erreicht ist) */
+  const gateGrowText = () => {
+    const t = sim.mission.passage?.time ?? 0, nx = gateNextGrowth(t);
+    return ` · Torwache ${gateSize(gateGrowth(t))}${Number.isFinite(nx) ? ` · +1 in ${mss(nx - t)}` : ''}`;
+  };
   const waveLine = (): [string, '' | 'warn' | 'won'] => {
     const d = sim.mission, n = mission.wavesTotal;
     // M4 8.3: Missionsname in Ruhe (ab Mission 2; Touch ohne Namen)
@@ -2930,8 +2955,8 @@ async function boot() {
       const gateWave = d.wavesDone + 1 >= n;
       if (d.phase === 'calm') {
         waveOut[0] = d.wavesDone >= n ? `${named}${way} · Ankunft in ${mss(etaTo(tr.length))}`
-          : d.wavesDone >= n - 1 ? `${named}${way} · Tor in ${mss(etaTo(TUNING.missions.m3.gateAt))}`
-            : `${named}${way} · Welle ${d.wavesDone + 1} in ${mss(d.timer)}`;
+          : d.wavesDone >= n - 1 ? `${named}${way} · Tor in ${mss(etaTo(TUNING.missions.m3.gateAt))} · ${gateWord()}`
+            : `${named}${way} · Welle ${d.wavesDone + 1} in ${mss(d.timer)} · ${gateWord()}`;
         waveOut[1] = '';
       } else if (d.phase === 'warning') { waveOut[0] = `${gateWave ? 'Torwelle' : 'Räuber im Anflug'} · ${mss(d.timer)}`; waveOut[1] = 'warn'; }
       else { const k = mission.enemiesLeft; waveOut[0] = `${gateWave ? 'Torwelle' : `Welle ${d.wavesDone + 1}/${n}`} · ${k} Räuber · ${way}`; waveOut[1] = ''; }
@@ -3593,7 +3618,9 @@ async function boot() {
     /** M5 Etappe 3: Hebel-Stufe und Passage-Zustand (Tor, Fahrzeit, entfallene Wellen) */
     passageState: () => {
       const tr = voyage.trip, p = sim.mission.passage;
-      return { drive: voyage.drive, unlocked: voyage.driveUnlocked, dist: tr?.dist ?? -1, gate: tr?.gate ?? -1, passage: !!tr?.passage, speed: tr?.speed ?? 0, supply: tr?.supply ?? 1, demand: tr?.demand ?? 0, time: p?.time ?? -1, skipped: p ? [...p.skipped] : [], scenery: passageScenery.visible, sails: sim.progress.done.sail };
+      return { drive: voyage.drive, unlocked: voyage.driveUnlocked, dist: tr?.dist ?? -1, gate: tr?.gate ?? -1, passage: !!tr?.passage, speed: tr?.speed ?? 0, supply: tr?.supply ?? 1, demand: tr?.demand ?? 0, time: p?.time ?? -1, skipped: p ? [...p.skipped] : [], scenery: passageScenery.visible, sails: sim.progress.done.sail,
+        /** M5 25: Torwache – Stufe und Räuber bei jetziger Fahrzeit bzw. am Tor (gateT) */
+        guard: { grown: gateGrowth(p?.gateT ?? p?.time ?? 0), size: gateSize(gateGrowth(p?.gateT ?? p?.time ?? 0)), gateT: p?.gateT ?? -1 } };
     },
     combatShots: () => combat.shots.filter((q) => q.alive).map((q) => ({ x: q.x, y: q.y, z: q.z, source: q.source })),
     bombs: () => combat.bombs.filter((q) => q.alive).map((q) => ({ x: q.x, y: q.y, z: q.z, vx: q.vx, vy: q.vy, vz: q.vz })),

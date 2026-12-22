@@ -84,7 +84,7 @@ describe('M5 Balance (Etappe 3)', { timeout: 180_000 }, () => {
       expect(q.heartDmg / TUNING.heart.hp).toBeLessThanOrEqual(0.2);
     }
   });
-  const M3 = (seed: number, driveRule: 'rhythm' | 'fixed:full', extra: Record<string, unknown> = {}) => runScenario({
+  const M3 = (seed: number, driveRule: 'rhythm' | 'fixed:full' | 'fixed:cruise' | 'fixed:drift', extra: Record<string, unknown> = {}) => runScenario({
     wave: 1, seed, passage: true, driveRule, builds: STANDARD, manned: 0, priorityRule: 'active', rebuildInCalm: true, kniffPolicy: 'afterHeart',
     kniffe: { beltSlot: 3, stack: 2, reserve: 2, regen: 1, windmill: 1, generator: 1, sail: 1 }, energy: 1e6, calmRules: true, ...extra,
   });
@@ -94,10 +94,25 @@ describe('M5 Balance (Etappe 3)', { timeout: 180_000 }, () => {
       expect(q.passage!.won).toBe(true);
       expect(q.passage!.heartGate / TUNING.heart.hp).toBeGreaterThanOrEqual(0.45);
       expect(q.passage!.heartGate / TUNING.heart.hp).toBeLessThanOrEqual(0.75);
+      // 25: Rundendauer – Rhythmus kommt in 200–320 s an
+      expect(q.passage!.arriveTime).toBeGreaterThanOrEqual(200);
+      expect(q.passage!.arriveTime).toBeLessThanOrEqual(320);
     }
+  });
+  it('V9 (Auszug, Seeds 1–3, Leitentscheidung 25): Rhythmus ≥ 10 Pp Herz nach Tor über Fahrt und Treiben; Treiben kommt in ≤ 420 s an', async () => {
+    const heart = (q: Awaited<ReturnType<typeof M3>>) => (q.passage!.won ? q.passage!.heartGate / TUNING.heart.hp : 0);
+    const mean = (a: number[]) => a.reduce((x, y) => x + y, 0) / a.length;
+    const [rh, cr, dr] = await Promise.all((['rhythm', 'fixed:cruise', 'fixed:drift'] as const).map((rule) => Promise.all([1, 2, 3].map((seed) => M3(seed, rule)))));
+    expect(mean(rh.map(heart))).toBeGreaterThanOrEqual(mean(cr.map(heart)) + 0.1);
+    expect(mean(rh.map(heart))).toBeGreaterThanOrEqual(mean(dr.map(heart)) + 0.1);
+    for (const q of dr) { expect(q.passage!.won).toBe(true); expect(q.passage!.arriveTime).toBeLessThanOrEqual(420); }
   });
   it('V13 (Seeds 1–2): Speicher 0 und keine Erzeuger ab der Torwelle – keine Sackgasse (Sieg oder Niederlage, nie hängend)', async () => {
     const r = await Promise.all([1, 2].map((seed) => M3(seed, 'fixed:full', { starveAtGate: true })));
     for (const q of r) expect(q.passage!.won || q.lostWave > 0).toBe(true);
+  });
+  it('V13 (13.6, Seeds 1–2): Herz gehalten, ohne Speicher und Erzeuger – Torwelle endet, Grundfahrt trägt bis zur Ankunft', async () => {
+    const r = await Promise.all([1, 2].map((seed) => M3(seed, 'rhythm', { starveAtGate: true, holdHeart: true })));
+    for (const q of r) { expect(q.passage!.won).toBe(true); expect(q.passage!.arriveTime).toBeGreaterThan(0); }
   });
 });

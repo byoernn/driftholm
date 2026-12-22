@@ -11,7 +11,7 @@ const CI = !!(globalThis as { process?: { env: Record<string, string | undefined
 const M3 = TUNING.missions.m3, DV = TUNING.travel.drive;
 
 test.describe('M5 Reisen – Etappe 3: Mission 3 (Desktop)', () => {
-  test('T8: Karte „Mission beginnen“, Hebel C, Volle Fahrt → Wellen 1–2 + Tor, Halt bei 1700 m, Torwelle, Sieg „Durch den Schleier“ (R33–R39)', async ({ page }) => {
+  test('T8: Karte „Mission beginnen“, Hebel C, Volle Fahrt → Welle 1 + Tor, Halt bei gateAt, Torwelle, Sieg „Durch den Schleier“ (R33–R39)', async ({ page }) => {
     test.skip(CI, 'lange Simulation');
     test.setTimeout(300_000);
     const errors = await boot(page);
@@ -69,7 +69,7 @@ test.describe('M5 Reisen – Etappe 3: Mission 3 (Desktop)', () => {
     await advUntil(page, "s.mission.phase === 'attack'", 60 * 20, 5);
     await adv(page, 60);
     s = await st(page);
-    expect(s.hud.waveText).toMatch(/^Welle 1\/6 · \d+ Räuber · \d+\/1800 m$/);
+    expect(s.hud.waveText).toMatch(new RegExp(`^Welle 1/6 · \\d+ Räuber · \\d+/${M3.length} m$`));
     await page.screenshot({ path: `${SHOTS}/m5-m3-welle-desktop.png` });
     // V15: Spiel-Tick ohne Zeichnen in der Welle während der Fahrt
     const tick = await page.evaluate(() => { const d = (window as any).__driftholm; const t0 = performance.now(); d.advanceQuiet(300, 1 / 60); return (performance.now() - t0) / 300; }); // eslint-disable-line @typescript-eslint/no-explicit-any
@@ -85,7 +85,7 @@ test.describe('M5 Reisen – Etappe 3: Mission 3 (Desktop)', () => {
     }
     ps = await call(page, 'passageState');
     expect(ps.gate).toBe(1);
-    // R37: Halt bei 1700 m ± 1
+    // R37: Halt bei gateAt ± 1
     await advQ(page, 60 * (M3.gateBrake + 1));
     ps = await call(page, 'passageState');
     log('T8 Tor', ps);
@@ -122,7 +122,7 @@ test.describe('M5 Reisen – Etappe 3: Mission 3 (Desktop)', () => {
     expect(s.progress.learned.sail).toBe(learned0 + 1);
     ps = await call(page, 'passageState');
     expect(ps.gate).toBe(2);
-    // R37: Ankunft bei 1800 m → Sieg-Tafel
+    // R37: Ankunft am Ende der Strecke → Sieg-Tafel
     expect(await advUntil(page, "s.mission.phase === 'won'", 60 * 120, 10)).toBeGreaterThanOrEqual(0);
     await adv(page, 2);
     s = await st(page);
@@ -131,6 +131,92 @@ test.describe('M5 Reisen – Etappe 3: Mission 3 (Desktop)', () => {
     expect(s.hud.panelButtons).toEqual(['Zur Himmelskarte', 'Weiter bauen', 'Mission neu beginnen']);
     expect(await page.locator('#panel').innerText()).toContain(M3.victoryTitle);
     await page.screenshot({ path: `${SHOTS}/m5-m3-sieg-desktop.png` });
+    expect(errors).toEqual([]);
+  });
+
+  test('T8c (CI, Review R7): Kern der Passage über die Debug-API – Torwache wächst sichtbar, Halt am Tor, Torwelle ≤ 24, Hebel im Checkpoint (R5), Welle wiederholen, Sieg, Mission neu beginnen → an D', async ({ page }) => {
+    test.setTimeout(120_000);
+    const errors = await boot(page);
+    await m2Won(page);
+    expect(await call(page, 'travelTo', 'E')).toBe('');
+    await adv(page, 2);
+    let s = await st(page);
+    expect(s.mission).toMatchObject({ id: 'm3', phase: 'calm' });
+    // Wellenzeile nennt die Torwache (Grundbesetzung)
+    const G = M3.gateGrow, base = M3.gate.groups.reduce((a, g) => a + g.swarmers + g.bombers, 0);
+    expect(s.hud.waveText).toContain(`Torwache ${base}`);
+    // Welle 1: Hebel per Taste im Kampf → Checkpoint übernimmt die Stellung (R5); Niederlage → Welle wiederholen
+    expect(await advUntil(page, "s.mission.phase === 'warning'", 60 * 60, 10)).toBeGreaterThanOrEqual(0);
+    await adv(page, 2);
+    const d0 = (await st(page)).voyage.drive;
+    await tap(page, 'KeyC');
+    const d1 = (await st(page)).voyage.drive;
+    expect(d1).not.toBe(d0);
+    expect((await st(page)).mission.phase).toBe('warning');
+    await call(page, 'damageHeart', 1e6);
+    await advUntil(page, "s.hud.panelButtons.length > 0", 60 * 10, 10);
+    expect((await st(page)).hud.panelButtons[0]).toBe('Welle 1 wiederholen');
+    expect(await call(page, 'defeatChoice', 'retry')).toBe(true);
+    await adv(page, 2);
+    const pr = await call(page, 'passageState');
+    expect(pr.drive).toBe(d1);
+    expect(pr.passage).toBe(true);
+    expect((await st(page)).mission.phase).toBe('warning');
+    // Fahrzeit über die Sollzeit hinaus (Wellen schnell beenden), dann bis kurz vor das Tor springen
+    await call(page, 'setDrive', 'drift');
+    for (let i = 0; i < 40; i++) {
+      const ps = await call(page, 'passageState');
+      if (ps.time >= G.from + G.every + 1) break;
+      s = await st(page);
+      if (s.mission.phase === 'attack') await finishWave(page);
+      await call(page, 'setEnergy', s.energy.capacity);
+      await call(page, 'setHeartHp', s.heart.max);
+      await advQ(page, 60 * 10);
+    }
+    let ps = await call(page, 'passageState');
+    expect(ps.guard.grown).toBeGreaterThanOrEqual(2);
+    expect(ps.guard.size).toBe(base + ps.guard.grown * (G.swarmers + G.bombers));
+    s = await st(page);
+    if (s.mission.phase === 'calm') expect(s.hud.waveText).toContain(`Torwache ${ps.guard.size}`);
+    await call(page, 'advanceTrip', 10000);
+    for (let i = 0; i < 30; i++) {
+      s = await st(page);
+      if (s.voyage.trip?.gate === 1 && s.mission.wavesDone === M3.list.length) break;
+      if (s.mission.phase === 'attack') await finishWave(page);
+      await call(page, 'setEnergy', s.energy.capacity);
+      await advQ(page, 60 * 3);
+    }
+    await advQ(page, 60 * (M3.gateBrake + 1));
+    ps = await call(page, 'passageState');
+    expect(ps.gate).toBe(1);
+    expect(Math.abs(ps.dist - M3.gateAt)).toBeLessThanOrEqual(1);
+    expect(ps.guard.gateT).toBeGreaterThan(0);
+    const size = ps.guard.size;
+    // Torwelle: alle Gruppen erscheinen, nie mehr als 24 zugleich
+    expect(await advUntil(page, "s.mission.phase === 'attack'", 60 * 30, 5)).toBeGreaterThanOrEqual(0);
+    let maxN = 0;
+    for (let k = 0; k < 8; k++) {
+      await page.evaluate(() => { const d = (window as any).__driftholm; for (let j = 0; j < 24; j++) { d.setHeartHp(1e9); d.advanceQuiet(10, 1 / 60); } }); // eslint-disable-line @typescript-eslint/no-explicit-any
+      maxN = Math.max(maxN, (await st(page)).enemies.length);
+    }
+    log('T8c Torwache', { size, maxN });
+    expect(maxN).toBeLessThanOrEqual(TUNING.combat.maxEnemies);
+    expect(maxN).toBeGreaterThan(0);
+    await page.evaluate(() => { const d = (window as any).__driftholm; for (let k = 0; k < 600 && d.state().mission.phase === 'attack'; k++) { d.setHeartHp(1e9); d.killAllEnemies(); d.advanceQuiet(10, 1 / 60); } }); // eslint-disable-line @typescript-eslint/no-explicit-any
+    log('T8c nach Torwelle', { phase: (await st(page)).mission.phase, ps: await call(page, 'passageState') });
+    await call(page, 'setDrive', 'full');
+    expect(await advUntil(page, "s.mission.phase === 'won'", 60 * 90, 10)).toBeGreaterThanOrEqual(0);
+    await adv(page, 2);
+    s = await st(page);
+    expect(s.voyage.node).toBe('E');
+    expect(s.mission.missionsWon).toContain('m3');
+    // R40: „Mission neu beginnen“ → angelegt an D, legt sofort wieder ab
+    expect(s.hud.panelButtons).toContain('Mission neu beginnen');
+    expect(await call(page, 'victoryChoice', 'restart')).toBe(true);
+    await adv(page, 2);
+    s = await st(page);
+    expect(s.mission).toMatchObject({ id: 'm3', phase: 'calm', wavesDone: 0 });
+    expect(s.voyage.trip.from).toBe('D');
     expect(errors).toEqual([]);
   });
 

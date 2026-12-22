@@ -157,8 +157,13 @@ export class EventView {
     // Deko: zersplitterte Planken, Rippen, zerrissenes Ballonsegel, Mastrest
     const g = this.wreckDeco;
     g.clear();
-    const wood = new THREE.MeshStandardMaterial({ color: COLORS.woodDark, flatShading: true, roughness: 0.95 });
-    const light = new THREE.MeshStandardMaterial({ color: COLORS.woodLight, flatShading: true, roughness: 0.95 });
+    // Review R6: Deko-Materialien einmal anlegen und wiederverwenden (hideWreck gibt nur die Insel-Materialien frei)
+    const M = (this.wreckMats ??= {
+      wood: new THREE.MeshStandardMaterial({ color: COLORS.woodDark, flatShading: true, roughness: 0.95 }),
+      light: new THREE.MeshStandardMaterial({ color: COLORS.woodLight, flatShading: true, roughness: 0.95 }),
+      canvas: new THREE.MeshStandardMaterial({ color: COLORS.canvas, side: THREE.DoubleSide, flatShading: true, roughness: 1 }),
+    });
+    const wood = M.wood, light = M.light;
     let s = seed >>> 0;
     const r = () => { s = (Math.imul(s, 1664525) + 1013904223) >>> 0; return s / 4294967296; };
     for (let i = 0; i < 9; i++) {
@@ -180,7 +185,7 @@ export class EventView {
     mast.position.set(-0.8, d.heightAt(-0.8, -1.4) + 1.4, -1.4);
     mast.rotation.z = 0.5;
     g.add(mast);
-    const sail = new THREE.Mesh(new THREE.PlaneGeometry(2.6, 2.0, 4, 3), new THREE.MeshStandardMaterial({ color: COLORS.canvas, side: THREE.DoubleSide, flatShading: true, roughness: 1 }));
+    const sail = new THREE.Mesh(new THREE.PlaneGeometry(2.6, 2.0, 4, 3), M.canvas);
     const sp = sail.geometry.attributes.position;
     for (let i = 0; i < sp.count; i++) sp.setZ(i, (r() - 0.5) * 0.5);
     sail.geometry.computeVertexNormals();
@@ -193,12 +198,21 @@ export class EventView {
     this.wreckColliders.push({ c: this.world.createCollider(R.ColliderDesc.trimesh(d.colliderVertices, d.colliderIndices).setTranslation(p.x, p.y, p.z)), lx: 0, ly: 0, lz: 0 });
   }
 
+  private wreckMats: { wood: THREE.MeshStandardMaterial; light: THREE.MeshStandardMaterial; canvas: THREE.MeshStandardMaterial } | null = null;
+
   hideWreck() {
     for (const c of this.wreckColliders) this.world.removeCollider(c.c, false);
     this.wreckColliders = [];
     if (this.wreck) {
       this.scene.remove(this.wreck.group);
-      this.wreck.group.traverse((o) => { const m = o as THREE.Mesh; if (m.geometry) m.geometry.dispose(); });
+      const keep = this.wreckMats;
+      this.wreck.group.traverse((o) => {
+        const m = o as THREE.Mesh;
+        if (m.geometry) m.geometry.dispose();
+        // Review R6: Materialien der Wrack-Insel freigeben (Deko-Materialien bleiben für das nächste Wrack)
+        const mats = Array.isArray(m.material) ? m.material : m.material ? [m.material] : [];
+        for (const q of mats) if (!keep || (q !== keep.wood && q !== keep.light && q !== keep.canvas)) q.dispose();
+      });
       this.wreck = null;
     }
     this.wreckSeed = -1;

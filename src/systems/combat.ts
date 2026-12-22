@@ -259,6 +259,9 @@ export class CombatSim {
     for (const s of this.hailShells) s.alive = false;
   }
 
+  /** Treffer auf den Herzstein seit Beginn (Schaden nach Schild > 0), auch wenn er unten begrenzt wurde */
+  heartHits = 0;
+
   /** Nach Timeout: alle Übrigen drehen ab und zählen nicht mehr (M3 4.1). Gibt die Zahl zurück. */
   allLeave(): number {
     let n = 0;
@@ -442,6 +445,8 @@ export class CombatSim {
     }
     let dmg = amount - absorbed;
     if (target.kind === 'heart') {
+      // Review R2: Treffer auf den Herzstein zählen (auch wenn der Schaden unten begrenzt wird) – Hinterhalt plündert erst nach Treffer
+      if (amount - absorbed > 1e-9) this.heartHits++;
       // außerhalb einer Welle (calm/won) zerbricht der Herzstein nie (Nachbesserung M3): Schaden höchstens bis minHpOutsideWave
       const ph = this.sim.mission.phase;
       if (ph === 'calm' || ph === 'won') dmg = Math.max(0, Math.min(dmg, this.sim.heartHp - TUNING.heart.minHpOutsideWave));

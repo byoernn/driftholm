@@ -2,8 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { TUNING } from '../../src/config/tuning';
 import { BaseSim } from '../../src/systems/base';
 import { CombatSim } from '../../src/systems/combat';
-import { Mission, passageWarnAt, type MissionEvent } from '../../src/systems/mission';
-import { applySave, serialize } from '../../src/systems/save';
+import { gateGrowth, gateNextGrowth, gateSize, Mission, passageGateWave, passageWarnAt, type MissionEvent } from '../../src/systems/mission';
+import { applySave, serialize, snapshot } from '../../src/systems/save';
 import type { VoyageEvent } from '../../src/systems/voyage';
 
 /** M5 Etappe 3: Mission 3 „Schleierpass“ – Passage D→E (9.1–9.6), Tor, Hebel, Speicher v5 mit Passage. */
@@ -64,6 +64,8 @@ describe('M5 Mission 3 – Passage', () => {
     s.sim.setEnergy(s.sim.capacity);
     const reached = step(s, 900, { kill: true, until: () => s.sim.voyage.trip?.gate === 1 });
     expect(reached).toBe(true);
+    // eine beim Tor laufende Welle wird zu Ende gekämpft, dann beginnt die Torwelle
+    expect(step(s, 200, { kill: true, until: () => s.ev.some((e) => e.kind === 'gate') })).toBe(true);
     step(s, M3.gateBrake + 1, { kill: false });
     const tr = s.sim.voyage.trip!;
     expect(tr.status).toBe('event');
@@ -135,6 +137,19 @@ describe('M5 Mission 3 – Passage', () => {
     expect(g.voyage.trip!.dist).toBeCloseTo(M3.gateAt, 3);
   });
 
+  it('Review R5: Hebel-Stufe im Kampf wird wie der Vorrang in den Checkpoint nachgetragen („Welle wiederholen“ behält sie)', () => {
+    const s = setup();
+    s.sim.setDrive('cruise');
+    step(s, passageWarnAt(0, -1) + 0.5);
+    expect(s.sim.mission.phase).toBe('warning');
+    s.sim.checkpoint = snapshot(s.sim, 0) as unknown as Record<string, unknown>;
+    s.sim.setDrive('full');
+    expect(s.sim.voyage.drive).toBe('full');
+    const f = new BaseSim();
+    expect(applySave(f, JSON.parse(JSON.stringify(s.sim.checkpoint)), true)).toBe(true);
+    expect(f.voyage.drive).toBe('full');
+  });
+
   it('Härtung: kaputte Passage-Daten werden verworfen bzw. begrenzt', () => {
     const s = setup();
     step(s, 5);
@@ -146,5 +161,74 @@ describe('M5 Mission 3 – Passage', () => {
     expect(p.time).toBeGreaterThanOrEqual(0);
     expect(Number.isFinite(p.lastEnd)).toBe(true);
     for (const k of p.skipped) expect(Number.isInteger(k) && k >= 1 && k < M3.list.length + 1).toBe(true);
+  });
+});
+
+describe('M5 25 – „Verfolger holen auf“: Torwache wächst mit der Fahrzeit', () => {
+  const G = M3.gateGrow;
+  const base = M3.gate.groups.reduce((a, g) => a + g.swarmers + g.bombers, 0);
+  it('Stufen ab from je every s, höchstens max; Grundbesetzung + Höchststufe ≤ combat.maxEnemies (nie mehr als 24 zugleich)', () => {
+    expect(gateGrowth(0)).toBe(0);
+    expect(gateGrowth(G.from - 0.01)).toBe(0);
+    expect(gateGrowth(G.from)).toBe(1);
+    expect(gateGrowth(G.from + G.every)).toBe(2);
+    expect(gateGrowth(1e6)).toBe(G.max);
+    expect(gateSize(0)).toBe(base);
+    expect(gateSize(G.max)).toBeLessThanOrEqual(TUNING.combat.maxEnemies);
+    expect(gateNextGrowth(0)).toBe(G.from);
+    expect(gateNextGrowth(G.from)).toBe(G.from + G.every);
+    expect(gateNextGrowth(1e6)).toBe(Infinity);
+    const w = passageGateWave(G.from + 2 * G.every);
+    expect(w.groups.length).toBe(M3.gate.groups.length + 1);
+    const extra = w.groups[w.groups.length - 1];
+    expect(extra).toMatchObject({ dir: G.dir, t: G.t, swarmers: 3 * G.swarmers, bombers: 3 * G.bombers });
+    expect(w.hpMul).toBeCloseTo((M3.gate.hpMul ?? 1) + 3 * G.hpPer);
+    expect(passageGateWave(0)).toBe(M3.gate);
+  });
+
+  it('Rückmeldung je Stufe vor dem Tor (gateGrow), Torwache steht am Tor fest (gateT), Räuber mit gewachsener Härte; Checkpoint trägt gateT', () => {
+    const s = setup();
+    s.sim.voyage.drive = 'drift';
+    expect(step(s, G.from + G.every + 1, { kill: true })).toBe(false);
+    const grows = s.ev.filter((e) => e.kind === 'gateGrow');
+    expect(grows.map((e) => (e.kind === 'gateGrow' ? e.grown : 0))).toEqual([1, 2]);
+    expect(step(s, 900, { kill: true, until: () => s.ev.some((e) => e.kind === 'gate') })).toBe(true);
+    const g = s.ev.find((e) => e.kind === 'gate')!;
+    const pass = s.sim.mission.passage!;
+    expect(pass.gateT).toBeDefined();
+    const n = gateGrowth(pass.gateT!);
+    expect(g.kind === 'gate' && g.grown).toBe(n);
+    expect(g.kind === 'gate' && g.size).toBe(gateSize(n));
+    // nach dem Tor wächst nichts mehr; die Definition bleibt bei gateT, auch wenn die Fahrzeit weiterläuft
+    const before = s.ev.filter((e) => e.kind === 'gateGrow').length;
+    step(s, 30);
+    expect(s.ev.filter((e) => e.kind === 'gateGrow').length).toBe(before);
+    expect(s.mission.waveDef()!.groups.reduce((a, q) => a + q.swarmers + q.bombers, 0)).toBe(gateSize(n));
+    // Räuber der Torwelle haben die gewachsene Härte
+    expect(step(s, 60, { until: () => s.combat.enemies.some((e) => e.alive && e.type === 'bomber') })).toBe(true);
+    const b = s.combat.enemies.find((e) => e.alive && e.type === 'bomber')!;
+    expect(b.maxHp).toBeCloseTo(TUNING.enemies.bomber.hp * TUNING.mission.difficulty.enemyHp * ((M3.gate.hpMul ?? 1) + n * G.hpPer), 3);
+    // Speicherstand: gateT rund, kaputtes gateT verworfen bzw. auf ≤ time begrenzt
+    const raw = JSON.parse(JSON.stringify(serialize(s.sim, 0)));
+    const f = new BaseSim();
+    expect(applySave(f, raw)).toBe(true);
+    raw.mission.passage.gateT = 'x';
+    const f2 = new BaseSim();
+    expect(applySave(f2, raw)).toBe(true);
+    expect(f2.mission.passage?.gateT).toBeUndefined();
+    raw.mission.passage.gateT = 1e9;
+    const f3 = new BaseSim();
+    expect(applySave(f3, raw)).toBe(true);
+    if (f3.mission.passage) expect(f3.mission.passage.gateT).toBeLessThanOrEqual(f3.mission.passage.time);
+  });
+
+  it('Passage: drehen alle Übrigen einer Welle schon ab (Bomben abgeworfen), ist die Welle vorbei – sie zählen als entkommen', () => {
+    const s = setup();
+    expect(step(s, 60, { until: () => s.sim.mission.phase === 'attack' && s.mission.pending.length === 0 && s.combat.count(1, false) > 0 })).toBe(true);
+    for (const e of s.combat.enemies) if (e.alive) e.state = 'leave';
+    const esc = s.sim.mission.stats.escaped;
+    expect(step(s, 2, { until: () => s.sim.mission.phase === 'calm' })).toBe(true);
+    expect(s.sim.mission.wavesDone).toBe(1);
+    expect(s.sim.mission.stats.escaped).toBeGreaterThan(esc);
   });
 });
