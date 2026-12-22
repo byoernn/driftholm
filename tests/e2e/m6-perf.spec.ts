@@ -2,7 +2,7 @@
  * M6 Stufe 4 – Leistungsläufe (docs/specs/M6-klang-einstellungen.md 16 Z1/Z5, 21.2 T7), nur lokal: Bildrate in den M5-Szenen
  * „Kampf“ (Welle 4, Automatik-Türme) und „Fahrt“ (unterwegs nach B) bei Qualität Hoch (Desktop) bzw. Mittel (Pixel-7-Emulation,
  * CPU-Drossel 4×), je 3 × 6 s, Median. Vergleich mit main: denselben Lauf gegen einen main-Build fahren
- * (`PERF_BASE=http://localhost:4174 npx playwright test m6-perf`); fehlende M6-Debug-Aufrufe werden dort übersprungen.
+ * (`PERF_BASE=http://localhost:4174 npx playwright test m6-perf --workers 1`); eigene Messung: `PERF=1 npx playwright test m6-perf --workers 1`; fehlende M6-Debug-Aufrufe werden dort übersprungen.
  * Z1 (Ton an/aus) zusätzlich unter Pixel-7-Emulation. Echte Gerätewerte (Pixel 7) bleiben dem Playtest vorbehalten.
  */
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -11,6 +11,8 @@ import { boot, st, adv, advQ, call, advUntil, log, tap } from './m3-qa-helpers';
 
 const CI = !!(globalThis as { process?: { env: Record<string, string | undefined> } }).process?.env.CI;
 const BASE = (globalThis as { process?: { env: Record<string, string | undefined> } }).process?.env.PERF_BASE;
+/** Messläufe nur auf Anforderung (PERF=1 oder PERF_BASE): parallel zur übrigen Suite verfälschen sie sich und andere Bildraten-Tests */
+const PERF = !!BASE || !!(globalThis as { process?: { env: Record<string, string | undefined> } }).process?.env.PERF;
 const strip = <T extends object>(d: T) => { const { defaultBrowserType: _d, ...rest } = d as T & { defaultBrowserType?: string }; void _d; return rest; };
 const touchDev = strip(devices['Pixel 7']);
 
@@ -62,7 +64,7 @@ async function travelScene(page: Page) {
 }
 
 test.describe('M6 Stufe 4 – Leistung Desktop (Qualität Hoch)', () => {
-  test.skip(CI, 'lange Simulation');
+  test.skip(CI || !PERF, 'Messlauf – nur mit PERF=1, allein (--workers 1)');
   if (BASE) test.use({ baseURL: BASE });
   test('Z5 Kampf Welle 4', async ({ page }) => {
     test.setTimeout(180_000);
@@ -81,7 +83,7 @@ test.describe('M6 Stufe 4 – Leistung Desktop (Qualität Hoch)', () => {
 });
 
 test.describe('M6 Stufe 4 – Leistung Pixel-7-Emulation (Qualität Mittel, CPU 4×)', () => {
-  test.skip(CI, 'lange Simulation');
+  test.skip(CI || !PERF, 'Messlauf – nur mit PERF=1, allein (--workers 1)');
   test.use({ ...touchDev, ...(BASE ? { baseURL: BASE } : {}) });
   const throttle = async (page: Page) => {
     const cdp = await page.context().newCDPSession(page);

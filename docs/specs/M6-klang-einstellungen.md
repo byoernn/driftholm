@@ -1054,8 +1054,9 @@ Kampfmomente bei 1280 × 720, 640 × 360, Pixel 7 quer (863 × 360) und hoch (41
 (`tests/e2e/screenshots/m6-fx-*`). `m6-sound.spec.ts` **K1 Nachtrag**: Herzstein-Treffer und „Kuppel fällt“ in Welle 1 (ohne
 Türme, Kuppel ohne Energie), Heimkehr-Motiv bei der Ankunft A → B, Plünderung im Hinterhalt B → D durch die Räuber selbst (Herz
 nur bis knapp über die Schwelle vorgeschädigt) – vorher nur per Debug-Aufruf geprüft. `m6-touch-controls.spec.ts`: Hochformat mit
-offener Vorrang-Liste (rechts- und linkshändig). `tests/e2e/m6-perf.spec.ts` (nur lokal): Z5/Z1-Leistungsläufe, auch gegen einen
-main-Build (`PERF_BASE`).
+offener Vorrang-Liste (rechts- und linkshändig). `tests/e2e/m6-perf.spec.ts` (nur auf Anforderung: `PERF=1 … --workers 1`):
+Z5/Z1-Leistungsläufe, auch gegen einen main-Build (`PERF_BASE`) – in der parallelen Gesamtsuite verfälschten sie den Z1-Lauf aus
+Stufe 3 (beide gleichzeitig, einer mit CPU-Drossel) und sind dort deshalb übersprungen.
 
 **Abweichungen (begründet)**
 1. **Effektdichte und Ringe:** Kuppel- und Bau-Ringe, Bodenkreise, Blitze und Scherben werden nicht ausgedünnt – sie sind
