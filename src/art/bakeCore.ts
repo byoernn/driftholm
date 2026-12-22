@@ -1,0 +1,287 @@
+import { clearNoiseCache, fbm, hash2, mixn, sat, smooth, vnoise, worley } from './noise';
+import { ART } from './config';
+
+/**
+ * M8: Generatoren der Materialtexturen (ohne Three, damit sie im Worker laufen). Stilziel „gemalte Handwerkstextur“: kräftige,
+ * warme Grundfarben in ruhigen Großflächen, sichtbare Pinsel-/Maserungsstruktur, Schmutz in Fugen, helle Kanten an Erhebungen.
+ * Jede Textur kachelt nahtlos. Ausgabe: Albedo sRGB, Normalen aus Höhe, ORM = R Verdeckung / G Rauheit / B Metall.
+ */
+
+/** Ausgabe eines Pixel-Generators (Farben sRGB 0..1) */
+interface Px { r: number; g: number; b: number; h: number; rough: number; ao: number; metal: number }
+type Gen = (u: number, v: number, p: Px) => void;
+
+type RGB = readonly [number, number, number];
+const hex = (h: string): RGB => [parseInt(h.slice(1, 3), 16) / 255, parseInt(h.slice(3, 5), 16) / 255, parseInt(h.slice(5, 7), 16) / 255];
+function setMix(p: Px, a: RGB, b: RGB, t: number) { p.r = mixn(a[0], b[0], t); p.g = mixn(a[1], b[1], t); p.b = mixn(a[2], b[2], t); }
+function mixTo(p: Px, c: RGB, t: number) { p.r = mixn(p.r, c[0], t); p.g = mixn(p.g, c[1], t); p.b = mixn(p.b, c[2], t); }
+function mul(p: Px, k: number) { p.r *= k; p.g *= k; p.b *= k; }
+
+// ---------- Paletten (eigene Werte, ART-DIRECTION Richtwerte erweitert um Schatten-/Lichttöne) ----------
+const C = {
+  grassDeep: hex('#4f7a34'), grassMid: hex('#82b04e'), grassLight: hex('#b8d068'), grassDry: hex('#b3a552'), soil: hex('#6e5134'),
+  flowerA: hex('#f3ecd0'), flowerB: hex('#e8c24a'),
+  rockA: hex('#a08470'), rockB: hex('#c29c78'), rockC: hex('#7a6252'), rockD: hex('#b09c8c'), rockE: hex('#8e7260'), rockLight: hex('#e4caa2'), crack: hex('#4a382c'),
+  soilDark: hex('#4a3524'), soilMid: hex('#7a5a3a'), pebble: hex('#a08a74'),
+  woodDark: hex('#5e3d24'), woodMid: hex('#946640'), woodLight: hex('#c29062'),
+  stoneA: hex('#b3a28e'), stoneB: hex('#9c8b78'), stoneC: hex('#c6b8a2'), stoneD: hex('#8d7f70'), mortar: hex('#5c5046'), mossDark: hex('#4b5a2c'),
+  brass: hex('#c9a24a'), brassDark: hex('#8a6a2a'), brassLight: hex('#efd58a'), patina: hex('#5f9180'),
+  iron: hex('#4c4844'), ironLight: hex('#77706a'), rust: hex('#8a4e2c'),
+  canvas: hex('#ece0c4'), canvasDirt: hex('#bba680'), canvasSeam: hex('#a8936e'),
+  rope: hex('#cdb88a'), ropeDark: hex('#7d6a48'),
+  barkDark: hex('#3e2a1e'), bark: hex('#6a4c36'), barkLight: hex('#8f7158'), lichen: hex('#9aa56a'),
+  leafDark: hex('#7c8c70'), leafMid: hex('#c4ccb6'), leafLight: hex('#f4f6e6'),
+} as const;
+
+// ---------- Generatoren ----------
+
+/** Wiese: ruhige Großflächen (gemalt), weiche Büschel, kurze Pinselstriche; feine Halme fast nur in der Normalen. */
+const grass: Gen = (u, v, p) => {
+  const big = fbm(u, v, 2, 3, 11);
+  const mid = fbm(u, v, 6, 2, 12);
+  const c = worley(u, v, 12, 12, 5);
+  const tuft = 1 - sat(c.f1 / 0.8);
+  const warp = vnoise(u * 12, v * 12, 12, 3);
+  const stroke = vnoise(u * 48 + warp * 2.5, v * 14 + warp, 48, 9, 14);
+  const blade = vnoise(u * 220, v * 70, 220, 4, 70);
+  setMix(p, C.grassDeep, C.grassMid, 0.55 + (mid - 0.5) * 0.9 + (tuft - 0.5) * 0.25);
+  mixTo(p, C.grassLight, smooth(0.55, 0.9, stroke) * 0.35 + smooth(0.6, 0.8, big) * 0.2);
+  mixTo(p, C.grassDry, smooth(0.58, 0.78, big) * 0.35);
+  mul(p, 0.94 + c.id * 0.08 + (blade - 0.5) * 0.06);
+  const gap = smooth(0.7, 0.95, c.f1) * smooth(0.62, 0.4, mid) * 0.6;
+  mixTo(p, C.soil, gap);
+  // Blüten: ein Zufallspunkt je Rasterzelle (billiger als Zellrauschen)
+  const fx = Math.floor(u * 30), fy = Math.floor(v * 30), fid = hash2(fx, fy, 77);
+  if (fid < 0.035) {
+    const d = Math.hypot(u * 30 - fx - 0.5, v * 30 - fy - 0.5);
+    if (d < 0.14) mixTo(p, fid < 0.018 ? C.flowerA : C.flowerB, smooth(0.14, 0.05, d) * 0.9);
+  }
+  p.h = tuft * 0.35 + stroke * 0.25 + blade * 0.4 - gap * 0.4;
+  p.ao = 0.7 + 0.3 * smooth(0, 0.6, p.h);
+  p.rough = 0.9;
+};
+
+/** Fels: breite, verworfene Schichtbänder mit hellen Abbruchkanten, senkrechte Verwitterungsschlieren, Körnung (v = senkrecht). */
+const rock: Gen = (u, v, p) => {
+  const warp = fbm(u, v, 3, 3, 4);
+  const s = v * 3 + warp * 0.9 + vnoise(u * 4, v * 2, 4, 2, 2) * 0.35;
+  const layer = Math.floor(s), band = s - layer;
+  const pal = [C.rockA, C.rockB, C.rockD, C.rockE, C.rockC];
+  const base = pal[Math.floor(hash2(((layer % 5) + 5) % 5, 0, 41) * pal.length)];
+  const next = pal[Math.floor(hash2(((layer % 5) + 6) % 5, 0, 41) * pal.length)];
+  setMix(p, base, next, smooth(0.55, 1, band) * 0.45);
+  const mott = fbm(u, v, 8, 3, 8);
+  mul(p, 0.86 + mott * 0.28);
+  // Abbruchkante oben hell, darunter schmale Schattenfuge
+  const ledge = smooth(0.0, 0.1, band) * (1 - smooth(0.88, 1, band));
+  mixTo(p, C.rockLight, smooth(0.0, 0.06, band) * (1 - smooth(0.06, 0.22, band)) * 0.5);
+  mixTo(p, C.crack, (1 - ledge) * 0.12);
+  // senkrechte Schlieren (Regen, Kalk) und wenige Risse
+  const streak = vnoise(u * 28, v * 2 + warp, 28, 6, 2);
+  mixTo(p, C.rockLight, smooth(0.72, 0.95, streak) * 0.18);
+  mixTo(p, C.crack, smooth(0.3, 0.08, streak) * 0.2);
+  const cr = Math.abs(vnoise(u * 10, v * 3 + warp * 2, 10, 15, 3) - 0.5);
+  const crack = smooth(0.025, 0.0, cr) * smooth(0.45, 0.65, vnoise(u * 3, v * 3, 3, 33));
+  mixTo(p, C.crack, crack * 0.7);
+  const grit = vnoise(u * 256, v * 256, 256, 3);
+  p.h = ledge * 0.2 + (1 - band) * 0.15 + mott * 0.35 + grit * 0.1 + streak * 0.12 - crack * 0.35;
+  p.ao = 0.5 + 0.5 * sat(ledge * 0.7 + 0.35 - crack * 0.6);
+  p.rough = 0.86 + grit * 0.1;
+};
+
+/** Erde der Inselkante: Krümel, Kiesel, Wurzelfäden. */
+const soil: Gen = (u, v, p) => {
+  const m = fbm(u, v, 6, 4, 31);
+  setMix(p, C.soilDark, C.soilMid, smooth(0.25, 0.8, m));
+  const c = worley(u, v, 14, 14, 3);
+  const peb = smooth(0.42, 0.2, c.f1) * (c.id < 0.45 ? 1 : 0);
+  mixTo(p, C.pebble, peb * (0.6 + c.id));
+  const root = smooth(0.035, 0.0, Math.abs(vnoise(u * 9, v * 30, 9, 8, 30) - 0.5)) * 0.8;
+  mixTo(p, C.woodDark, root * 0.6);
+  p.h = m * 0.4 + peb * 0.6 + root * 0.2;
+  p.ao = 0.55 + 0.45 * smooth(0.1, 0.7, p.h);
+  p.rough = 0.95 - peb * 0.2;
+};
+
+/** Holz: Maserung längs v, Jahresring-Streifen, Fasern, seltene Äste. */
+const wood: Gen = (u, v, p) => {
+  const w = fbm(u, v, 2, 3, 61) * 3.5;
+  const knot = worley(u, v, 3, 2, 17);
+  const kd = knot.id < 0.35 ? smooth(0.32, 0.0, knot.f1) : 0;
+  const g = u * 8 + w + kd * 3;
+  const ring = Math.abs(((g % 1) + 1) % 1 - 0.5) * 2;
+  const fiber = vnoise(u * 200, v * 8, 200, 5, 8);
+  setMix(p, C.woodMid, C.woodLight, smooth(0.2, 0.95, ring) * 0.5 + fiber * 0.2 + fbm(u, v, 3, 2, 70) * 0.2);
+  mixTo(p, C.woodDark, smooth(0.15, 0.0, ring) * 0.25 + kd * 0.55);
+  mul(p, 0.88 + fbm(u, v, 4, 2, 9) * 0.24);
+  p.h = ring * 0.5 + fiber * 0.3 - kd * 0.3;
+  p.ao = 0.7 + 0.3 * ring;
+  p.rough = 0.78 + fiber * 0.15;
+};
+
+/** Mauerwerk: versetzte Quader mit gefasten Kanten, abgeplatzte Ecken, dunkle Fugen mit Moos unten. */
+const stone: Gen = (u, v, p) => {
+  const rows = 4, row = Math.floor(v * rows), rv = v * rows - row;
+  const per = 3, off = (row % 2) * 0.5 + hash2(row, 0, 5) * 0.3;
+  const x = u * per + off, col = Math.floor(x), cu = x - col;
+  const bid = hash2(((col % per) + per) % per, row, 9);
+  const jit = (hash2(((col % per) + per) % per, row, 12) - 0.5) * 0.25;
+  const du = Math.min(cu - Math.max(0, jit), 1 - cu) / per, dv = Math.min(rv, 1 - rv) / rows;
+  const d = Math.min(du * 1.0, dv * 1.0);
+  const chip = fbm(u, v, 16, 3, 44);
+  const edge = smooth(0.006, 0.03 + chip * 0.02, d);
+  const pal = [C.stoneA, C.stoneB, C.stoneC, C.stoneD];
+  const b = pal[Math.floor(bid * 4)];
+  setMix(p, b, C.stoneC, fbm(u, v, 8, 4, 2) * 0.35);
+  mul(p, 0.88 + bid * 0.2);
+  mixTo(p, C.mortar, (1 - edge) * 0.85);
+  mixTo(p, C.mossDark, (1 - edge) * smooth(0.5, 0.15, rv) * smooth(0.45, 0.65, fbm(u, v, 5, 2, 7)) * 0.8);
+  p.h = edge * (0.75 + chip * 0.25);
+  p.ao = 0.45 + 0.55 * edge;
+  p.rough = 0.9;
+};
+
+/** Messing: gehämmerte Dellen, Kratzer, Grünspan in Senken. */
+const brass: Gen = (u, v, p) => {
+  const c = worley(u, v, 10, 10, 71);
+  const dent = c.f1;
+  const m = fbm(u, v, 5, 4, 3);
+  setMix(p, C.brassDark, C.brass, smooth(0.2, 0.75, m));
+  mixTo(p, C.brassLight, smooth(0.25, 0.6, dent) * 0.3);
+  const scratch = smooth(0.02, 0, Math.abs(vnoise(u * 3, v * 60, 3, 5, 60) - 0.5)) * smooth(0.6, 0.8, vnoise(u * 8, v * 8, 8, 6));
+  mixTo(p, C.brassLight, scratch * 0.6);
+  const pat = smooth(0.58, 0.72, fbm(u, v, 4, 4, 19) + (0.4 - dent) * 0.3);
+  mixTo(p, C.patina, pat * 0.85);
+  p.h = 0.6 - dent * 0.4 + m * 0.1;
+  p.metal = (1 - pat) * 0.45;
+  p.rough = mixn(0.32 + m * 0.2, 0.8, pat);
+  p.ao = 0.7 + 0.3 * smooth(0, 0.5, dent);
+};
+
+/** Eisen: dunkel, fleckiger Rost, Hammerschlag. */
+const iron: Gen = (u, v, p) => {
+  const m = fbm(u, v, 6, 4, 13);
+  setMix(p, C.iron, C.ironLight, smooth(0.35, 0.8, m) * 0.6);
+  const r = smooth(0.55, 0.75, fbm(u, v, 4, 4, 29));
+  mixTo(p, C.rust, r * 0.8);
+  const c = worley(u, v, 12, 12, 3);
+  p.h = 0.5 - c.f1 * 0.3 + r * 0.1;
+  p.metal = 0.4 - r * 0.3;
+  p.rough = 0.5 + r * 0.4;
+  p.ao = 0.85;
+};
+
+/** Segeltuch: Gewebe, Flecken, sonnengebleichte Bahnen. */
+const canvas: Gen = (u, v, p) => {
+  const t = 96;
+  const wx = Math.sin(u * Math.PI * 2 * t), wy = Math.sin(v * Math.PI * 2 * t);
+  const weave = 0.5 + 0.25 * (wx * (wy > 0 ? 1 : -1)) + 0.25 * wy * 0.5;
+  const dirt = smooth(0.5, 0.8, fbm(u, v, 4, 5, 51));
+  setMix(p, C.canvas, C.canvasDirt, dirt * 0.7);
+  mul(p, 0.92 + weave * 0.1 + fbm(u, v, 2, 2, 5) * 0.08);
+  const seam = smooth(0.012, 0, Math.abs(((u * 2) % 1) - 0.5) - 0.48);
+  mixTo(p, C.canvasSeam, seam * 0.7);
+  p.h = weave * 0.5 + seam * 0.3;
+  p.rough = 0.95;
+  p.ao = 0.85 + weave * 0.15;
+};
+
+/** Tau: schräge Litzen. */
+const rope: Gen = (u, v, p) => {
+  const s = ((u * 3 + v * 6) % 1 + 1) % 1;
+  const strand = Math.sin(s * Math.PI);
+  const fiber = vnoise(u * 64, v * 128, 64, 3, 128);
+  setMix(p, C.ropeDark, C.rope, smooth(0.1, 0.8, strand) * (0.85 + fiber * 0.15));
+  p.h = strand * 0.8 + fiber * 0.2;
+  p.ao = 0.5 + 0.5 * strand;
+  p.rough = 0.95;
+};
+
+/** Rinde: senkrechte Furchen (v = Stammrichtung), Flechten. */
+const bark: Gen = (u, v, p) => {
+  const c = worley(u, v, 7, 2, 23, 0.9);
+  const ridge = smooth(0.0, 0.25, c.f2 - c.f1);
+  const m = fbm(u, v, 6, 3, 8);
+  setMix(p, C.barkDark, C.bark, ridge);
+  mixTo(p, C.barkLight, smooth(0.6, 1, ridge * m * 1.4) * 0.5);
+  mixTo(p, C.lichen, smooth(0.68, 0.8, fbm(u, v, 5, 3, 91)) * ridge * 0.7);
+  p.h = ridge * 0.8 + m * 0.2;
+  p.ao = 0.45 + 0.55 * ridge;
+  p.rough = 0.95;
+};
+
+/** Laub (fast neutral, Farbe kommt aus der Vertex-Tönung): zwei Lagen Blattzellen, sonnige Flecken, dunkle Tiefe. */
+const leaves: Gen = (u, v, p) => {
+  const c1 = worley(u, v, 11, 11, 33, 1);
+  const l1 = smooth(0.7, 0.1, c1.f1), id1 = c1.id;
+  const c2 = worley(u, v, 19, 19, 34, 1);
+  const l2 = smooth(0.7, 0.1, c2.f1), id2 = c2.id;
+  const top = l2 > l1 * 0.9 ? 1 : 0;
+  const leaf = Math.max(l1, l2);
+  const id = top ? id2 : id1;
+  const sun = fbm(u, v, 3, 3, 5);
+  setMix(p, C.leafDark, C.leafMid, smooth(0.0, 0.6, leaf));
+  mixTo(p, C.leafLight, smooth(0.5, 1, leaf) * (0.15 + id * 0.35) * (0.6 + sun * 0.8));
+  mul(p, 0.9 + id * 0.18);
+  p.h = leaf * 0.8 + top * 0.2;
+  p.ao = 0.55 + 0.45 * leaf;
+  p.rough = 0.75;
+};
+
+export type TexKey = 'grass' | 'rock' | 'soil' | 'wood' | 'stone' | 'brass' | 'iron' | 'canvas' | 'rope' | 'bark' | 'leaves';
+
+const GENS: Record<TexKey, { gen: Gen; bump: number; big: boolean }> = {
+  grass: { gen: grass, bump: 1.6, big: true },
+  rock: { gen: rock, bump: 3, big: true },
+  soil: { gen: soil, bump: 4, big: false },
+  wood: { gen: wood, bump: 2.5, big: false },
+  stone: { gen: stone, bump: 7, big: false },
+  brass: { gen: brass, bump: 2, big: false },
+  iron: { gen: iron, bump: 2, big: false },
+  canvas: { gen: canvas, bump: 1.5, big: false },
+  rope: { gen: rope, bump: 4, big: false },
+  bark: { gen: bark, bump: 6, big: false },
+  leaves: { gen: leaves, bump: 4, big: false },
+};
+
+/** Rohdaten einer gebackenen Textur (RGBA8): Albedo (sRGB), Normalen, ORM */
+export interface RawTex { key: TexKey; size: number; alb: Uint8Array; nrm: Uint8Array; orm: Uint8Array }
+
+/** Bäckt eine Textur: Generator je Pixel, Normalen aus der Höhe (Stärke `bump`). Ohne Three – läuft auch im Worker. */
+export function bakeRaw(key: TexKey, size: number): RawTex {
+  const { gen, bump } = GENS[key];
+  const n = size * size;
+  const alb = new Uint8Array(n * 4), orm = new Uint8Array(n * 4), nrm = new Uint8Array(n * 4);
+  const hgt = new Float32Array(n);
+  const p: Px = { r: 0, g: 0, b: 0, h: 0, rough: 0.8, ao: 1, metal: 0 };
+  for (let y = 0; y < size; y++) {
+    const v = (y + 0.5) / size;
+    for (let x = 0; x < size; x++) {
+      const u = (x + 0.5) / size;
+      p.h = 0.5; p.rough = 0.85; p.ao = 1; p.metal = 0;
+      gen(u, v, p);
+      const i = y * size + x, k = i * 4;
+      alb[k] = sat(p.r) * 255; alb[k + 1] = sat(p.g) * 255; alb[k + 2] = sat(p.b) * 255; alb[k + 3] = 255;
+      orm[k] = sat(p.ao) * 255; orm[k + 1] = sat(p.rough) * 255; orm[k + 2] = sat(p.metal) * 255; orm[k + 3] = 255;
+      hgt[i] = p.h;
+    }
+  }
+  // Normalen aus der Höhe (Zentraldifferenzen, kachelnd); Stärke unabhängig von der Auflösung
+  const s = bump * size / 256;
+  for (let y = 0; y < size; y++) {
+    const yu = ((y + 1) % size) * size, yd = ((y - 1 + size) % size) * size, yr = y * size;
+    for (let x = 0; x < size; x++) {
+      const xl = (x - 1 + size) % size, xr = (x + 1) % size;
+      const dx = (hgt[yr + xr] - hgt[yr + xl]) * s, dy = (hgt[yu + x] - hgt[yd + x]) * s;
+      const l = Math.hypot(dx, dy, 1);
+      const k = (yr + x) * 4;
+      nrm[k] = (-dx / l * 0.5 + 0.5) * 255; nrm[k + 1] = (-dy / l * 0.5 + 0.5) * 255; nrm[k + 2] = (1 / l * 0.5 + 0.5) * 255; nrm[k + 3] = 255;
+    }
+  }
+  clearNoiseCache();
+  return { key, size, alb, nrm, orm };
+}
+
+/** Kantenlänge einer Textur */
+export const texSize = (key: TexKey) => (GENS[key].big ? ART.texBig : ART.texSmall);
+export const TEX_KEYS = Object.keys(GENS) as TexKey[];

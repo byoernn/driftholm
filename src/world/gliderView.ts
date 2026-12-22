@@ -2,6 +2,7 @@ import * as THREE from 'three/webgpu';
 import { TUNING } from '../config/tuning';
 import { COLORS, PartList, buildingMaterials } from './buildingModels';
 import type { GliderSim } from '../systems/glider';
+import { artHooks } from '../art/hooks';
 
 /**
  * Darstellung des Gleiters (M3 6.1, eigener Entwurf): Segeltuch-Deltaflügel (Spannweite 6 m) mit hochgebogenen
@@ -112,9 +113,11 @@ export class GliderView {
 
   constructor(scene: THREE.Scene) {
     const mats = buildingMaterials();
-    this.canvas = new THREE.Mesh(canvasGeo(), mats.canvas);
-    this.frame = new THREE.Mesh(frameGeo(), mats.matte);
-    this.prop = new THREE.Mesh(propGeo(), mats.matte);
+    // M8 ?art=neu: neues Modell über artHooks
+    const art = artHooks.glider?.();
+    this.canvas = art ? new THREE.Mesh(art.canvas.geometry, art.canvas.material) : new THREE.Mesh(canvasGeo(), mats.canvas);
+    this.frame = art ? new THREE.Mesh(art.frame.geometry, art.frame.material) : new THREE.Mesh(frameGeo(), mats.matte);
+    this.prop = art ? new THREE.Mesh(art.prop.geometry, art.prop.material) : new THREE.Mesh(propGeo(), mats.matte);
     this.prop.position.set(0, -0.25, 1.32);
     for (const m of [this.canvas, this.frame, this.prop]) { m.castShadow = true; this.model.add(m); }
     this.model.rotation.order = 'YXZ';

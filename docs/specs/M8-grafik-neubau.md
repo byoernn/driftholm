@@ -1,0 +1,345 @@
+# M8 – Grafik-Neubau: weg vom Vektor-Spielzeug, hin zur gemalten Handwerkswelt
+
+**Ziel:** Driftholm soll nicht mehr nach „Vektor-Playmobil“ aussehen – glatte, einfarbige Primitive mit Flat Shading –, sondern nach
+einer **handgemachten, warmen Craft-Fantasy-Welt**: Gras, das man fast riechen kann, Fels mit Schichten und Schmutz in den Fugen,
+Holz mit Maserung und abgegriffenen Kanten, Messing mit Patina, Segeltuch mit Flicken. Die Formen bleiben stilisiert und gut
+lesbar; der Detailgrad steigt vor allem über **Texturen, Fasen, Verdeckung (AO) und Kleinteile**.
+
+**Auftrag des Product Owners (verbindlich):**
+- Grafikstil mit dem Original vergleichen; die Modelle werden **von Grund auf neu entworfen**, damit es nicht mehr nach Vektor-
+  Playmobil-Grafik aussieht.
+- „Gerade die Art und Wirkung von Texturen und der Stil der Gebäudeformen ist für die Atmosphäre entscheidend. Es muss keine 1:1-
+  Kopie sein, aber trotzdem den Stil wahren.“ ⇒ Stilprinzipien vom Original ableiten (Abschnitt 4), Entwürfe bleiben eigene
+  Designs (je Asset eine Zeile „eigene Form, weil …“). **Texturwirkung hat Vorrang.**
+
+**Stand:** Machbarkeitsbeweis umgesetzt hinter `?art=neu` (Abschnitt 13). Ohne den Schalter ist das Spiel bitgleich zum bisherigen
+Stand – M7 (Branch `feat/m7-sturmguertel`) kann parallel weiterlaufen.
+
+---
+
+## 1. Umfang
+
+### 1.1 Drin
+- Ist-Analyse: was den Playmobil-Eindruck erzeugt (2).
+- Vergleich mit dem Original nach Kategorien (3) und Stilprinzipien (4).
+- Neue Art-Direction (5), Technik (6), Budgets (7).
+- Vollständige Asset-Liste inkl. M7-Neuheiten mit Neudesign, Technik, Budget und „eigene Form, weil …“ (8).
+- Stufenplan (10), Abnahmekriterien (11), Testplan (12), Risiken (14), offene Fragen (15).
+- Machbarkeitsbeweis: Textur-/Material-Infrastruktur, Insel (Oberseite, Felsunterseite, Bewuchs), Turm, Gleiter (13).
+
+### 1.2 Bewusst nicht drin – mit Begründung
+- **Fotorealismus / PBR-Scans:** passt nicht zu „gemalt, warm“, kostet Download und Lesbarkeit.
+- **Externe Texturen oder Modelle:** keine Fremd-Hosts, keine Fremd-Assets (ESSENCE 6.5). Alles wird prozedural im Browser
+  gebacken – 0 Byte Bilddateien.
+- **Neue Spielwerte:** M8 ändert kein Gameplay. Collider, Trefferkugeln, Bauflächen und Größen bleiben gleich.
+- **Post-Processing (SSAO, Bloom, Farbkorrektur):** erst Stufe 5, nach Messung; Mobil-Budget hat Vorrang.
+
+---
+
+## 2. Ist-Analyse: woher der Playmobil-Eindruck kommt
+
+Aufnahmen „vorher“: `docs/qa/grafik-shots/alt-*.jpg` (Desktop 1280×720 und Pixel 7 quer, je „webgpu“ und `?webgl`).
+
+| Ursache | Wo | Wirkung |
+|---|---|---|
+| **Flat Shading + einfarbige Vertex-Farben** | alle Modelle (`buildingModels.ts`, `island.ts`, `turret.ts`, `gliderView.ts`) | jede Fläche ist ein glatter Farbblock – wirkt wie Spritzguss |
+| **Keine Texturen, keine Normalmaps** | überall (7 Texturen in der ganzen Szene, alle für UI/Effekte) | keine Materialaussage: Holz, Stein, Metall unterscheiden sich nur im Farbton |
+| **Primitive mit wenigen Segmenten, ohne Fasen** | Zylinder 6–12 Seiten, Boxen mit scharfen Kanten | harte, spielzeughafte Kanten ohne Lichtkante |
+| **Keine Verdeckung (AO)** | Fugen, Bodenkontakt, Innenecken | Teile „schweben“ aufeinander, nichts sitzt im Dreck |
+| **Glatte Ikosaeder-Kronen, Kegel-Wurzeln** | Bäume, Unterseite | Baukasten-Bäume, Bonbon-Wurzeln |
+| **Flache Wiese** | Insel-Oberseite | grüner Teller statt Wiese |
+| **Felsunterseite als glatter Kegel** | Insel-Unterseite | Schokoladen-Kegel statt Gestein |
+| **Kapselfigur** | `player.ts` | Spielfigur-Ästhetik |
+| **Puffwolken aus Ikosaedern** | `sky.ts` | Watte-Kugeln |
+| **Keine Abnutzung** | überall | alles fabrikneu, nichts „gebaut“ |
+
+Was **gut** ist und bleibt: Licht (tiefe warme Sonne, blaugraue Schatten), Himmelsverlauf, Silhouetten-Lesbarkeit, Freund/Feind-
+Farblogik, Maßstab.
+
+---
+
+## 3. Vergleich mit dem Original (Project Nomads, 2002)
+
+**Quellenlage:** Nur Text-Snippets per Websuche (Reviews, Beschreibungen). gamespot.com und en.wikipedia.org waren aus der
+Arbeitsumgebung nicht abrufbar (Host gesperrt). Es wurden **keine Bilder oder Dateien des Originals** heruntergeladen oder ins
+Repo gelegt. Alles Visuelle ist daher **„aus Texten abgeleitet“** oder **„unbekannt“** markiert.
+
+Zitierte Snippets (sinngemäß):
+- ImpulseGamer: Grafik 9/10. – Gamer's Temple: „lighting, textures, models … great“.
+- GameSpot (E3-Vorschau): „lively buildings … environmental visual effects“.
+- Retro Replay: „stylized textures and vibrant color palette“.
+- Gameswelt: Inseln, Bäume und Wiesen wippen im Wind, Rauch steigt auf, Lichteffekte.
+- Gamewatcher: Inseln treiben durch Wolkendunst.
+- Engine: Nebula Device (Radon Labs) – Zeitgenosse mit handgemalten, niedrig aufgelösten Texturen (allgemeines Wissen über die
+  Engine-Generation; konkrete Texturauflösung des Spiels **unbekannt**). Ein Community-Mod „4× Real-ESRGAN Upscale“ existiert –
+  daraus folgt nur, dass die Originaltexturen niedrig aufgelöst waren.
+- MobyGames: Gebäudetypen u. a. Geschütztürme, Windmühlen, Lagersilos.
+
+| Kategorie | Original (Wirkung) | Quelle | Driftholm jetzt | Lücke |
+|---|---|---|---|---|
+| **Geometrie** | für 2002 detailreich, „lively buildings“ | Text | wenige Primitive, scharfe Kanten | groß |
+| **Texturierung** | stilisiert, gemalt, kräftige Farben; niedrige Auflösung, viel Wiederholung | Text + abgeleitet | keine | **sehr groß** |
+| **Materialien** | Holz/Metall/Stein unterscheidbar | abgeleitet | nur Farbton | groß |
+| **Abnutzung** | gebrauchte Welt, „zusammengebaut“ | abgeleitet | fabrikneu | groß |
+| **Vegetation** | Bäume und Wiesen, die im Wind wippen | Text | glatte Kugelkronen, Wiese flach | groß |
+| **Inselunterseiten** | Felsinseln im Wolkendunst | Text; Form **unbekannt** | glatter Kegel | groß |
+| **Himmel** | Wolkendunst, Lichteffekte | Text | Verlauf + Puffwolken | mittel |
+| **Licht** | gelobt („lighting … great“) | Text | warm, gut | klein |
+| **Effekte** | Rauch, Licht, Umwelteffekte | Text | vorhanden (M3/M6) | klein–mittel |
+| **Maßstab/Silhouette** | Gebäude prägen die Inselsilhouette | abgeleitet | lesbar, aber „Spielzeugmaßstab“ | mittel |
+| **Figur** | **unbekannt** | – | Kapsel | groß (unabhängig vom Original) |
+
+**Fazit:** Die größte Lücke ist nicht die Polygonzahl, sondern **Texturierung und Materialaussage**. Das deckt sich mit der
+Einschätzung des Product Owners.
+
+---
+
+## 4. Stilprinzipien (vom Original abgeleitet)
+
+Abgeleitet wird **Wirkung**, nicht Form. Markierung: (T) aus Texten abgeleitet, (A) allgemeine Kenntnis der Engine-/Spielgeneration,
+(U) unbekannt – Driftholm-Entscheidung.
+
+### 4.1 Texturcharakter
+| Merkmal | Prinzip | Herkunft |
+|---|---|---|
+| gemalt oder fotografisch | **gemalt**: klare Farbflächen, Pinselstruktur, keine Fotodetails | (T) „stylized textures“ |
+| Farbtemperatur, Sättigung | **warm und kräftig**, Grün ins Gelbgrün, Holz ins Rotbraun | (T) „vibrant color palette“ |
+| Detaildichte | mittel: Großform zuerst, Feindetail nur in Fugen und Kanten | (A) |
+| Schmutz in Fugen | **dunkel und warm** (nie grau/schwarz), Kanten hell abgegriffen | (A)/(U) |
+| Kontrast | mittel-hoch innerhalb eines Materials, damit Formen auch auf dem Handy lesen | (U) |
+| Maßstab der Details | Bretter, Steine, Grasbüschel in „echter“ Größe (Kachel in Metern, nicht je Objekt) | (U) |
+| Tiling-Wirkung | Wiederholung erlaubt, aber durch Tönung je Teil und große Rauschmasken gebrochen | (A) niedrige Auflösung ⇒ viel Kachelung |
+
+### 4.2 Gebäude-Formensprache
+| Merkmal | Prinzip | Herkunft |
+|---|---|---|
+| organisch oder kantig | **eigene Seite organisch-gebaut** (Bauch, Kuppel, Rundung), Gegner kantig | (U) + ART-DIRECTION 6 |
+| Symmetrie | grob symmetrisch, im Detail gebrochen (schief gesetzte Bohle, Flicken) | (U) |
+| zusammengebastelt vs. gebaut | **gebaut aus Erreichbarem**: Holz, Tau, Stein, Messing; sichtbare Verbindungen (Nieten, Bänder, Bünde) | (T) „lively buildings“, (A) |
+| Kuppeln, Bögen, Streben | Streben und Spanten sichtbar, Dächer/Kappen gerundet | (U) |
+| Proportionen, Überhänge | kopflastig erlaubt (Mühlenkopf, Turmkrone), Sockel breit | (U) |
+| Materialmix | je Gebäude 3–4 Materialien, eines dominiert | (U) |
+| Sitz auf der Insel | **eingegraben**: Sockel aus Feldsteinen, Bodenschmutz, Gras an der Kante | (U) |
+| Silhouettenrhythmus | jedes Gebäude hat ein Erkennungsmerkmal in der Silhouette (Flügel, Krone, Kuppel, Lauf) | (U), Gameplay-Lesbarkeit |
+
+**Stil ja, Kopie nein:** Kein Gebäude, keine Insel, keine Figur und keine Palette des Originals wird nachgebaut. Die Paletten-Werte in
+`src/art/bakeCore.ts` sind eigene Werte, erweitert aus `ART-DIRECTION.md`.
+
+---
+
+## 5. Neue Art-Direction
+
+**Leitbild:** *„Gemalte Handwerkswelt“* – wie ein liebevoll bemaltes Holzmodell, das in der Abendsonne steht.
+
+1. **Material vor Farbe.** Jede Fläche erzählt, woraus sie ist: Maserung, Fuge, Korn, Patina.
+2. **Fasen überall.** Keine messerscharfe Kante; jede Kante fängt Licht (gefaste Boxen, gedrechselte Profile).
+3. **Dreck sitzt unten und innen.** Vertex-AO aus Verdeckern, Bodenkontakt, dunkle Fugen; helle Abnutzung an Außenkanten.
+4. **Großform ruhig, Kleinform reich.** Silhouetten bleiben einfach und lesbar; Details auf Nieten, Bünde, Halme, Kiesel.
+5. **Warm gegen kalt.** Eigene Seite warm-organisch, Gegner kalt-kantig (Schiefer, Türkis) – unverändert.
+6. **Weich schattiert statt Flat Shading.** Glatte Normalen + Normalmaps. *ART-DIRECTION Leitsatz 5 („Flat Shading mit
+   Vertex-Farben“) wird mit der Übernahme von M8 ersetzt durch: „Stilisiert gemalt: weiche Schattierung, gebackene Handwerks-
+   texturen, Fasen und Verdeckung; Vertex-Farben nur noch für Tönung und AO.“*
+
+Palette: Richtwerte aus ART-DIRECTION bleiben Mitte; ergänzt um Schatten- und Lichttöne je Material (`C` in `bakeCore.ts`).
+
+---
+
+## 6. Technik
+
+| Baustein | Umsetzung | Datei |
+|---|---|---|
+| **Gebackene Texturen** | CPU-Generatoren (periodisches Wertrauschen, fbm, Zellrauschen), kachelnd; je Material Albedo (sRGB), Normale aus Höhe, ORM (AO/Rauheit/Metall). 512² Gras/Fels, 256² Rest | `src/art/noise.ts`, `bakeCore.ts`, `textures.ts` |
+| **Backen im Worker** | 4 Worker parallel zum Start von Rapier/Renderer, Puffer werden übertragen; Rückfall Hauptthread | `bakeWorker.ts`, `textures.ts` |
+| **Materialien** | `MeshStandardMaterial` + Vertex-Farben; Normalmaps ohne Tangenten. Fels als Node-Material (TSL): Moos/Gras von oben über `normalWorld.y`, Gras planar über `positionWorld.xz` (Triplanar-Teil) | `materials.ts` |
+| **Bausatz (Kit)** | gefaste Box (44 Dreiecke), Drechselprofile, verjüngte Röhren, Stäbe; UV als Box/Zylinder in Metern, Maserung längs; Tönung je Teil, Kantenabnutzung, Vertex-AO aus Verdeckerkugeln + Bodenkontakt; ein Draw-Call je Material | `kit.ts` |
+| **Instancing** | Grasbüschel je Insel als `InstancedMesh` | `islandArt.ts` |
+| **LOD** | Ferninseln (Himmelsdeko) grob: 10 Ringe × 48 Segmente, Unterseite ohne Unterteilung | `islandArt.ts` |
+| **Triplanar** | voll erst Stufe 3 für Fels an steilen Wänden, wenn Nähte stören | – |
+| **KTX2** | nicht nötig: keine Bilddateien. Falls später Backzeit auf schwachen Handys zu hoch: einmal backen, in IndexedDB cachen (Stufe 5) | – |
+| **Einschalten** | `?art=neu` lädt `src/art/install.ts` dynamisch (eigenes Paket) und setzt Hooks (`src/art/hooks.ts`), die `island.ts`, `turret.ts`, `gliderView.ts` abfragen | `hooks.ts`, `main.ts` |
+
+Art-Werte (Auflösungen, Kachelgrößen, Dichten) liegen in `src/art/config.ts` – das sind **keine Spielwerte**, sie gehören nicht in
+`tuning.ts`. Keine Allokation pro Bild: der neue Stil erzeugt alles beim Start.
+
+---
+
+## 7. Budgets
+
+| Größe | Grenze Desktop | Grenze Pixel 7 | Gemessen PoC (Desktop) |
+|---|---|---|---|
+| Dreiecke Totale (Heimatinsel + Himmel) | ≤ 400 k | ≤ 300 k | 289 k (alt 129 k) |
+| Draw-Calls Totale | ≤ 520 | ≤ 520 | 494 (alt 484) |
+| Draw-Calls Turm-Nahsicht (gebaute Basis) | ≤ 340 | ≤ 340 | 307–333 (alt 98–301)¹ |
+| Texturspeicher (GPU, mit Mipmaps) | ≤ 24 MB | ≤ 24 MB | ≈ 18 MB (2 × 512² + 9 × 256², je 3 Karten) |
+| Backzeit Texturen (Wandzeit, Worker) | ≤ 400 ms | ≤ 1 000 ms | 325 ms / Pixel-7-Emu 471 ms |
+| Start bis spielbereit, Zuwachs | ≤ + 1,0 s | ≤ + 2,5 s | + 0,9 s / + 2,5 s |
+| gzip-Zuwachs Hauptpaket | ≤ + 5 kB | – | + 1,3 kB |
+| gzip Stil-Paket (nachgeladen) | ≤ 60 kB | – | 15,0 kB + Worker 7,6 kB (roh) |
+| CPU-Bildzeit Totale (Submit) | ≤ + 30 % | ≤ + 30 % | siehe 13.3 |
+
+¹ Unterschiedliche Kamera-Treffer je Lauf (gleiche Szene). Dreiecke je Asset: Tabelle in 8; Live-Werte liefert
+`__driftholm.artInfo().tris`.
+
+Je-Asset-Budgets (Dreiecke): Heimatinsel Oberseite ≤ 8 k, Unterseite ≤ 14 k, Bewuchs (Gras) ≤ 20 k, Baum ≤ 1,5 k, Turm ≤ 9 k,
+Gleiter ≤ 6 k, Gebäude je ≤ 8 k, Figur ≤ 4 k, Gegner Schwärmer ≤ 600 / Bomber ≤ 2 k (instanziert), Sturmträger ≤ 12 k.
+
+---
+
+## 8. Asset-Liste
+
+Spalten: **Neudesign** – **Technik** – **Budget (Dreiecke / Draw-Calls)** – **Stufe** – **eigene Form, weil …**
+Status: ✅ im Machbarkeitsbeweis, ◻ offen.
+
+### 8.1 Welt
+| Asset | Neudesign | Technik | Budget | Stufe | eigene Form, weil … |
+|---|---|---|---|---|---|
+| ✅ **Insel-Oberseite** | sanft gewellte Wiese mit überstehendem Grasrand (+0,32 m), Erdband mit Kieseln | 26 Ringe × 120 Segmente, Gras 512² planar 4,5 m, Tönung über Rauschen | 6,4 k / 1 | 1 | Form folgt unverändert dem eigenen Inselgenerator; Gras ist eigene Textur |
+| ✅ **Felsunterseite** | gestufte Schichtblöcke (~3 m), Fugen, Risse, Erdkappe; Moos auf Absätzen | folgt exakt dem Collider-Gerüst + Verschiebung; Fels-Node-Material | 11,5 k / 2 | 1 | Schichtblock-Kaskade unter dem eigenen Gerüst, kein Vorbild-Umriss |
+| ✅ **Bäume** | 3 Grundformen × 4 Tönungen: verjüngter Stamm mit Wurzelanläufen und Ästen, Krone aus Laubballen mit Blattstruktur | Kit; Rinde/Laub-Textur, Krone mit Verlauf | 1,1 k / 2 | 1 | eigene Ballenkronen, Formen aus eigenem Generator |
+| ✅ **Felsen** | verschobene, gefaste Brocken | Fels ohne Moos | 180 / 1 | 1 | prozedural |
+| ✅ **Wurzeln unten** | hängende, verjüngte Wurzelstränge | `taperTube`, Holzmaterial | ~1 k / 1 | 1 | prozedural |
+| ✅ **Grasbüschel** | 6-Halm-Büschel, Randsaum | `InstancedMesh` | ≤ 16 k / 1 je Insel | 1 | generisch |
+| ✅ **Ferninseln** | grobe Fassung desselben Stils | LOD | 3 k / 3 | 1 | wie oben |
+| ◻ **Herzstein + Wiege** | Bernsteinkern mit inneren Rissen, gedrechselte Wiege mit Messingbändern, Wurzelgriff | Kit, Glas-/Glow-Material | ≤ 4 k / 4 | 2 | eigenes Wiegen-Motiv aus M3 |
+| ◻ **Startsteg** | Bohlen mit Nagelköpfen, Tau-Poller, Messingschiene mit Patina, Windsack aus geflicktem Tuch | Kit | ≤ 4 k / 5 | 2 | eigenes Steg-Design aus M3 |
+| ◻ **Sockel/Bauflächen** | Feldsteinring statt Scheibe, Bauplan-Markierung als Kreideline | Kit | ≤ 1 k / 2 | 2 | eigene Bausprache |
+| ◻ **Relikte, Kniff-Funde** | facettiertes Glas mit Innenleben, Pergament mit Faser-Textur | Kit + Glow | ≤ 800 / 2 | 3 | eigene Formen aus M2/M4 |
+| ◻ **Ankerinseln, Wrack, Krämerfloß** | gleicher Insel-/Holzbaukasten | Kit | ≤ 15 k / 6 | 3 | eigene Formen aus M5 |
+
+### 8.2 Gebäude (eigene Seite)
+| Asset | Neudesign | Technik | Budget | Stufe | eigene Form, weil … |
+|---|---|---|---|---|---|
+| ✅ **Turm „Fasswall-Kanone“** | gemauerte Trommel auf Feldsteinkranz, Messing-Drehring mit Nieten, Lafette aus bauchigen Fassdauben mit Eisenreifen, Bohlenschild, Messingverschluss mit Kühlrippen und Handrädern, Eisenläufe mit Manschetten | Kit, 8 Material-Slots; Slots wie `turret.ts` (Animation unverändert) | 7,5 k / ≈ 9 | 1 | Fass-Lafette ist eigenes Motiv („aus Fässern gebaut“), nicht aus einem Spiel |
+| ◻ **Windrad** | Bruchsteinsockel, Holzturm mit Schindeln, Segelflügel mit Flicken und Lattenrost, Messingnabe | Kit + Segeltuch | ≤ 8 k / 6 | 2 | Bockmühlen-Mischform mit Segeltuchflügeln, eigene Proportion |
+| ◻ **Generator** | Kupferkessel mit Nieten, Schwungrad, Holzbock, Kristall-/Glutkammer im Glas | Kit + Glow | ≤ 6 k / 6 | 2 | eigene Kessel-auf-Bock-Form |
+| ◻ **Pylon** | Holzgittermast mit Tau-Abspannung, Glaskugelkrone | Kit | ≤ 4 k / 4 | 2 | eigene Fachwerkform |
+| ◻ **Truhenhaus** | Fachwerkhütte mit Schindeldach, Beschläge, Truhe sichtbar im Erker | Kit | ≤ 6 k / 5 | 2 | eigenes Haus-Truhen-Motiv aus M4 |
+| ◻ **Hagelturm** | Steinturm mit Holz-Krone, Hagelkanonen-Trichter aus Messing | Kit | ≤ 6 k / 5 | 2 | eigene Trichterkrone |
+| ◻ **Gerüst / Baustelle** | Stangen mit Bünden, Planen | Kit | ≤ 2 k / 3 | 2 | generisch |
+| ◻ **Schildkuppel** | Glaskuppel mit Messing-Rippen, Fresnel-Glanz | Node-Material | ≤ 2 k / 2 | 3 | eigene Rippenstruktur |
+| ◻ **Blitzfänger (M7)** | Dreibein aus vernietetem Messing mit Holzstreben, Krone aus Kupferzinken mit Glaskugel; Funkenkriechen | Kit + Glow | ≤ 6 k / 5 | 2 | M7 5.4 eigenes Dreibein-Zinken-Motiv |
+| ◻ **Sturmlaterne (M7)** | 7 m Holzgerüst mit 6 Glasringkammern, Messingdeckel | Kit + Glas | ≤ 6 k / 4 | 3 | M7 7.2 eigenes Glasring-Turm-Motiv |
+
+### 8.3 Fahrzeug, Figur, Gegner
+| Asset | Neudesign | Technik | Budget | Stufe | eigene Form, weil … |
+|---|---|---|---|---|---|
+| ✅ **Gleiter „Bogenschwinge“** | gewölbte Segeltuchflügel mit gebogter Hinterkante, Latten und Flicken, Holme mit Messingmuffen, Tauverspannung vom Königsmast, Messinggondel mit Eisenbändern, Dreiblatt-Propeller | Kit; Leinwand/Holz/Messing | 5,2 k / 4 | 1 | Fledermaus-Bogenflügel + Gondel ist eigene Kombination |
+| ◻ **Figur** | gedrungene Bastler-Figur: Lederschürze, Werkzeuggurt, Schal, Fliegerbrille; Gelenke gefast, Stoff-Textur | Kit, später Skinning | ≤ 4 k / 3 | 3 | eigene Figur (keine Gestalt aus dem Original bekannt oder genutzt) |
+| ◻ **Schwärmer** | kantiger Schieferpfeil mit Segelhaut-Textur, Leuchtnähte | Kit, instanziert | ≤ 600 / 2 | 3 | Feindseite kalt-kantig (ART-DIRECTION 6) |
+| ◻ **Bomber** | Spantenrumpf aus Schieferblech mit Nieten, violetter Tragkörper | Kit, instanziert | ≤ 2 k / 2 | 3 | wie oben |
+| ◻ **Sturmträger (M7)** | 32 m Schieferrumpf mit Spanten, zwei Rotorgondeln mit türkisen Sturmsegeln, Bauchluke, Kiel mit Kernglas; keine Besatzung | Kit; Trefferzonen klar abgesetzt | ≤ 12 k / 6 | 3 | M7 8.2 eigene Form |
+| ◻ **Sturmgut-Bündel (M7)** | verschnürte Kisten unter flatternder Plane, Tau-Netz | Kit + Plane (Vertex-Wind) | ≤ 1,5 k / 3 | 3 | M7 6.1 |
+| ◻ **Ballonbojen (Übungsziele)** | geflickter Ballon, Korb | Kit | ≤ 1,5 k / 3 | 3 | eigenes Motiv |
+
+### 8.4 Himmel und Effekte
+| Asset | Neudesign | Technik | Budget | Stufe | eigene Form, weil … |
+|---|---|---|---|---|---|
+| ◻ **Wolken** | weiche Wolkenbänke statt Ikosaeder: Billboard-Puffs mit gemalter Kante, Dunst unter den Inseln | instanzierte Billboards, weiche Ränder | ≤ 2 k / 3 | 2 | generisch |
+| ◻ **Himmel** | Verlauf bleibt; Sonnenhalo, Dunstband am Horizont | Shader | – / 1 | 4 | – |
+| ◻ **Blitzmal / Blitzstrahl (M7)** | kaltweißer Zickzack-Ring (nicht Rot), gezackter Strahl mit Verästelungen, kurzes Aufleuchten | Linien-Mesh, additiv | ≤ 500 / 2 | 3 | M7 4.3 |
+| ◻ **Regen (M7)** | schräge, kurze Streifen, dichter im Gürtel | `InstancedMesh` | ≤ 4 k / 1 | 3 | generisch |
+| ◻ **Rauch, Funken, Baustaub** | weiche Puffs statt weißer Dreiecke | Billboards | – | 4 | generisch |
+
+**Gameplay-Lesbarkeit:** Silhouette, Farbfamilie und Größe jedes Gebäudes/Gegners bleiben; Trefferzonen (Sturmträger) und Warnungen
+(Blitzmal, Bombenkreis) behalten ihre Signalfarben und werden **nicht** texturiert. **Altersfreigabe:** keine Menschen in Gefahr,
+kein Blut; Fahrzeuge ohne sichtbare Piloten (M7 8.2).
+
+---
+
+## 9. Auswirkung auf bestehenden Code
+- Neu: `src/art/*` (eigenes Paket, nur bei `?art=neu` geladen).
+- Hooks (je 1–3 Zeilen): `island.ts` (`createIsland` Ende, `decorateIsland` Anfang), `turret.ts` (`geos`, `turretMats`),
+  `gliderView.ts` (Konstruktor), `main.ts` (Laden, Licht, Debug).
+- `decorateIsland` wird im neuen Stil mit **identischer Zufallsfolge** nachgebaut: Platzierung und Collider bleiben gleich.
+- Zusatzmeshes hängen unter `group.children[0]`, damit die Collider-Schleife in `main.ts` sie nicht erfasst.
+- Debug: `__driftholm.artInfo()` (bakeMs, bakeMode, bakeEach, tris, worldMs), `renderInfo()`, `photoCam(x,y,z,tx,ty,tz)`.
+
+## 10. Umsetzungsstufen
+1. **Infrastruktur + Insel, Turm, Gleiter** (✅ PoC). Abnahme durch PO per Preview mit `?art=neu`.
+2. **Gebäude + Herzstein + Steg + Wolken + Blitzfänger** (Formensprache 4.2; je Gebäude Vorher/Nachher).
+3. **Figur, Gegner, M7-Assets (Sturmträger, Laterne, Sturmgut, Blitz, Regen), Relikte, Ankerinseln.**
+4. **Effekte und Himmel**, danach Schalter umdrehen: neuer Stil Standard, `?art=alt` für eine Version, dann alten Code entfernen;
+   ART-DIRECTION Leitsatz 5 ersetzen.
+5. **Optional nach Messung:** Textur-Cache (IndexedDB), Qualitätsstufe „niedrig“ (256² überall, kein Gras-Instancing), SSAO.
+
+## 11. Abnahmekriterien (je Stufe)
+- Vorher/Nachher-Aufnahmen aller betroffenen Szenen: `docs/qa/grafik-shots/{alt,neu}-{webgpu,webgl}-{desktop,pixel7}-{szene}.jpg`
+  (`SHOTS=1 ART=alt|neu npx playwright test m8-grafik -g Aufnahmen --workers 1 --trace off`).
+- PO-Urteil: „wirkt nicht mehr nach Playmobil“ für jede Szene der Stufe.
+- Budgets aus 7 eingehalten (Logs des Aufnahmetests, `artInfo().tris`).
+- Keine Konsolenfehler in beiden Backends; Rauchtest `m8-grafik` grün.
+- Gameplay unverändert: E2E `m1`, `m3`, `m3-glider`, `m6-perf` grün, auch mit `?art=neu` im Rauchtest.
+- Freund/Feind und Warnungen auf Pixel 7 in 1 s unterscheidbar.
+
+## 12. Testplan
+- Unit: keine Spielwerte betroffen; bestehende 458 Tests grün.
+- E2E: `tests/e2e/m8-grafik.spec.ts` (Rauchtest in CI; Aufnahmen nur mit `SHOTS=1`).
+- Perf: Aufnahmetest loggt Startzeit, Backzeit, Draw-Calls, Dreiecke, CPU-Bildzeit; Pixel 7 mit 4× CPU-Drossel.
+- **WebGPU:** Headless-Chromium hat ohne Schalter kein WebGPU, der Lauf „webgpu“ nimmt den automatischen WebGL2-Rückfall. Mit
+  `GPU=1` startet Chromium mit `--enable-unsafe-webgpu` (SwiftShader); dort verliert das Gerät in dieser Umgebung **alt wie neu**
+  den Kontakt („Device Lost“) bzw. scheitert an Puffergrößen – das ist eine Grenze der Software-GPU, kein M8-Fehler. **Echtes
+  WebGPU muss der PO auf dem Gerät prüfen.**
+
+## 13. Machbarkeitsbeweis (umgesetzt)
+
+### 13.1 Inhalt
+- Textur-/Material-Infrastruktur (`noise`, `bakeCore`, `bakeWorker`, `textures`, `materials`, `kit`): 11 Materialien.
+- Insel: Oberseite, Felsunterseite mit Schichtblöcken und Moos, Bäume, Felsen, Wurzeln, Grasbüschel, Ferninsel-LOD.
+- Turm „Fasswall-Kanone“, Gleiter „Bogenschwinge“.
+- Licht leicht angepasst (Sonne #ffe8c8 2,9; Hemisphäre #bcdcff/#e0b282 1,15) – nur mit `?art=neu`.
+
+### 13.2 Aufnahmen
+`docs/qa/grafik-shots/` – je `alt-` und `neu-`, `webgpu`/`webgl`, `desktop`/`pixel7`, Szenen: total, unterseite, wurzeln, rand,
+boden, turm, turmnah, gleiter, gebaeude, gegner, himmel, spielsicht.
+
+### 13.3 Messung (SwiftShader-WebGL2, Container-CPU; relative Werte zählen)
+| Wert | alt Desktop | neu Desktop | alt Pixel 7 (4× Drossel) | neu Pixel 7 |
+|---|---|---|---|---|
+| Start bis Debug-API | 1,9 s | 2,8 s | 3,6 s | 6,0 s |
+| Texturen backen (Worker, Wand) | – | 0,33 s | – | 0,47 s |
+| Weltaufbau (`worldMs`) | 0,11 s | 0,73 s | 0,44 s | 1,79 s |
+| Draw-Calls Totale | 484 | 494 | 484 | 494 |
+| Dreiecke Totale | 129 k | 289 k | 129 k | 289 k |
+| CPU-Bildzeit Totale | 3,3 ms | 3,7–4,2 ms | 12–14 ms | 26–31 ms² |
+| gzip Hauptpaket | 2 080,4 kB | 2 081,7 kB | | |
+| Stil-Paket | – | 15,0 kB gzip + Worker 7,6 kB | | |
+
+Werte aus einem ruhigen Lauf. Die letzte Aufnahmeserie lief parallel zu einer fremden E2E-Suite auf derselben Maschine
+(Bildzeit Desktop dort 7–8 ms, Start 4,6–5,2 s) – Absolutwerte schwanken daher stark; verglichen wird nur alt gegen neu im selben Lauf.
+
+² Die Pixel-7-Bildzeit ist SwiftShader-Rasterisierung unter CPU-Drossel und überschätzt ein echtes Gerät stark; Hauptkosten sind die
+Grasbüschel-Instanzen. Stellschraube: `ART.island.tuftsPer100` (bereits 22 → 16 gesenkt), Qualitätsstufe in Stufe 5.
+
+### 13.4 Ehrliche Selbstkritik
+- Wiese, Inselrand, Turm und Gleiter wirken jetzt **gemalt-handwerklich** statt Spritzguss.
+- Felsunterseite von unten noch zu gleichförmig braun; Blöcke könnten kräftiger, Farbe kühler/grauer gebrochen sein.
+- Laubkronen lesen gut aus der Ferne, aus der Nähe noch „Brokkoli“ – Stufe 2: lockerere Ballen, Lichtränder.
+- Gebäude, Herzstein, Steg, Figur, Wolken sind noch alt und brechen den Stil (bewusst, Stufen 2–3).
+
+## 14. Risiken
+| Risiko | Gegenmaßnahme |
+|---|---|
+| Collider weichen von der Optik ab | Unterseite folgt dem Collider-Gerüst exakt; Deko mit identischer Zufallsfolge |
+| Backzeit auf schwachen Handys | Worker; Cache in IndexedDB (Stufe 5); Qualitätsstufe |
+| Dreiecke/Füllrate Gras auf Mobil | Dichte in `ART`, LOD/Ausblenden nach Distanz |
+| WebGPU nur im Rückfall getestet | PO-Gerätetest; `GPU=1` für Geräte mit echter GPU |
+| Draw-Calls steigen je Material | ein Call je Material und Modell; Materialien teilen |
+| Kronen-Ausblendung (`crownFade.ts`) | Kronen nutzen eigene Materialien – Ausblendung muss für Stufe 2 geprüft werden |
+| M7-Kollision | alles hinter `?art=neu`, Hooks minimal |
+
+## 15. Abgleich mit dem Original
+- **Wie löst das Vorbild es?** Stilisierte, gemalte, kräftige Texturen auf für 2002 detailreichen Modellen; lebendige Gebäude,
+  Wolkendunst, Wind in Bäumen (Text-Quellen, 3). Konkrete Formen und Texturen: **unbekannt** und bewusst nicht recherchiert.
+- **Was übernehmen wir?** Nur die **Wirkung**: Material vor Farbe, gemalter Charakter, gebaute Gebäude (4).
+- **Was ändern wir und warum?** Eigene Formen, eigene Paletten, prozedurale Texturen ohne Bilddateien (Web-Download, IP),
+  weiche Schattierung mit modernen Normalmaps statt niedrig aufgelöster Bitmaps.
+- **ESSENCE 6.5 Anti-Checkliste:** keine Namen, Figuren, Gegnertypen, Insel- oder Gebäudedesigns des Originals; keine Originaldateien
+  im Repo; keine Bilder des Originals angesehen oder abgelegt. ✔
+
+## 16. Offene Fragen an den Product Owner
+1. **Richtung bestätigen:** Trifft „gemalte Handwerkswelt“ (Aufnahmen `neu-*`) den gewünschten Stil? Mehr Sättigung oder mehr Patina?
+2. **Fels:** eher warm-braun (jetzt) oder kühler grau-ocker geschichtet?
+3. **Figur:** Bastler mit Schürze/Brille ok, oder andere Richtung?
+4. **Ladezeit:** Ist +1 s Start (Desktop) / +2,5 s (Handy-Emulation) akzeptabel, oder soll der Textur-Cache vorgezogen werden?
+5. **Reihenfolge:** Gebäude (Stufe 2) vor oder nach M7-Abschluss? Vorschlag: nach M7-Merge, damit Blitzfänger gleich neu entsteht.
+6. **Qualitätsstufe:** Soll das Einstellungen-Menü (M6) eine Stufe „einfach“ mit dem alten Stil behalten?
