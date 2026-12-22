@@ -309,9 +309,11 @@ export const R: Record<string, Recipe> = {
   boomRing: r(2, 1.25, 0, 'fx', (k) => { for (const m of [1, 2.71, 4.13]) tone(k, 0.02, 'sine', 330 * m, 300 * m, 1.2, 0.05, 0.003); }, 0.2),
   /** Herzstein-Treffer: tiefer Gong + Knacken + Kristall darüber (trägt auf dem Handy) */
   heartHit: r(0, 1.6, 0, 'fx', (k) => {
-    tone(k, 0, 'sine', 70, 66, 1.5, 0.45, 0.004); tone(k, 0, 'sine', 168, 161, 0.8, 0.12, 0.004);
-    noise(k, 0, 0.06, 'highpass', 3000, 1500, 0.8, 0.4); glass(k, 0, 466, 0.8, 0.14);
-    tone(k, 0, 'triangle', 233, 226, 0.6, 0.12, 0.004);
+    // live gespielt (Zufallsversatz im Rauschen): ohne Absenkung lag die Spitze in ~3 % der Fälle über 0 dBFS (bis 1,03) – −1,1 dB
+    const h = 0.88;
+    tone(k, 0, 'sine', 70, 66, 1.5, 0.45 * h, 0.004); tone(k, 0, 'sine', 168, 161, 0.8, 0.12 * h, 0.004);
+    noise(k, 0, 0.06, 'highpass', 3000, 1500, 0.8, 0.4 * h); glass(k, 0, 466, 0.8, 0.14 * h);
+    tone(k, 0, 'triangle', 233, 226, 0.6, 0.12 * h, 0.004);
   }),
   heartLow: r(0, 0.45, 0, 'fx', (k) => { tone(k, 0, 'sine', 60, 45, 0.16, 0.22); tone(k, 0.22, 'sine', 55, 42, 0.18, 0.16); tone(k, 0, 'sine', 240, 180, 0.1, 0.04); }),
   islandCreak: r(2, 0.9, 0, 'fx', (k) => {

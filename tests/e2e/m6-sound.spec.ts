@@ -82,9 +82,13 @@ test.describe('M6 Stufe 3 – Klangidentität', () => {
     });
     log('K5/K6 Zeiten (s)', m);
     expect(m.storm).toBeGreaterThan(0);
-    expect(m.storm).toBeLessThanOrEqual(BAR + TUNING.music.lookahead + 0.2);
-    // ab dem Hornstoß (Ereignis im nächsten Spielbild); 10-ms-Abtastung
+    // ab dem Hornstoß gemessen: Horn und setDrums(true) fallen in dasselbe Spielbild, in dem die Vorwarnung beginnt. Ab
+    // startWave() gemessen zählte das erste Bild nach dem Wellenstart mit – auf dem CI-Läufer (SwiftShader, neue Gegner-
+    // Shader) hängt es 4–5 s, der Sturm kam dort 0,9–1,9 s nach dem Horn, also korrekt am nächsten Taktanfang.
     expect(m.horn).toBeGreaterThanOrEqual(0);
+    expect(m.storm - m.horn).toBeGreaterThanOrEqual(-0.02);
+    expect(m.storm - m.horn).toBeLessThanOrEqual(BAR + TUNING.music.lookahead + 0.2);
+    // ab dem Hornstoß (Ereignis im nächsten Spielbild); 10-ms-Abtastung
     expect(m.duck7 - m.horn).toBeLessThanOrEqual(0.2);
     expect(m.back - m.hornEnd).toBeLessThanOrEqual(1.5);
     expect(m.nodes).toBeLessThanOrEqual(160);
@@ -179,10 +183,10 @@ test.describe('M6 Stufe 3 – Klangidentität', () => {
     await adv(page, 30);
     await tap(page, 'KeyP');
     expect((await st(page)).paused).toBe(true);
-    await page.waitForFunction(() => { const a = (window as any).__driftholm.state().audio; return a.duck.music <= -5.5 && a.duck.ambience <= -5.5; }, null, { timeout: 3_000 });
+    await page.waitForFunction(() => { const a = (window as any).__driftholm.state().audio; return a.duck.music <= -5.5 && a.duck.ambience <= -5.5; }, null, { timeout: 10_000 });
     expect((await st(page)).audio.ctxState).toBe('running');
     await adv(page, 31 * 60);
-    await page.waitForFunction(() => (window as any).__driftholm.state().audio.ctxState === 'suspended', null, { timeout: 3_000 });
+    await page.waitForFunction(() => (window as any).__driftholm.state().audio.ctxState === 'suspended', null, { timeout: 10_000 });
     await page.click('#start-go');
     await page.waitForFunction(() => (window as any).__driftholm.state().audio.ctxState === 'running', null, { timeout: 5_000 });
     expect(errors).toEqual([]);

@@ -17,7 +17,10 @@ test('Touch: Start per Tippen, Stick läuft, Wischen dreht, Turm per Knopf', asy
   await expect(page.locator('#start .mob').first()).toBeVisible();
 
   const vp = page.viewportSize()!;
-  await page.touchscreen.tap(vp.width / 2, vp.height / 2 + 40);
+  // „Tippen zum Spielen“ gezielt antippen: ein fester Punkt unter der Bildmitte lag seit M6 nur 10 px über
+  // „Einstellungen“ und traf mit anderen Schriftmetriken (CI/Ubuntu) diesen Knopf – das Menü öffnet, das Spiel bleibt pausiert
+  const go = (await page.locator('#start-go').boundingBox())!;
+  await page.touchscreen.tap(go.x + go.width / 2, go.y + go.height / 2);
   await expect.poll(async () => (await st(page)).paused).toBe(false);
 
   const cdp = await context.newCDPSession(page);
