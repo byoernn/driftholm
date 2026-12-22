@@ -163,6 +163,8 @@ export class TravelStreaks {
   private readonly up = new THREE.Vector3(0, 1, 0);
   private n: number;
   private alpha = 0;
+  /** M6 Bewegung reduzieren: Windlinien schwächer (Faktor auf die Deckkraft) */
+  opacityMul = 1;
 
   constructor(scene: THREE.Scene, touch: boolean) {
     const S = TUNING.travel.visual.streaks;
@@ -193,7 +195,7 @@ export class TravelStreaks {
     this.alpha += (want - this.alpha) * Math.min(1, realDt * 2);
     if (this.alpha < 0.01) { if (this.mesh.visible) this.mesh.visible = false; return; }
     this.mesh.visible = true;
-    this.mat.opacity = 0.35 * this.alpha;
+    this.mat.opacity = 0.35 * this.alpha * this.opacityMul;
     const h = headingDeg * DEG, dx = -Math.cos(h), dz = -Math.sin(h);
     const A = S.area;
     this.q.setFromAxisAngle(this.up, -h);

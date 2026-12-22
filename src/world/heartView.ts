@@ -228,6 +228,10 @@ export class HeartView {
   }
 
   hit() { this.flash = TUNING.heart.hitFlash; }
+  /** M6 „Blitze dämpfen“: Aufhellung beim Treffer höchstens dieser Anteil (1 = wie bisher) */
+  flashMax = 1;
+  /** aktuelle Treffer-Aufhellung 0..1 (Debug) */
+  flashLevel = 0;
 
   /** ratio = HP-Anteil, crackStage 0..3; simDt für Drehung/Puls, realDt für den Blitz. white = Niederlage (Licht wird weiß, 0..1). */
   update(ratio: number, crackStage: number, simDt: number, realDt: number, white = 0) {
@@ -241,7 +245,8 @@ export class HeartView {
     if (ratio > 0.5) this.col.copy(this.cMid).lerp(this.cFull, (ratio - 0.5) / 0.5);
     else this.col.copy(this.cLow).lerp(this.cMid, ratio / 0.5);
     this.flash = Math.max(0, this.flash - realDt);
-    const w = Math.max(white, this.flash > 0 ? 1 : 0);
+    this.flashLevel = this.flash > 0 ? this.flashMax : 0;
+    const w = Math.max(white, this.flashLevel);
     if (w > 0) this.col.lerp(this.white, w);
     this.stoneMat.emissive.copy(this.col);
     this.stoneMat.emissiveIntensity = 0.55 + 0.75 * pulse + w * 1.5;

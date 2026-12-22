@@ -10,7 +10,8 @@ export type Action =
   | 'glideBoost' | 'glideBrake' | 'glideHome'
   | 'priorityNext' | 'priorityDefense' | 'priorityShield' | 'priorityMaintenance'
   | 'viewStoreToggle'
-  | 'driveNext';
+  | 'driveNext'
+  | 'menuLeft' | 'menuRight' | 'tabPrev' | 'tabNext';
 
 /** Gürtelplätze 1–8 (Start 5 Plätze; 6–8 erst mit Gürtelerweiterungen ab M4) */
 export const BELT_ACTIONS = ['beltSlot1', 'beltSlot2', 'beltSlot3', 'beltSlot4', 'beltSlot5', 'beltSlot6', 'beltSlot7', 'beltSlot8'] as const;
@@ -68,7 +69,15 @@ export const DEFAULT_KEYS: Record<Action, string[]> = {
   viewStoreToggle: ['KeyF', 'Pad2', T.storeToggle],
   // M5 9.4 Fahrthebel: C / R3 (Pad11) / Hebel-Knopf – Treiben → Fahrt → Volle Fahrt → Treiben, in allen Modi (nicht in Pause/Tafeln)
   driveNext: ['KeyC', 'Pad11', T.drive],
+  // M6 9.3: Menü-Aktionen (fest, nicht umbelegbar): Wert ändern, Reiter wechseln (Umschalt+Tab = 'ShiftTab')
+  menuLeft: ['KeyA', 'ArrowLeft', 'Pad14'],
+  menuRight: ['KeyD', 'ArrowRight', 'Pad15'],
+  tabPrev: ['KeyQ', 'ShiftTab', 'Pad4'],
+  tabNext: ['KeyE', 'Tab', 'Pad5'],
 };
+
+/** M6 10.3: Empfindlichkeit je Gerät (Faktoren auf die Grundwerte) und Y-Umkehr je Gerät */
+export interface LookOptions { mouse: number; pad: number; touch: number; invertMouse: boolean; invertPad: boolean; invertTouch: boolean }
 
 /** Gleiter-Achsen (Spezifikation M3 6.5): Kurve/Nicken −1..1 (oben = Nase hoch), Schub −1..1. */
 export interface GlideAxes { steerX: number; steerY: number; throttle: number }
@@ -137,6 +146,8 @@ export class Input {
   pointerLocked = false;
   /** Klick ins Spielfeld fordert Pointer-Lock an (aus, solange pausiert) */
   lockOnClick = true;
+  /** M6: Blick-Faktoren je Gerät aus den Einstellungen (Standard 1/aus = Verhalten wie M1–M5) */
+  readonly lookOpts: LookOptions = { mouse: 1, pad: 1, touch: 1, invertMouse: false, invertPad: false, invertTouch: false };
 
   constructor(private canvas: HTMLElement) {
     this.touch = new TouchControls((code, isDown) => this.simulate(code, isDown));
@@ -148,6 +159,7 @@ export class Input {
     window.addEventListener('keydown', (e) => {
       if (e.code === 'Tab') e.preventDefault();
       if (this.usingTouch) this.setTouch(false);
+      if (e.code === 'Tab' && e.shiftKey && !e.repeat) this.pressedThisFrame.add('ShiftTab');
       if (!this.down.has(e.code)) this.pressedThisFrame.add(e.code);
       this.down.add(e.code);
       this.usingGamepad = false;
@@ -238,10 +250,12 @@ export class Input {
     this.glide.throttle = Math.max(-1, Math.min(1, ky - ly));
 
     const inv = TUNING.camera.invertY ? -1 : 1;
-    const ps = TUNING.camera.gamepadSensitivity * dt;
+    const lo = this.lookOpts;
+    const ms2 = mouseSens * lo.mouse, ts2 = touchSens * lo.touch;
+    const ps = TUNING.camera.gamepadSensitivity * dt * lo.pad;
     const tl = t.takeLook();
-    this.look.x = this.mouseDX * mouseSens + lx * ps + tl.x * touchSens;
-    this.look.y = (this.mouseDY * mouseSens + ly * ps + tl.y * touchSens) * inv;
+    this.look.x = this.mouseDX * ms2 + lx * ps + tl.x * ts2;
+    this.look.y = (this.mouseDY * ms2 * (lo.invertMouse ? -1 : 1) + ly * ps * (lo.invertPad ? -1 : 1) + tl.y * ts2 * (lo.invertTouch ? -1 : 1)) * inv;
     this.mouseDX = 0; this.mouseDY = 0;
   }
 

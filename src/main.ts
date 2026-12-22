@@ -35,6 +35,11 @@ import { AnchorPlace, PassageScenery, TravelStreaks, apparentWindDeg, clampDir, 
 import { EventView } from './world/eventView';
 import { ambushSetup, plunderText, relicLabel, sellPay, sellPrice, traderOffer, traderRows, cheapestPart, WreckState, type TraderRow } from './systems/travelEvents';
 import { SkyMap, type MapInfo, type MapModel } from './ui/skyMap';
+import { SettingsMenu, TABS, type TabId } from './ui/settingsMenu';
+import { TEXT } from './ui/texts';
+import { SettingsStore, resolvePreset, type SettingsEnv } from './systems/settings';
+import { ShakeLimiter } from './systems/feedback';
+import { AutoScaler } from './systems/graphics';
 import { TimeControl, fixedSteps, type TimeStep } from './systems/time';
 import {
   BuildViewState, clockwiseOrder, cursorPick, fitView, fitViewPx, initialSelection, markReason, marksSignature, nearestPoint,
@@ -80,9 +85,21 @@ async function boot() {
   await renderer.init();
   const backendName = (renderer.backend as { isWebGPUBackend?: boolean }).isWebGPUBackend ? 'WebGPU' : 'WebGL2';
 
+  // ---------- M6 Stufe 1: Einstellungen (getrennt vom Spielstand, docs/specs/M6-klang-einstellungen.md 11.2) ----------
+  const settingsEnv: SettingsEnv = {
+    touch: touchDevice, webgpu: backendName === 'WebGPU',
+    reducedMotion: typeof matchMedia !== 'undefined' && matchMedia('(prefers-reduced-motion: reduce)').matches,
+  };
+  const settings = new SettingsStore((() => { try { return window.localStorage; } catch { return null; } })(), settingsEnv, (m) => console.warn(m));
+  settings.load();
+  const SG = settings.s.graphics;
+  /** wirksame Schattenkarte (wechselt erst beim Schließen des Menüs) */
+  let shadowApplied = SG.shadow;
+
   const scene = new THREE.Scene();
-  const camera = new THREE.PerspectiveCamera(TUNING.camera.fovFoot, innerWidth / innerHeight, 0.1, 4000);
-  const sky = createSky(scene, touchDevice ? TUNING.render.shadowMapSizeTouch : TUNING.render.shadowMapSize);
+  const camera = new THREE.PerspectiveCamera(settings.s.camera.fovFoot, innerWidth / innerHeight, 0.1, 4000);
+  const sky = createSky(scene, shadowApplied || (touchDevice ? TUNING.render.shadowMapSizeTouch : TUNING.render.shadowMapSize));
+  sky.sun.castShadow = shadowApplied > 0;
 
   // Physik
   const world = new RAPIER.World({ x: 0, y: TUNING.physics.gravity, z: 0 });
@@ -298,10 +315,9 @@ async function boot() {
   /** Debug: Gleiter-Eingabe überschreiben (gliderInput) */
   let gliderOverride: GliderInput | null = null;
   // M3.1 8: gespeicherte Wahl des Spielers gilt; fehlt sie, der Standard aus tuning.ts (Flugzeug-Logik)
-  try {
-    const v = localStorage.getItem('driftholm.opt.invertPitch');
-    glider.invertPitch = v === '1' ? true : v === '0' ? false : TUNING.glider.invertPitch;
-  } catch { /* egal */ }
+  // M6: jetzt in den Einstellungen (Migration des alten Schlüssels in SettingsStore.load)
+  glider.invertPitch = settings.s.controls.gliderInvert;
+  glider.autoLevel = settings.s.controls.autoLevel;
   // ?test: Mission angehalten, damit M1/M2-Tests unverändert laufen (M3 14)
   mission.paused = testMode;
   // M3.1 3.2: Auto-Wartung und Ruhebetrieb der Kuppeln – im Testmodus aus (M2-Verhalten), per Debug schaltbar
@@ -315,11 +331,24 @@ async function boot() {
 
   const input = new Input(renderer.domElement);
   const rig = new CameraRig(camera);
+  // M6 12.1: alle Kamerastöße über die Obergrenze (× Kamerawackeln-%, Zeitlupe × 0,5, Dauerfeuer × 0,5)
+  const shakeLimiter = new ShakeLimiter();
+  const shake = (a: number, shot = false) => { const v = shakeLimiter.add(a, realClock, shot, timeCtl.step === 'slow'); if (v > 0) rig.addShake(v); };
   rig.yaw = 0;
   const targets = new Targets(scene);
   const hud = new Hud();
   hud.setBackend(backendName, params.has('debug'));
   const sfx = new Sfx();
+  // M6 9: Einstellungen-Tafel (Hooks greifen auf Funktionen weiter unten zu – erst nach dem Start aufgerufen)
+  const settingsMenu = new SettingsMenu(settings, {
+    onClose: (resumeGame) => onSettingsClosed(resumeGame),
+    onAction: (id) => { if (id === 'hintsReset') resetHints(); },
+    onSound: (path) => {
+      if (path.startsWith('audio.') && path !== 'audio.bgAudio') sfx.probe(path.slice(6) as 'master' | 'fx' | 'music' | 'ambience');
+      else sfx.click();
+    },
+    version: typeof __BUILD__ !== 'undefined' ? __BUILD__ : 'dev',
+  });
   const timeCtl = new TimeControl();
   const view = new BuildViewState();
   const menu = new BuildingMenuState();
@@ -367,12 +396,17 @@ async function boot() {
   let saveTimer = 0;
   let saveDirty = false;
   addEventListener('visibilitychange', () => {
+    // M6 8.2: Ton im Hintergrund anhalten (außer Einstellung „Ton im Hintergrund“), zurück nur, wenn das Spiel läuft
+    sfx.setHidden(document.visibilityState === 'hidden', !paused);
     if (document.visibilityState !== 'hidden') return;
+    settings.flush();
     doSave();
     // Touch (Nachbesserung M3): App im Hintergrund → Pause, sonst läuft der Kampf beim Zurückkehren einfach weiter
     if (input.usingTouch && !paused && panel === 'none') showPause();
   });
-  addEventListener('pagehide', () => doSave());
+  addEventListener('pagehide', () => { settings.flush(); doSave(); });
+  // M6 8.1: gesperrter AudioContext (iOS-Unterbrechung) – jede weitere Geste versucht resume()
+  for (const ev of ['pointerdown', 'keydown'] as const) addEventListener(ev, () => sfx.unlock(), { capture: true, passive: true });
   // Zustand der Tafeln (Sieg/Niederlage) und der Niederlage-Sequenz
   let panel: Panel = 'none';
   let panelSel = 0;
@@ -397,6 +431,7 @@ async function boot() {
   };
   const showPause = () => {
     paused = true;
+    pauseSel = 0; pauseNav = false; showPauseFocus();
     mouseStartPending = false;
     input.lockOnClick = false;
     overlay.classList.remove('hidden');
@@ -408,6 +443,7 @@ async function boot() {
     closeOverlays();
   };
   const resume = () => {
+    if (settingsMenu.isOpen) settingsMenu.close(false);
     paused = false;
     mouseStartPending = false;
     input.lockOnClick = !input.usingTouch && panel === 'none';
@@ -415,17 +451,20 @@ async function boot() {
     sfx.start();
     if (pendingToast) { hud.toast(pendingToast); pendingToast = ''; }
   };
-  // Pausemenü: Schalter „Gleiter-Nicken“ (M3 6.5, M3.1 8), eigener Speicherschlüssel
-  const invertBtn = document.getElementById('opt-invert');
-  const invertLabel = () => { if (invertBtn) invertBtn.textContent = glider.invertPitch ? 'Gleiter-Nicken: Flugzeug (hoch = runter)' : 'Gleiter-Nicken: Direkt (hoch = hoch)'; };
-  invertLabel();
-  invertBtn?.addEventListener('click', (e) => {
-    e.stopPropagation();
-    glider.invertPitch = !glider.invertPitch;
-    try { localStorage.setItem('driftholm.opt.invertPitch', glider.invertPitch ? '1' : '0'); } catch { /* egal */ }
-    invertLabel();
-  });
-  invertBtn?.addEventListener('pointerdown', (e) => e.stopPropagation());
+  // M6 9.1: Pause als Liste „Weiter“ (vorgewählt) / „Einstellungen“; der Schalter „Gleiter-Nicken“ wohnt jetzt im Menü (Steuerung)
+  const pauseItems = [document.getElementById('start-go')!, document.getElementById('opt-settings')!];
+  /** gewählter Eintrag; Fokus erst nach Tastatur-/Gamepad-Navigation sichtbar */
+  let pauseSel = 0;
+  let pauseNav = false;
+  function showPauseFocus() { pauseItems.forEach((b, i) => b.classList.toggle('kfocus', pauseNav && i === pauseSel)); }
+  const openSettings = (tab?: TabId) => {
+    if (!paused) showPause();
+    if (document.pointerLockElement) document.exitPointerLock();
+    hold.cancel();
+    settingsMenu.open(tab);
+  };
+  pauseItems[1].addEventListener('click', (e) => { e.stopPropagation(); sfx.start(); openSettings(); });
+  pauseItems[1].addEventListener('pointerdown', (e) => e.stopPropagation());
   overlay.addEventListener('click', () => {
     if (!paused || mouseStartPending) return;
     sfx.start();
@@ -439,9 +478,16 @@ async function boot() {
     // Tafel offen: Maus wird für die Knöpfe freigegeben, das ist keine Pause
     if (!document.pointerLockElement && !testMode && !paused && panel === 'none' && !skyMap.isOpen && defeatTimer < 0) showPause();
   });
-  const handlePause = (): boolean => {
+  const handlePause = (dt: number): boolean => {
+    if (settingsMenu.isOpen) { settingsMenu.update(dt, input); return true; }
     if (paused) {
-      if (input.pressed('pause') || input.padPressed('jump')) { resume(); return true; }
+      if (input.pressed('pause')) { resume(); return true; }
+      const down = input.pressed('menuDown'), up = input.pressed('menuUp');
+      if (down !== up) { pauseNav = true; pauseSel = (pauseSel + (down ? 1 : pauseItems.length - 1)) % pauseItems.length; showPauseFocus(); sfx.click(); }
+      if (input.padPressed('jump') || input.pressed('confirm')) {
+        if (pauseSel === 1) { sfx.start(); openSettings(); } else resume();
+        return true;
+      }
     } else if (input.pressed('pause')) {
       showPause();
       if (document.pointerLockElement) document.exitPointerLock();
@@ -619,7 +665,7 @@ async function boot() {
       const e = evs[i];
       switch (e.kind) {
         case 'collision':
-          if (mode === 'glider') { sfx.gliderBump(); rig.addShake(GL.shakePerHit * 2); }
+          if (mode === 'glider') { sfx.gliderBump(); shake(GL.shakePerHit * 2); }
           burstAt('wood', e.x, e.y, e.z, GL.fx.bump.n, GL.fx.bump.speed);
           break;
         case 'landed':
@@ -636,7 +682,7 @@ async function boot() {
           burstAt('wood', e.x, e.y, e.z, GL.fx.destroyWood.n, GL.fx.destroyWood.speed);
           if (e.pilot && mode === 'glider') {
             leaveGlider({ x: e.x, y: e.y, z: e.z }, { x: e.vx * GL.bailSpeedFactor, y: GL.ejectUpSpeed, z: e.vz * GL.bailSpeedFactor });
-            rig.addShake(GL.fx.destroyShake);
+            shake(GL.fx.destroyShake);
           }
           // endStep hat den Nachbau dieses Schritts schon eingeordnet: wartet er (Kampf, kein Auftrag), folgt er nach der Welle
           hud.toast(sim.glider.held ? 'Gleiter zerstört – Nachbau nach der Welle' : `Gleiter zerstört – Nachbau am Steg (${GL.rebuildCost} E)`);
@@ -1030,14 +1076,14 @@ async function boot() {
   combat.extraHit = (ax, ay, az, bx, by, bz) => {
     if (!targets.enabled) return false;
     const hit = targets.hitTest(segA.set(ax, ay, az), segB.set(bx, by, bz));
-    if (hit) { hud.showHit(); sfx.hit(); rig.addShake(TUNING.camera.shakePerHit); return true; }
+    if (hit) { hud.showHit(); sfx.hit(); shake(TUNING.camera.shakePerHit); return true; }
     return false;
   };
 
   // Gleiter: Treffer (Bolzen, Bomben) und Bord-MG über die Kampf-Simulation (M3 6.3)
   combat.onGliderHit = (amount) => {
     glider.damage(amount);
-    if (mode === 'glider') { rig.addShake(GL.shakePerHit); sfx.hit(); }
+    if (mode === 'glider') { shake(GL.shakePerHit); sfx.hit(); }
   };
   const gunDir = { x: 0, y: 0, z: 0 };
   glider.onShot = (ox, oy, oz, dx, dy, dz) => {
@@ -1311,8 +1357,8 @@ async function boot() {
         burstAt('fire', e.x, e.y, e.z, big ? C.burstBomber : C.burstSwarmer, big ? C.fx.killFire.bomberSpeed : C.fx.killFire.swarmerSpeed);
         burstAt('cold', e.x, e.y, e.z, big ? C.fx.killCold.bomber : C.fx.killCold.swarmer, C.fx.killCold.speed);
         // Hit-Stop nur bei eigenen Treffern (bemannt, Gleiter, Debug-Treffer), nicht bei Automatik oder Ablauf-Abschüssen
-        if (big && (e.source === 'manned' || e.source === 'glider' || e.source === 'debug')) hitStop = C.hitStop;
-        if (big) rig.addShake(C.shakeBomb * Math.max(0, 1 - sp.dist / C.shakeBomberRange));
+        if (big && settings.s.comfort.hitStop && (e.source === 'manned' || e.source === 'glider' || e.source === 'debug')) hitStop = C.hitStop;
+        if (big) shake(C.shakeBomb * Math.max(0, 1 - sp.dist / C.shakeBomberRange));
         break;
       }
       case 'escaped': mission.countEscaped(1, e.wave); break;
@@ -1330,7 +1376,7 @@ async function boot() {
         const sp = spatial(e.x, e.y, e.z);
         if (sp.dist <= TUNING.audio.explosionRange) sfx.explosion(sp.dist, sp.pan, false);
         burstAt('fire', e.x, e.y, e.z, C.burstBomb, C.fx.bombFire.speed);
-        if (!e.air) { burstAt('wood', e.x, e.y, e.z, C.fx.bombWood.n, C.fx.bombWood.speed); rig.addShake(C.shakeBomb * Math.max(0, 1 - sp.dist / C.shakeBombRange)); }
+        if (!e.air) { burstAt('wood', e.x, e.y, e.z, C.fx.bombWood.n, C.fx.bombWood.speed); shake(C.shakeBomb * Math.max(0, 1 - sp.dist / C.shakeBombRange)); }
         break;
       }
       case 'boltImpact': burstAt('spark', e.x, e.y, e.z, C.fx.boltImpact.n, C.fx.boltImpact.speed); break;
@@ -1503,7 +1549,7 @@ async function boot() {
     sfx.setTimeStep('normal');
     sfx.stopDrums();
     rig.startTransition(TUNING.mission.defeatCamTime);
-    rig.addShake(TUNING.mission.defeatShake);
+    shake(TUNING.mission.defeatShake);
   };
   const endDefeat = () => {
     defeatTimer = -1;
@@ -2347,7 +2393,12 @@ async function boot() {
   let nearSocketNow = -1;
   const releaseNext: string[] = [];
 
+  /** M6 10.4: Bildratenbegrenzung – Zeitpunkt des letzten gezeichneten Bilds (ms) */
+  let lastDrawn = -Infinity;
   const frame = (now: number) => {
+    const cap = settings.s.graphics.fpsCap;
+    if (cap > 0 && now - lastDrawn < 1000 / cap - TUNING.graphics.capSlackMs) return;
+    lastDrawn = now;
     const raw = Math.max(0, (now - last) / 1000);
     last = now;
     if (raw > 0) avgDt += (raw - avgDt) * TUNING.debug.fpsSmoothing;
@@ -2383,7 +2434,7 @@ async function boot() {
         if (assist) combat.aimAssist(shot.origin.x, shot.origin.y, shot.origin.z, shotDir, TUNING.turret.aimAssistDeg);
         combat.fireShot(shot.origin.x, shot.origin.y, shot.origin.z, shotDir.x, shotDir.y, shotDir.z, { source: 'manned' });
         rig.addKick(TUNING.turret.recoilKickDeg * DEG);
-        rig.addShake(TUNING.camera.shakePerShot);
+        shake(TUNING.camera.shakePerShot, true);
         sfx.shot();
       }
     }
@@ -2401,9 +2452,14 @@ async function boot() {
 
   const tick = (dt: number, draw = true) => {
     realClock += dt;
+    settings.update(dt);
+    updateGraphics(dt);
     const sens = mode === 'turret' ? TUNING.turret.aimSensitivity : TUNING.camera.mouseSensitivity;
+    // M6 10.3: Empfindlichkeit je Gerät × „Zielen im Turm“ (Faktoren 1 = Verhalten wie M1–M5)
+    const SC = settings.s.camera, turretK = mode === 'turret' ? SC.turretAim / 100 : 1, lo = input.lookOpts;
+    lo.mouse = SC.sensMouse * turretK; lo.pad = settings.s.camera.sensPad * turretK; lo.touch = SC.sensTouch * turretK;
     input.poll(dt, sens, mode === 'turret' ? TUNING.touch.aimSensitivity : TUNING.touch.lookSensitivity);
-    const toggled = handlePause();
+    const toggled = handlePause(dt);
     if (paused || toggled) jumpEdge = false;
     // Kontext zu Beginn des Bilds: Eingaben eines frisch geöffneten Kontexts erst ab dem nächsten Bild
     const viewWasOpen = view.open, menuWasOpen = menu.open, mapWasOpen = skyMap.isOpen;
@@ -2814,7 +2870,8 @@ async function boot() {
     updateHud(dt, barrel);
 
     // M5 3.1: offene Karte auf Touch-Geräten – 3D-Szene nur jedes mapFrameSkip-te Bild
-    mapFrame = skyMap.isOpen && input.usingTouch ? (mapFrame + 1) % TUNING.render.mapFrameSkip : 0;
+    // M6 9.1: ebenso bei offenen Einstellungen
+    mapFrame = (skyMap.isOpen || settingsMenu.isOpen) && input.usingTouch ? (mapFrame + 1) % TUNING.render.mapFrameSkip : 0;
     if (draw && mapFrame === 0) { renderer.render(scene, camera); renderCount++; }
     input.endFrame();
     for (const c of releaseNext.splice(0)) input.simulate(c, false);
@@ -2868,7 +2925,7 @@ async function boot() {
     const H = TUNING.heart;
     if (sim.heartHp / H.hp >= H.lowWarn || sim.heartHp <= 0 || defeatTimer >= 0) { heartLowTimer = 0; heartThumpTimer = 0; return; }
     heartLowTimer -= dt;
-    if (heartLowTimer <= 0) { heartLowTimer = H.lowCreakInterval; sfx.islandCreak(); if (!view.open) rig.addShake(H.lowShake); }
+    if (heartLowTimer <= 0) { heartLowTimer = H.lowCreakInterval; sfx.islandCreak(); if (!view.open) shake(H.lowShake); }
     heartThumpTimer -= dt;
     if (heartThumpTimer <= 0) { heartThumpTimer = H.lowThumpInterval; sfx.heartLow(); }
   };
@@ -3193,6 +3250,79 @@ async function boot() {
     timeDenied = false;
   };
 
+  // ---------- M6 Stufe 1: Einstellungen anwenden, Grafikstufen, FPS-Anzeige ----------
+  const fpsEl = document.getElementById('fps')!;
+  let fpsLabelT = 0;
+  /** Debug: simulierte Bildrate für die Auto-Anpassung (null = gemessen) */
+  let simFps: number | null = null;
+  /** Auto-Anpassung der Auflösung; im Testmodus aus (Bildrate unter SwiftShader), per Debug schaltbar */
+  let adaptEnabled = !testMode;
+  const autoScaler = new AutoScaler();
+  autoScaler.reset(SG.scale / 100);
+  const effScale = () => (settings.s.graphics.quality === 'auto' ? autoScaler.scale : settings.s.graphics.scale / 100);
+  const pixelRatio = () => Math.min(devicePixelRatio, effScale() * (touchDevice ? TUNING.render.maxPixelRatioTouch : TUNING.render.maxPixelRatio));
+  const applyPixelRatio = () => { const pr = pixelRatio(); if (Math.abs(pr - renderer.getPixelRatio()) > 1e-6) renderer.setPixelRatio(pr); };
+  /** Grafik anwenden; full = auch die Schattenkarte (nur bei geschlossenem Menü, 9.3) */
+  const applyGraphics = (full: boolean) => {
+    applyPixelRatio();
+    const sh = settings.s.graphics.shadow;
+    if (full && sh !== shadowApplied) {
+      if (sh > 0) sky.sun.shadow.mapSize.set(sh, sh);
+      sky.sun.castShadow = sh > 0;
+      shadowApplied = sh;
+    }
+  };
+  const updateGraphics = (dt: number) => {
+    const g = settings.s.graphics;
+    if (g.quality === 'auto' && adaptEnabled && !paused) {
+      const combat = sim.mission.phase === 'warning' || sim.mission.phase === 'attack';
+      if (autoScaler.update(dt, simFps ?? 1 / avgDt, g.scale / 100, g.fpsCap, combat)) applyPixelRatio();
+    }
+    if (settings.s.comfort.showFps) {
+      fpsLabelT -= dt;
+      if (fpsLabelT <= 0) { fpsLabelT = TUNING.graphics.fpsLabelInterval; fpsEl.textContent = `${Math.round(1 / avgDt)} FPS`; }
+    }
+  };
+  const applySettings = (path: string) => {
+    const s = settings.s, all = path === '*';
+    if (all || path.startsWith('audio.')) { sfx.setVolumes(s.audio.master, s.audio.fx, s.audio.music, s.audio.ambience); sfx.bgAudio = s.audio.bgAudio; }
+    if (all || path === 'controls.gliderInvert') glider.invertPitch = s.controls.gliderInvert;
+    if (all || path === 'controls.autoLevel') glider.autoLevel = s.controls.autoLevel;
+    const lo = input.lookOpts;
+    lo.invertMouse = s.camera.invertMouse; lo.invertTouch = s.camera.invertTouch; lo.invertPad = s.controls.invertPad;
+    rig.fovFoot = s.camera.fovFoot;
+    const rm = s.comfort.reduceMotion, R = TUNING.feedback.reduceMotion;
+    shakeLimiter.scale = rm ? 0 : s.comfort.shake / 100;
+    rig.kickMul = rm ? R.kickMul : 1; rig.rollMul = rm ? R.camRoll : 1; rig.boostFovMul = rm ? R.boostFov : 1;
+    streaks.opacityMul = rm ? R.windLinesMul : 1;
+    const fm = s.comfort.dimFlashes ? TUNING.feedback.dimFlash : 1;
+    heartView.flashMax = fm; baseView.flashMax = fm;
+    fpsEl.classList.toggle('on', s.comfort.showFps);
+    if (s.comfort.showFps && !all && path === 'comfort.showFps') fpsLabelT = 0;
+    if (all || path.startsWith('graphics.')) {
+      if (all || path === 'graphics.quality' || path === 'graphics.scale') autoScaler.reset(s.graphics.scale / 100);
+      applyGraphics(!settingsMenu.isOpen);
+    }
+    if (settingsMenu.isOpen) settingsMenu.refresh();
+  };
+  settings.onChange = applySettings;
+  applySettings('*');
+  function onSettingsClosed(resumeGame: boolean) {
+    applyGraphics(true);
+    settings.flush();
+    if (resumeGame) { resume(); return; }
+    pauseSel = 1; pauseNav = input.usingGamepad || !input.usingTouch; showPauseFocus();
+  }
+  function resetHints() {
+    if (!store) return;
+    try {
+      const keys: string[] = [];
+      for (let i = 0; i < store.length; i++) { const k = store.key(i); if (k && k.startsWith(TUNING.settings.hintPrefix)) keys.push(k); }
+      for (const k of keys) store.removeItem(k);
+    } catch { /* ohne Speicher */ }
+    hud.toast(TEXT.settings.hintsResetDone);
+  }
+
   renderer.setAnimationLoop(frame);
 
   addEventListener('resize', () => {
@@ -3224,6 +3354,11 @@ async function boot() {
       const rc = skyMap.isOpen ? skyMap.rects() : null;
       return {
         mode, fps: Math.round(1 / avgDt), time: gameTime, paused,
+        // M6 17 (Stufe 1)
+        settings: JSON.parse(JSON.stringify(settings.s)),
+        settingsMenu: { open: settingsMenu.isOpen, tab: settingsMenu.tab, focus: settingsMenu.focus, ask: settingsMenu.ask, pauseSel, pauseNav },
+        graphics: { quality: settings.s.graphics.quality, preset: resolvePreset(settings.s.graphics.quality, settingsEnv), scale: effScale(), shadow: shadowApplied, shadowSetting: settings.s.graphics.shadow, castShadow: sky.sun.castShadow, shadowMapSize: sky.sun.shadow.mapSize.x, fx: settings.s.graphics.fx, fpsCap: settings.s.graphics.fpsCap, adapted: autoScaler.adapted, adaptEnabled, pixelRatio: renderer.getPixelRatio() },
+        feedback: { shakeSum: shakeLimiter.sum(realClock), shake: rig.shakeLevel, shakeScale: shakeLimiter.scale, kickMul: rig.kickMul, rollMul: rig.rollMul, boostFovMul: rig.boostFovMul, heartFlash: heartView.flashLevel, domeFlash: baseView.domeFlashLevel, flashMax: heartView.flashMax, fpsVisible: fpsEl.classList.contains('on'), fpsText: fpsEl.textContent, fov: camera.fov },
         // M5 14
         voyage: {
           seed: voyage.seed, node: voyage.node, visited: [...voyage.visited], legsDone: [...voyage.legsDone], plan: voyage.plan, drive: voyage.drive, driveUnlocked: voyage.driveUnlocked,
@@ -3361,7 +3496,7 @@ async function boot() {
           edge: island.edge(launchPad.angle), dock: { x: launchPad.foot.x + padU.x * GL.dockOffset, z: launchPad.foot.z + padU.z * GL.dockOffset },
         },
         reserve: { value: timeCtl.reserve, max: timeCtl.reserveMax, regenPerSec: timeCtl.regenPerSec, sinceSlow: timeCtl.sinceSlow },
-        audio: { lowpass: sfx.fxLowpass, drums: sfx.drums, horn: sfx.horn, voices: sfx.voiceCount, chimes: sfx.chimes },
+        audio: { lowpass: sfx.fxLowpass, drums: sfx.drums, horn: sfx.horn, voices: sfx.voiceCount, chimes: sfx.chimes, ...sfx.busState() },
         hud: {
           toast: hud.toastText, slowmo: document.body.classList.contains('slowmo'), heldToasts: hud.heldToasts, mapAlert: skyMap.alert,
           scoreText: document.getElementById('score-box')?.textContent?.replace(/\s+/g, ' ').trim() ?? '',
@@ -3383,6 +3518,19 @@ async function boot() {
     advance: (frames: number, dt = 1 / 60) => { for (let i = 0; i < frames; i++) tick(dt, i === frames - 1); },
     /** wie advance, aber ohne Zeichnen (schnelle Mess-Schleifen in Tests) */
     advanceQuiet: (frames: number, dt = 1 / 60) => { for (let i = 0; i < frames; i++) tick(dt, false); },
+    // ---- M6 17 (Stufe 1): Einstellungen ----
+    setSetting: (path: string, value: unknown) => settings.set(path, value),
+    resetSettings: (tab?: string) => settings.reset(tab),
+    settingsOpen: (tab?: TabId) => { openSettings(tab && TABS.includes(tab) ? tab : undefined); return settingsMenu.isOpen; },
+    settingsClose: () => { settingsMenu.close(false); return settingsMenu.isOpen; },
+    settingsRects: () => settingsMenu.rects(),
+    settingsFocusRow: (row: number) => settingsMenu.focusRowAt(row),
+    settingsStored: () => { try { return localStorage.getItem(TUNING.settings.key); } catch { return null; } },
+    addShake: (a: number, shot = false) => shake(a, shot),
+    flashTest: () => { heartView.hit(); baseView.domeFlash = 1; },
+    simulateFps: (v: number | null) => { simFps = v; },
+    graphicsAdapt: (on: boolean) => { adaptEnabled = on; },
+    audioStart: () => sfx.start(),
     stopLoop: () => renderer.setAnimationLoop(null),
     startLoop: () => { last = performance.now(); renderer.setAnimationLoop(frame); },
     teleport: (x: number, y: number, z: number) => player.setPosition(new THREE.Vector3(x, y, z)),
@@ -3517,7 +3665,7 @@ async function boot() {
     gliderBail: () => (mode === 'glider' ? gliderBail() : false),
     gliderDamage: (n: number) => { const r = combat.applyDamage({ kind: 'glider' }, n); return r.applied; },
     gliderAutoLevel: (m: 'normal' | 'strong' | 'off') => { glider.autoLevel = m; },
-    gliderInvertPitch: (on: boolean) => { glider.invertPitch = on; invertLabel(); },
+    gliderInvertPitch: (on: boolean) => { settings.set('controls.gliderInvert', on); glider.invertPitch = on; },
     /** Abstand der Gleitermitte zur nächsten Collider-Oberfläche (m; Figur ausgenommen) – Kollisionstests C40 */
     gliderClearance: () => {
       const f = glider.f;

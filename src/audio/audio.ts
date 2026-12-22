@@ -11,6 +11,18 @@ export class Sfx {
   private fx!: GainNode;
   private fxFilter!: BiquadFilterNode;
   private ui!: GainNode;
+  // ---- M6 Stufe 1: Busse (Spezifikation M6 5.1) ----
+  /** Effekte nach dem Zeitlupen-Filter: hier greift der Regler „Effekte“ (auch für UI und Horn) */
+  private fxOut!: GainNode;
+  private music!: GainNode;
+  private ambience!: GainNode;
+  private limiter!: DynamicsCompressorNode;
+  /** Regler 0–100 % je Kanal (Einstellungen) */
+  private vol = { master: 100, fx: 100, music: 100, ambience: 100 };
+  /** Ton im Hintergrund (Einstellungen): sonst beim Verstecken der Seite anhalten */
+  bgAudio = false;
+  private lastResume = -Infinity;
+  private lastProbe = -Infinity;
   private noise!: AudioBuffer;
   private jetGain: GainNode | null = null;
   private windGain: GainNode | null = null;
@@ -55,20 +67,36 @@ export class Sfx {
   /** Muss nach einer Nutzerinteraktion aufgerufen werden. */
   start() {
     if (this.ctx) { void this.ctx.resume(); return; }
-    const ctx = new AudioContext();
+    const touch = typeof matchMedia !== 'undefined' && matchMedia('(pointer: coarse)').matches;
+    const ctx = new AudioContext({ latencyHint: touch ? 'balanced' : 'interactive' });
     this.ctx = ctx;
+    const B = TUNING.audio.buses, L = TUNING.audio.limiter;
+    // M6 5.1: Quellen → fx (Zeitlupen-Filter) / ui / music / ambience → master → Limiter → Ausgang
+    this.limiter = ctx.createDynamicsCompressor();
+    this.limiter.threshold.value = L.thresholdDb; this.limiter.ratio.value = L.ratio; this.limiter.knee.value = L.knee;
+    this.limiter.attack.value = L.attack; this.limiter.release.value = L.release;
+    this.limiter.connect(ctx.destination);
     this.master = ctx.createGain();
-    this.master.gain.value = 0.6;
-    this.master.connect(ctx.destination);
+    this.master.gain.value = this.busTarget('master');
+    this.master.connect(this.limiter);
+    this.fxOut = ctx.createGain();
+    this.fxOut.gain.value = this.busTarget('fx');
+    this.fxOut.connect(this.master);
     this.fxFilter = ctx.createBiquadFilter();
     this.fxFilter.type = 'lowpass';
     this.fxFilter.frequency.value = this.fxLowpass;
     this.fxFilter.Q.value = 0.5;
     this.fx = ctx.createGain();
-    this.fx.connect(this.fxFilter).connect(this.master);
+    this.fx.connect(this.fxFilter).connect(this.fxOut);
     this.ui = ctx.createGain();
-    this.ui.gain.value = 0.8;
-    this.ui.connect(this.master);
+    this.ui.gain.value = B.ui;
+    this.ui.connect(this.fxOut);
+    this.music = ctx.createGain();
+    this.music.gain.value = this.busTarget('music');
+    this.music.connect(this.master);
+    this.ambience = ctx.createGain();
+    this.ambience.gain.value = this.busTarget('ambience');
+    this.ambience.connect(this.master);
     const len = ctx.sampleRate * 2;
     this.noise = ctx.createBuffer(1, len, ctx.sampleRate);
     const d = this.noise.getChannelData(0);
@@ -82,7 +110,7 @@ export class Sfx {
     lfo.connect(lfoGain).connect(bp.frequency); lfo.start();
     this.windFilter = bp;
     this.windGain = ctx.createGain(); this.windGain.gain.value = 0.16;
-    src.connect(bp).connect(this.windGain).connect(this.master);
+    src.connect(bp).connect(this.windGain).connect(this.ambience);
 
     // Jetpack: tiefes Rauschen, per Gain an/aus
     const jsrc = this.loopNoise();
@@ -96,7 +124,7 @@ export class Sfx {
     const h2g = ctx.createGain(); h2g.gain.value = 0.25;
     this.humGain = ctx.createGain(); this.humGain.gain.value = 0;
     hum.connect(this.humGain); hum2.connect(h2g).connect(this.humGain);
-    this.humGain.connect(this.fx);
+    this.humGain.connect(this.ambience);
     hum.start(); hum2.start();
 
     // M3: Schwärmer-Sirren (zwei Sinus 620/655 Hz, Vibrato 9 Hz) und Bomber-Pulsieren (48 Hz, AM 1,5 Hz) – je eine Schleife,
@@ -137,6 +165,82 @@ export class Sfx {
     pam.connect(this.propFilter).connect(this.propGain).connect(this.fx);
     this.propOsc.start(); this.propOsc2.start();
     this.applyTime(0);
+  }
+
+  // ---------- M6 Stufe 1: Lautstärken, Busse, Hintergrund ----------
+
+  /** Ziel-Gain eines Busses: Grundpegel × (Regler/100)² (wahrgenommen linear; 0 % = stumm) */
+  private busTarget(bus: 'master' | 'fx' | 'music' | 'ambience'): number {
+    const p = this.vol[bus] / 100;
+    return TUNING.audio.buses[bus] * p * p;
+  }
+
+  /** Regler 0–100 % (Gesamt, Effekte, Musik, Ambiente) – mit Rampe volumeRamp, ohne Knacken */
+  setVolumes(master: number, fx: number, music: number, ambience: number) {
+    const v = this.vol;
+    v.master = master; v.fx = fx; v.music = music; v.ambience = ambience;
+    const ctx = this.ctx; if (!ctx) return;
+    const t = ctx.currentTime, r = TUNING.audio.volumeRamp;
+    const ramp = (g: GainNode, target: number) => {
+      g.gain.cancelScheduledValues(t);
+      g.gain.setValueAtTime(g.gain.value, t);
+      g.gain.linearRampToValueAtTime(target, t + r);
+    };
+    ramp(this.master, this.busTarget('master'));
+    ramp(this.fxOut, this.busTarget('fx'));
+    ramp(this.music, this.busTarget('music'));
+    ramp(this.ambience, this.busTarget('ambience'));
+  }
+
+  /** Debug/Tests (M6 17): Zustand des AudioContext und aktueller Gain je Bus (ohne Context: Zielwerte) */
+  busState() {
+    const ctx = this.ctx;
+    const live = (g: GainNode | undefined, target: number) => (ctx && g ? g.gain.value : target);
+    return {
+      ctxState: ctx ? ctx.state : 'none',
+      buses: {
+        master: live(this.master, this.busTarget('master')), fx: live(this.fxOut, this.busTarget('fx')), ui: live(this.ui, TUNING.audio.buses.ui),
+        music: live(this.music, this.busTarget('music')), ambience: live(this.ambience, this.busTarget('ambience')),
+      },
+      targets: { master: this.busTarget('master'), fx: this.busTarget('fx'), music: this.busTarget('music'), ambience: this.busTarget('ambience') },
+    };
+  }
+
+  /** M6 8.2: Seite versteckt → anhalten (außer „Ton im Hintergrund“); sichtbar und Spiel läuft → fortsetzen */
+  setHidden(hidden: boolean, running: boolean) {
+    const ctx = this.ctx; if (!ctx) return;
+    if (hidden) { if (!this.bgAudio && ctx.state === 'running') void ctx.suspend(); }
+    else if (running && ctx.state !== 'running') void ctx.resume();
+  }
+
+  /** M6 8.1: nach einer Geste – gesperrter/unterbrochener Context versucht resume() (höchstens alle resumeRetry s) */
+  unlock() {
+    const ctx = this.ctx; if (!ctx || ctx.state === 'running') return;
+    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+    const now = performance.now() / 1000;
+    if (now - this.lastResume < TUNING.audio.resumeRetry) return;
+    this.lastResume = now;
+    void ctx.resume();
+  }
+
+  /** M6 7.3: Probe-Klang auf genau diesem Bus beim Verschieben eines Reglers (höchstens alle previewInterval s) */
+  probe(bus: 'master' | 'fx' | 'music' | 'ambience') {
+    const ctx = this.ctx; if (!ctx) return;
+    const now = performance.now() / 1000;
+    if (now - this.lastProbe < TUNING.audio.previewInterval) return;
+    this.lastProbe = now;
+    const t = ctx.currentTime;
+    if (bus === 'music') {
+      // kurzer Zupfton (D)
+      this.tone(this.music, t, 'triangle', 293.7, 293.7, 0.45, 0.25, 0.003);
+      this.tone(this.music, t, 'sine', 587.3, 587.3, 0.25, 0.08, 0.003);
+    } else if (bus === 'ambience') {
+      this.noiseBurst(this.ambience, t, 0.6, 'bandpass', 380, 760, 0.8, 0.5);
+    } else {
+      // Holzklick
+      this.noiseBurst(this.ui, t, 0.04, 'bandpass', 1800, 1200, 4, 0.35);
+      this.tone(this.ui, t, 'triangle', 420, 380, 0.05, 0.12);
+    }
   }
 
   private loopNoise() {
@@ -221,14 +325,14 @@ export class Sfx {
   }
 
   /** Räumliche Lautstärke (linear bis 0 bei range) und Stereo-Position → Ziel-Knoten. */
-  private spatial(dist: number, pan: number, range: number): AudioNode | null {
+  private spatial(dist: number, pan: number, range: number, out: AudioNode = this.fx): AudioNode | null {
     if (dist > range) return null;
     const ctx = this.ctx!;
     const g = ctx.createGain();
     const k = 1 - dist / range;
     g.gain.value = 0.15 + 0.85 * k * k;
     const p = ctx.createStereoPanner(); p.pan.value = Math.max(-1, Math.min(1, pan));
-    g.connect(p).connect(this.fx);
+    g.connect(p).connect(out);
     setTimeout(() => { g.disconnect(); p.disconnect(); }, 1500);
     return g;
   }
@@ -307,7 +411,7 @@ export class Sfx {
   /** Windrad knarzt (Holz). */
   creak(dist: number, pan: number) {
     const ctx = this.ctx; if (!ctx || !this.gate('creak')) return;
-    const bus = this.spatial(dist, pan, TUNING.audio.creakRange); if (!bus) return;
+    const bus = this.spatial(dist, pan, TUNING.audio.creakRange, this.ambience); if (!bus) return;
     const t = ctx.currentTime, p = this.pitch * (0.9 + Math.random() * 0.2);
     const o = ctx.createOscillator(); o.type = 'sawtooth';
     o.frequency.setValueAtTime(95 * p, t); o.frequency.linearRampToValueAtTime(70 * p, t + 0.35);
@@ -470,14 +574,14 @@ export class Sfx {
   /** Sofort aus (Niederlage, Laden). */
   stopDrums() { this.drums = false; this.drumFade = 0; }
 
-  /** tiefe Rahmentrommel: Sinus-Sweep 120→55 Hz + Rauschen (UI-unabhängig, Musik-Bus = master) */
+  /** tiefe Rahmentrommel: Sinus-Sweep 120→55 Hz + Rauschen (M6: Musik-Bus) */
   private drumHit(t: number, gain: number) {
     const ctx = this.ctx!;
     const o = ctx.createOscillator(); o.type = 'sine';
     o.frequency.setValueAtTime(120, t); o.frequency.exponentialRampToValueAtTime(55, t + 0.22);
     const g = ctx.createGain(); g.gain.setValueAtTime(0.0001, t); g.gain.linearRampToValueAtTime(gain * 3, t + 0.006); g.gain.exponentialRampToValueAtTime(0.0008, t + 0.4);
-    o.connect(g).connect(this.master); o.start(t); o.stop(t + 0.45);
-    this.noiseBurst(this.master, t, 0.12, 'lowpass', 900, 200, 0.7, gain * 1.5);
+    o.connect(g).connect(this.music); o.start(t); o.stop(t + 0.45);
+    this.noiseBurst(this.music, t, 0.12, 'lowpass', 900, 200, 0.7, gain * 1.5);
   }
 
   /** Signalhorn: n Stöße à hornBlastTime (zwei leicht verstimmte Sägezähne, Tiefpass, Anschwellen). soft = 1 weicher Stoß. */
@@ -493,7 +597,8 @@ export class Sfx {
       const g = ctx.createGain();
       g.gain.setValueAtTime(0.0001, t); g.gain.linearRampToValueAtTime(peak, t + A.hornAttack);
       g.gain.setValueAtTime(peak, t + A.hornBlastTime - 0.25); g.gain.exponentialRampToValueAtTime(0.0008, t + A.hornBlastTime);
-      f.connect(g).connect(this.master);
+      // M6 5.1: Horn ist Spielinformation – unter „Effekte“, aber ohne Zeitlupen-Filter (wie bisher) und unabhängig von „Musik“
+      f.connect(g).connect(this.fxOut);
       for (const hz of A.hornHz) {
         const o = ctx.createOscillator(); o.type = 'sawtooth'; o.frequency.value = hz;
         o.connect(f); o.start(t); o.stop(t + A.hornBlastTime + 0.05);

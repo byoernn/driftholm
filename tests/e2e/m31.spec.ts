@@ -400,19 +400,25 @@ test.describe('M3.1 Energie-Vorrang (Desktop/Gamepad)', () => {
     expect(errors).toEqual([]);
   });
 
-  test('E21: Gleiter-Nicken standardmäßig invertiert, Pausemenü-Schalter bleibt nach Neuladen, gespeichertes „0“ wird respektiert', async ({ page }) => {
+  // M6 Stufe 1: der Schalter „Gleiter-Nicken“ ist aus der Pause ins Einstellungen-Menü (Steuerung) gewandert,
+  // gespeichert wird in den Einstellungen (alter Schlüssel nur noch Migration) – Ablauf sonst unverändert
+  test('E21: Gleiter-Nicken standardmäßig invertiert, Schalter (Pause → Einstellungen) bleibt nach Neuladen, gespeichertes „0“ wird respektiert', async ({ page }) => {
     const errors = await boot(page);
-    await page.evaluate(() => localStorage.removeItem('driftholm.opt.invertPitch'));
+    await page.evaluate(() => { localStorage.removeItem('driftholm.opt.invertPitch'); localStorage.removeItem('driftholm.settings'); });
     await reload(page, '?test&webgl');
     expect((await st(page)).glider.invertPitch).toBe(true);
-    await expect(page.locator('#opt-invert')).toHaveText('Gleiter-Nicken: Flugzeug (hoch = runter)');
-    await page.evaluate(() => (document.getElementById('opt-invert') as HTMLButtonElement).click());
+    await call(page, 'settingsOpen', 'controls');
+    const sw = page.locator('#settings .st-row[data-id="controls.gliderInvert"] .st-choice');
+    await expect(sw).toHaveText('Flugzeug (hoch = runter)');
+    await sw.click();
     expect((await st(page)).glider.invertPitch).toBe(false);
-    await expect(page.locator('#opt-invert')).toHaveText('Gleiter-Nicken: Direkt (hoch = hoch)');
+    await expect(sw).toHaveText('Direkt (hoch = hoch)');
+    await adv(page, 40);
     await reload(page, '?test&webgl');
     expect((await st(page)).glider.invertPitch).toBe(false);
     // Nickrichtung im Flug: Stick hoch → Nase runter
-    await page.evaluate(() => localStorage.setItem('driftholm.opt.invertPitch', '1'));
+    await call(page, 'setSetting', 'controls.gliderInvert', true);
+    await adv(page, 40);
     await reload(page, '?test&webgl');
     await launch(page);
     await call(page, 'gliderAutoLevel', false);

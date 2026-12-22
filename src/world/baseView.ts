@@ -182,6 +182,10 @@ export class BaseView {
    */
   /** M3: Kuppel-Aufhellen 0..1 (vom Spiel bei Absorption gesetzt) */
   domeFlash = 0;
+  /** M6 „Blitze dämpfen“: Kuppel-Aufhellung höchstens dieser Anteil */
+  flashMax = 1;
+  /** aktuelle Kuppel-Aufhellung 0..1 (Debug) */
+  get domeFlashLevel() { return this.domeFlash * this.flashMax; }
 
   sync(sim: BaseSim, simDt: number, realDt: number, player: THREE.Vector3, near: number) {
     this.realTime += realDt;
@@ -225,7 +229,7 @@ export class BaseView {
     if (!matte && level < TUNING.energy.priority.flickerBelow) k *= 1 - P.domeFlickerDepth + P.domeFlickerDepth * Math.abs(Math.sin(sim.time * P.domeFlickerHz * Math.PI));
     // M3.1 Nachtrag: überladen (Vorrang Schild) leuchtet die Kuppel kräftiger
     if (!matte) k *= 1 + P.domeBoostGlow * sim.boostEff * level;
-    this.mats.dome.opacity = (P.domeOpacity + P.domeBreathAmp * Math.sin(sim.time * Math.PI * 2 * P.domeBreathHz)) * k + P.domeFlashOpacity * this.domeFlash;
+    this.mats.dome.opacity = (P.domeOpacity + P.domeBreathAmp * Math.sin(sim.time * Math.PI * 2 * P.domeBreathHz)) * k + P.domeFlashOpacity * this.domeFlash * this.flashMax;
     this.updateDebris(simDt);
   }
 

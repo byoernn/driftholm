@@ -698,6 +698,17 @@ export const TUNING = {
     gliderWindGain: 0.22,
     /** M5 4.3: Fahrtwind – Zuschlag zum Wind-Ambiente steigt linear bis atSpeed m/s auf max */
     travelWindGain: { min: 0, max: 0.35, atSpeed: 12 },
+    // ---- M6 Stufe 1 (docs/specs/M6-klang-einstellungen.md 5.1, 7.1) ----
+    /** Grundpegel der Busse bei allen Reglern 100 % (Gain) */
+    buses: { master: 0.6, fx: 1, ui: 0.8, music: 0.45, ambience: 0.9 },
+    /** Lautstärke-Regler wirken mit dieser Rampe (s, linear, ohne Knacken) */
+    volumeRamp: 0.05,
+    /** Limiter vor dem Ausgang (DynamicsCompressor) */
+    limiter: { thresholdDb: -6, ratio: 12, attack: 0.003, release: 0.25, knee: 0 },
+    /** Probe-Klang beim Verschieben eines Lautstärke-Reglers höchstens alle … s (Echtzeit) */
+    previewInterval: 0.25,
+    /** M6 8.1: gesperrter AudioContext – weitere Gesten versuchen resume() höchstens alle … s */
+    resumeRetry: 1,
   },
   /** Zeitsteuerung (Spezifikation 6) */
   time: {
@@ -1456,6 +1467,50 @@ export const TUNING = {
     /** Maus als virtueller Stick: so viele px = volle Auslenkung, Zentrieren mit Zeitkonstante (s) */
     mouseStickPx: 160,
     mouseStickTau: 0.35,
+  },
+  /** M6 Stufe 1: Einstellungen (docs/specs/M6-klang-einstellungen.md 9–11), getrennt vom Spielstand gespeichert */
+  settings: {
+    key: 'driftholm.settings', version: 1, legacyInvertKey: 'driftholm.opt.invertPitch', saveDelay: 0.5, maxBytes: 4096,
+    /** Einmal-Hinweise (Komfort → „Hinweise zurücksetzen“ löscht alle Schlüssel mit diesem Präfix) */
+    hintPrefix: 'driftholm.hint.',
+    defaults: {
+      master: 80, fx: 100, music: 70, ambience: 90, bgAudio: false,
+      sensMouse: 1, sensPad: 1, sensTouch: 1, turretAim: 100, invertMouse: false, invertTouch: false, invertPad: false,
+      touchScale: 100, touchOpacity: 85, leftHanded: false, stickZone: 45, touchVibrate: 'light' as 'off' | 'light' | 'strong',
+      padDeadInner: 15, padCurve: 'standard' as 'linear' | 'standard' | 'fine', padVibrate: 60, padGlyphs: 'auto' as 'auto' | 'xbox' | 'ps' | 'neutral', swapSticks: false,
+      quality: 'auto' as 'auto' | 'low' | 'mid' | 'high' | 'custom', shake: 100, reduceMotion: false, dimFlashes: false, hitStop: true, showFps: false,
+    },
+    /** Empfindlichkeit: 13 Stufen, annähernd logarithmisch, 1,0 und 2,0 liegen genau auf dem Raster */
+    sensSteps: [0.25, 0.35, 0.5, 0.6, 0.7, 0.85, 1, 1.2, 1.4, 1.7, 2, 2.5, 3] as readonly number[],
+    /** Sichtfeld zu Fuß (Grad) */
+    fovRange: [55, 80] as readonly number[],
+    /** Menü: Wiederholung beim Halten (s), Ziehen über die Zeile (px je Schritt), Stick-Schwelle für Menü-Richtungen */
+    repeatDelay: 0.35, repeatRate: 0.08, dragPx: 28, stickThreshold: 0.5,
+    /** Bedienmaße (px): Zeilenhöhe, Tippfeld, Reiter einzeilig ab dieser Breite */
+    rowHeight: 48, minTap: 44, narrowTabs: 700,
+  },
+  /** M6 10.4: Grafikstufen. scale = Anteil von maxPixelRatio(Touch), shadow = Kantenlänge der Schattenkarte (0 = aus), fx = Effektdichte */
+  graphics: {
+    presets: { low: { scale: 0.6, shadow: 0, fx: 0.5 }, mid: { scale: 0.8, shadow: 1024, fx: 0.75 }, high: { scale: 1, shadow: 2048, fx: 1 } },
+    autoStart: { touch: 'mid', webgpu: 'high', webgl: 'mid' } as const,
+    /** Auto: geglättete Bildrate lowFor s unter lowFps (bei Begrenzung 30: lowFps30) → −step bis minScale; highFor s über highFps → +step (nie im Kampf) */
+    adapt: { lowFps: 50, lowFps30: 27, lowFor: 4, highFps: 58, highFor: 10, step: 0.1, minScale: 0.6 },
+    /** Bildratenbegrenzung: Standard auf Touch-Geräten (0 = aus); ein Bild wird übersprungen, wenn es um mehr als capSlackMs zu früh käme */
+    fpsCapTouch: 60,
+    capSlackMs: 2,
+    /** Auflösung im Menü 50–100 %, Schritt 10 */
+    scaleRange: [50, 100] as readonly number[],
+    /** FPS-Anzeige: Textwechsel höchstens alle … s */
+    fpsLabelInterval: 0.25,
+  },
+  /** M6 12 (Stufe 1): Kamerawackeln mit Obergrenze, Bewegungsreduktion, Blitze dämpfen */
+  feedback: {
+    /** Summe der Stöße je windowSec ≤ maxSum (1 = camera.shakeAngle), Überschuss verfällt; Schuss-Wackeln nach sustainAfter s Dauerfeuer × sustainMul; Zeitlupe × slowMul */
+    shake: { windowSec: 0.5, maxSum: 0.6, sustainAfter: 1, sustainMul: 0.5, sustainGap: 0.3, slowMul: 0.5, ring: 64 },
+    /** Bewegung reduzieren: Rückstoß-Kick, Boost-FOV, Kamerarollen im Gleiter, Windlinien (Faktoren) */
+    reduceMotion: { kickMul: 0.3, boostFov: 0, camRoll: 0, windLinesMul: 0.5 },
+    /** Blitze dämpfen: Aufhellung (Herzstein-Treffer, Kuppel) höchstens dieser Anteil */
+    dimFlash: 0.4,
   },
   render: {
     maxPixelRatio: 2,

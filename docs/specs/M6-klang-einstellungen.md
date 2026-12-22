@@ -847,3 +847,64 @@ Jede Stufe endet mit grünem `npm run typecheck`, `npm test`, `npm run test:e2e`
    drei Familien, eigene schlichte Zeichen.
 9. **Kamerawackeln** auch ohne Bewegungsreduktion um 30 % leiser als heute (Dauerfeuer)? Standard: nur Obergrenze + Dauerfeuer-
    Abschwächung, Grundwerte unverändert.
+
+---
+
+## 25. Umsetzungsnachweis Stufe 1 (Gerüst)
+
+**Entscheidungen des Leads:** alle offenen Fragen (24) mit dem Standard angenommen; zu Frage 8 ergänzt: Glyphen nur als eigene
+schlichte Zeichen, keine markenrechtlich geschützten Formsymbole nachbilden (betrifft Stufe 2).
+
+**Umgesetzt**
+| Bereich | Wo | Stand |
+|---|---|---|
+| Einstellungs-Speicher v1 (11.2): Standardwerte je Gerät, Härtung, Migration `driftholm.opt.invertPitch`, Speichern 0,5 s nach der letzten Änderung, `v` > 1 nur lesen, ≤ 4 KB | `src/systems/settings.ts` (DOM-frei) | ✓ |
+| Menü-Tafel mit Reitern Klang · Steuerung · Kamera · Grafik · Komfort · Info, Fußleiste „Zurück“/„Reiter zurücksetzen“ mit Rückfrage, Regler „− Wert +“ und Ziehen über die Zeile, Fokusrahmen 3 px Messing, Wiederholung 0,35 s/0,08 s | `src/ui/settingsMenu.ts`, `src/ui/texts.ts`, `src/style.css` | ✓ |
+| Pause als Liste „Weiter“/„Einstellungen“ (Tastatur ↑↓ Enter, Gamepad Steuerkreuz/A, Start setzt fort), Knopf „Gleiter-Nicken“ → Steuerung | `index.html`, `src/main.ts` | ✓ |
+| Neue Aktionen `menuLeft/Right`, `tabPrev/Next` (Umschalt+Tab als virtueller Code `ShiftTab`); Empfindlichkeit je Gerät, Y-Umkehr je Gerät, Zielen im Turm, Sichtfeld zu Fuß | `src/input/input.ts`, `src/camera/cameraRig.ts` | ✓ |
+| Busse Gesamt/Effekte(+UI)/Musik/Ambiente, Limiter, Regler `(p/100)²` mit 0,05-s-Rampe, Probe-Klang je Bus (≤ 1/0,25 s); Wind, Summen, Knarzen → Ambiente; Trommel → Musik; Horn → Effekte (nach dem Zeitlupen-Filter, wie bisher ungefiltert); Suspend im Hintergrund, „Ton im Hintergrund“, Wiederaufnahme nach Geste | `src/audio/audio.ts` | ✓ |
+| Grafikstufen Niedrig/Mittel/Hoch/Eigene + Auto nach Gerät, Schatten beim Schließen des Menüs, Bildratenbegrenzung (Touch 60), Auto-Anpassung der Auflösung | `src/systems/graphics.ts`, `src/main.ts` | ✓ |
+| Kamerawackeln: Faktor, Obergrenze 0,6 je 0,5 s, Dauerfeuer × 0,5 nach 1 s, Zeitlupe × 0,5; Bewegung reduzieren (Wackeln 0, Kick 30 %, Boost-FOV 0, Rollen 0, Windlinien ½); Blitze dämpfen; Treffer-Stopp schaltbar; FPS-Anzeige | `src/systems/feedback.ts`, `src/main.ts`, Views | ✓ |
+| Inhaltshinweis Startbildschirm (kurz) und Info-Reiter (ausführlich), Version/Commit | `index.html`, `src/ui/texts.ts`, `vite.config.ts` | ✓ |
+| Debug: `state().settings/settingsMenu/graphics/feedback`, `state().audio.{ctxState,buses,targets}`, `setSetting`, `resetSettings`, `settingsOpen/Close/Rects/FocusRow`, `addShake`, `flashTest`, `simulateFps`, `graphicsAdapt`, `audioStart` | `src/main.ts` | ✓ |
+
+**Tests:** Unit `tests/unit/settings.test.ts` (Standardwerte, Migration, Speichern, 20 manipulierte Stände E6, Wackel-Fenster R1,
+Auto-Anpassung E10). E2E `tests/e2e/m6.spec.ts` (E1, E2/Z8 nur Tastatur und nur Gamepad, E5, E9–E12, K2, R1, R6, R7, T1, T2, T6,
+Z6 bei 1280 × 720) und `tests/e2e/m6-touch.spec.ts` (TT1/TT3, Z6, R6, E11 bei 640 × 360, 844 × 390, Pixel 7 quer 863 × 360,
+915 × 412, Pixel 7 hoch 412 × 839, 412 × 915). Screenshots `tests/e2e/screenshots/m6-*`.
+
+**Abweichungen (begründet)**
+1. **Empfindlichkeit:** 13 feste, annähernd logarithmische Stufen (`settings.sensSteps`, Verhältnis 1,17–1,43) statt exakt
+   geometrischer Teilung – nur so liegen der Standard 1,0 und der Prüfwert 2,0 (E8) genau auf dem Raster.
+2. **Belegungen** (`controls.keys/pad`) sind im Format v1 enthalten und werden gehärtet (unbekannte Aktionen, gesperrte/ungültige
+   Codes, höchstens zwei Felder, nur Abweichungen), aber erst in Stufe 2 angewendet und belegbar. Doppelte Codes werden beim
+   Laden vorerst kontextunabhängig aufgelöst (spätere Belegung gewinnt); die kontextgenaue Prüfung (11.1) kommt mit Stufe 2.
+   Der Reiter **Steuerung** enthält in Stufe 1 nur den Gleiter (Nicken, Auto-Ausrichten).
+3. **Effektdichte** ist Teil der Stufen und des Formats, die Menüzeile erscheint erst mit dem Partikel-Budget (Stufe 4) – eine
+   Zeile ohne Wirkung wäre im Playtest irreführend.
+4. **Auto-Anpassung der Auflösung** ist schon in Stufe 1 enthalten (E10 steht im Testplan der Stufe 1). Im Testmodus (`?test`)
+   ist sie aus, weil SwiftShader dauerhaft unter 50 FPS liegt; Debug `graphicsAdapt(true)` + `simulateFps(n)`. Die ruhige
+   Zeit für das Hochstufen zählt erst nach dem Kampf (nicht im Kampf angesammelt).
+5. **Pegel:** Mit den Standardreglern (Gesamt 80 %, Musik 70 % bei Grundpegel 0,45) ist alles um ≈ 4 dB leiser als in M5, die
+   Kampftrommel (jetzt Musik) um ≈ 13 dB – so wie 7.1 es vorsieht. Feinabstimmung des Trommelpegels gehört zur Musik (Stufe 3);
+   Stellschraube 15.1 Nr. 1.
+6. **Blitze dämpfen** wirkt in Stufe 1 auf die vorhandenen Aufhellungen (Herzstein-Treffer, Kuppel ≤ 40 %); den Explosions-Blitz
+   gibt es erst in Stufe 4. Ein Vollbild-Blitz existiert nicht.
+7. **Pause:** „Bestätigen“ (Enter, Leertaste, E, A) wählt den markierten Eintrag; bisher setzten nur P/Start/A fort. Ducking in
+   der Pause (7.3, −6 dB) und „Suspend nach 30 s Pause“ (8.2) folgen mit dem Mischpult in Stufe 3.
+8. **Bestehender Test angepasst:** `m31.spec.ts` E21 bediente den entfernten Knopf `#opt-invert`; er nutzt jetzt den Schalter im
+   Menü (Ablauf und Erwartungen sonst gleich). Der Hinweistext „umstellbar im Pausemenü“ bleibt (Pause → Einstellungen).
+9. **FPS-Anzeige** sitzt unter dem Trefferzähler (oben rechts) – dort überlappt sie weder Zeitschalter noch Fahrthebel.
+
+**Messwerte (lokal, Chromium/SwiftShader, `?test&webgl`)**
+| Ziel | Messung |
+|---|---|
+| Z4 Download | Bundle gzip 2 044,1 → 2 055,0 KB (**+10,9 KB** für Stufe 1; Budget M6 gesamt ≤ 30 KB), keine Audiodateien |
+| Z6 Bedienmaße | kleinstes Steuerelement **44 px** bei 640 × 360, 844 × 390, 863 × 360, 915 × 412, 412 × 839, 412 × 915, 1280 × 720; keine Überlappung, aktiver Reiter sichtbar |
+| Z8 ohne Maus | 24 Zeilen in 6 Reitern nur mit Tastatur und nur mit Gamepad geändert (+ Fußleiste/Rückfrage) |
+| Z9/K2 | Musik 0 % ⇒ Musik-Bus 0 nach Rampe, Effekte-Bus unverändert 1,0; Effekte 0 % und Ambiente 0 % ⇒ < 0,001 |
+| Z10 | kein AudioContext vor der Geste; `hidden` ⇒ `suspended` nach ≈ 7 ms |
+| E10 | Auto-Anpassung bei 20 FPS: −10 % nach 250 Bildern (4,2 s); 12 s Kampf bei 60 FPS ⇒ kein Hochstufen |
+| R1 | 10 Stöße à 0,35 in 0,5 s ⇒ `shakeSum` = 0,60; Wackeln 0 % ⇒ Stärke 0 |
+| R7 | Blitze dämpfen ⇒ Herzstein 0,40, Kuppel 0,37 (ohne: 1,0) |
+| Balance | `npm run balance` gegen ca00014: Ausgabe zeilenweise identisch (bit-identisch) |
