@@ -187,14 +187,15 @@ it('M5 V8–V12: Mission 3 „Schleierpass“ – Fahrthebel-Regeln', { timeout:
   const fixed = [drift, cruise, full];
   const v9 = fixed.every((q) => q.heart <= rhythm.heart - 0.1 || q.won <= rhythm.won - 2);
   const v9lead = fixed.every((q) => q.heart <= rhythm.heart - 0.1);
-  const v10 = dash.won <= 7 && dash.arrive <= 180;
+  const V10_ARRIVE = 200; // Lead-Entscheidung (Spezifikation 26, Tabelle V10): Ankunft ≤ 200 s statt 180 s
+  const v10 = dash.won <= 7 && dash.arrive <= V10_ARRIVE;
   const v11 = drift.won >= 8 && drift.loot >= 1.5 * dash.loot;
   const v9full = full.won <= 7, v11drift = drift.won >= 8, v8drift = drift.arrive <= 420;
   const v12 = SEEDS.length - passive.won >= 7;
   console.log([
     ...[rhythm, drift, cruise, full, dash, passive, lead].map((q) => `[M5] ${lineP(q)}`),
     `[M5] V8 ${v8 ? 'erfüllt' : 'VERFEHLT'} (Sieg ${rhythm.won === SEEDS.length ? '✓' : '✗'}, Herz ${rhythm.heart >= 0.45 && rhythm.heart <= 0.75 ? '✓' : '✗'}, Ankunft ${rhythm.arrive >= 200 && rhythm.arrive <= 320 ? '✓' : '✗'}) · V9 ${v9 ? 'erfüllt' : 'VERFEHLT'} (Lead: ≥ 10 Pp gegen jede feste Stufe ${v9lead ? 'erfüllt' : 'VERFEHLT'})`,
-    `[M5] V10 ${v10 ? 'erfüllt' : 'VERFEHLT'} (dash Sieg ${dash.won}/10 ${dash.won <= 7 ? '✓' : '✗'}, Ankunft ${f(dash.arrive)} s ${dash.arrive <= 180 ? '✓' : '✗'}) · Lead „immer Volle Fahrt“ ${full.won}/10 ${v9full ? '✓' : '✗'} · Treiben ${drift.won}/10 ${v11drift ? '✓' : '✗'}, Ankunft ${f(drift.arrive)} s ${v8drift ? '≤ 420 ✓' : '> 420 ✗'} · V11 ${v11 ? 'erfüllt' : 'VERFEHLT'} · V12 ${v12 ? 'erfüllt' : 'VERFEHLT'}`,
+    `[M5] V10 ${v10 ? 'erfüllt' : 'VERFEHLT'} (dash Sieg ${dash.won}/10 ${dash.won <= 7 ? '✓' : '✗'}, Ankunft ${f(dash.arrive)} s ≤ ${V10_ARRIVE} ${dash.arrive <= V10_ARRIVE ? '✓' : '✗'}) · Lead „immer Volle Fahrt“ ${full.won}/10 ${v9full ? '✓' : '✗'} · Treiben ${drift.won}/10 ${v11drift ? '✓' : '✗'}, Ankunft ${f(drift.arrive)} s ${v8drift ? '≤ 420 ✓' : '> 420 ✗'} · V11 ${v11 ? 'erfüllt' : 'VERFEHLT'} · V12 ${v12 ? 'erfüllt' : 'VERFEHLT'}`,
   ].join('\n'));
 });
 

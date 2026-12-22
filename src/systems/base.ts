@@ -753,15 +753,6 @@ export class BaseSim {
   /** Passt ein Relikt in Gürtel oder Truhe? */
   canStore(key: RelicKey): boolean { return this.belt.canAdd(key) || (this.vaultSocket() >= 0 && this.vault.canAccept(key)); }
 
-  /** M5 8.2 Plünderung: Anteil des Speichers geht verloren (Guthaben anteilig). Gibt die Menge zurück. */
-  plunder(share: number): number {
-    const take = Math.max(0, Math.min(1, share)) * this.stored;
-    const k = this.stored > 1e-9 ? (this.stored - take) / this.stored : 0;
-    this.stored -= take;
-    for (const c of this.circles) c.credit *= k;
-    return take;
-  }
-
   /**
    * M5 QA F2: Plünderung mit festem Ziel `want` (E): nimmt bis zu `want` aus dem Speicher (Guthaben anteilig); fehlen mehr als
    * `restMin` E, wird ersatzweise ein Relikt genommen – zuerst aus der Truhe, sonst aus dem Gürtel, jeweils die häufigste Art
