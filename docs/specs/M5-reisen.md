@@ -391,6 +391,9 @@ in den Ruhestücken, Treiben/Abwehr im Gefecht.
 
 Richtung: Kurs der Passage ist 0° (Darstellung); 180° = von hinten (Verfolger), 0° = von vorn (Torwache). Gegner-Pool 24 wie M4.
 
+**Stand nach 26 (QA-Nachbesserung):** Welle 5 entfällt (vier Wellen + Tor); ihr Relikt **Glut-Schildpylon** kommt mit Welle 4 (dazu
+weiter +30 E). Begründung und Messung in 26.2.
+
 **Stand nach 25 (Balance Fahrthebel):** `at` 35 / 120 / 160 / 200 / 250 s (Inhalte W1–W5 wie 13.5); Torwelle 0 s · 0° · 4 S + 6 B und
 5 s · 330° · 2 S + 6 B, beide aus 130 m (Torwache an den Torfelsen), Härte 1,5; dazu die **Verfolger**: ab 1:35 Fahrzeit je 12 s
 +1 Bomber (höchstens +6, 10 s nach Beginn aus 180°, 130 m), Härte +0,04 je Stufe – 18 bis 24 Räuber. Drehen in der Passage alle
@@ -1261,3 +1264,64 @@ Gegnerzahl). Wir übernehmen davon nur die Mechanik und machen sie **lesbar stat
 der Torwache steht in der Wellenzeile, jede Stufe meldet sich mit einem Toast. Keine Namen, Figuren, Orte oder Darstellung aus
 bestehenden Spielen; „Torwache“, „Verfolger“, „Schleierpass“ sind eigene Begriffe (Tabelle 15 um eine Zeile ergänzt).
 
+
+---
+
+## 26. QA-Nachbesserung (Befunde F1–F10 aus `docs/qa/M5.md`, Lead-Entscheidungen; Gameplay-Engineer)
+
+### 26.1 Behebung je Befund
+| # | Lead-Entscheidung | Umsetzung | Nachweis |
+|---|---|---|---|
+| F1 (major) | Herz bleibt nach der Plünderung bis zum Ende der Nebenwelle ≥ `plunderAt`; Bomben in der Luft verpuffen harmlos, Räuber drehen ab | `Mission.checkPlunder`: `CombatSim.fizzle(wave)` löscht Bomben und Bolzen der Räuber (Ereignis `fizzle` → kleiner Rauch-/Funkenhauch, `combatView.fx.fizzle`, kein Knall, kein Schaden), `allLeave`, dazu `holdHeart(wave, plunderAt · HP)`: Untergrenze im Schadens-Pfad, solange Räuber dieser Welle fliegen oder Geschosse von ihnen unterwegs sind (hebt sich in `CombatSim.step` selbst auf). Gleiche Logik im Harness | Unit `m5qafix` (2), E2E QA5-7: Herz nach der Plünderung min **160 HP = 20 %** (vorher 1 HP) |
+| F2 | Beute = 40 % des Speichers **bei Angriffsbeginn**; fehlt Energie, ersatzweise **ein** Relikt (Truhe vor Gürtel, die häufigste Art, Gleichstand die billigere = Kristall), sonst entfällt der Rest; Toast nennt genau, was weg ist, nie „0 E“ | `Mission.plunderBase` (Speicher beim Start des Angriffs; Neuladen beginnt ab der Vorwarnung neu → kein Ausnutzen), `BaseSim.plunderLoot(want, restMin)` + `commonestRelic`, `travel.ambush.plunderRestMin` 1 E; Ereignis `sideEnd.plunderRelic`; Toast `plunderText`: „Die Räuber plündern 32 E und 1 Kristall-Windrad“ / „… 56 E und drehen ab“ / „… 1 Glut-Schildpylon und drehen ab“ / „Die Räuber finden nichts und drehen ab“ | Unit `m5qafix` (4), `ambush` R30 angepasst; E2E QA5-8 („plündern 1 E und 1 Kristall-Windrad“) |
+| F3 | Ankunftsschätzung mit der Geschwindigkeit der gewählten Stufe (Rampe), nie 0 als Divisor | `Voyage.etaTo(m, dock)`: Zielgeschwindigkeit der Stufe bei jetziger Versorgung, Anfahr-Rampe aus dem Stand (am Tor/beigedreht ramp 0), Ablegen-Rest, „Ankunft“ + Anlegen; mindestens `drive.etaMinSpeed` 1 m/s | Unit (alle drei Stufen aus dem Stand am Tor, Abweichung < 15 %); E2E QA5-11: **„Ankunft in 0:49“, real 48,5 s** (vorher 2:30 bei 48 s) |
+| F4 | Touch „Wache 18“ statt „Tor 18“ | Touch-Wellenzeile „… · Wache 18“, Zeitlupe „… · Tor in 1:55 · Wache 19“ | E2E QA5-T3 (3 Größen), TT3 |
+| F5 | Antriebs-Zeile in der Zeitlupe in allen Stufen inkl. Treiben | Zeile, solange eine Fahrt läuft; ohne Bedarf (Treiben, beigedreht) steht die Stufe statt der Versorgung: „Antrieb: Treiben · 4,0 m/s · Tor in 3:54 · Torwache 18 · wächst in 1:23“ | E2E QA5-10b |
+| F6 | Aufgeklappte Weiche verdeckt die Wellenzeile nicht | Desktop: Liste 34 px unter der Weiche (unter Wellenzeile und Zeit-Hinweis), Touch unverändert (Liste liegt dort links unter der Weiche) | E2E QA5-10c (Desktop: Liste ab y 80, Wellenzeile y 50–66; sichtbarer Text frei von Liste und Medaillon), QA5-T3 (640×360, 863×360, 844×390: Text der Wellenzeile frei von Liste und Medaillon) |
+| F7 | Vor dem Wachsen „Wache wächst in m:ss“ (Desktop ausgeschrieben, Touch kurz), danach „+1 in …“ | Desktop Wellenzeile und Zeitlupe „Torwache 18 · wächst in 1:23“, danach „Torwache 19“ bzw. Zeitlupe „Torwache 19 · +1 in 0:12“. Touch: Zeitlupe „Wache wächst in 1:23“, danach „Wache 19“; die Touch-Wellenzeile bleibt bei „Wache 18“ – mit Frist lief ihr Text bei 640 px unter das Herz-Medaillon (Bildschirmfoto der ersten Fassung) | E2E QA5-10c, QA5-T3 |
+| F8 | Händler-Zeile verkauft, solange Platz ist; Auszahlung bis zur Grenze, Zeile nennt den Betrag; bei 0 Platz grau „Speicher voll“; kein Ausnutzen über Neuladen | `sellPay(price, stored, capacity)` (ganze E bis zur Grenze) in Zeile und Handel; „verkaufen → +10 E (Speicher fast voll)“; der Verkauf zählt wie jeder in `sold` (gespeichert) | Unit `m5qafix`, `trader` R25 angepasst |
+| F9 | D–E nach dem Sieg ohne „Mission 3“ | Gegend `passageDone` („Passage: befahren · ruhige Fahrt“), gilt nach dem Sieg in der Mission des Teilstücks | E2E QA5-9 (Karte an D, E gewählt) |
+| F10 | „Leb wohl“ grau mit Grund, solange die Figur auf dem Floß steht | `TraderCtx.leaveBlock` = Grund aus `continueReason()` („Erst auf die eigene Insel zurück“), Zeilen-Signatur enthält ihn | Unit `m5qafix`, E2E QA5-6 |
+
+### 26.2 Zusatz: Welle 5 entfällt
+**Messung** (Harness neu: `passage.waveTimes` = Fahrzeit bei Vorwarnung und Ende je Welle; Seeds 1–10, M3-Insel wie 13.6):
+`fixed:drift` W1 20–51 s · W2 105–143 s · W3 153–212 s · **W4 222–294 s · Tor 294 s** (10/10 gleich ± 1 s); `fixed:cruise` W1, W2, Tor 143 s;
+`rhythm` nur W1, Tor 104 s. Welle 4 läuft bei „Treiben“ bis zur Ankunft am Tor; die Vorwarnung von Welle 5 käme frühestens bei
+W4-Ende + `minGap` = 304 s – nach dem Tor. Eine frühere `at` hilft nicht (W5 bei 250/230/220 s und W4 bei 190 s gemessen: jeweils
+4 Wellen, identische Werte), weil die Wellen bei Treiben schon lückenlos aufeinander folgen (`minGap`). Welle 5 erreichbar zu machen
+hieße, die Passage für Treiben zu verlängern (Ankunft > 420 s, gegen 13.6) oder die Wellen zu verkürzen (gegen V8–V12).
+**Entscheidung:** Welle 5 entfällt (Mission 3 = 4 Wellen + Tor, Torwelle ist jetzt Welle 5/5); ihr Relikt **Glut-Schildpylon** kommt
+mit **Welle 4**, der letzten regelmäßig erreichten Welle (+30 E bleiben). Nicht auf den Torsieg: dann bekäme ihn jede Spielweise und
+„wer langsam fährt, erbeutet mehr“ (9.1) verlöre sein zweites Relikt; Treiben hat ohnehin das schwächste Herz nach dem Tor.
+Spieler, die mit bemanntem Turm schneller räumen, erreichten Welle 5 bisher gelegentlich (E2E T8b mit sofortigem Abschuss) – sie
+bekommen den Pylon jetzt eine Welle früher.
+
+### 26.3 Messwerte danach (`npm run balance`, Seeds 1–10)
+| # | Ergebnis | Ziel |
+|---|---|---|
+| V1 | `m31`, `m4`, `sweep`: 168 Messzeilen **zeichengleich** zu 5999130 (sortiert, Worktree) | bitgleich ✓ |
+| V4 | aktiv Sieg 10/10, Herzverlust Ø 12,4 %, Dauer Ø 69,8 s, Speicher-Ende min 56,7 % (unverändert) | ✓ |
+| V5 | passiv Plünderung **5/10**, Herz min 20,0 %; Beute jetzt je Plünderung 4–40 E **+ 1 Relikt** (Kristall-Geschützturm aus dem Gürtel; vorher 0–2 E) | 2–6/10 ✓ |
+| V4/V5 nach 3 Teilstücken | aktiv 10/10, 0 geplündert, 15,3 %; passiv 10/10 geplündert (Info, unverändert) | ✓ |
+| V8 | `rhythm` 10/10, Herz nach Tor 71,5 %, Ankunft 206 s, Tor 104 s | ✓ |
+| V9 (Lead) | Treiben 30,7 % (−40,8 Pp), Fahrt 45,4 % (−26,1 Pp), Volle Fahrt 2,9 % (−68,6 Pp, 3/10) | ≥ 10 Pp gegen jede feste Stufe ✓ |
+| V10 | `dash` 3/10, Ankunft 197 s (Lead: ≤ 200 s gilt) | ✓ |
+| V11 | Treiben 10/10, Beute 238 E = 3,7 × `dash`, Ankunft 415 s; Relikte/Kniffe 4 (vorher 3: der Glut-Schildpylon kommt jetzt an) | ✓ |
+| V12 | passiv verloren 10/10 (jetzt in Welle 5 = Torwelle) | ✓ |
+| V13 | (a) 10/10 enden (Niederlage in der Torwelle), (b) Herz gehalten: Ankunft 10/10, Ø 223 s | ✓ |
+| V15 | E2E T8b: Tick in der letzten Welle vor dem Tor (W4, 10 Räuber, 4 m/s) 0,55–0,68 ms; Torwelle (T8) 0,45 ms | ≤ 1,5 ms ✓ |
+
+Alle Herz-/Zeitwerte V8–V13 sind gegenüber 13.6 **unverändert** (Welle 5 wurde nie erreicht; die Torwelle heißt nur Welle 5 statt 6).
+
+### 26.4 Tests
+- Unit neu: `tests/unit/m5qafix.test.ts` (11: F1 ×2, F2 ×4, F3 ×2, F8, F10, Wellenplan); angepasst `ambush` R30 (Bezug Angriffsbeginn),
+  `trader` R25 (grau erst ohne Platz).
+- E2E: `test.fail` von QA5-7 (F1), QA5-8 (F2), QA5-10b (F5), QA5-10c (F6), QA5-11 (F3), QA5-T3 (F4) entfernt; QA5-T3 läuft jetzt auf
+  drei Touch-Größen und prüft den **sichtbaren Text** der Wellenzeile gegen Liste und Medaillon (Range-Box), QA5-10c ebenso auf
+  Desktop; QA5-6 prüft „Leb wohl“ grau (F10), QA5-9 die Karte nach dem Sieg (F9), QA5-8 den Toast-Wortlaut (F2). `m5-m3` T8/T8b und
+  TT3 an vier Wellen bzw. „Wache“ angepasst.
+
+### 26.5 Läufe nach der letzten Code-Änderung
+`npm run typecheck` ✓ · `npm test` **368/368** (26 Dateien) · `npm run balance` **11/11** (Werte 26.3; V1 zeichengleich) · volle E2E-Suite
+lokal ohne `CI` in **einem** Lauf mit Playwrights eigenem `webServer` (Build + Vorschau, danach beendet): **228/228 bestanden**
+(32,5 min, 4 Worker), keine `test.fail`-Markierungen mehr in den M5-QA-Specs.
