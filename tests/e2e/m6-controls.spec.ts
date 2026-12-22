@@ -5,9 +5,14 @@
  */
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { test, expect, type Page } from '@playwright/test';
-import { SHOTS, type S, boot, reload, st, adv, call, press, release, tap, log, enterTurret, fakePad, padSet } from './m3-qa-helpers';
+import { SHOTS, type S, boot, reload, st, adv, advQ, call, press, release, log, enterTurret, fakePad, padSet } from './m3-qa-helpers';
 import { checkTabLayout } from './m6-helpers';
 
+/**
+ * Tipp ohne Zeichnen: Menü und Spiel lesen Eingaben im Spielschritt. Mit Zeichnen je Tipp (SwiftShader) lief T5 auf dem
+ * CI-Läufer an die 150-s-Grenze; gezeichnet wird weiter mit adv() (Sprung-/Laufmessung, vor Screenshots).
+ */
+const tap = async (page: Page, code: string) => { await press(page, code); await advQ(page, 1); await release(page, code); await advQ(page, 1); };
 const rects = (page: Page): Promise<S> => call(page, 'settingsRects');
 const rowIndex = async (page: Page, id: string) => (await rects(page)).rows.findIndex((r: S) => r.id === id);
 const keys = async (page: Page) => (await st(page)).settings.controls;
@@ -22,7 +27,7 @@ async function focusRow(page: Page, id: string) {
 
 test.describe('M6 Stufe 2 – Belegen (Desktop)', () => {
   test('T5/E3/E4/Z8 Tastatur: Benutzen auf F (kein Konflikt), auf Leertaste → Tauschen, gesperrte Codes, Spielen mit neuer Belegung, Hinweise, Neuladen, Zurücksetzen', async ({ page }) => {
-    test.setTimeout(150_000);
+    test.setTimeout(240_000);
     const errors = await boot(page);
     await tap(page, 'KeyP');
     await tap(page, 'ArrowDown'); await tap(page, 'Enter');
@@ -39,6 +44,7 @@ test.describe('M6 Stufe 2 – Belegen (Desktop)', () => {
     await tap(page, 'Enter');
     expect((await rects(page)).capture).toEqual({ row, slot: 1 });
     await expect(page.locator(`#settings .st-row[data-id="kb.interact"] .st-key.listen`)).toHaveCount(1);
+    await adv(page, 1);
     await page.screenshot({ path: `${SHOTS}/m6-controls-listen-1280x720.png` });
     await tap(page, 'KeyF');
     expect((await rects(page)).capture).toBeNull();
@@ -64,6 +70,7 @@ test.describe('M6 Stufe 2 – Belegen (Desktop)', () => {
     r = await rects(page);
     expect(r.conflict).toMatchObject({ row, code: 'Space', action: 'jump', context: 'foot', fixed: false, swap: true });
     await expect(page.locator('#settings .st-row[data-id="kb.interact"] .st-msg')).toHaveText('Leertaste ist schon „Springen / Jetpack“ (Zu Fuß). Tauschen?');
+    await adv(page, 1);
     await page.screenshot({ path: `${SHOTS}/m6-controls-conflict-1280x720.png` });
     // ← → wechselt zwischen Tauschen/Abbrechen, Enter wählt
     await tap(page, 'ArrowRight');

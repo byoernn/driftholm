@@ -1,6 +1,7 @@
 import { TUNING } from '../config/tuning';
 import { Sfx } from './audio';
 import { R, makeNoise } from './bake';
+import { rng } from '../core/math';
 
 /**
  * M6 17 (Stufe 3): Hörproben und Messung über die Debug-API.
@@ -9,7 +10,9 @@ import { R, makeNoise } from './bake';
  */
 export function renderRecipe(id: string, v = 0, rate = 1): Promise<AudioBuffer> {
   const rc = R[id], sr = TUNING.audio.bake.rate, c = new OfflineAudioContext(1, Math.ceil((rc.l / rate + 0.05) * sr), sr);
-  rc.f({ c, o: c.destination, t: 0, z: makeNoise(c, TUNING.audio.bake.seed), r: Math.random, p: rate }, v);
+  // gebackene Rezepte mit dem Zufall der Bäckerei (Variante 0 = genau der gespielte Klang), live gespielte mit Math.random wie im Spiel
+  const B = TUNING.audio.bake, r = rc.n > 0 ? rng(B.seed + id.length * 31 + id.charCodeAt(0)) : Math.random;
+  rc.f({ c, o: c.destination, t: 0, z: makeNoise(c, B.seed), r, p: rate }, v);
   return c.startRendering();
 }
 

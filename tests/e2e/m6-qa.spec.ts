@@ -450,7 +450,11 @@ test.describe('QA M6 – Reiter zurücksetzen ohne Maus', () => {
       const K = dev === 'kb'
         ? { up: 'ArrowUp', down: 'ArrowDown', left: 'ArrowLeft', right: 'ArrowRight', ok: 'Enter', next: 'KeyE', back: 'Escape', pause: 'KeyP' }
         : { up: 'Pad12', down: 'Pad13', left: 'Pad14', right: 'Pad15', ok: 'Pad0', next: 'Pad5', back: 'Pad1', pause: 'Pad9' };
-      const k = (c: string) => (dev === 'pad' ? padTap(page, Number(c.slice(3))) : tap(page, c));
+      // Tipps ohne Zeichnen (Menü liest Eingaben im Spielschritt): mit Zeichnen lief der Test auf dem CI-Läufer über 4 min
+      const k = async (c: string) => {
+        if (dev === 'pad') { await padSet(page, { buttons: { [Number(c.slice(3))]: true } }); await advQ(page, 1); await padSet(page, {}); await advQ(page, 1); }
+        else { await press(page, c); await advQ(page, 1); await release(page, c); await advQ(page, 1); }
+      };
       // eine Belegung vorab (soll den Klang-Reset überleben)
       expect(await call(page, 'rebind', 'jump', 0, 'KeyJ')).toMatchObject({ ok: true });
       // Wert eines späteren Reiters (Kamera) – darf erst beim Kamera-Reset zurückgehen
