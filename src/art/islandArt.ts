@@ -115,7 +115,7 @@ export function artIsland(data: IslandData, seed: number) {
   const tipX = Math.cos(tipA) * tipOff, tipZ = Math.sin(tipA) * tipOff;
   const lobe = (a: number) => 0.5 + 1.5 * ringN(noise, a, 1.6, 21);
   const cliffH = (a: number) => (2.2 + 3.4 * ringN(noise, a, 3.1, 37)) * size + 0.6;
-  const yTop = (a: number) => T.rimY(a) - 0.75;
+  const yTop = (a: number) => T.rimY(a) - 0.5;
   /** Körperpunkt ohne Verschiebung: Bruchwand (u < 0) bzw. Körper (u 0..1) */
   const bodyAt = (a: number, u: number, out: number[]) => {
     const e = T.edge(a), ca = Math.cos(a), sa = Math.sin(a);
@@ -145,14 +145,14 @@ export function artIsland(data: IslandData, seed: number) {
     const a = Math.atan2(dz, dx);
     const st = stratum(y + (ringN(noise, a, 4, 3) - 0.5) * 0.6);
     const L0 = st.i;
-    const bc = (a * Math.max(rad, 1)) / 3.1;
+    const bc = (a * Math.max(rad, 1)) / 2.2;
     const bi = Math.floor(bc + (L0 % 2) * 0.5);
     const bh = hash2(bi, L0, seed), bh2 = hash2(bi, 7, seed);
     const fr = Math.min(1, Math.max(0, st.fr + (bh2 - 0.5) * 0.25));
-    const ledge = A.ledge * (smooth(0, 0.07, fr) * Math.pow(1 - fr, 1.2) - 0.3);
+    const ledge = A.ledge * 1.4 * (smooth(0, 0.07, fr) * Math.pow(1 - fr, 1.2) - 0.3);
     const fb = bc + (L0 % 2) * 0.5 - bi;
-    const joint = smooth(0.1, 0.0, Math.min(fb, 1 - fb)) * 0.3;
-    const block = (bh - 0.5) * 0.55;
+    const joint = smooth(0.12, 0.0, Math.min(fb, 1 - fb)) * 0.45;
+    const block = (bh - 0.5) * 0.8;
     const cr = Math.abs(fbm2(noise, a * 5, y * 0.04 + 40, 3) * 2 - 1);
     const crev = A.crevice * smooth(0.12, 0.0, cr);
     const hol = smooth(0.6, 0.78, fbm2(noise, a * 2.2 + 9, y * 0.09, 3));
@@ -172,7 +172,7 @@ export function artIsland(data: IslandData, seed: number) {
   const tR = ART.tile.rock, tS = ART.tile.soil;
   const cols = far ? 48 : Math.round(Math.min(192, Math.max(64, data.radius * 6.4)) / 8) * 8;
   const nU = Math.max(2, Math.round((TAU * data.radius * 0.7) / tR));
-  const soilRows: [number, number][] = [[0.32, -0.1], [0.24, -0.42], [0.06, -0.78]];
+  const soilRows: [number, number][] = [[0.32, -0.1], [0.22, -0.3], [0.06, -0.52]];
   const cliffRows = far ? 2 : 6, bodyRows = far ? 7 : Math.round(10 + 14 * size);
   const rows: number[] = [];
   for (let k = 0; k <= cliffRows; k++) rows.push(-1 + k / cliffRows);
@@ -373,22 +373,24 @@ function treeShape(k: number) {
     kit.add(taperTube(p, [0.09, 0.06, 0.025], 6), 'bark', { uv: 'keep', tint: '#d8cbbb' });
   }
   const trunk = kit.finish({ ground: 0 }).geometry;
-  // Kronen-Blobs (lokal um den Kronenmittelpunkt)
-  const blobs: [number, number, number, number][] = [[0, 0, 0, 1.05]];
-  const m = 6 + Math.floor(r() * 3);
+  // Kronen-Büschel (lokal um den Kronenmittelpunkt): lockere Schale aus kleinen Blattbüscheln, innen zwei Kerne
+  const blobs: [number, number, number, number][] = [];
+  const m = 13 + Math.floor(r() * 4);
   for (let i = 0; i < m; i++) {
-    const a = (i / m) * Math.PI * 2 + r() * 0.6;
-    const d = 0.55 + r() * 0.4, y = (r() - 0.35) * 0.9;
-    blobs.push([Math.cos(a) * d, y, Math.sin(a) * d, 0.48 + r() * 0.3]);
+    const y = -0.55 + 1.35 * ((i + 0.5) / m) + (r() - 0.5) * 0.2;
+    const ring = Math.sqrt(Math.max(0.05, 1 - Math.pow((y - 0.15) / 0.95, 2)));
+    const a = i * 2.39996 + r() * 0.5;
+    const d = (0.7 + r() * 0.35) * ring;
+    blobs.push([Math.cos(a) * d * 1.05, y, Math.sin(a) * d * 1.05, 0.34 + r() * 0.2]);
   }
-  blobs.push([(r() - 0.5) * 0.3, 0.75, (r() - 0.5) * 0.3, 0.62]);
+  blobs.push([0.1, 0.05, -0.1, 0.55], [-0.15, 0.45, 0.1, 0.5]);
   const blobGeo = (seed: number, detail: number) => {
     const g = new THREE.IcosahedronGeometry(1, detail);
     const p = g.attributes.position;
     for (let i = 0; i < p.count; i++) {
       const x = p.getX(i), y = p.getY(i), z = p.getZ(i);
-      const s = 1 + (n(x * 2.1 + seed, z * 2.1 + y * 1.7) - 0.5) * 0.38;
-      p.setXYZ(i, x * s, y * s * 0.85, z * s);
+      const s = 1 + (n(x * 2.6 + seed, z * 2.6 + y * 1.9) - 0.5) * 0.6;
+      p.setXYZ(i, x * s, y * s * 0.8, z * s);
     }
     g.computeVertexNormals();
     return g;
@@ -398,15 +400,22 @@ function treeShape(k: number) {
 
 function crownGeo(shape: ReturnType<typeof treeShape>, tint: string): THREE.BufferGeometry {
   const kit = new Kit(3);
-  shape.blobs.forEach(([x, y, z, s], i) => kit.add(shape.blobGeo(i * 3.1, i === 0 ? 2 : 1), 'leaves', { pos: [x, y, z], scale: [s, s, s], tint, vary: 0.1 }));
-  const { geometry } = kit.finish({ ground: null, aoScale: 0.9 });
-  // Licht von oben: Kronenoberseite heller und wärmer, Unterseite kühl-dunkel
+  shape.blobs.forEach(([x, y, z, s], i) => kit.add(shape.blobGeo(i * 3.1, 1), 'leaves', { pos: [x, y, z], scale: [s, s, s], tint, vary: 0.14, occlude: false }));
+  const { geometry } = kit.finish({ ground: null, aoScale: 0.6 });
+  // Licht wie bei einer Wolke: Normalen zur Kronenmitte hin gemittelt (weiche Rundung), oben heller/wärmer, innen dunkler
   geometry.computeBoundingBox();
   const bb = geometry.boundingBox!;
-  const P = geometry.attributes.position, Cc = geometry.attributes.color;
+  const P = geometry.attributes.position, Cc = geometry.attributes.color, N = geometry.attributes.normal;
+  const cy = (bb.min.y + bb.max.y) / 2;
   for (let i = 0; i < P.count; i++) {
-    const t = (P.getY(i) - bb.min.y) / (bb.max.y - bb.min.y);
-    const k = mixn(0.68, 1.12, Math.pow(t, 0.8));
+    const x = P.getX(i), y = P.getY(i), z = P.getZ(i);
+    const l = Math.hypot(x, y - cy, z) || 1;
+    const nx = N.getX(i) * 0.35 + (x / l) * 0.65, ny = N.getY(i) * 0.35 + ((y - cy) / l) * 0.65, nz = N.getZ(i) * 0.35 + (z / l) * 0.65;
+    const nl = Math.hypot(nx, ny, nz) || 1;
+    N.setXYZ(i, nx / nl, ny / nl, nz / nl);
+    const t = (y - bb.min.y) / (bb.max.y - bb.min.y);
+    const inner = Math.min(1, l / 1.0);
+    const k = mixn(0.62, 1.1, Math.pow(t, 0.8)) * mixn(0.7, 1, inner);
     Cc.setXYZ(i, Cc.getX(i) * k * mixn(0.9, 1.05, t), Cc.getY(i) * k, Cc.getZ(i) * k * mixn(1.05, 0.9, t));
   }
   return geometry;

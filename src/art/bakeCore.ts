@@ -8,7 +8,7 @@ import { ART } from './config';
  */
 
 /** Ausgabe eines Pixel-Generators (Farben sRGB 0..1) */
-interface Px { r: number; g: number; b: number; h: number; rough: number; ao: number; metal: number }
+interface Px { r: number; g: number; b: number; h: number; rough: number; ao: number; metal: number; a: number }
 type Gen = (u: number, v: number, p: Px) => void;
 
 type RGB = readonly [number, number, number];
@@ -210,22 +210,36 @@ const bark: Gen = (u, v, p) => {
   p.rough = 0.95;
 };
 
-/** Laub (fast neutral, Farbe kommt aus der Vertex-Tönung): zwei Lagen Blattzellen, sonnige Flecken, dunkle Tiefe. */
+/**
+ * Laub (fast neutral, Farbe kommt aus der Vertex-Tönung): einzelne Blätter (spitz-ovale Form, Mittelrippe) in zwei Lagen,
+ * dazwischen Lücken (Alpha 0) – die Kronen werden dadurch durchbrochen statt geschlossen („Brokkoli“).
+ */
+const leafShape = (u: number, v: number, cells: number, seed: number) => {
+  const c = worley(u, v, cells, cells, seed, 0.9);
+  const ang = c.id * Math.PI * 2;
+  const dx = u * cells - c.cx, dy = v * cells - c.cy;
+  const ca = Math.cos(ang), sa = Math.sin(ang);
+  const lx = (dx * ca + dy * sa) / 0.62, ly = (-dx * sa + dy * ca) / 0.3;
+  // spitz-oval: Breite nimmt zu den Enden ab
+  const w = 1 - lx * lx;
+  const inside = w > 0 ? 1 - Math.abs(ly) / Math.max(1e-3, Math.sqrt(w)) : -1;
+  return { inside, rib: Math.abs(ly), id: c.id, lx };
+};
 const leaves: Gen = (u, v, p) => {
-  const c1 = worley(u, v, 11, 11, 33, 1);
-  const l1 = smooth(0.7, 0.1, c1.f1), id1 = c1.id;
-  const c2 = worley(u, v, 19, 19, 34, 1);
-  const l2 = smooth(0.7, 0.1, c2.f1), id2 = c2.id;
-  const top = l2 > l1 * 0.9 ? 1 : 0;
-  const leaf = Math.max(l1, l2);
-  const id = top ? id2 : id1;
+  const a = leafShape(u, v, 5, 33), b = leafShape(u, v, 7, 34);
+  const top = b.inside > 0 ? b : a;
+  const cov = Math.max(a.inside, b.inside);
   const sun = fbm(u, v, 3, 3, 5);
-  setMix(p, C.leafDark, C.leafMid, smooth(0.0, 0.6, leaf));
-  mixTo(p, C.leafLight, smooth(0.5, 1, leaf) * (0.15 + id * 0.35) * (0.6 + sun * 0.8));
-  mul(p, 0.9 + id * 0.18);
-  p.h = leaf * 0.8 + top * 0.2;
-  p.ao = 0.55 + 0.45 * leaf;
-  p.rough = 0.75;
+  setMix(p, C.leafDark, C.leafMid, 0.35 + top.id * 0.45);
+  mixTo(p, C.leafLight, smooth(0.2, 1, top.lx * 0.5 + 0.5) * (0.2 + sun * 0.4));
+  // Mittelrippe heller, Rand dunkler
+  mixTo(p, C.leafLight, smooth(0.12, 0.0, top.rib) * 0.35 * (cov > 0 ? 1 : 0));
+  mul(p, 0.75 + 0.25 * smooth(0, 0.5, cov));
+  if (top === b && a.inside > 0) mul(p, 1.05); else if (top === a && b.inside <= 0) mul(p, 0.92);
+  p.a = smooth(-0.22, -0.06, cov);
+  p.h = smooth(0, 0.6, cov) * 0.8 + (top === b ? 0.2 : 0) - smooth(0.1, 0, top.rib) * 0.15;
+  p.ao = 0.6 + 0.4 * smooth(0, 0.5, cov);
+  p.rough = 0.7;
 };
 
 export type TexKey = 'grass' | 'rock' | 'soil' | 'wood' | 'stone' | 'brass' | 'iron' | 'canvas' | 'rope' | 'bark' | 'leaves';
@@ -253,15 +267,15 @@ export function bakeRaw(key: TexKey, size: number): RawTex {
   const n = size * size;
   const alb = new Uint8Array(n * 4), orm = new Uint8Array(n * 4), nrm = new Uint8Array(n * 4);
   const hgt = new Float32Array(n);
-  const p: Px = { r: 0, g: 0, b: 0, h: 0, rough: 0.8, ao: 1, metal: 0 };
+  const p: Px = { r: 0, g: 0, b: 0, h: 0, rough: 0.8, ao: 1, metal: 0, a: 1 };
   for (let y = 0; y < size; y++) {
     const v = (y + 0.5) / size;
     for (let x = 0; x < size; x++) {
       const u = (x + 0.5) / size;
-      p.h = 0.5; p.rough = 0.85; p.ao = 1; p.metal = 0;
+      p.h = 0.5; p.rough = 0.85; p.ao = 1; p.metal = 0; p.a = 1;
       gen(u, v, p);
       const i = y * size + x, k = i * 4;
-      alb[k] = sat(p.r) * 255; alb[k + 1] = sat(p.g) * 255; alb[k + 2] = sat(p.b) * 255; alb[k + 3] = 255;
+      alb[k] = sat(p.r) * 255; alb[k + 1] = sat(p.g) * 255; alb[k + 2] = sat(p.b) * 255; alb[k + 3] = sat(p.a) * 255;
       orm[k] = sat(p.ao) * 255; orm[k + 1] = sat(p.rough) * 255; orm[k + 2] = sat(p.metal) * 255; orm[k + 3] = 255;
       hgt[i] = p.h;
     }

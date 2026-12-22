@@ -11,7 +11,7 @@ import type { MatKey } from './kit';
 
 const cache = new Map<string, THREE.Material>();
 
-function standard(key: TexKey, o: { metal?: boolean; side?: THREE.Side; normalScale?: number; envBoost?: number } = {}) {
+function standard(key: TexKey, o: { metal?: boolean; side?: THREE.Side; normalScale?: number; envBoost?: number; alphaTest?: number } = {}) {
   const t = tex(key);
   const m = new THREE.MeshStandardMaterial({
     map: t.map, normalMap: t.normal, roughnessMap: t.orm, metalnessMap: t.orm, aoMap: t.orm,
@@ -19,6 +19,7 @@ function standard(key: TexKey, o: { metal?: boolean; side?: THREE.Side; normalSc
   });
   m.normalScale.setScalar(o.normalScale ?? 1);
   m.aoMapIntensity = 1;
+  if (o.alphaTest) m.alphaTest = o.alphaTest;
   m.name = `art:${key}`;
   return m;
 }
@@ -62,7 +63,7 @@ export function artMaterial(key: MatKey, variant: 'crystal' | 'glut' = 'crystal'
     case 'brass': m = standard('brass', { metal: true, normalScale: 0.8 }); break;
     case 'iron': m = standard('iron', { metal: true }); break;
     case 'canvas': m = standard('canvas', { side: THREE.DoubleSide, normalScale: 0.7 }); break;
-    case 'leaves': m = standard('leaves', { normalScale: 1.2 }); break;
+    case 'leaves': m = standard('leaves', { normalScale: 1.0, side: THREE.DoubleSide, alphaTest: 0.5 }); break;
     case 'rock': m = rockMaterial(); break;
     case 'terrain': m = terrainMaterial(); break;
     case 'stoneRough': m = standard('rock'); break;

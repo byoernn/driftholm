@@ -8,7 +8,7 @@ export const ART = {
   texSmall: 256,
   anisotropy: 4,
   /** Kachelgröße je Material in m (eine Texturwiederholung) */
-  tile: { grass: 4.5, rock: 5, soil: 1.6, wood: 1.3, stone: 1.4, brass: 0.6, iron: 0.6, canvas: 1.2, rope: 0.25, bark: 1.2, leaves: 1.1 },
+  tile: { grass: 4.5, rock: 5, soil: 1.6, wood: 1.3, stone: 1.4, brass: 0.6, iron: 0.6, canvas: 1.2, rope: 0.25, bark: 1.2, leaves: 1.6 },
   island: {
     /** Auflösung der Oberseite (Ringe × Segmente) und der Unterseite (Unterteilung je Collider-Segment/-Schicht) */
     rings: 26, segs: 120, underSub: 4, underLayerSub: 3,
