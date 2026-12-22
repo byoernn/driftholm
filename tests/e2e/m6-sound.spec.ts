@@ -346,7 +346,7 @@ test.describe('M6 Stufe 3 – Klangidentität', () => {
 
   test('T7/Z1: Leistungslauf Kampf mit und ohne Ton (nur lokal)', async ({ page }) => {
     test.skip(CI, 'Lange Simulation – läuft lokal vor jedem Merge (CI-Runner zu langsam)');
-    test.setTimeout(180_000);
+    test.setTimeout(360_000);
     const errors = await boot(page);
     await startAudio(page);
     await call(page, 'setEnergy', 500);
@@ -355,7 +355,7 @@ test.describe('M6 Stufe 3 – Klangidentität', () => {
     await advQ(page, 60 * 12);
     await page.evaluate(() => (window as any).__driftholm.startLoop());
     await page.waitForTimeout(1000);
-    // abwechselnd: AudioContext angehalten (kein Audio-Thread) ⇄ laufend mit Dauerfeuer-Klängen; je 3 × 5 s, Median
+    // abwechselnd: AudioContext angehalten (kein Audio-Thread) ⇄ laufend mit Dauerfeuer-Klängen; je 5 s
     const run = (on: boolean) => page.evaluate(async (on) => {
       const d = (window as any).__driftholm, o = d.audioSfx();
       await (on ? o.actx.resume() : o.actx.suspend());
@@ -369,12 +369,20 @@ test.describe('M6 Stufe 3 – Klangidentität', () => {
       if (iv) clearInterval(iv);
       return fps;
     }, on);
-    const off: number[] = [], on: number[] = [];
-    for (let i = 0; i < 3; i++) { off.push(await run(false)); on.push(await run(true)); }
+    // M7 Stufe 2 (Lead-Punkt 5, flackerte): drei Durchgänge je 3 × (ohne, mit), Verhältnis je Durchgang aus den Medianen, Ergebnis =
+    // Median der drei Verhältnisse – Grenze unverändert 0,97
     const med = (a: number[]) => [...a].sort((x, y) => x - y)[1];
+    const ratios: number[] = [];
+    const off: number[] = [], on: number[] = [];
+    for (let k = 0; k < 3; k++) {
+      const o: number[] = [], n: number[] = [];
+      for (let i = 0; i < 3; i++) { o.push(await run(false)); n.push(await run(true)); }
+      off.push(...o); on.push(...n);
+      ratios.push(med(n) / med(o));
+    }
     const s = await st(page);
-    log('T7 FPS ohne/mit Ton', { off: off.map((x) => +x.toFixed(1)), on: on.map((x) => +x.toFixed(1)), ratio: +(med(on) / med(off)).toFixed(3), nodes: s.audio.nodes, enemies: s.enemies?.length ?? s.combat?.enemies });
-    expect(med(on) / med(off)).toBeGreaterThanOrEqual(0.97);
+    log('T7 FPS ohne/mit Ton', { off: off.map((x) => +x.toFixed(1)), on: on.map((x) => +x.toFixed(1)), ratios: ratios.map((x) => +x.toFixed(3)), ratio: +med(ratios).toFixed(3), nodes: s.audio.nodes, enemies: s.enemies?.length ?? s.combat?.enemies });
+    expect(med(ratios)).toBeGreaterThanOrEqual(0.97);
     expect(s.audio.nodes).toBeLessThanOrEqual(160);
     expect(errors).toEqual([]);
   });

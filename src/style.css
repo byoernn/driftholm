@@ -34,6 +34,9 @@ body.touch-mode .desk { display: none; }
 @media (orientation: landscape) { #start .rotate { display: none !important; } }
 #start { z-index: 20; }
 #start h1 { font-size: clamp(36px, 9vw, 64px); }
+/* M7 Stufe 2 (Lead-Punkt 3): Hochformat – Untertitel und Hilfezeilen nicht am Rand, zentriert, lesbare Zeilenlänge */
+#start { box-sizing: border-box; padding: 16px max(20px, env(safe-area-inset-right)) 16px max(20px, env(safe-area-inset-left)); text-align: center; }
+#start p { max-width: 36em; text-wrap: balance; }
 
 #touch { position: fixed; inset: 0; z-index: 10; display: none; touch-action: none; }
 #touch.active { display: block; }
@@ -656,8 +659,9 @@ body.left-handed.touch-mode #belt .belt-tab span { border-radius: 10px 0 0 10px;
   body.touch-mode #energy { left: auto; right: calc(64px + env(safe-area-inset-right)); transform: none; gap: 4px; }
   body.touch-mode #energy-bar { width: 94px; }
   body.touch-mode #energy-net { min-width: 40px; font-size: 11px; }
-  body.touch-mode #score-box { right: auto; left: calc(14px + env(safe-area-inset-left)); top: calc(116px + env(safe-area-inset-top)); }
-  body.touch-mode #fps { right: auto; left: calc(14px + env(safe-area-inset-left)); top: calc(136px + env(safe-area-inset-top)); }
+  /* M7 Stufe 2 (Lead-Punkt 2): „Räuber besiegt:“ ist breiter als „Treffer“ – unter den Gürtel statt daneben */
+  body.touch-mode #score-box { right: auto; left: calc(14px + env(safe-area-inset-left)); top: calc(var(--belt-top-portrait, 112px) + 56px + env(safe-area-inset-top)); }
+  body.touch-mode #fps { right: auto; left: calc(14px + env(safe-area-inset-left)); top: calc(var(--belt-top-portrait, 112px) + 76px + env(safe-area-inset-top)); }
   body.touch-mode #belt { top: calc(var(--belt-top-portrait, 112px) + env(safe-area-inset-top)); }
   body.left-handed.touch-mode #energy { right: auto; left: calc(14px + env(safe-area-inset-left)); }
   body.left-handed.touch-mode #heart-medal { right: auto; left: 100%; margin: 0 0 0 6px; }

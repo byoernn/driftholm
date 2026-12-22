@@ -102,6 +102,16 @@ export async function startScreen(page: Page, label: string, touch: boolean) {
   expect(hits.h1In, `${label}: h1-Mitte liegt in #start`).toBe(true);
   // Gürtel ist gemessen (Layout läuft weiter) und seine Mitte trifft den Startbildschirm, nicht das HUD
   expect(hits.beltIn, `${label}: Gürtel-Mitte liegt in #start`).toBe(true);
+  // M7 Stufe 2 (Lead-Punkt 3): Untertitel und Hilfezeilen mit Rand, zentriert (Hochformat klebte am linken Rand)
+  const pad = await page.evaluate(() => [...document.querySelectorAll('#start p')].filter((e) => getComputedStyle(e).display !== 'none').map((e) => {
+    const rg = document.createRange(); rg.selectNodeContents(e); const r = rg.getBoundingClientRect();
+    return { t: (e.textContent ?? '').slice(0, 20), l: r.left, r: window.innerWidth - r.right };
+  }));
+  for (const q of pad) {
+    expect(q.l, `${label}: „${q.t}“ links mit Rand`).toBeGreaterThanOrEqual(12);
+    expect(q.r, `${label}: „${q.t}“ rechts mit Rand`).toBeGreaterThanOrEqual(12);
+    expect(Math.abs(q.l - q.r), `${label}: „${q.t}“ zentriert`).toBeLessThanOrEqual(24);
+  }
   await page.screenshot({ path: `${SHOTS}/m7-start-${label}.png` });
   // A3: Einstellungen vom Startbildschirm geöffnet und geschlossen – HUD bleibt verborgen
   if (touch) await tapEl(page, '#opt-settings'); else { await page.click('#opt-settings'); await adv(page, 2); }
