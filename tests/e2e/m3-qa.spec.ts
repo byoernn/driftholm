@@ -5,6 +5,7 @@
  * Jeder Test prüft am Ende: keine Seiten- und keine Konsolenfehler.
  */
 import { test, expect, type Page } from '@playwright/test';
+import { expectBeltSame } from './layout-helpers';
 import { TUNING } from '../../src/config/tuning';
 import {
   DT, SHOTS, type S, boot, reload, st, adv, advQ, press, release, tap, call, advUntil, log, finishWave, nearSocket, enterTurret,
@@ -17,7 +18,7 @@ const GL = TUNING.glider;
 async function cpState(page: Page) {
   const s = await st(page);
   return {
-    heart: s.heart.hp, energy: s.energy.stored, sockets: await sockKey(page), belt: JSON.stringify(s.belt),
+    heart: s.heart.hp, energy: s.energy.stored, sockets: await sockKey(page), belt: s.belt,
     auto: s.turrets.map((t: S) => `${t.socket}:${t.auto}`).join(','), gliderHp: s.glider.hp, gliderSaved: s.glider.saved,
     reserveMax: s.reserve.max, wave: s.mission.wave, dropped: (await call(page, 'dropped')).length,
   };
@@ -102,7 +103,7 @@ test.describe('QA M3 – Ablauf Niederlage / Sieg / Checkpoint', () => {
     expect(now.heart, 'Herz-HP aus dem Checkpoint').toBe(cp.heart);
     expect(Math.abs(now.energy - cp.energy)).toBeLessThanOrEqual(0.1 + 3 * TUNING.energy.baseIncome / 60);
     expect(now.sockets).toEqual(cp.sockets);
-    expect(now.belt).toBe(cp.belt);
+    expectBeltSame(now.belt, cp.belt);
     expect(now.auto).toBe(cp.auto);
     expect(now.gliderSaved).toBe('docked');
     expect(now.gliderHp).toBeCloseTo(cp.gliderHp, 5);

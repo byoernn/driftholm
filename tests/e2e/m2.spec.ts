@@ -3,6 +3,7 @@
  * Läuft mit `/?test&webgl`; Zeit deterministisch per advance(frames, dt) in Echtzeit-dt.
  */
 import { test, expect, type Page } from '@playwright/test';
+import { settleBelt, expectBeltSame } from './layout-helpers';
 import { TUNING } from '../../src/config/tuning';
 
 const DT = 1 / 60;
@@ -916,9 +917,10 @@ test.describe('M2 Aufbau (E2E)', () => {
     await page.reload();
     await page.waitForFunction(() => !!(window as any).__driftholm, null, { timeout: 60_000 });
     await page.evaluate(() => (window as any).__driftholm.stopLoop());
+    await settleBelt(page);
     const after = { s: await st(page), sk: await sockets(page), dr: await call(page, 'dropped'), rel: await call(page, 'relics') };
     expect(after.sk.map((x: S) => [x.state, x.type, x.variant])).toEqual(before.sk.map((x: S) => [x.state, x.type, x.variant]));
-    expect(after.s.belt).toEqual(before.s.belt);
+    expectBeltSame(after.s.belt, before.s.belt); // Rechtecke ± wenige px (Auswahl-Anhebung läuft in Echtzeit)
     expect(after.dr.map((d: S) => d.key)).toEqual(before.dr.map((d: S) => d.key));
     expect(after.rel.map((r: S) => r.collected)).toEqual(before.rel.map((r: S) => r.collected));
     // Energie ± 1 E (Einnahmen der Frames bis zum Anhalten der Schleife nach dem Neuladen herausgerechnet)

@@ -4,6 +4,7 @@
  * Zeit deterministisch per advance(frames, dt) in Echtzeit-dt.
  */
 import { test, expect, devices, type Page } from '@playwright/test';
+import { expectBeltSame } from './layout-helpers';
 import { TUNING } from '../../src/config/tuning';
 
 const DT = 1 / 60;
@@ -170,7 +171,7 @@ test.describe('M3 Kampf (E2E)', () => {
     expect(s.heart.hp).toBe(800);
     expect(Math.abs(s.energy.stored - cp.energy)).toBeLessThanOrEqual(0.1 + 2 * TUNING.energy.baseIncome / 60);
     expect((await call(page, 'sockets')).map((q: S) => [q.state, q.type])).toEqual(cp.sockets);
-    expect(s.belt).toEqual(cp.belt);
+    expectBeltSame(s.belt, cp.belt);
     // C6: Mission neu (Bestätigung über die Tafel)
     await call(page, 'setHeartHp', 0);
     await advUntil(page, "s.hud.overlay === 'defeat'", 400);
