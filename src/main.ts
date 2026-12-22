@@ -21,17 +21,17 @@ import { createLaunchPad } from './world/launchPad';
 import { GliderView } from './world/gliderView';
 import { GliderSim, forwardOf, type CastHit, type GliderInput } from './systems/glider';
 import { CombatSim, type CombatEvent } from './systems/combat';
-import { isMissionId, Mission, missionName, nextMission, type MissionEvent } from './systems/mission';
+import { isMissionId, isPassageMission, Mission, missionName, nextMission, type MissionEvent } from './systems/mission';
 import { isKniffId, KNIFF_IDS, kniffCost, kniffName, kniffTime } from './systems/progress';
 import { crackStage, heartPercent, mss } from './systems/heart';
-import { CIRCLE_NAMES, Hud, newWorldLabel, type EdgeMarker, type EnemyBar, type HudState, type PrioHud, type WorldLabel } from './ui/hud';
+import { CIRCLE_NAMES, Hud, newWorldLabel, type DriveHud, type EdgeMarker, type EnemyBar, type HudState, type PrioHud, type WorldLabel } from './ui/hud';
 import { Sfx } from './audio/audio';
 import { BaseSim, CIRCLES, type SimEvent, type SpawnPoint } from './systems/base';
 import { BaseView } from './world/baseView';
 import { RelicsView } from './world/relicsView';
 import { CrownFade } from './world/crownFade';
 import { KniffFindsView } from './world/kniffFinds';
-import { AnchorPlace, TravelStreaks, apparentWindDeg, clampDir, tripHeading } from './world/voyageView';
+import { AnchorPlace, PassageScenery, TravelStreaks, apparentWindDeg, clampDir, tripHeading } from './world/voyageView';
 import { EventView } from './world/eventView';
 import { ambushSetup, relicLabel, sellPrice, traderOffer, traderRows, cheapestPart, WreckState, type TraderRow } from './systems/travelEvents';
 import { SkyMap, type MapInfo, type MapModel } from './ui/skyMap';
@@ -118,6 +118,26 @@ async function boot() {
   anchors.collider(anchorA, world.createCollider(RAPIER.ColliderDesc.trimesh(nb.rockVertices, nb.rockIndices).setTranslation(nbPos.x, nbPos.y, nbPos.z).setCollisionGroups(ROCK_GROUPS)), 0, 0, 0);
   const nbHeightAt = (x: number, z: number) => nb.heightAt(x - nbPos.x, z - nbPos.z) + nbPos.y;
   const anchorCrowns: THREE.Mesh[] = [];
+  /** M5 9.6: Wasserfall der Stillen Bucht – Wasserband über die Kante zur Heimatinsel hin, Gischtwolke unten (eigene Form) */
+  const addWaterfall = (d: ReturnType<typeof createIsland>, pos: THREE.Vector3) => {
+    const WF = TUNING.travel.visual.waterfall;
+    const a = Math.atan2(-pos.z, -pos.x) + WF.offsetDeg * DEG;
+    const e = d.edge(a);
+    const rx = Math.cos(a) * (e - 1.2), rz = Math.sin(a) * (e - 1.2);
+    const top = d.heightAt(rx, rz);
+    const mat = new THREE.MeshBasicMaterial({ color: WF.color, transparent: true, opacity: 0.72, side: THREE.DoubleSide, depthWrite: false });
+    const band = new THREE.Mesh(new THREE.PlaneGeometry(WF.width, WF.drop, 1, 6), mat);
+    const bp = band.geometry.attributes.position as THREE.BufferAttribute;
+    // nach außen fallender Bogen
+    for (let i = 0; i < bp.count; i++) { const t = (WF.drop / 2 - bp.getY(i)) / WF.drop; bp.setZ(i, 2.5 * t * t + 0.4); }
+    band.geometry.computeVertexNormals();
+    band.position.set(Math.cos(a) * e, top - WF.drop / 2 + 0.3, Math.sin(a) * e);
+    band.rotation.y = Math.PI / 2 - a;
+    const mist = new THREE.Mesh(new THREE.SphereGeometry(WF.width * 1.1, 8, 6), new THREE.MeshBasicMaterial({ color: '#ffffff', transparent: true, opacity: 0.35, depthWrite: false }));
+    mist.scale.set(1.3, 0.55, 1.3);
+    mist.position.set(Math.cos(a) * (e + 2.9), top - WF.drop, Math.sin(a) * (e + 2.9));
+    d.group.add(band, mist);
+  };
   for (const nd of TUNING.travel.nodes) {
     const A = nd.anchor;
     if (!A || nd.id === 'A') continue;
@@ -134,6 +154,7 @@ async function boot() {
       if (i === 0 || c.position.y < -1) return;
       anchors.collider(an, world.createCollider(RAPIER.ColliderDesc.cylinder(1.0, 0.35 * c.scale.x + 0.15).setTranslation(c.position.x + pos.x, c.position.y + pos.y + 1, c.position.z + pos.z)), c.position.x, c.position.y + 1, c.position.z);
     });
+    if (nd.id === TUNING.travel.visual.waterfall.node) addWaterfall(d, pos);
   }
   /** Ankerinsel eines Fundorts ('neighbor' = Mooszahn) */
   const anchorOf = (isl: string) => anchors.anchors.get((isl === 'neighbor' ? 'A' : isl) as NodeId)!;
@@ -800,6 +821,20 @@ async function boot() {
     if (input.pressed('priorityShield')) setPriority('shield');
     if (input.pressed('priorityMaintenance')) setPriority('maintenance');
   };
+  /** M5 9.4: Fahrthebel – C / R3 / Hebel-Knopf: Treiben → Fahrt → Volle Fahrt → Treiben (alle Modi; nicht in Pause/Tafeln) */
+  const handleDrive = () => {
+    if (!input.pressed('driveNext')) return;
+    if (!voyage.driveUnlocked) return;
+    const i = DRIVE_STAGES.indexOf(voyage.drive);
+    voyage.drive = DRIVE_STAGES[(i + 1) % DRIVE_STAGES.length];
+    sfx.leverClack();
+    hud.toast(`Fahrthebel: ${TUNING.travel.drive.names[voyage.drive]}`, TUNING.travel.drive.toastTime);
+    saveDirty = true;
+  };
+  hud.onDrivePress = (down) => {
+    if (down && !input.usingTouch && input.pointerLocked) return;
+    input.simulate(TOUCH_CODES.drive, down);
+  };
   const PRIO_CODES: Record<EnergyCircle, string> = { defense: TOUCH_CODES.prioDefense, shield: TOUCH_CODES.prioShield, maintenance: TOUCH_CODES.prioMaint };
   hud.onPrioPress = (c, down) => {
     // Maus: nur bei freiem Zeiger (gesperrter Zeiger klickt ins Spiel); Touch immer
@@ -1419,6 +1454,11 @@ async function boot() {
         saveDirty = true;
         break;
       }
+      case 'gate': {
+        // M5 9.2: Tor – ausstehende Wellen entfallen, die Torwelle beginnt (Vorwarnung kam im selben Schritt)
+        if (e.skipped.length) queueToast(`Die Verfolger fallen zurück – ${e.skipped.length === 1 ? '1 Welle' : `${e.skipped.length} Wellen`} entfallen`, TUNING.ui.toastTime);
+        break;
+      }
       case 'won': openPanel('victory'); saveDirty = true; break;
       case 'lost': startDefeat(); break;
       default: break;
@@ -1522,6 +1562,12 @@ async function boot() {
         sim.heartRepairing = false;
         mission.begin(id);
       }
+      // M5 R40: Passage – angelegt an D (missionStart), sofort wieder ablegen
+      if (isPassageMission(id) && !voyage.trip) {
+        const l = TUNING.travel.legs.find((q) => q.mission === id && (q.a === voyage.node || q.b === voyage.node));
+        if (l) { voyage.driveUnlocked = true; voyage.depart(l.a === voyage.node ? l.b : l.a, undefined, true); }
+        anchors.update(voyage, null, carry);
+      }
       sim.missionStart = ms ?? snapshot(sim, Date.now()) as unknown as Record<string, unknown>;
       sim.checkpoint = null;
       mission.paused = false;
@@ -1593,6 +1639,7 @@ async function boot() {
   // ---------- M5 Reise: Himmelskarte (3), Fahrt (4), Ankerplatz (4.5) ----------
   const voyage = sim.voyage;
   const streaks = new TravelStreaks(scene, isTouchDevice());
+  const passageScenery = new PassageScenery(scene, isTouchDevice());
   /** Verschiebung der vorbeiziehenden Welt (m) – nur Darstellung */
   let travelOx = 0, travelOz = 0;
   const carry = new THREE.Vector3();
@@ -1600,6 +1647,7 @@ async function boot() {
   let mapUiTimer = 0, mapFrame = 0, renderCount = 0;
   const onHomeNow = () => mode !== 'glider' && !player.dead && onHomeIsland(player.position.x, player.position.z, island.edge);
   const blockReason = () => departBlock({ phase: sim.mission.phase, onHome: onHomeNow(), trip: !!voyage.trip });
+  let driveHintShown = false;
   const tripFrac = () => { const tr = voyage.trip; return tr ? Math.max(0, Math.min(1, tr.dist / tr.length)) : 0; };
   /** offene (nicht geborgene) Relikte je Wegpunkt */
   const openRelics = (id: NodeId) => {
@@ -1654,6 +1702,17 @@ async function boot() {
     if (!l) return { title, sub, lines: ['Nicht direkt erreichbar'], warn: '', button: '', blocked: '', canGo: false };
     const reg = TUNING.travel.regions[l.region];
     if (!legOpen(l)) return { title, sub, lines: [`${reg?.label ?? ''}: ${reg?.hint ?? ''}`, 'Passage folgt'], warn: '', button: '', blocked: '', canGo: false };
+    const pm = passageMission(sel);
+    if (pm) {
+      // M5 9.1: Passage – die Mission beginnt mit dem Ablegen
+      const pe = voyage.estimateTo(sel, sim.storedNet, Math.max(0, sim.income - sim.drain), true)!;
+      const blocked = blockReason();
+      return {
+        title, sub: `${missionName(pm)} · ${TUNING.missions.m3.list.length} Wellen + Tor`,
+        lines: [`${l.length} m · ≈ ${mss(round5(pe.time))} · ≈ ${round5(pe.cost)} E`, `Speicher ${Math.floor(sim.storedNet)} E`, 'Die Mission beginnt mit dem Ablegen'],
+        warn: '', button: 'Mission beginnen', blocked, canGo: !blocked,
+      };
+    }
     const est = voyage.estimateTo(sel, sim.storedNet, Math.max(0, sim.income - sim.drain))!;
     const lines = [`${l.length} m · ≈ ${mss(round5(est.time))} · ≈ ${round5(est.cost)} E`, `Speicher ${Math.floor(sim.storedNet)} E`];
     if (reg) lines.push(`${reg.label}: ${reg.hint}`);
@@ -1703,11 +1762,41 @@ async function boot() {
   const departTo = (to: NodeId): string => {
     const why = blockReason();
     if (why) { sfx.deny(); hint(why); return why; }
+    const pm = passageMission(to);
+    if (pm) return departPassage(to, pm);
     if (!voyage.depart(to)) { sfx.deny(); return 'Nicht direkt erreichbar'; }
     closeMap();
     hud.toast(`Ablegen – Kurs ${nodeName(to)}`);
     saveDirty = true;
     return '';
+  };
+  /**
+   * M5 9.1: Passage-Mission beginnt mit dem Ablegen. Fahrthebel wird freigeschaltet; missionStart ist der Stand angelegt an D mit
+   * begonnener Mission (R33); „Mission neu beginnen“ lädt ihn und legt sofort wieder ab (R40).
+   */
+  const departPassage = (to: NodeId, id: MissionId): string => {
+    resetRunState();
+    mission.begin(id);
+    voyage.driveUnlocked = true;
+    // R33: missionStart = angelegt an D (Mission 3 begonnen, noch nicht abgelegt); dann Ablegen
+    sim.missionStart = snapshot(sim, Date.now()) as unknown as Record<string, unknown>;
+    if (!voyage.depart(to, undefined, true)) { sfx.deny(); return 'Nicht direkt erreichbar'; }
+    closeMap();
+    if (store && saveEnabled) saveTo(store, sim, Date.now());
+    hud.toast(`${missionName(id)} – Ablegen, Räuber in ${mss(sim.mission.timer)}`);
+    if (!driveHintShown) {
+      driveHintShown = true;
+      const key = input.usingTouch ? 'Hebel antippen' : `[${input.usingGamepad ? 'R3' : 'C'}]`;
+      queueToast(`Fahrthebel ${key}: Treiben spart, Volle Fahrt eilt – Wartung vor gibt dem Antrieb Vorrang`, TUNING.missions.m3.driveHintTime, true);
+    }
+    saveDirty = true;
+    return '';
+  };
+  /** Mission der Passage zum Ziel (nur wenn sie die nächste Mission ist und die jetzige gewonnen) */
+  const passageMission = (to: NodeId): MissionId | null => {
+    const l = legBetween(voyage.node, to);
+    const m = l?.mission;
+    return m && isPassageMission(m) && sim.mission.phase === 'won' && nextMission(mission.id) === m ? m as MissionId : null;
   };
   const mapGo = () => { const s = skyMap.selected; if (s) departTo(s); else sfx.deny(); };
   skyMap.onSelect = (id) => mapSelect(id);
@@ -1984,8 +2073,9 @@ async function boot() {
   const startAmbush = () => {
     const ev = tripEvent();
     if (!ev || ev.kind !== 'ambush' || ev.outcome) return;
-    const a = ambushSetup(ev.seed);
-    mission.startSide(a.dirOffset, a.reward);
+    const tr = voyage.trip;
+    const a = ambushSetup(ev.seed, { sockets: sim.sockets, headingDeg: tr ? tripHeading(voyage) : 0, legsDone: voyage.legsDone.length });
+    mission.startSide(a.dirOffset, a.reward, a.hpMul);
   };
   /** Nach dem Laden: Ereignis-Zustand herstellen (Wrack anlegen, Hinterhalt ab der Vorwarnung) */
   const restoreEvent = () => {
@@ -1997,7 +2087,7 @@ async function boot() {
     if (ev.kind === 'wreck' && voyage.trip!.status === 'event') ensureWreck();
     if (ev.kind === 'ambush' && voyage.trip!.status === 'event' && !ev.outcome) {
       const sd = sim.mission.side;
-      if (sd) mission.startSide(sd.dirOffset, sd.reward); else startAmbush();
+      if (sd) mission.startSide(sd.dirOffset, sd.reward, sd.hpMul); else startAmbush();
     }
   };
   // geladener Stand: Ereignis herstellen (Wrack liegt an, Hinterhalt beginnt ab der Vorwarnung)
@@ -2026,6 +2116,14 @@ async function boot() {
         if (menu.open && menu.socket === TRADER) closeMenu();
         queueToast('Weiterfahrt', TUNING.ui.toastTime, true);
         saveDirty = true; doSave();
+      } else if (e.kind === 'gate') {
+        // M5 9.2: Tor – die Insel bremst und hält, bis die Torwelle vorbei ist
+        sfx.bell(); bellAgain = TUNING.travel.plan.bellGap;
+        queueToast('Das Tor – die Insel hält, bis die Torwelle vorbei ist', TUNING.ui.toastTime, false, { front: true });
+      } else if (e.kind === 'gatePassed') {
+        sfx.ropeCreak();
+        queueToast(`Tor frei – Kurs ${nodeName(voyage.trip ? voyage.trip.to : voyage.node)}`, TUNING.ui.toastTime, true);
+        saveDirty = true;
       } else if (e.kind === 'arrived') {
         // Treibgut, das noch am Haken hängt, wird spätestens jetzt abgeliefert
         deliverHooked();
@@ -2075,7 +2173,7 @@ async function boot() {
     for (let x = mg; x <= W - mg; x += EDGE_STEP) { push(x, mg); push(x, H - mg); }
     for (let y = mg; y <= H - mg; y += EDGE_STEP) { push(mg, y); push(W - mg, y); }
   };
-  const TOUCH_CONTROLS = ['.tbtn', '.time-switch', '#belt', '#energy', '#heart-medal', '#prio .pc'];
+  const TOUCH_CONTROLS = ['.tbtn', '.time-switch', '#belt', '#energy', '#heart-medal', '#prio .pc', '#drive'];
   let markersShown = 0;
   const updateMarkers = (dt: number) => {
     let n = 0;
@@ -2273,7 +2371,7 @@ async function boot() {
       jumpEdge = false;
     } else if (!paused && !toggled) {
       const live = defeatTimer < 0;
-      if (live) { handleTime(); handlePriority(); }
+      if (live) { handleTime(); handlePriority(); handleDrive(); }
       nearSocketNow = live ? nearestSocket() : -1;
       nearHeartNow = live && nearSocketNow < 0 && nearHeart();
       nearGliderNow = live && nearSocketNow < 0 && !nearHeartNow && nearGlider();
@@ -2557,6 +2655,7 @@ async function boot() {
     const hr = Math.max(0, sim.heartHp / HT.hp);
     heartFlash = Math.max(0, heartFlash - dt);
     heartView.update(hr, crackStage(hr), simDt, paused ? 0 : dt, defeatTimer >= 0 ? Math.min(1, defeatTimer / TUNING.mission.defeatTime) : 0);
+    heartView.setHelm(sim.progress.done.sail, voyage.driveActive, simDt);
     // M4 2.4: Werkbock + Fortschrittsring, Feilen im Takt (räumlich, nur solange der Auftrag läuft)
     {
       const j = sim.progress.job, WB = TUNING.progress.workbench;
@@ -2585,6 +2684,7 @@ async function boot() {
       const spd = tr ? tr.speed : 0, hd = tr ? tripHeading(voyage) : 0;
       sky.setTravelOffset(travelOx, travelOz);
       streaks.update(spd, hd, simDt, paused ? 0 : dt);
+      passageScenery.update(voyage, simDt);
       // M5 6: Kisten, Treibgut (Lichtsäulen) und Haken-Seile
       if (wreck.active) eventView.syncParts(wreck, !!eventView.wreck, gameTime, glider.x, glider.y, glider.z);
       baseView.windFromDeg = apparentWindDeg(spd, hd);
@@ -2677,6 +2777,11 @@ async function boot() {
   };
 
   const defeatCam = { x: 0, y: 0, z: 0 };
+  const driveHud: DriveHud = { visible: false, stage: 'cruise', throttled: false, touch: false, dim: false, sailing: false, line: '' };
+  const driveLine = (tr: NonNullable<typeof voyage.trip>) => {
+    const gate = tr.passage && tr.gate === 0 ? ` · Tor in ${mss(etaTo(TUNING.missions.m3.gateAt))}` : '';
+    return `Antrieb: ${Math.round(tr.supply * 100)} % · ${tr.speed.toFixed(1).replace('.', ',')} m/s${gate}`;
+  };
   const prioHud: PrioHud = {
     visible: true, priority: 'defense', expanded: false, touch: false, dim: false, combat: false,
     circles: CIRCLES.map((c) => ({ circle: c, rank: 1, state: 'full' as const, warn: false, pre: false, held: 0, pct: 100, eta: -1 })),
@@ -2807,10 +2912,31 @@ async function boot() {
 
   const heartCol = new THREE.Color(), heartColFull = new THREE.Color(TUNING.heart.colorFull), heartColMid = new THREE.Color(TUNING.heart.colorMid);
   const waveOut: [string, '' | 'warn' | 'won'] = ['', ''];
+  /** M5 9.5: Restzeit bis Strecke m bei jetziger Fahrt (s; ohne Fahrt: Schätzung mit der Stufe) */
+  const etaTo = (m: number) => {
+    const tr = sim.voyage.trip;
+    if (!tr) return 0;
+    const v = Math.max(tr.speed, TUNING.travel.drive[sim.voyage.drive].speed * 0.25, 0.5);
+    return Math.max(0, (m - tr.dist) / v);
+  };
   const waveLine = (): [string, '' | 'warn' | 'won'] => {
     const d = sim.mission, n = mission.wavesTotal;
     // M4 8.3: Missionsname in Ruhe (ab Mission 2; Touch ohne Namen)
     const named = mission.id !== TUNING.missions.order[0] && !input.usingTouch ? `${mission.name} · ` : '';
+    const tr = sim.voyage.trip, pass = d.passage && tr?.passage ? d.passage : null;
+    if (pass && tr && (d.phase === 'calm' || d.phase === 'warning' || d.phase === 'attack')) {
+      // M5 9.5: Passage – Strecke immer sichtbar; Torwelle eigens benannt
+      const way = `${Math.floor(Math.min(tr.dist, tr.length))}/${tr.length} m`;
+      const gateWave = d.wavesDone + 1 >= n;
+      if (d.phase === 'calm') {
+        waveOut[0] = d.wavesDone >= n ? `${named}${way} · Ankunft in ${mss(etaTo(tr.length))}`
+          : d.wavesDone >= n - 1 ? `${named}${way} · Tor in ${mss(etaTo(TUNING.missions.m3.gateAt))}`
+            : `${named}${way} · Welle ${d.wavesDone + 1} in ${mss(d.timer)}`;
+        waveOut[1] = '';
+      } else if (d.phase === 'warning') { waveOut[0] = `${gateWave ? 'Torwelle' : 'Räuber im Anflug'} · ${mss(d.timer)}`; waveOut[1] = 'warn'; }
+      else { const k = mission.enemiesLeft; waveOut[0] = `${gateWave ? 'Torwelle' : `Welle ${d.wavesDone + 1}/${n}`} · ${k} Räuber · ${way}`; waveOut[1] = ''; }
+      return waveOut;
+    }
     if (d.phase === 'calm') { waveOut[0] = `${named}Welle ${Math.min(n, d.wavesDone + 1)}/${n} in ${mss(d.timer)}`; waveOut[1] = ''; }
     else if (d.side && d.phase === 'warning') { waveOut[0] = `Hinterhalt · ${mss(d.timer)}`; waveOut[1] = 'warn'; }
     else if (d.side && d.phase === 'attack') { const k = mission.enemiesLeft; waveOut[0] = `Hinterhalt · ${k} Räuber`; waveOut[1] = ''; }
@@ -2818,7 +2944,7 @@ async function boot() {
     else if (d.phase === 'attack') { const k = mission.enemiesLeft; waveOut[0] = `Welle ${d.wavesDone + 1}/${n} · ${k} ${k === 1 ? 'Räuber' : 'Räuber'}`; waveOut[1] = ''; }
     else if (d.phase === 'won' && sim.voyage.trip?.status === 'event') { const ev = sim.voyage.trip.event!; waveOut[0] = ev.kind === 'wreck' ? 'Beigedreht · Wrack' : ev.kind === 'trader' ? 'Beigedreht · Krämerfloß' : ev.resume >= 0 ? `Weiterfahrt in ${Math.ceil(ev.resume)} s` : 'Beigedreht'; waveOut[1] = ''; }
     else if (d.phase === 'won' && sim.voyage.trip) { const tr = sim.voyage.trip; waveOut[0] = `Fahrt: ${nodeName(tr.to)} · ${Math.round(Math.min(1, tr.dist / tr.length) * 100)} %`; waveOut[1] = ''; }
-    else if (d.phase === 'won') { waveOut[0] = mission.id === TUNING.missions.order[0] ? 'Insel gehalten' : `${mission.name} gehalten`; waveOut[1] = 'won'; }
+    else if (d.phase === 'won') { waveOut[0] = mission.id === TUNING.missions.order[0] ? 'Insel gehalten' : isPassageMission(mission.id) ? `${mission.name} durchquert` : `${mission.name} gehalten`; waveOut[1] = 'won'; }
     else { waveOut[0] = 'Herzstein zerbrochen'; waveOut[1] = 'warn'; }
     return waveOut;
   };
@@ -2929,6 +3055,14 @@ async function boot() {
     for (let i = 0; i < 3; i++) if (sim.circles[i].got > sGot) { sGot = sim.circles[i].got; strongest = i; }
     ph.flow = anyActive && strongest >= 0 ? CIRCLES[strongest] : null;
     hud.setPriority(ph, dt);
+    // M5 9.4: Fahrthebel und Antriebs-Zeile
+    const dh = driveHud, tr = voyage.trip;
+    dh.visible = ph.visible && voyage.driveUnlocked;
+    dh.stage = voyage.drive; dh.touch = ph.touch; dh.dim = ph.dim;
+    dh.sailing = !!tr && voyage.driveActive;
+    dh.throttled = dh.sailing && tr!.demand > 0 && tr!.supply < 1 - 1e-3;
+    dh.line = ph.expanded && dh.sailing && voyage.driveUnlocked ? driveLine(tr!) : '';
+    hud.setDrive(dh);
     // Rang-1-Vorwarnung: „Speicher leer in 0:08“ (Rang 1 nach Verbrauchern, L4); ohne gemessene Prognose nur „Abwehr wird knapp“ (F1)
     let r1 = sim.circles[0];
     for (const k of sim.circles) if (k.rank === 1) r1 = k;
@@ -3031,7 +3165,8 @@ async function boot() {
         // M5 14
         voyage: {
           seed: voyage.seed, node: voyage.node, visited: [...voyage.visited], legsDone: [...voyage.legsDone], plan: voyage.plan, drive: voyage.drive, driveUnlocked: voyage.driveUnlocked,
-          trip: tr ? { leg: tr.leg, dir: tr.dir, from: tr.from, to: tr.to, dist: tr.dist, length: tr.length, speed: tr.speed, supply: tr.supply, demand: tr.demand, status: tr.status, drawn: tr.drawn, event: tr.event } : null,
+          trip: tr ? { leg: tr.leg, dir: tr.dir, from: tr.from, to: tr.to, dist: tr.dist, length: tr.length, speed: tr.speed, supply: tr.supply, demand: tr.demand, status: tr.status, drawn: tr.drawn, event: tr.event, passage: tr.passage, gate: tr.gate } : null,
+          driveActive: voyage.driveActive, driveVisible: hud.driveVisible,
           anchor: an ? { node: an.id, x: an.pos.x, z: an.pos.z, colliders: an.collidersOn, present: an.present } : null,
         },
         wreck: wreck.active ? {
@@ -3116,6 +3251,7 @@ async function boot() {
           paused: mission.paused, checkpoint: !!sim.checkpoint, attackTime: mission.attackTime,
           id: mission.id, name: mission.name, missionStart: !!sim.missionStart, missionsWon: [...sim.missionsWon],
           side: sim.mission.side ? { ...sim.mission.side } : null,
+          passage: sim.mission.passage ? { ...sim.mission.passage, skipped: [...sim.mission.passage.skipped] } : null,
         },
         heart: (() => {
           const hr = Math.max(0, sim.heartHp / HT.hp);
@@ -3261,6 +3397,7 @@ async function boot() {
         menu: r('#bmenu'), viewInfo: r('#view-info'), time: r('#time-display'),
         fire: r('.tbtn-fire'), boost: r('.tbtn-boost'), brake: r('.tbtn-brake'), home: r('.tbtn-home'), gliderHud: r('#glider-hud'), heartMedal: r('#heart-medal'),
         prio: r('#prio'), prioDefense: r('#prio .pc[data-c="defense"]'), prioShield: r('#prio .pc[data-c="shield"]'), prioMaint: r('#prio .pc[data-c="maintenance"]'),
+        drive: r('#drive'),
       };
     },
     // ----- M3 -----
@@ -3373,6 +3510,8 @@ async function boot() {
         return '';
       }
       if (!opts.force) { const why = blockReason(); if (why) return why; }
+      const pm = passageMission(to);
+      if (pm && !opts.event) return departPassage(to, pm);
       const ev = EVENT_KINDS.find((k) => k === opts.event);
       return voyage.depart(to, ev) ? (closeMap(), saveDirty = true, '') : 'Nicht direkt erreichbar';
     },
@@ -3451,6 +3590,11 @@ async function boot() {
     findKniff: (id: string) => { const f = PF.finds.find((q) => q.id === id || q.kniff === id); return f ? sim.collectFind(f.id) : false; },
     finds: () => findPoints.map((f) => ({ ...f, found: sim.progress.found.includes(f.id) })),
     startMission: (id: string) => { if (!isMissionId(id)) return false; startMission(id); return true; },
+    /** M5 Etappe 3: Hebel-Stufe und Passage-Zustand (Tor, Fahrzeit, entfallene Wellen) */
+    passageState: () => {
+      const tr = voyage.trip, p = sim.mission.passage;
+      return { drive: voyage.drive, unlocked: voyage.driveUnlocked, dist: tr?.dist ?? -1, gate: tr?.gate ?? -1, passage: !!tr?.passage, speed: tr?.speed ?? 0, supply: tr?.supply ?? 1, demand: tr?.demand ?? 0, time: p?.time ?? -1, skipped: p ? [...p.skipped] : [], scenery: passageScenery.visible, sails: sim.progress.done.sail };
+    },
     combatShots: () => combat.shots.filter((q) => q.alive).map((q) => ({ x: q.x, y: q.y, z: q.z, source: q.source })),
     bombs: () => combat.bombs.filter((q) => q.alive).map((q) => ({ x: q.x, y: q.y, z: q.z, vx: q.vx, vy: q.vy, vz: q.vz })),
     /** M4: Bombe ohne Bomber (Hagelturm-Tests); y Standard: Bomber-Flughöhe über dem Herzstein */

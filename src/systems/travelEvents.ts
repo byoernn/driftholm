@@ -82,13 +82,55 @@ export function traderOffer(seed: number): RelicKey {
   return P[Math.floor(rnd() * P.length) % P.length] as RelicKey;
 }
 
-/** Hinterhalt (8.1): Drehung der Gruppen und Belohnungs-Relikt per Ereignis-Seed */
-export function ambushSetup(seed: number): { dirOffset: number; reward: string } {
+/** Lage der Insel beim Hinterhalt (Etappe 3, Leitentscheidung V4/V5): Sockel, Kurs, Fahrt-Fortschritt */
+export interface AmbushContext {
+  sockets: readonly { x: number; z: number; state: string; type: string | null; variant: string | null; hp: number }[];
+  /** Kurs des Teilstücks (Grad, wie tripHeading) – Heck = Kurs + 180° */
+  headingDeg: number;
+  /** schon befahrene Teilstücke (Streckenfortschritt der Reise) */
+  legsDone: number;
+}
+
+/**
+ * Abwehr-Gewicht einer Richtung (Grad): fertige Türme und Pylone, gewichtet mit cos des Winkelabstands (nur die zugewandte
+ * Hälfte zählt). Glut zählt mehr (`weakSide.glutMul`).
+ */
+export function sideDefense(ctx: AmbushContext, deg: number): number {
+  const W = TUNING.travel.ambush.weakSide;
+  let s = 0;
+  for (const k of ctx.sockets) {
+    if (k.state !== 'ready' || k.hp <= 0 || !k.type) continue;
+    const w = (W.weights as Record<string, number>)[k.type] ?? 0;
+    if (w <= 0) continue;
+    const c = Math.cos((deg - Math.atan2(k.z, k.x) / (Math.PI / 180)) * (Math.PI / 180));
+    if (c > 0) s += w * c * (k.variant === 'glut' ? W.glutMul : 1);
+  }
+  return s;
+}
+
+/**
+ * Hinterhalt (8.1): Anflugrichtung, Belohnungs-Relikt und Härte. Ohne Kontext (alte Aufrufe/Tests): Drehung per Seed.
+ * Mit Kontext (Etappe 3): Die Hauptgruppe kommt aus der am schwächsten verteidigten Richtung (`dirOffsets`); bei Gleichstand
+ * (± `weakSide.tie`) aus der Richtung, die dem Heck am nächsten liegt. Härte `hpMul + hpPerLeg · min(hpLegs, legsDone)`.
+ */
+export function ambushSetup(seed: number, ctx?: AmbushContext): { dirOffset: number; reward: string; hpMul: number } {
   const A = TUNING.travel.ambush;
   const rnd = mulberry32((seed ^ 0xc2b2ae35) >>> 0);
-  const dirOffset = A.dirOffsets[Math.floor(rnd() * A.dirOffsets.length) % A.dirOffsets.length];
+  let dirOffset = A.dirOffsets[Math.floor(rnd() * A.dirOffsets.length) % A.dirOffsets.length];
   const reward = A.rewardPool[Math.floor(rnd() * A.rewardPool.length) % A.rewardPool.length];
-  return { dirOffset, reward };
+  if (!ctx) return { dirOffset, reward, hpMul: A.hpMul };
+  const stern = ctx.headingDeg + 180;
+  let best = Infinity, bestStern = -Infinity;
+  for (const d of A.dirOffsets) {
+    const s = sideDefense(ctx, d + A.weakSide.mainDir);
+    const st = Math.cos((d + A.weakSide.mainDir - stern) * (Math.PI / 180));
+    if (s < best - A.weakSide.tie || (s <= best + A.weakSide.tie && st > bestStern)) {
+      if (s < best - A.weakSide.tie) best = s; else best = Math.min(best, s);
+      bestStern = st; dirOffset = d;
+    }
+  }
+  const hpMul = A.hpMul + A.hpPerLeg * Math.min(A.hpLegs, Math.max(0, ctx.legsDone));
+  return { dirOffset, reward, hpMul };
 }
 
 /** Verkaufspreis einer Relikt-Art (Kristall/Glut) */

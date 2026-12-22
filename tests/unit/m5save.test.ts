@@ -134,7 +134,7 @@ describe('M5 Speicher v5', () => {
     expect(g.voyage.node).toBe('C');
     expect(g.voyage.trip).toBeNull();
 
-    // gesperrte Passage D–E (Etappe 1) → verworfen
+    // Passage D–E ohne Passage-Daten vor dem Sieg in Mission 3 → verworfen (Etappe 3)
     raw.voyage = { ...raw.voyage, node: 'D', visited: ['A', 'D'], trip: { leg: 'D-E', dist: 10, status: 'sailing' } };
     const h = new BaseSim();
     expect(applySave(h, raw)).toBe(true);

@@ -29,7 +29,7 @@ const step = (s: ReturnType<typeof setup>, sec: number, each?: () => void) => {
 };
 
 describe('M5 Hinterhalt (8)', () => {
-  it('R28: Vorwarnung 10 s, Angriff mit 10 S + 1 B in gedrehten Richtungen, Missionsdaten bleiben', () => {
+  it('R28: Vorwarnung 10 s, Angriff mit allen Gruppen (Etappe 3: 14 S + 7 B) in gedrehten Richtungen, Missionsdaten bleiben', () => {
     const s = setup();
     const a = ambushSetup(42);
     expect(A.dirOffsets).toContain(a.dirOffset);
@@ -46,8 +46,8 @@ describe('M5 Hinterhalt (8)', () => {
     expect(s.mission.wave).toBe(A.wave);
     step(s, 16);
     const en = s.combat.enemies.filter((e) => e.alive);
-    expect(en.filter((e) => e.type === 'swarmer').length).toBe(10);
-    expect(en.filter((e) => e.type === 'bomber').length).toBe(1);
+    expect(en.filter((e) => e.type === 'swarmer').length).toBe(A.groups.reduce((n, g) => n + g.swarmers, 0));
+    expect(en.filter((e) => e.type === 'bomber').length).toBe(A.groups.reduce((n, g) => n + g.bombers, 0));
     expect(s.sim.mission.wavesDone).toBe(s.mission.wavesTotal);
     expect(s.sim.missionsWon).toEqual(['m1']);
   });
@@ -99,5 +99,31 @@ describe('M5 Hinterhalt (8)', () => {
     step(s, 5, () => s.combat.killAll());
     expect(s.sim.mission.phase).toBe('calm');
     expect(s.sim.mission.timer).toBeGreaterThan(0);
+  });
+});
+
+describe('M5 Etappe 3: Hinterhalt aus der schwächsten Richtung, Härte nach Streckenfortschritt (Leitentscheidung V4/V5)', () => {
+  const sockets = (list: { a: number; type: string | null; variant?: string }[]) =>
+    list.map((q) => ({ x: Math.cos(q.a * Math.PI / 180) * 10, z: Math.sin(q.a * Math.PI / 180) * 10, state: q.type ? 'ready' : 'empty', type: q.type, variant: q.variant ?? 'crystal', hp: 100 }));
+  it('Hauptgruppe kommt von der Seite ohne Türme; Gleichstand → Heck', () => {
+    const ctx = { sockets: sockets([{ a: 0, type: 'turret' }, { a: 90, type: 'turret' }, { a: 180, type: 'turret' }, { a: 270, type: null }]), headingDeg: 0, legsDone: 0 };
+    const a = ambushSetup(7, ctx);
+    expect((a.dirOffset + A.groups[0].dir) % 360).toBe(270);
+    // ohne Verteidigung: alles gleich schwach → näher am Heck (Kurs 0° → Heck 180°)
+    const b = ambushSetup(7, { sockets: [], headingDeg: 0, legsDone: 0 });
+    expect((b.dirOffset + A.groups[0].dir) % 360).toBe(180);
+    // Seed bestimmt weiter das Relikt (gleich wie ohne Kontext)
+    expect(a.reward).toBe(ambushSetup(7).reward);
+  });
+  it('Härte: hpMul + hpPerLeg je befahrenem Teilstück, gedeckelt; Nebenwelle übernimmt sie und der Checkpoint hält sie', () => {
+    const ctx = { sockets: [], headingDeg: 0, legsDone: 0 };
+    expect(ambushSetup(1, ctx).hpMul).toBeCloseTo(A.hpMul);
+    expect(ambushSetup(1, { ...ctx, legsDone: 2 }).hpMul).toBeCloseTo(A.hpMul + 2 * A.hpPerLeg);
+    expect(ambushSetup(1, { ...ctx, legsDone: 99 }).hpMul).toBeCloseTo(A.hpMul + A.hpLegs * A.hpPerLeg);
+    const s = setup();
+    const hp = A.hpMul + A.hpPerLeg;
+    s.mission.startSide(0, 'turret:glut', hp);
+    expect(s.mission.waveDef()!.hpMul).toBeCloseTo(hp);
+    expect(s.sim.mission.side!.hpMul).toBeCloseTo(hp);
   });
 });

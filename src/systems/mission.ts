@@ -1,6 +1,6 @@
 import { TUNING, type KniffId, type MissionId, type WaveDef, type WaveReward } from '../config/tuning';
 import { DEG } from '../core/math';
-import type { BaseSim, MissionPhase, SideWave } from './base';
+import type { BaseSim, MissionData, MissionPhase, SideWave } from './base';
 import { parseRelicKey, type RelicKey } from './types';
 import type { CombatSim } from './combat';
 import type { EnemyType } from './enemies';
@@ -19,7 +19,9 @@ export type MissionEvent =
   /** M5 8: Hinterhalt (Nebenwelle) – Vorwarnung, Angriff, Ende (Sieg/Plünderung/Timeout) */
   | { kind: 'sideWarning'; dirs: readonly number[] }
   | { kind: 'sideAttack' }
-  | { kind: 'sideEnd'; outcome: 'won' | 'plundered' | 'timeout'; rewards: readonly WaveReward[]; plunderE: number };
+  | { kind: 'sideEnd'; outcome: 'won' | 'plundered' | 'timeout'; rewards: readonly WaveReward[]; plunderE: number }
+  /** M5 9.2: Passage – Tor erreicht (Insel hält); skipped = entfallene Wellen (1-basiert) */
+  | { kind: 'gate'; skipped: readonly number[] };
 
 interface PendingSpawn { t: number; type: EnemyType; x: number; y: number; z: number; lateral: number; yaw: number; group: number }
 
@@ -30,29 +32,49 @@ export function isMissionId(v: unknown): v is MissionId {
   return typeof v === 'string' && (TUNING.missions.order as readonly string[]).includes(v);
 }
 
+/** M5 9: Passagen-Mission (Wellen nach Fahrzeit, Tor nach Strecke) */
+export const isPassageMission = (id: string) => id === 'm3';
+/** M5 9.3: Wellen der Passage – fünf Wellen nach Fahrzeit, als sechste die Torwelle */
+export const PASSAGE_WAVES: readonly WaveDef[] = [...TUNING.missions.m3.list, TUNING.missions.m3.gate];
+
 /** M4 8: Wellenliste einer Mission */
 export function missionWaves(id: string): readonly WaveDef[] {
-  return id === 'm2' ? TUNING.missions.m2.list : WAVES;
+  return id === 'm2' ? TUNING.missions.m2.list : id === 'm3' ? PASSAGE_WAVES : WAVES;
 }
 
-/** Ruhezeit vor der ersten bzw. zwischen den Wellen einer Mission (s) */
+/** Ruhezeit vor der ersten bzw. zwischen den Wellen einer Mission (s); Passage: bis zur ersten Vorwarnung (danach nach Fahrzeit) */
 export function missionCalm(id: string, wavesDone: number): number {
+  if (id === 'm3') { const M = TUNING.missions.m3; return Math.max(0, (M.list[0].at ?? 0) - M.warningTime); }
   const c = id === 'm2' ? TUNING.missions.m2 : TUNING.waves;
   return (wavesDone === 0 ? c.calmFirst : c.calmBetween) * TUNING.mission.difficulty.calmMul;
 }
+/** Vorwarnung und Angriffs-Höchstdauer einer Mission (s) */
+export const missionWarning = (id: string) => (id === 'm3' ? TUNING.missions.m3.warningTime : TUNING.waves.warningTime);
+export const missionTimeout = (id: string) => (id === 'm3' ? TUNING.missions.m3.attackTimeout : TUNING.waves.attackTimeout);
+
+/**
+ * M5 9.2: Beginn der Vorwarnung der Passagen-Welle i (0-basiert) in Fahrzeit (s seit dem Ablegen): `at − warningTime`, frühestens
+ * Wellenende der vorigen + minGap (lastEnd < 0 = noch keine Welle beendet).
+ */
+export function passageWarnAt(i: number, lastEnd: number): number {
+  const M = TUNING.missions.m3;
+  const w = M.list[i];
+  const due = (w?.at ?? 0) - M.warningTime;
+  return lastEnd >= 0 ? Math.max(due, lastEnd + M.minGap) : due;
+}
 
 /** M5 8.1: Wellendefinition des Hinterhalts (Richtungen + dirOffset, Belohnung +E und Relikt aus dem Ereignis-Seed) */
-export function ambushWave(side: Pick<SideWave, 'dirOffset' | 'reward'>): WaveDef {
+export function ambushWave(side: Pick<SideWave, 'dirOffset' | 'reward' | 'hpMul'>): WaveDef {
   const A = TUNING.travel.ambush;
   return {
     groups: A.groups.map((g) => ({ ...g, dir: (((g.dir + side.dirOffset) % 360) + 360) % 360 })),
     rewards: [...A.rewards, { kind: 'relic', key: side.reward }],
-    hpMul: A.hpMul,
+    hpMul: side.hpMul ?? A.hpMul,
   };
 }
 
 export function missionName(id: string): string {
-  return id === 'm2' ? TUNING.missions.m2.name : TUNING.missions.m1.name;
+  return id === 'm2' ? TUNING.missions.m2.name : id === 'm3' ? TUNING.missions.m3.name : TUNING.missions.m1.name;
 }
 
 /** Nächste Mission in der Folge oder null */
@@ -128,6 +150,7 @@ export class Mission {
     d.wavesDone = 0; d.phase = 'calm'; d.timer = this.calmTime(0);
     d.stats = { kills: 0, escaped: 0, lost: 0, time: 0 };
     d.side = null;
+    d.passage = isPassageMission(d.id) ? { time: 0, lastEnd: -1, skipped: [] } : null;
     this.clearRun();
   }
 
@@ -146,10 +169,10 @@ export class Mission {
    * M5 8.1: Hinterhalt als Nebenwelle beginnen (Vorwarnung warningTime s, dann Angriff). Missionsdaten (wavesDone, Statistik,
    * gewonnene Missionen) bleiben unberührt; nach dem Ende kehrt die Phase nach `prev` zurück. Läuft auch bei angehaltener Mission.
    */
-  startSide(dirOffset: number, reward: string) {
+  startSide(dirOffset: number, reward: string, hpMul?: number) {
     const d = this.sim.mission;
     const prev: MissionPhase = d.side ? d.side.prev : d.phase === 'warning' || d.phase === 'attack' || d.phase === 'lost' ? 'won' : d.phase;
-    d.side = { kind: 'ambush', dirOffset, reward, prev };
+    d.side = { kind: 'ambush', dirOffset, reward, prev, ...(hpMul !== undefined ? { hpMul } : {}) };
     d.phase = 'warning';
     d.timer = TUNING.travel.ambush.warningTime;
     this.clearRun();
@@ -195,7 +218,7 @@ export class Mission {
     d.wavesDone = Math.max(0, Math.min(this.waves.length - 1, n - 1));
     d.side = null;
     d.phase = 'warning';
-    d.timer = TUNING.waves.warningTime;
+    d.timer = missionWarning(d.id);
     this.clearRun();
     this.events.push({ kind: 'warning', wave: d.wavesDone + 1 });
   }
@@ -206,7 +229,7 @@ export class Mission {
     d.wavesDone = Math.max(0, Math.min(this.waves.length - 1, n - 1));
     d.side = null;
     d.phase = 'attack';
-    d.timer = TUNING.waves.attackTimeout;
+    d.timer = missionTimeout(d.id);
     this.clearRun();
     this.pending = this.buildSpawns(this.waves[d.wavesDone]);
     this.events.push({ kind: 'attack', wave: d.wavesDone + 1 });
@@ -297,8 +320,12 @@ export class Mission {
     const d = this.sim.mission;
     if (d.phase !== 'lost' && d.phase !== 'won') d.stats.time += h;
     if (this.paused) return;
+    const pass = d.passage && isPassageMission(d.id) ? d.passage : null;
+    // Fahrzeit läuft nur unterwegs (Stand „angelegt an D“ aus missionStart wartet auf das Ablegen)
+    if (pass && d.phase !== 'won' && this.sim.voyage.trip) pass.time += h;
     switch (d.phase) {
       case 'calm':
+        if (pass) { this.stepPassageCalm(pass); break; }
         d.timer -= h;
         if (d.timer <= 1e-9) this.startWarning(d.wavesDone + 1);
         break;
@@ -308,7 +335,8 @@ export class Mission {
         break;
       case 'attack': {
         this.attackTime += h;
-        d.timer = Math.max(0, TUNING.waves.attackTimeout - this.attackTime);
+        const tmo = missionTimeout(d.id);
+        d.timer = Math.max(0, tmo - this.attackTime);
         const wave = d.wavesDone + 1;
         const hpMul = this.waves[d.wavesDone]?.hpMul;
         // fällige Gruppen erscheinen; ist kein Platz (maxEnemies), warten sie
@@ -319,7 +347,7 @@ export class Mission {
           this.pending.shift();
           this.events.push({ kind: 'spawn', wave, type: p.type, id, group: p.group });
         }
-        if (this.attackTime >= TUNING.waves.attackTimeout - 1e-9) {
+        if (this.attackTime >= tmo - 1e-9) {
           // Timeout: Übrige drehen ab und gelten als entkommen; ausstehende Gruppen entfallen
           const n = this.combat.allLeave();
           this.countEscaped(n);
@@ -333,6 +361,39 @@ export class Mission {
       }
       default: break;
     }
+  }
+
+  /**
+   * M5 9.2: Ruhe-Stück der Passage. Vorwarnung der nächsten Welle nach Fahrzeit (passageWarnAt); hält die Insel am Tor, entfallen
+   * alle noch nicht begonnenen Wellen und die Torwelle beginnt. Nach der Torwelle: Sieg, sobald die Insel angelegt hat (Fahrt vorbei).
+   */
+  private stepPassageCalm(pass: NonNullable<MissionData['passage']>) {
+    const d = this.sim.mission;
+    const total = this.waves.length, gateIdx = total - 1;
+    const tr = this.sim.voyage.trip;
+    if (d.wavesDone >= total) {
+      d.timer = 0;
+      if (!tr) this.win();
+      return;
+    }
+    if (tr && tr.gate === 1) {
+      const skipped: number[] = [];
+      for (let i = d.wavesDone; i < gateIdx; i++) skipped.push(i + 1);
+      if (skipped.length) pass.skipped.push(...skipped);
+      this.events.push({ kind: 'gate', skipped });
+      this.startWarning(total);
+      return;
+    }
+    if (d.wavesDone >= gateIdx) { d.timer = 0; return; }
+    d.timer = passageWarnAt(d.wavesDone, pass.lastEnd) - pass.time;
+    if (d.timer <= 1e-9) this.startWarning(d.wavesDone + 1);
+  }
+
+  private win() {
+    const d = this.sim.mission;
+    d.phase = 'won'; d.timer = 0;
+    if (!this.sim.missionsWon.includes(d.id)) this.sim.missionsWon.push(d.id);
+    this.events.push({ kind: 'won' });
   }
 
   /** Nebenwelle (8.1/8.2): eigene Zeiten, keine Niederlage (Plünderung), keine Statistik. */
@@ -373,10 +434,15 @@ export class Mission {
     d.wavesDone = wave;
     this.clearRun();
     this.events.push({ kind: 'waveEnd', wave, rewards, timeout, learned });
-    if (d.wavesDone >= this.waves.length) {
-      d.phase = 'won'; d.timer = 0;
-      if (!this.sim.missionsWon.includes(d.id)) this.sim.missionsWon.push(d.id);
-      this.events.push({ kind: 'won' });
+    const pass = d.passage && isPassageMission(d.id) ? d.passage : null;
+    if (pass) {
+      // M5 9.2: Passage – Ruhe-Stück bis zur nächsten Welle (nach Fahrzeit); nach der Torwelle fährt die Insel die letzten Meter
+      pass.lastEnd = pass.time;
+      d.phase = 'calm'; d.timer = 0;
+      if (d.wavesDone >= this.waves.length) this.sim.voyage.passGate();
+      else d.timer = passageWarnAt(d.wavesDone, pass.lastEnd) - pass.time;
+    } else if (d.wavesDone >= this.waves.length) {
+      this.win();
     } else {
       d.phase = 'calm'; d.timer = this.calmTime(d.wavesDone);
     }

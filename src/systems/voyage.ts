@@ -25,7 +25,7 @@ export function legBetween(a: NodeId, b: NodeId): TravelLegDef | null {
   return TUNING.travel.legs.find((l) => (l.a === a && l.b === b) || (l.a === b && l.b === a)) ?? null;
 }
 
-/** Ist das Teilstück befahrbar? Gesperrt („folgt“) sind E–F und Passagen, deren Mission noch nicht umgesetzt ist (Etappe 1: D–E). */
+/** Ist das Teilstück befahrbar? Gesperrt („folgt“) sind E–F und Passagen, deren Mission nicht in missions.order steht. */
 export function legOpen(l: TravelLegDef): boolean {
   if (l.locked || l.length <= 0) return false;
   if (l.mission && !(TUNING.missions.order as readonly string[]).includes(l.mission)) return false;
@@ -185,6 +185,12 @@ export interface Trip {
   v0: number;
   /** Ereignis dieses Teilstücks (nur Erstbefahrung) oder null */
   event: TripEvent | null;
+  /**
+   * M5 9: Passage (Mission 3 läuft): Antriebs-Bedarf × passWindMul, Tor bei gateAt. gate: 0 = vor dem Tor, 1 = hält am Tor
+   * (Torwelle), 2 = Tor passiert.
+   */
+  passage: boolean;
+  gate: 0 | 1 | 2;
 }
 
 export type VoyageEvent =
@@ -197,7 +203,10 @@ export type VoyageEvent =
   /** Besucher (Wrack/Floß) liegt an */
   | { kind: 'eventReady'; leg: LegId; event: TravelEventKind }
   /** Weiterfahrt nach dem Ereignis (auto = Hinterhalt nach resumeDelay) */
-  | { kind: 'resume'; leg: LegId; event: TravelEventKind; auto: boolean };
+  | { kind: 'resume'; leg: LegId; event: TravelEventKind; auto: boolean }
+  /** M5 9.2: Passage – Insel hält am Tor bzw. fährt nach der Torwelle weiter */
+  | { kind: 'gate'; leg: LegId }
+  | { kind: 'gatePassed'; leg: LegId };
 
 /** Schätzung fürs Infofeld (3.4): aus derselben Rechnung wie die Fahrt. */
 export interface Estimate { length: number; time: number; cost: number; coverage: number; timeFull: number; drift: boolean }
@@ -215,6 +224,9 @@ export function driveSpeed(s: DriveStage, supply: number): number {
  * Fahrzeit und Kosten eines Teilstücks (3.4). Reicht Speicher + Einnahme nicht, fährt die Insel bis zum leeren Speicher voll
  * versorgt und danach mit der Versorgung, die die Einnahme trägt (mindestens Grundfahrt). Kein Sperren.
  */
+/** M5 9.2: Faktor des Antriebs-Bedarfs einer Fahrt (Gegenwind im Pass) */
+export const passageMul = (passage: boolean) => (passage ? TUNING.missions.m3.passWindMul : 1);
+
 export function estimateLeg(length: number, stage: DriveStage, stored: number, income: number, rateMul = 1): Estimate {
   const v = stageSpeed(stage), rate = stageRate(stage) * rateMul;
   const timeFull = length / v;
@@ -246,8 +258,10 @@ export class Voyage {
   drive: DriveStage = TUNING.travel.drive.default;
   driveUnlocked = false;
   trip: Trip | null = null;
-  /** Antriebs-Bedarf × rateMul (Zugsegel, Gegenwind – ab Etappe 2/3) */
+  /** Antriebs-Bedarf × rateMul (Zugsegel; der Gegenwind der Passage kommt je Fahrt dazu) */
   rateMul = 1;
+  /** Insel hält (Niederlage – BaseSim setzt es je Schritt) */
+  halted = false;
   /** Ereignisse für Darstellung/Ton/Speichern; Aufrufer leert die Liste */
   events: VoyageEvent[] = [];
   /** Antrieb hält (Beidrehen bis zur Weiterfahrt, 5.3) */
@@ -294,7 +308,7 @@ export class Voyage {
   legDone(id: LegId): boolean { return this.legsDone.includes(id); }
 
   /** Ablegen Richtung `to`. false = kein offenes Teilstück vom aktuellen Wegpunkt (oder unterwegs). */
-  depart(to: NodeId, forceEvent?: TravelEventKind): boolean {
+  depart(to: NodeId, forceEvent?: TravelEventKind, passage = false): boolean {
     if (this.trip) return false;
     const l = legBetween(this.node, to);
     if (!l || !legOpen(l)) return false;
@@ -305,16 +319,16 @@ export class Voyage {
     const event = forceEvent ? newTripEvent(forceEvent, at, seed) : first && pe ? newTripEvent(pe.kind, pe.at, pe.seed) : null;
     this.trip = {
       leg: l.id, dir: l.a === this.node ? 1 : -1, from: this.node, to, length: l.length, dist: 0, drawn: 0, status: 'undocking', t: 0, ramp: 0,
-      speed: 0, supply: 1, demand: 0, away: 0, v0: 0, event,
+      speed: 0, supply: 1, demand: 0, away: 0, v0: 0, event: passage ? null : event, passage: passage && !!l.mission, gate: 0,
     };
     this.events.push({ kind: 'undock', leg: l.id, from: this.node, to });
     return true;
   }
 
   /** Antrieb zieht (Fahrt, nicht beim Beidrehen)? */
-  get driveActive(): boolean { return !!this.trip && this.trip.status === 'sailing' && !this.held && this.rate > 1e-9; }
-  /** Bedarf der eingestellten Stufe (E/s) */
-  get rate(): number { return stageRate(this.drive) * this.rateMul; }
+  get driveActive(): boolean { return !!this.trip && this.trip.status === 'sailing' && !this.held && !this.halted && this.rate > 1e-9; }
+  /** Bedarf der eingestellten Stufe (E/s) – in der Passage × passWindMul */
+  get rate(): number { return stageRate(this.drive) * this.rateMul * (this.trip?.passage ? TUNING.missions.m3.passWindMul : 1); }
 
   /** Wunsch dieses Schritts (E) – BaseSim.endStep zieht ihn im Kreis Wartung. */
   driveWant(h: number): number { return this.driveActive ? this.rate * h : 0; }
@@ -350,6 +364,7 @@ export class Voyage {
   step(h: number) {
     const tr = this.trip;
     if (!tr) return;
+    if (this.halted) { tr.speed = 0; return; }
     const D = TUNING.travel.drive, K = TUNING.travel.dock;
     const ev = tr.event;
     if (tr.status === 'undocking') {
@@ -365,15 +380,21 @@ export class Voyage {
       tr.away += tr.speed * h;
       if (ev && ev.phase === 'done') ev.t += h;
       if (ev && ev.phase === 'pending' && ev.kind !== 'calm' && tr.dist >= ev.at * tr.length - 1e-9 && tr.dist < tr.length - 1e-6) this.heave();
-      else if (tr.dist >= tr.length - 1e-9) {
+      else if (tr.passage && tr.gate === 0 && tr.dist >= TUNING.missions.m3.gateAt - tr.speed * TUNING.missions.m3.gateBrake / 2 - 1e-9) {
+        // M5 9.2: Tor – die Insel bremst linear in gateBrake s und hält genau bei gateAt, bis die Torwelle vorbei ist
+        tr.gate = 1; tr.status = 'event'; tr.t = 0; tr.v0 = tr.speed;
+        this.events.push({ kind: 'gate', leg: tr.leg });
+      } else if (tr.dist >= tr.length - 1e-9) {
         tr.dist = tr.length; tr.status = 'docking'; tr.t = 0; tr.v0 = tr.speed;
         this.events.push({ kind: 'docking', leg: tr.leg, to: tr.to });
       }
     } else if (tr.status === 'event') {
       // Beidrehen: lineares Bremsen in heaveTime s; die Strecke läuft bis zum Stillstand weiter
       tr.t += h;
-      tr.speed = tr.v0 * Math.max(0, 1 - tr.t / TUNING.travel.plan.heaveTime);
-      tr.dist = Math.min(tr.length - 1e-3, tr.dist + tr.speed * h);
+      const gate = tr.gate === 1, M3 = TUNING.missions.m3;
+      tr.speed = tr.v0 * Math.max(0, 1 - tr.t / (gate ? M3.gateBrake : TUNING.travel.plan.heaveTime));
+      tr.dist = Math.min(gate ? M3.gateAt : tr.length - 1e-3, tr.dist + tr.speed * h);
+      if (gate && tr.t >= M3.gateBrake - 1e-9) tr.dist = M3.gateAt;
       tr.away += tr.speed * h;
       if (!ev) return;
       ev.t += h;
@@ -435,6 +456,15 @@ export class Voyage {
     return true;
   }
 
+  /** M5 9.2: Torwelle vorbei – die Insel fährt aus dem Stand die letzten Meter (Rampe). */
+  passGate(): boolean {
+    const tr = this.trip;
+    if (!tr || tr.gate !== 1) return false;
+    tr.gate = 2; tr.status = 'sailing'; tr.t = 0; tr.ramp = 0;
+    this.events.push({ kind: 'gatePassed', leg: tr.leg });
+    return true;
+  }
+
   /** Hinterhalt beendet (8.1/8.2): Weiterfahrt nach resumeDelay s. */
   ambushEnded(outcome: 'won' | 'plundered' | 'timeout') {
     const ev = this.trip?.event;
@@ -467,16 +497,17 @@ export class Voyage {
     let end = tr.length - 1e-3;
     const ev = tr.event;
     if (ev && ev.phase === 'pending' && ev.kind !== 'calm') end = Math.min(end, ev.at * tr.length - 0.5);
+    if (tr.passage && tr.gate === 0) end = Math.min(end, TUNING.missions.m3.gateAt - 0.5);
     const d = Math.max(0, Math.min(m, end - tr.dist));
     tr.dist += d;
     tr.away += d;
   }
 
   /** Schätzung für das Teilstück zum Nachbarn `to` (null = nicht direkt erreichbar). */
-  estimateTo(to: NodeId, stored: number, income: number): Estimate | null {
+  estimateTo(to: NodeId, stored: number, income: number, passage = false): Estimate | null {
     const l = legBetween(this.node, to);
     if (!l || l.length <= 0) return null;
-    return estimateLeg(l.length, this.drive, stored, income, this.rateMul);
+    return estimateLeg(l.length, this.drive, stored, income, this.rateMul * passageMul(passage && !!l.mission));
   }
 
   snapshot(): VoyageSave {
@@ -484,7 +515,7 @@ export class Voyage {
     return {
       seed: this.seed, plan: JSON.parse(JSON.stringify(this.plan)) as VoyagePlan, node: this.node, visited: [...this.visited], legsDone: [...this.legsDone],
       wrecksSeen: this.wrecksSeen, drive: this.drive, driveUnlocked: this.driveUnlocked,
-      trip: tr ? { leg: tr.leg, dir: tr.dir, dist: tr.dist, drawn: tr.drawn, status: tr.status, event: tr.event ? saveEvent(tr.event) : null } : null,
+      trip: tr ? { leg: tr.leg, dir: tr.dir, dist: tr.dist, drawn: tr.drawn, status: tr.status, event: tr.event ? saveEvent(tr.event) : null, ...(tr.passage ? { passage: true, gate: tr.gate } : {}) } : null,
     };
   }
 
@@ -493,7 +524,7 @@ export class Voyage {
    * Strecke geklemmt, Teilstück muss am Knoten hängen. Laden mitten in der Fahrt (11.2): Ablegen → Fahrt am Anfang, Anlegen →
    * Ankunft im nächsten Schritt; die Insel beschleunigt aus dem Stand. dropTrip: Fahrt verwerfen (laufende Mission).
    */
-  load(raw: unknown, dropTrip = false) {
+  load(raw: unknown, dropTrip = false, passage = false, won: readonly string[] = []) {
     this.reset();
     if (!raw || typeof raw !== 'object') return;
     const v = raw as Record<string, unknown>;
@@ -523,22 +554,30 @@ export class Voyage {
     if (dropTrip || !t || typeof t !== 'object' || !isLegId(t.leg)) return;
     const l = legDef(t.leg);
     if (!legOpen(l) || (l.a !== node && l.b !== node)) return;
+    // Passage-Teilstück ohne laufende Passage ist nur nach dem Sieg seiner Mission eine gewöhnliche Fahrt (Härtung, Etappe 3)
+    if (l.mission && !passage && !won.includes(l.mission)) return;
     const to = l.a === node ? l.b : l.a;
     const dist = num(t.dist) ? Math.max(0, Math.min(l.length, t.dist)) : 0;
     const drawn = num(t.drawn) ? Math.max(0, t.drawn) : 0;
     const docking = t.status === 'docking';
     const inEvent = t.status === 'event' && !docking;
-    const event = loadEvent(t.event, l.id, this.plan[l.id], this.seed, inEvent ? 'event' : docking ? 'docking' : 'sailing');
+    // M5 9.5: Passage nur, solange Mission 3 läuft (Aufrufer); Tor-Zustand 0/1/2, am Tor hält die Insel
+    const pass = passage && t.passage === true && !!l.mission;
+    const gate: 0 | 1 | 2 = pass && (t.gate === 1 || t.gate === 2) ? t.gate : 0;
+    const event = pass ? null : loadEvent(t.event, l.id, this.plan[l.id], this.seed, inEvent ? 'event' : docking ? 'docking' : 'sailing');
     const D = TUNING.travel.drive, K = TUNING.travel.dock;
     // Ereignis gespeichert als laufend: Wrack/Händler liegen an (aktiv), Hinterhalt beginnt neu (Aufrufer startet die Vorwarnung);
     // beendeter Hinterhalt bzw. Stille → Weiterfahrt aus dem Stand
-    const status: TripStatus = docking ? 'docking' : inEvent && event && event.phase === 'active' ? 'event' : 'sailing';
+    const status: TripStatus = docking ? 'docking' : (inEvent && event && event.phase === 'active') || gate === 1 ? 'event' : 'sailing';
     this.trip = {
       leg: l.id, dir: l.a === node ? 1 : -1, from: node, to, length: l.length, dist: docking ? l.length : dist, drawn,
       // Anlegen → Ankunft im nächsten Schritt; Ablegen → Fahrt am Anfang; Laden ist ein Halt (Rampe 0)
       status, t: docking ? Math.max(K.dockTime, D.decelTime) : status === 'event' ? TUNING.travel.plan.heaveTime : 0, ramp: 0,
-      speed: 0, supply: 1, demand: 0, away: Infinity, v0: 0, event,
+      speed: 0, supply: 1, demand: 0, away: Infinity, v0: 0, event, passage: pass, gate,
     };
+    if (pass && gate === 0 && this.trip.dist >= TUNING.missions.m3.gateAt) this.trip.dist = TUNING.missions.m3.gateAt - 0.5;
+    if (pass && gate === 1) this.trip.dist = TUNING.missions.m3.gateAt;
+    if (pass && gate === 2) this.trip.dist = Math.max(this.trip.dist, TUNING.missions.m3.gateAt);
   }
 }
 
@@ -599,7 +638,7 @@ export interface VoyageSave {
   wrecksSeen: number;
   drive: DriveStage;
   driveUnlocked: boolean;
-  trip: { leg: LegId; dir: 1 | -1; dist: number; drawn: number; status: TripStatus; event: TripEventSave | null } | null;
+  trip: { leg: LegId; dir: 1 | -1; dist: number; drawn: number; status: TripStatus; event: TripEventSave | null; passage?: boolean; gate?: 0 | 1 | 2 } | null;
 }
 
 /**

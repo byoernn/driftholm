@@ -220,3 +220,110 @@ export function apparentWindDeg(speed: number, headingDeg: number): number {
   const x = Math.cos(W) * (1 - k) + Math.cos(h) * k, z = Math.sin(W) * (1 - k) + Math.sin(h) * k;
   return Math.atan2(z, x) / DEG;
 }
+
+/**
+ * M5 3.4/9.6: Passage-Kulisse (nur Mission 3): Felsnadeln, die aus dem Wolkenmeer **unter** der Insel ragen (Spitzen ≤ tipMax m,
+ * seitlich side[0]–side[1] m – kreuzen keine Gegnerbahn), und zwei Torfelsen bei gateAt, die sich nach der Torwelle öffnen.
+ * Lagen deterministisch aus dem Seed; Nadeln als eine InstancedMesh (ein Draw-Call), keine Allokationen je Bild.
+ */
+export class PassageScenery {
+  private needles: THREE.InstancedMesh;
+  private rocks: THREE.Group[] = [];
+  /** Strecke (m), seitlicher Abstand (m, mit Vorzeichen), Spitzenhöhe, Höhe, Drehung je Nadel */
+  private s: Float32Array; private side: Float32Array; private tip: Float32Array; private h: Float32Array; private yaw: Float32Array;
+  private readonly m = new THREE.Matrix4();
+  private readonly q = new THREE.Quaternion();
+  private readonly sc = new THREE.Vector3();
+  private readonly v = new THREE.Vector3();
+  private readonly up = new THREE.Vector3(0, 1, 0);
+  private open = 0;
+  readonly group = new THREE.Group();
+
+  constructor(scene: THREE.Scene, touch: boolean) {
+    const P = TUNING.travel.visual.passage;
+    const n = touch ? P.needlesTouch : P.needles;
+    const geo = new THREE.ConeGeometry(1, 1, 6, 3);
+    geo.translate(0, -0.5, 0); // Spitze im Ursprung, Körper nach unten
+    // grobe Facetten: Ringe leicht versetzt
+    const pos = geo.attributes.position as THREE.BufferAttribute;
+    for (let i = 0; i < pos.count; i++) { const y = pos.getY(i); const k = 1 + 0.18 * Math.sin(i * 2.3 + y * 7); pos.setX(i, pos.getX(i) * k); pos.setZ(i, pos.getZ(i) * k); }
+    geo.computeVertexNormals();
+    const mat = new THREE.MeshStandardMaterial({ color: P.color, flatShading: true, roughness: 0.95 });
+    this.needles = new THREE.InstancedMesh(geo, mat, n);
+    this.needles.frustumCulled = false;
+    this.s = new Float32Array(n); this.side = new Float32Array(n); this.tip = new Float32Array(n); this.h = new Float32Array(n); this.yaw = new Float32Array(n);
+    let seed = P.seed;
+    const r = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
+    const L = TUNING.missions.m3.length;
+    for (let i = 0; i < n; i++) {
+      this.s[i] = (i + r() * 0.8) / n * (L + P.span) - P.span / 2;
+      this.side[i] = (r() < 0.5 ? -1 : 1) * (P.side[0] + r() * (P.side[1] - P.side[0]));
+      this.tip[i] = P.tipMax - r() * P.tipSpread;
+      this.h[i] = P.height[0] + r() * (P.height[1] - P.height[0]);
+      this.yaw[i] = r() * Math.PI * 2;
+    }
+    this.group.add(this.needles);
+    // Torfelsen: zwei hohe, schräge Pfeiler aus gestapelten Blöcken, warmer Schiefer mit Moosband
+    const rockMat = new THREE.MeshStandardMaterial({ color: P.gateColor, flatShading: true, roughness: 0.9 });
+    const moss = new THREE.MeshStandardMaterial({ color: '#6f8a4a', flatShading: true, roughness: 1 });
+    for (const sgn of [-1, 1]) {
+      const g = new THREE.Group();
+      let y = P.gateBottom;
+      for (let k = 0; y < P.gateTop; k++) {
+        const hh = 9 + ((k * 37) % 5);
+        const w = P.gateWidth * (1 - k * 0.07);
+        const b = new THREE.Mesh(new THREE.DodecahedronGeometry(1, 0), rockMat);
+        // überlappende Blöcke (keine Lücken), leicht zur Durchfahrt geneigt
+        b.scale.set(w, hh * 0.75, w * 0.85);
+        b.position.set(-sgn * k * 0.8, y + hh * 0.5, (k % 2) * 1.2);
+        b.rotation.set(0.08 * k, k * 0.7, -sgn * 0.04 * k);
+        g.add(b);
+        y += hh * 0.62;
+      }
+      const cap = new THREE.Mesh(new THREE.DodecahedronGeometry(1, 0), moss);
+      cap.scale.set(P.gateWidth * 0.6, 1.6, P.gateWidth * 0.5);
+      cap.position.set(sgn * 5, y, 0);
+      g.add(cap);
+      g.userData.sgn = sgn;
+      this.rocks.push(g);
+      this.group.add(g);
+    }
+    this.group.visible = false;
+    scene.add(this.group);
+  }
+
+  get visible() { return this.group.visible; }
+
+  /** Lagen aus der Fahrt (nur Passage); dt Simulationszeit (Tor öffnet sich nach der Torwelle) */
+  update(v: Voyage, dt: number) {
+    const tr = v.trip;
+    const on = !!tr && tr.passage;
+    if (this.group.visible !== on) this.group.visible = on;
+    if (!on) { this.open = 0; return; }
+    const P = TUNING.travel.visual.passage;
+    const h = tripHeading(v) * DEG, cx = Math.cos(h), cz = Math.sin(h);
+    // seitlich = Kurs um 90° gedreht
+    const sx = -cz, sz = cx;
+    const n = this.s.length;
+    for (let i = 0; i < n; i++) {
+      const d = this.s[i] - tr!.dist;
+      const far = d < -P.span || d > P.span;
+      this.v.set(cx * d + sx * this.side[i], far ? -1e4 : this.tip[i], cz * d + sz * this.side[i]);
+      this.q.setFromAxisAngle(this.up, this.yaw[i]);
+      this.sc.set(this.h[i] * P.thickness, this.h[i], this.h[i] * P.thickness);
+      this.m.compose(this.v, this.q, this.sc);
+      this.needles.setMatrixAt(i, this.m);
+    }
+    this.needles.instanceMatrix.needsUpdate = true;
+    // Torfelsen: seitlich ± gateSide bei gateAt; nach der Torwelle gleiten sie auseinander
+    const target = tr!.gate === 2 ? 1 : 0;
+    this.open += Math.sign(target - this.open) * Math.min(Math.abs(target - this.open), dt / P.gateOpenTime);
+    const dg = TUNING.missions.m3.gateAt - tr!.dist;
+    for (const g of this.rocks) {
+      const sgn = g.userData.sgn as number;
+      const off = sgn * (P.gateSide + this.open * P.gateOpenDist);
+      g.position.set(cx * dg + sx * off, 0, cz * dg + sz * off);
+      g.rotation.y = -h + sgn * this.open * 0.15;
+    }
+  }
+}

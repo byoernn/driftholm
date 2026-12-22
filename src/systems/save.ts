@@ -1,6 +1,6 @@
 import { TUNING, type KniffId } from '../config/tuning';
 import { BaseSim, freshMission, type CrystalReturn, type MissionData, type SideWave, type SocketSim } from './base';
-import { isMissionId, missionCalm, missionWaves } from './mission';
+import { isMissionId, isPassageMission, missionCalm, missionWarning, missionWaves } from './mission';
 import { buildingStats, isBuildingType, isVariant, parseRelicKey, type RelicKey } from './types';
 import { migrateVoyage, type VoyageSave } from './voyage';
 
@@ -32,7 +32,7 @@ export interface SaveData {
   crystalReturns: CrystalReturn[];
   sockets: SaveSocket[];
   /** M3: Missionsstand (gespeichert nur in calm/won; im Checkpoint warning) */
-  mission?: { id: string; wavesDone: number; phase: string; calmLeft: number; heartHp: number; heartRepairing?: boolean; stats: MissionData['stats']; side?: SideWave };
+  mission?: { id: string; wavesDone: number; phase: string; calmLeft: number; heartHp: number; heartRepairing?: boolean; stats: MissionData['stats']; side?: SideWave; passage?: NonNullable<MissionData['passage']> };
   /** M3: Turm-Automatik je Sockel */
   turretAuto?: Record<string, boolean>;
   /** M3: Gleiter (steht nach dem Laden am Steg oder wird nachgebaut) */
@@ -60,7 +60,7 @@ export function snapshot(sim: BaseSim, savedAt: number): SaveData {
   for (const s of sim.sockets) if (s.type === 'turret' || s.type === 'hailTower') turretAuto[String(s.id)] = s.auto;
   return {
     ...serializeBase(sim, savedAt),
-    mission: { id: m.id, wavesDone: m.wavesDone, phase: m.phase, calmLeft: m.timer, heartHp: sim.heartHp, heartRepairing: sim.heartRepairing, stats: { ...m.stats }, ...(m.side ? { side: { ...m.side } } : {}) },
+    mission: { id: m.id, wavesDone: m.wavesDone, phase: m.phase, calmLeft: m.timer, heartHp: sim.heartHp, heartRepairing: sim.heartRepairing, stats: { ...m.stats }, ...(m.side ? { side: { ...m.side } } : {}), ...(m.passage ? { passage: { time: m.passage.time, lastEnd: m.passage.lastEnd, skipped: [...m.passage.skipped] } } : {}) },
     turretAuto,
     glider: { state: sim.glider.state, hp: sim.glider.hp, rebuildLeft: sim.glider.rebuildLeft, held: !!sim.glider.held },
     priority: sim.priority,
@@ -213,6 +213,16 @@ export function migrateV4(raw: Record<string, unknown>, seed: number = freshVoya
   return { ...raw, version: 5, voyage: migrateVoyage(raw.missionId, seed), checkpoint: sub(raw.checkpoint) ?? null, missionStart: sub(raw.missionStart) ?? null };
 }
 
+/** M5 9.5: Passagen-Zustand prüfen (Fahrzeit ≥ 0, entfallene Wellen nur gültige Nummern ohne Doppelte); fehlt er: frisch */
+function parsePassage(raw: unknown): NonNullable<MissionData['passage']> {
+  const p = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+  const n = missionWaves('m3').length;
+  const time = num(p.time) ? Math.max(0, Math.min(TUNING.save.maxStat, p.time)) : 0;
+  const lastEnd = num(p.lastEnd) && p.lastEnd >= 0 ? Math.min(time, p.lastEnd) : -1;
+  const skipped = Array.isArray(p.skipped) ? [...new Set(p.skipped.filter((x): x is number => num(x) && Number.isInteger(x) && x >= 1 && x < n))] : [];
+  return { time, lastEnd, skipped };
+}
+
 /** Missionsdaten prüfen (Härtung M3 10). allowWarning: nur im Checkpoint ist die Phase `warning` erlaubt. */
 function parseMission(raw: unknown, allowWarning: boolean, id: string = TUNING.mission.id): { mission: MissionData; heartHp: number; heartRepairing: boolean } | null {
   const fresh = freshMission();
@@ -231,6 +241,8 @@ function parseMission(raw: unknown, allowWarning: boolean, id: string = TUNING.m
     const dirOffset = num(sd.dirOffset) && A.dirOffsets.includes(sd.dirOffset) ? sd.dirOffset : A.dirOffsets[0];
     const reward = typeof sd.reward === 'string' && A.rewardPool.includes(sd.reward) ? sd.reward : A.rewardPool[0];
     const prev = sd.prev === 'calm' ? 'calm' : 'won';
+    const hpMax = A.hpMul + A.hpPerLeg * A.hpLegs;
+    const hpMul = num(sd.hpMul) ? Math.max(A.hpMul, Math.min(hpMax, sd.hpMul)) : undefined;
     if (prev === 'won') waves = total;
     let hp = num(m.heartHp) ? Math.min(H.hp, m.heartHp) : H.hp;
     if (hp < 1) hp = H.hp;
@@ -238,7 +250,7 @@ function parseMission(raw: unknown, allowWarning: boolean, id: string = TUNING.m
     const c0 = (v: unknown) => (num(v) ? Math.max(0, Math.min(TUNING.save.maxStat, Math.floor(v))) : 0);
     return {
       mission: {
-        id, wavesDone: waves, phase: 'warning', timer: A.warningTime, side: { kind: 'ambush', dirOffset, reward, prev },
+        id, wavesDone: waves, phase: 'warning', timer: A.warningTime, side: { kind: 'ambush', dirOffset, reward, prev, ...(hpMul !== undefined ? { hpMul } : {}) },
         stats: { kills: c0(st0.kills), escaped: c0(st0.escaped), lost: c0(st0.lost), time: num(st0.time) ? Math.max(0, st0.time) : 0 },
       },
       heartHp: hp, heartRepairing: false,
@@ -247,20 +259,23 @@ function parseMission(raw: unknown, allowWarning: boolean, id: string = TUNING.m
   let phase = m.phase === 'won' ? 'won' : m.phase === 'warning' && allowWarning ? 'warning' : 'calm';
   if (allowWarning && phase !== 'warning') return null;
   if (phase === 'won') waves = total;
-  if (waves >= total) phase = 'won';
+  // M5 9.2: Passage nach der Torwelle (letzte Meter bis E) bleibt Ruhe – der Sieg kommt mit der Ankunft
+  const pass = isPassageMission(id) ? parsePassage(m.passage) : null;
+  if (waves >= total && !(pass && phase === 'calm')) phase = 'won';
   if (phase === 'warning' && waves >= total) return null;
   const calmMax = missionCalm(id, 0);
   let timer = num(m.calmLeft) ? Math.max(0, Math.min(calmMax, m.calmLeft)) : missionCalm(id, waves);
   let heartHp = num(m.heartHp) ? Math.min(H.hp, m.heartHp) : H.hp;
   // zerbrochener Herzstein im Stand → voll und Ruhe (M3 10)
   if (heartHp < 1) { heartHp = H.hp; if (phase !== 'won') phase = 'calm'; }
-  if (phase === 'warning') timer = W.warningTime;
+  if (phase === 'warning') timer = missionWarning(id);
   if (phase === 'won') timer = 0;
   const st = (m.stats && typeof m.stats === 'object' ? m.stats : {}) as Record<string, unknown>;
   const cnt = (v: unknown) => (num(v) ? Math.max(0, Math.min(TUNING.save.maxStat, Math.floor(v))) : 0);
   const mission: MissionData = {
     id, wavesDone: waves, phase: phase as MissionData['phase'], timer,
     stats: { kills: cnt(st.kills), escaped: cnt(st.escaped), lost: cnt(st.lost), time: num(st.time) ? Math.max(0, st.time) : 0 },
+    ...(pass && phase !== 'won' ? { passage: pass } : {}),
   };
   return { mission, heartHp, heartRepairing: !!m.heartRepairing && heartHp < H.hp };
 }
@@ -390,7 +405,9 @@ export function applySave(sim: BaseSim, raw: unknown, inCheckpoint = false, inSt
   fresh.priority = d.priority === 'defense' || d.priority === 'shield' || d.priority === 'maintenance' ? d.priority : TUNING.energy.priority.default;
   // M5 11.5: Reise geprüft; eine Fahrt während einer laufenden Mission (Ruhe/Vorwarnung/Angriff) wird verworfen – abgelegt wird
   // nur nach einem Sieg (Passage mit Fahrt im Kampf ab Etappe 3)
-  fresh.voyage.load(d.voyage, fresh.mission.phase !== 'won' && !fresh.mission.side);
+  // M5 9.5: in der Passage (Mission 3 läuft) bleibt die Fahrt erhalten – mit Strecke, Hebel und Tor-Zustand
+  const passage = !!fresh.mission.passage && fresh.mission.phase !== 'won';
+  fresh.voyage.load(d.voyage, fresh.mission.phase !== 'won' && !fresh.mission.side && !passage, passage, fresh.missionsWon);
   fresh.checkpoint = null;
   // Review R1: ein Checkpoint trägt keinen Missions-Startstand – beim Laden eines Checkpoints bleibt der vorhandene erhalten
   fresh.missionStart = inCheckpoint ? sim.missionStart : missionStart;

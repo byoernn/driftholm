@@ -42,8 +42,8 @@ describe('M5 Reise (Etappe 1)', () => {
     expect(voyagePlan(1)).not.toEqual(voyagePlan(2));
   });
 
-  it('Teilstücke: D–E (Passage, Mission 3) und E–F in Etappe 1 gesperrt; Netz wie Tabelle 5.1', () => {
-    expect(legOpen(legBetween('D', 'E')!)).toBe(false);
+  it('Teilstücke: D–E (Passage, Mission 3) ab Etappe 3 offen, E–F gesperrt; Netz wie Tabelle 5.1', () => {
+    expect(legOpen(legBetween('D', 'E')!)).toBe(true);
     expect(legOpen(legBetween('E', 'F')!)).toBe(false);
     for (const id of ['A-B', 'A-C', 'B-C', 'B-D', 'C-D']) expect(legOpen(TUNING.travel.legs.find((l) => l.id === id)!)).toBe(true);
     expect(legBetween('A', 'D')).toBeNull();

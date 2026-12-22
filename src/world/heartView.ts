@@ -34,6 +34,12 @@ export class HeartView {
   private ringOn!: THREE.MeshStandardMaterial;
   private ringOff!: THREE.MeshStandardMaterial;
 
+  /** M5 3.1/5.4: Steuerpult an der Wiege (Messing-Steuerrad, Kartentisch, Mast) und Zugsegel je Stufe */
+  private wheel!: THREE.Group;
+  private sails: THREE.Mesh[] = [];
+  private sailLevel = -1;
+  private wheelSpin = 0;
+
   constructor(scene: THREE.Scene, groundY: number) {
     const H = TUNING.heart;
     const wood = new THREE.MeshStandardMaterial({ color: COLORS.wood, flatShading: true, roughness: 0.85 });
@@ -50,6 +56,7 @@ export class HeartView {
     const ring2 = new THREE.Mesh(new THREE.TorusGeometry(0.62, 0.05, 6, 18), brass);
     ring2.rotation.x = Math.PI / 2; ring2.position.y = 0.4;
     this.group.add(cradle, ring, ring2);
+    this.buildHelm(wood, brass);
     // Wurzeln umgreifen die Wiege
     const r = rng(23);
     for (let i = 0; i < 7; i++) {
@@ -102,6 +109,58 @@ export class HeartView {
     this.center.set(0, groundY + this.stone.position.y * k, 0);
     scene.add(this.group);
     this.buildBench(scene, groundY);
+  }
+
+  /** Steuerpult (eigene Form: Pult mit schrägem Kartentisch, Rad seitlich, kurzer Mast mit Rah) – Lage aus TUNING.travel.helm */
+  private buildHelm(wood: THREE.MeshStandardMaterial, brass: THREE.MeshStandardMaterial) {
+    const HL = TUNING.travel.helm;
+    const g = new THREE.Group();
+    const paper = new THREE.MeshStandardMaterial({ color: '#eadbb8', flatShading: true, roughness: 0.95, side: THREE.DoubleSide });
+    const canvas = new THREE.MeshStandardMaterial({ color: COLORS.canvas, flatShading: true, roughness: 1, side: THREE.DoubleSide });
+    const add = (geo: THREE.BufferGeometry, m: THREE.Material, x: number, y: number, z: number, rx = 0, ry = 0, rz = 0, parent: THREE.Object3D = g) => {
+      const o = new THREE.Mesh(geo, m); o.position.set(x, y, z); o.rotation.set(rx, ry, rz); o.castShadow = true; parent.add(o); return o;
+    };
+    // Pult: Pfosten und schräger Kartentisch mit Karte
+    add(new THREE.BoxGeometry(0.22, 1.05, 0.22), wood, 0, 0.52, 0);
+    add(new THREE.BoxGeometry(0.9, 0.07, 0.6), wood, 0, 1.08, 0, -0.35);
+    add(new THREE.PlaneGeometry(0.7, 0.44), paper, 0, 1.125, 0.01, -0.35 - Math.PI / 2);
+    // Steuerrad seitlich am Pfosten: Messingkranz mit sechs Speichen und Griffen
+    this.wheel = new THREE.Group();
+    this.wheel.position.set(0.2, 0.75, 0);
+    this.wheel.rotation.y = Math.PI / 2;
+    add(new THREE.TorusGeometry(0.34, 0.035, 5, 16), brass, 0, 0, 0, 0, 0, 0, this.wheel);
+    const spoke = new THREE.CylinderGeometry(0.02, 0.02, 0.86, 4), knob = new THREE.CylinderGeometry(0.03, 0.025, 0.12, 5);
+    for (let i = 0; i < 3; i++) add(spoke, wood, 0, 0, 0, 0, 0, i * Math.PI / 3, this.wheel);
+    for (let i = 0; i < 6; i++) { const a = i * Math.PI / 3; add(knob, wood, Math.cos(a) * 0.47, Math.sin(a) * 0.47, 0, 0, 0, a - Math.PI / 2, this.wheel); }
+    add(new THREE.CylinderGeometry(0.07, 0.07, 0.1, 8), brass, 0, 0, 0, Math.PI / 2, 0, 0, this.wheel);
+    g.add(this.wheel);
+    // Mast mit Rah hinter dem Pult; Zugsegel (Stufe 1: Rahsegel, Stufe 2: Toppsegel darüber)
+    const mh = HL.mastHeight;
+    add(new THREE.CylinderGeometry(0.05, 0.07, mh, 6), wood, -0.35, mh / 2, 0);
+    add(new THREE.CylinderGeometry(0.03, 0.03, 1.5, 5), wood, -0.3, mh * 0.62, 0, Math.PI / 2);
+    add(new THREE.CylinderGeometry(0.025, 0.025, 1.0, 5), wood, -0.3, mh * 0.93, 0, Math.PI / 2);
+    const s1 = add(new THREE.PlaneGeometry(1.35, mh * 0.36, 3, 2), canvas, -0.27, mh * 0.43, 0, 0, Math.PI / 2);
+    const s2 = add(new THREE.PlaneGeometry(0.9, mh * 0.26, 2, 2), canvas, -0.27, mh * 0.79, 0, 0, Math.PI / 2);
+    // leichte Bauchung (Wind von vorn der Fahrt)
+    for (const sm of [s1, s2]) {
+      const pos = sm.geometry.attributes.position as THREE.BufferAttribute;
+      for (let i = 0; i < pos.count; i++) { const x = pos.getX(i); pos.setZ(i, 0.12 * (1 - (x * x) / 0.5)); }
+      sm.geometry.computeVertexNormals();
+      sm.visible = false;
+    }
+    this.sails.push(s1, s2);
+    g.position.set(HL.x, 0, HL.z);
+    g.rotation.y = HL.yawDeg * Math.PI / 180;
+    this.group.add(g);
+  }
+
+  /** Zugsegel-Stufe sichtbar machen (0–2); Rad dreht sich leicht, solange die Insel fährt (Darstellung) */
+  setHelm(sailLevel: number, sailing: boolean, simDt: number) {
+    if (sailLevel !== this.sailLevel) {
+      this.sailLevel = sailLevel;
+      for (let i = 0; i < this.sails.length; i++) this.sails[i].visible = sailLevel > i;
+    }
+    if (sailing) { this.wheelSpin += simDt * TUNING.travel.helm.wheelSpin; this.wheel.rotation.z = Math.sin(this.wheelSpin) * 0.5; }
   }
 
   private buildBench(scene: THREE.Scene, groundY: number) {

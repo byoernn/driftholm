@@ -134,3 +134,52 @@ it('M5 V14: Fahrplan, Seeds 1–1000', () => {
   const ok = rulesOk === N && everyKind === N && fallback <= N * 0.01;
   console.log([`[M5] V14 Fahrplan: Regeln ${rulesOk}/${N}, jede Art ${everyKind}/${N}, Rückfall ${fallback}/${N} → ${ok ? 'erfüllt' : 'VERFEHLT'}; Verteilung ± 8 Pp ${within ? 'eingehalten' : 'teils außerhalb (Info)'}`, ...rows].join('\n'));
 });
+
+// ---------------------------------------------------------------- Etappe 3 (13.2 V8–V13) ----------------------------------------------------------------
+/** „M3-Insel“ (13.1): Standard-Insel M2 + alle M4-Kniffe fertig + Zugsegel 1, voller Speicher; aktiver Bot (Turm 0, Regel active) */
+const M3_KNIFFE = { beltSlot: 3, stack: 2, reserve: 2, regen: 1, windmill: 1, generator: 1, sail: 1 } as const;
+type DriveRule = NonNullable<Parameters<typeof runScenario>[0]['driveRule']>;
+const M3 = (seed: number, driveRule: DriveRule, extra: Partial<Parameters<typeof runScenario>[0]> = {}): Parameters<typeof runScenario>[0] => ({
+  wave: 1, seed, passage: true, driveRule, builds: STANDARD, manned: 0, priorityRule: 'active', rebuildInCalm: true, kniffPolicy: 'afterHeart',
+  kniffe: { ...M3_KNIFFE }, energy: 1e6, calmRules: true, ...extra,
+});
+const sumP = (rs: Result[], name: string) => {
+  const won = rs.filter((r) => r.passage?.won).length;
+  /** Herz am Ende = nach der Torwelle (vor der Reparatur auf den letzten Metern); verloren = 0 */
+  const heart = rs.map((r) => (r.passage?.won ? r.passage.heartGate / HP : 0));
+  const arr = rs.filter((r) => r.passage?.won).map((r) => r.passage!.arriveTime);
+  const loot = rs.map((r) => r.passage?.lootE ?? 0);
+  return { name, won, heart: mean(heart), heartWon: arr.length ? mean(rs.filter((r) => r.passage?.won).map((r) => r.passage!.heartGate / HP)) : 0, heartMin: mean(rs.map((r) => (r.passage?.heartMin ?? 0) / HP)), arrive: arr.length ? mean(arr) : -1, loot: mean(loot),
+    faced: mean(rs.map((r) => r.passage?.wavesFaced ?? 0)), gate: mean(rs.map((r) => r.passage?.gateTime ?? -1)), storedGate: mean(rs.map((r) => r.passage?.storedAtGate ?? -1)),
+    supC: mean(rs.map((r) => r.passage?.supplyCombat ?? 1)), lost: rs.map((r) => r.lostWave) };
+};
+const lineP = (q: ReturnType<typeof sumP>) => `${q.name}: Sieg ${q.won}/${SEEDS.length}, Herz nach Tor Ø ${pct(q.heart)} (Siege ${pct(q.heartWon)}, min Ø ${pct(q.heartMin)}), Ankunft Ø ${f(q.arrive)} s, Tor Ø ${f(q.gate)} s, Wellen Ø ${f(q.faced, 1)}, Beute Ø ${f(q.loot)} E, Speicher am Tor Ø ${f(q.storedGate)} E, Versorgung Kampf Ø ${f(q.supC, 2)}, verloren in W ${q.lost.join(',')}`;
+
+it('M5 V8–V12: Mission 3 „Schleierpass“ – Fahrthebel-Regeln', { timeout: 1_200_000 }, async () => {
+  const run = (rule: DriveRule, extra: Partial<Parameters<typeof runScenario>[0]> = {}) => Promise.all(SEEDS.map((s) => runScenario(M3(s, rule, extra))));
+  const rhythm = sumP(await run('rhythm'), 'rhythm');
+  const drift = sumP(await run('fixed:drift'), 'fixed:drift');
+  const cruise = sumP(await run('fixed:cruise'), 'fixed:cruise');
+  const full = sumP(await run('fixed:full'), 'fixed:full');
+  const dash = sumP(await run('dash'), 'dash');
+  const passive = sumP(await run('fixed:cruise', { manned: undefined, priorityRule: undefined, repairHeart: false, rebuildInCalm: false, kniffPolicy: 'none' }), 'passiv');
+  const v8 = rhythm.won === SEEDS.length && rhythm.heart >= 0.45 && rhythm.heart <= 0.75 && rhythm.arrive >= 200 && rhythm.arrive <= 320;
+  const fixed = [drift, cruise, full];
+  const v9 = fixed.every((q) => q.heart <= rhythm.heart - 0.1 || q.won <= rhythm.won - 2);
+  const v9lead = fixed.every((q) => q.heart <= rhythm.heart - 0.1);
+  const v10 = dash.won <= 7 && dash.arrive <= 180;
+  const v11 = drift.won >= 8 && drift.loot >= 1.5 * dash.loot;
+  const v12 = SEEDS.length - passive.won >= 7;
+  console.log([
+    ...[rhythm, drift, cruise, full, dash, passive].map((q) => `[M5] ${lineP(q)}`),
+    `[M5] V8 ${v8 ? 'erfüllt' : 'VERFEHLT'} (Sieg ${rhythm.won === SEEDS.length ? '✓' : '✗'}, Herz ${rhythm.heart >= 0.45 && rhythm.heart <= 0.75 ? '✓' : '✗'}, Ankunft ${rhythm.arrive >= 200 && rhythm.arrive <= 320 ? '✓' : '✗'}) · V9 ${v9 ? 'erfüllt' : 'VERFEHLT'} (Lead: ≥ 10 Pp gegen jede feste Stufe ${v9lead ? 'erfüllt' : 'VERFEHLT'})`,
+    `[M5] V10 ${v10 ? 'erfüllt' : 'VERFEHLT'} (dash Sieg ${dash.won}/10 ${dash.won <= 7 ? '✓' : '✗'}, Ankunft ${f(dash.arrive)} s ${dash.arrive <= 180 ? '✓' : '✗'}) · Lead „immer Volle Fahrt“ ${full.won}/10 ${full.won <= 7 ? '✓' : '✗'} · V11 ${v11 ? 'erfüllt' : 'VERFEHLT'} · V12 ${v12 ? 'erfüllt' : 'VERFEHLT'}`,
+  ].join('\n'));
+});
+
+it('M5 V13: Mission 3 – Speicher 0 und keine Erzeuger ab Torwelle', { timeout: 600_000 }, async () => {
+  const rs = await Promise.all(SEEDS.map((s) => runScenario(M3(s, 'rhythm', { starveAtGate: true }))));
+  const arrived = rs.filter((r) => r.passage && r.passage.arriveTime >= 0).length;
+  const lost = rs.filter((r) => r.lostWave > 0).length;
+  console.log(`[M5] V13 Torwelle ohne Energie: angekommen ${arrived}/${SEEDS.length}, verloren ${lost} (Niederlage ist Ausgang, keine Sackgasse), Ankunft Ø ${f(mean(rs.filter((r) => r.passage!.arriveTime >= 0).map((r) => r.passage!.arriveTime)))} s → ${arrived + lost === SEEDS.length ? 'erfüllt' : 'VERFEHLT'}`);
+});

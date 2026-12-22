@@ -13,6 +13,8 @@ export const TOUCH_CODES = {
   prioDefense: 'TouchPrioDefense', prioShield: 'TouchPrioShield', prioMaint: 'TouchPrioMaint',
   /** M4 4.3: Reiter „Truhe/Gürtel“ an der Leiste der Bauansicht */
   storeToggle: 'TouchStoreToggle',
+  /** M5 9.4: Fahrthebel-Knopf neben der Weiche */
+  drive: 'TouchDrive',
 } as const;
 
 export const isTouchDevice = () =>

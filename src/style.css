@@ -397,6 +397,30 @@ body.touch-mode #prio .pl { font-size: 10px; }
 #heart-wrench.on { display: block; }
 #heart-wrench svg { width: 100%; height: 100%; }
 body.touch-mode #heart-medal { pointer-events: auto; }
+/* M5 9.4: Fahrthebel – Messing-Hebel mit drei Kerben, Zustandspunkt wie die Weiche (hell = versorgt, bernstein = gedrosselt) */
+#drive { position: relative; width: var(--drive-desk, 28px); height: var(--drive-desk, 28px); padding: 3px; border-radius: 8px; border: 2px solid #6b4a30; background: #2b1d12d9; color: #e6c46a;
+  box-sizing: border-box; display: flex; align-items: center; justify-content: center; pointer-events: auto; touch-action: none; cursor: pointer; transition: opacity .2s; }
+#drive.gone { display: none; }
+#drive svg { width: 100%; height: 100%; display: block; }
+#drive .lv-arm { transition: transform .18s ease-in-out; }
+#drive .dot { position: absolute; right: -3px; bottom: -3px; width: 9px; height: 9px; border-radius: 50%; border: 1px solid #2b1d12; background: #fff3c4; }
+#drive.throttled { color: #ffb347; border-color: #ffb347; }
+#drive.throttled .dot { background: #ffb347; }
+#drive[data-stage="full"] { border-color: #c9a24a; }
+#drive[data-stage="drift"] { color: #cfe3ef; }
+/* Touch: eckig (nicht rund wie die Weiche), Messingrahmen, Stufe als kleine Beschriftung darunter */
+body.touch-mode #drive { position: absolute; left: calc(var(--drive-left, 14px) + env(safe-area-inset-left)); top: calc(var(--drive-top, 64px) + env(safe-area-inset-top));
+  width: var(--drive-touch, 44px); height: var(--drive-touch, 44px); border-radius: 10px; padding: 6px; border: 2px solid #c9a24a; background: #4a3420e6; }
+body.touch-mode #drive.throttled { border-color: #ffb347; }
+#drive .cap { display: none; }
+body.touch-mode #drive .cap { display: block; position: absolute; left: 50%; top: calc(100% + 2px); transform: translateX(-50%); white-space: nowrap;
+  font: 600 10px/1 system-ui, sans-serif; color: #fff3dc; text-shadow: 0 1px 2px #000; pointer-events: none; }
+body.touch-mode #drive.dim { opacity: var(--prio-dim, .8); }
+#prio .pc .sail { display: none; position: absolute; left: -5px; bottom: -5px; width: 12px; height: 12px; color: #fff3dc; filter: drop-shadow(0 1px 1px #000); }
+#prio .pc .sail svg { width: 100%; height: 100%; display: block; }
+#prio[data-sailing="1"] .pc[data-c="maintenance"] .sail { display: block; }
+#prio .pl.drive:empty { display: none; }
+#prio .pl.drive { color: #e6c46a; }
 #prio .peta { position: absolute; top: 100%; left: 0; margin-top: 4px; white-space: nowrap; font-size: 12px; font-weight: bold; color: #ffb347; text-shadow: 0 0 3px #000, 0 1px 2px #000; pointer-events: none; animation: blink .5s infinite alternate; }
 #prio .peta:empty { display: none; }
 body.touch-mode #prio .peta { font-size: 11px; }

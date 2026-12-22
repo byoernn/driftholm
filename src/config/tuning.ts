@@ -869,18 +869,34 @@ export const TUNING = {
      */
     ambush: {
       warningTime: 10, attackTimeout: 120,
-      groups: [{ t: 0, dir: 300, swarmers: 6, bombers: 0 }, { t: 15, dir: 60, swarmers: 4, bombers: 1 }] as readonly WaveGroupDef[],
-      dirOffsets: [0, 90, 180, 270] as readonly number[], hpMul: 1,
+      // Etappe 3 (Leitentscheidung V4/V5, Designer-Freigabe): Hauptgruppe 8 S + 4 B aus der schwächsten Richtung, nach 15 s 6 S + 3 B
+      // 40° daneben; Härte 1,2 (+0,05 je befahrenem Teilstück, höchstens 3) – vorher 6 S / 4 S + 1 B, Härte 1, Drehung per Los
+      groups: [{ t: 0, dir: 0, swarmers: 8, bombers: 4 }, { t: 15, dir: 40, swarmers: 6, bombers: 3 }] as readonly WaveGroupDef[],
+      dirOffsets: [0, 45, 90, 135, 180, 225, 270, 315] as readonly number[], hpMul: 1.2,
+      /**
+       * Etappe 3 (Leitentscheidung V4/V5): Anflug aus der am schwächsten verteidigten Richtung (Abwehr-Gewicht je Bauart, cos-gewichtet;
+       * mainDir = Gruppen-Richtung, die dorthin zeigt), Gleichstand ± tie → näher am Heck. Härte steigt je befahrenem Teilstück.
+       */
+      weakSide: { mainDir: 0, tie: 0.05, glutMul: 1.5, weights: { turret: 1, pylon: 0.5 } as Record<string, number> },
+      hpPerLeg: 0.05, hpLegs: 3,
       rewards: [{ kind: 'energy', amount: 30 }] as readonly WaveReward[],
       rewardPool: ['turret:glut', 'pylon:glut', 'windmill:glut'] as readonly string[],
       plunderAt: 0.2, plunderShare: 0.4, resumeDelay: 5, wave: 100,
       /** Belohnungs-Relikt neben dem Herzstein: Winkel (Grad) */
       rewardAngleDeg: 200,
     },
+    /** M5 3.1/5.4: Steuerpult an der Herzstein-Wiege (lokal zur Wiege, vor Skalierung) – Mast trägt das Zugsegel */
+    helm: { x: -1.9, z: 1.0, yawDeg: 30, mastHeight: 3.2, wheelSpin: 0.6 },
     /** Antrieb (4.2): Stufen (Geschwindigkeit voll versorgt m/s, Bedarf E/s), Beschleunigen/Bremsen (s), Kreis */
     drive: {
-      drift: { speed: 4, rate: 0 }, cruise: { speed: 8, rate: 1.0 }, full: { speed: 12, rate: 2.5 },
+      drift: { speed: 4, rate: 0 }, cruise: { speed: 8, rate: 1.0 }, full: { speed: 12, rate: 3 },
       default: 'cruise' as DriveStage, accelTime: 6, decelTime: 6, unlockMission: 'm3', circle: 'maintenance' as EnergyCircle,
+      /**
+       * M5 9.4 Fahrthebel: Namen der Stufen, Toast nach dem Umschalten (s, Echtzeit), HUD-Maße (Desktop-Symbol, Touch-Tippfeld px);
+       * Touch-Lage unter dem Pause-Knopf links neben der Weiche (left/top px, ≥ gapPx zur Weiche).
+       */
+      names: { drift: 'Treiben', cruise: 'Fahrt', full: 'Volle Fahrt' } as Record<DriveStage, string>,
+      toastTime: 1.2, deskPx: 28, touchPx: 44, touchLeftPx: 14, touchTopPx: 64, gapPx: 6,
     },
     /**
      * Ankerplatz (4.5): Ablegen/Anlegen (s), Collider ab Kantenabstand colliderDrop m, Ankerinsel sichtbar bis spawnDistance m,
@@ -898,6 +914,14 @@ export const TUNING = {
       cloudScrollMul: 1.0, cloudWrap: 1800, wrapFade: 150,
       streaks: { count: 40, countTouch: 20, minSpeed: 6, length: 7, area: 70, height: [-6, 22] as readonly number[] },
       apparentWindMix: 0.5,
+      /** M5 3.4/9.6: Passage-Kulisse – Felsnadeln unter der Insel (Spitzen ≤ tipMax relativ zur Kante, seitlich side m) und Torfelsen */
+      passage: {
+        needles: 36, needlesTouch: 20, seed: 4242, span: 420, side: [90, 160] as readonly number[], tipMax: -22, tipSpread: 14,
+        height: [40, 90] as readonly number[], thickness: 0.14, color: '#6d6474',
+        gateColor: '#a08c7c', gateWidth: 9, gateBottom: -70, gateTop: 30, gateSide: 70, gateOpenDist: 40, gateOpenTime: 4,
+      },
+      /** M5 9.6: Wasserfall der Stillen Bucht (Winkel relativ zur Richtung Heimatinsel, Grad) */
+      waterfall: { node: 'E' as NodeId, offsetDeg: 25, width: 3.2, drop: 30, color: '#cfeaf6' },
     },
   },
   save: {
@@ -1083,7 +1107,7 @@ export const TUNING = {
    * M4 8 – Missionsfolge. m1 nutzt `waves` (Ruhezeiten, Liste); m2 „Sturmkante“ eigene Liste, Vorwarnung/Timeout wie `waves`.
    */
   missions: {
-    order: ['m1', 'm2'] as readonly MissionId[],
+    order: ['m1', 'm2', 'm3'] as readonly MissionId[],
     m1: { name: 'Erste Wacht', victoryTitle: 'Die Insel hält stand' },
     m2: {
       name: 'Sturmkante',
@@ -1114,6 +1138,28 @@ export const TUNING = {
           rewards: [{ kind: 'kniff', id: 'stack' }, { kind: 'relic', key: 'hailTower:glut' }], hpMul: 1.3,
         },
       ] as readonly WaveDef[],
+    },
+    /**
+     * M5 9 – Mission 3 „Schleierpass“: Passage D–E, Fahrt unter Beschuss. Wellen nach Fahrzeit (`at`, s seit dem Ablegen; Vorwarnung
+     * warningTime s vorher), fällige Welle wartet bis Wellenende + minGap; Tor bei gateAt m (Insel bremst gateBrake s, noch nicht
+     * begonnene Wellen entfallen), dann Torwelle `gate`, danach die letzten Meter bis E. Antriebs-Bedarf in der Passage × passWindMul.
+     * Richtungen relativ zum Kurs (0° = von vorn, 180° = von hinten). driveHintTime: einmaliger Hebel-Hinweis (s, Echtzeit).
+     */
+    m3: {
+      name: 'Schleierpass',
+      victoryTitle: 'Durch den Schleier',
+      length: 1800, gateAt: 1700, passWindMul: 5, minGap: 10, warningTime: 15, attackTimeout: 180, gateBrake: 6, driveHintTime: 5,
+      list: [
+        { at: 40, groups: [{ t: 0, dir: 180, swarmers: 8, bombers: 0 }], rewards: [{ kind: 'energy', amount: 20 }] },
+        { at: 110, groups: [{ t: 0, dir: 150, swarmers: 6, bombers: 0 }, { t: 10, dir: 210, swarmers: 4, bombers: 0 }], rewards: [{ kind: 'energy', amount: 20 }] },
+        { at: 180, groups: [{ t: 0, dir: 120, swarmers: 8, bombers: 1 }, { t: 15, dir: 240, swarmers: 6, bombers: 1 }], rewards: [{ kind: 'relic', key: 'turret:glut' }] },
+        { at: 250, groups: [{ t: 0, dir: 90, swarmers: 8, bombers: 2 }, { t: 15, dir: 270, swarmers: 8, bombers: 2 }], rewards: [{ kind: 'energy', amount: 30 }], hpMul: 1.15 },
+        { at: 320, groups: [{ t: 0, dir: 180, swarmers: 10, bombers: 3 }, { t: 20, dir: 60, swarmers: 6, bombers: 2 }], rewards: [{ kind: 'relic', key: 'pylon:glut' }], hpMul: 1.15 },
+      ] as readonly WaveDef[],
+      gate: {
+        groups: [{ t: 0, dir: 0, swarmers: 6, bombers: 8 }, { t: 15, dir: 330, swarmers: 4, bombers: 8 }, { t: 30, dir: 30, swarmers: 6, bombers: 4 }],
+        rewards: [{ kind: 'kniff', id: 'sail' }, { kind: 'relic', key: 'generator:glut' }], hpMul: 1.3,
+      } as WaveDef,
     },
   },
   /** Kampf: Grenzen, Automatik-Türme, Rückmeldung (Spezifikation 5, 8, 12) */
@@ -1412,7 +1458,7 @@ export type AutoLevel = 'normal' | 'strong' | 'off';
 export interface WaveGroupDef { t: number; dir: number; swarmers: number; bombers: number }
 /** M4: Kniff-IDs (Spezifikation M4 2.2) */
 export type KniffId = 'beltSlot' | 'stack' | 'reserve' | 'regen' | 'windmill' | 'generator' | 'sail';
-export type MissionId = 'm1' | 'm2';
+export type MissionId = 'm1' | 'm2' | 'm3';
 /** M5: Wegpunkte, Teilstücke, Fahrtstufen, Ereignisarten */
 export type NodeId = 'A' | 'B' | 'C' | 'D' | 'E' | 'F';
 export type LegId = 'A-B' | 'A-C' | 'B-C' | 'B-D' | 'C-D' | 'D-E' | 'E-F';
@@ -1434,4 +1480,5 @@ export type WaveReward =
   | { kind: 'reserve'; amount: number }
   | { kind: 'kniff'; id: KniffId };
 /** hpMul (M4 Nachmessung): Trefferpunkte aller Gegner dieser Welle × hpMul (Standard 1) – „Sturm-Härte“ der Sturmkante */
-export interface WaveDef { groups: readonly WaveGroupDef[]; rewards: readonly WaveReward[]; hpMul?: number }
+/** at (M5 9.3): Passagen-Welle beginnt (Angriff) at s nach dem Ablegen */
+export interface WaveDef { groups: readonly WaveGroupDef[]; rewards: readonly WaveReward[]; hpMul?: number; at?: number }

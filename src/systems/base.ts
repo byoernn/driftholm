@@ -67,9 +67,14 @@ export interface MissionData {
    * danach kehrt die Phase nach `prev` zurück. dirOffset (Grad) und reward (Relikt-Schlüssel) aus dem Ereignis-Seed.
    */
   side?: SideWave | null;
+  /**
+   * M5 9: Passage (Mission 3) – Fahrzeit seit dem Ablegen (s), Ende der letzten Welle in Fahrzeit (s, −1 = noch keine), entfallene
+   * Wellen (1-basiert). Strecke und Tor-Zustand stehen in der Fahrt (voyage.trip).
+   */
+  passage?: { time: number; lastEnd: number; skipped: number[] } | null;
 }
 
-export interface SideWave { kind: 'ambush'; dirOffset: number; reward: string; prev: MissionPhase }
+export interface SideWave { kind: 'ambush'; dirOffset: number; reward: string; prev: MissionPhase; /** Etappe 3: Härte nach Streckenfortschritt (fehlt = travel.ambush.hpMul) */ hpMul?: number }
 
 /** Gleiter-Zustand im Speicherstand (M3 6/10) – die Flug-Logik liefert ein eigenes Arbeitspaket. */
 export interface GliderData {
@@ -1038,6 +1043,8 @@ export class BaseSim {
   endStep(h: number) {
     // M5 5.4: Zugsegel senkt den Antriebs-Bedarf (exakt 1 ohne Ausbau)
     this.voyage.rateMul = this.progress.sailMul;
+    // M5 9.2: nach einer Niederlage hält die Insel (Stand für „Welle wiederholen“ kommt aus dem Checkpoint)
+    this.voyage.halted = this.mission.phase === 'lost';
     const hpRate = TUNING.build.repair.hpPerSec;
     // nach einer Niederlage läuft keine Auto-Wartung (auch keine im Kampf angelegten automatischen Aufträge)
     const lost = this.mission.phase === 'lost';
