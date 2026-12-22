@@ -65,6 +65,10 @@ export class TouchControls {
   /** Tippen ins Bild in Bauansicht/Gebäudemenü (CSS-px), vom Spiel abgeholt */
   private taps: { x: number; y: number }[] = [];
   active = false;
+  /** M6 10.2 (Stufe 2): Knopfgröße (Faktor), Deckkraft (0..1), Linkshänder (gespiegelt), Stick-Bereich (Anteil der Breite) */
+  readonly opts: { scale: number; opacity: number; leftHanded: boolean; stickZone: number } = { scale: 1, opacity: 1, leftHanded: false, stickZone: TUNING.touch.stickZone };
+  /** Vorschau „Layout ansehen“: gespeicherte Sichtbarkeit der Knöpfe */
+  private previewSaved: string[] | null = null;
 
   constructor(private setCode: (code: string, down: boolean) => void) {
     const root = document.createElement('div');
@@ -143,6 +147,62 @@ export class TouchControls {
     document.body.appendChild(root);
   }
 
+  /** Einstellungen anwenden: CSS-Variablen am Wurzelelement, Spiegelung als Klasse (auch am body für HUD-Elemente) */
+  configure(scale: number, opacity: number, leftHanded: boolean, stickZone: number) {
+    const o = this.opts;
+    o.scale = scale; o.opacity = opacity; o.leftHanded = leftHanded; o.stickZone = stickZone;
+    this.root.style.setProperty('--tz', String(scale));
+    this.root.style.setProperty('--top', String(opacity));
+    document.body.classList.toggle('left-handed', leftHanded);
+    this.layout();
+  }
+
+  /**
+   * Enge Bildschirme: rechte Spalte (Kontextknopf + Zahnrad/⌂) und Daumenfeld (Sprung + Turm/Bremse darüber) passen bei
+   * vergrößerten Knöpfen nicht übereinander → Turm/Bremse wandern neben Zoom/Boost (Klasse tight).
+   */
+  layout() {
+    const L = TUNING.touch.tight, z = this.opts.scale;
+    this.root.classList.toggle('tight', z > 1 && innerHeight < L.base + L.perScale * z + L.margin);
+  }
+
+  /** M6 10.2: Vorschau des Layouts (halbtransparent über der Szene); off stellt die Sichtbarkeit wieder her */
+  preview(on: boolean) {
+    const keys = Object.keys(this.buttons);
+    if (on && !this.previewSaved) {
+      this.previewSaved = keys.map((k) => this.buttons[k].style.display);
+      for (const k of keys) show(this.buttons[k], k === 'pause' || k === 'jump' || k === 'interact' || k === 'gear');
+      if (!this.buttons.interact.textContent) this.buttons.interact.textContent = this.previewLabel;
+      const zx = this.opts.leftHanded ? innerWidth * (1 - this.opts.stickZone / 2) : innerWidth * this.opts.stickZone / 2;
+      this.stickBase.style.transform = `translate(${zx}px, ${innerHeight * 0.7}px)`;
+      this.stickBase.classList.add('visible');
+      this.stickKnob.style.transform = 'translate(0px, 0px)';
+      this.root.classList.add('preview');
+    } else if (!on && this.previewSaved) {
+      keys.forEach((k, i) => { this.buttons[k].style.display = this.previewSaved![i]; });
+      if (this.buttons.interact.dataset.label === undefined || this.buttons.interact.dataset.label === '') this.buttons.interact.textContent = '';
+      this.previewSaved = null;
+      this.stickBase.classList.remove('visible');
+      this.root.classList.remove('preview');
+    }
+  }
+  previewLabel = 'Benutzen';
+  get previewing() { return this.previewSaved !== null; }
+
+  /** Debug/Tests: Bildschirm-Rechtecke der sichtbaren Knöpfe */
+  rects(): { key: string; x: number; y: number; w: number; h: number }[] {
+    const out: { key: string; x: number; y: number; w: number; h: number }[] = [];
+    for (const k of Object.keys(this.buttons)) {
+      const b = this.buttons[k];
+      if (b.style.display === 'none' || !b.offsetParent) continue;
+      const r = b.getBoundingClientRect();
+      out.push({ key: k, x: r.left, y: r.top, w: r.width, h: r.height });
+    }
+    const ts = this.timeButtons[0].parentElement!.getBoundingClientRect();
+    out.push({ key: 'time', x: ts.left, y: ts.top, w: ts.width, h: ts.height });
+    return out;
+  }
+
   setActive(on: boolean) {
     this.active = on;
     this.root.classList.toggle('active', on);
@@ -154,7 +214,9 @@ export class TouchControls {
     e.preventDefault();
     // Bauansicht/Gebäudemenü: kein Stick/Blick – Tippen wählt Sockel bzw. schließt das Menü
     if (this.mode === 'view' || this.mode === 'menu') { this.taps.push({ x: e.clientX, y: e.clientY }); return; }
-    const leftZone = e.clientX < innerWidth * TUNING.touch.stickZone;
+    // M6: Stick-Bereich aus den Einstellungen; Linkshänder → Stick rechts
+    const z = this.opts.stickZone;
+    const leftZone = this.opts.leftHanded ? e.clientX > innerWidth * (1 - z) : e.clientX < innerWidth * z;
     if (leftZone && this.stickId === null) {
       this.stickId = e.pointerId;
       this.stickOrigin = { x: e.clientX, y: e.clientY };
@@ -221,6 +283,7 @@ export class TouchControls {
 
   /** Knöpfe passend zum Spielzustand ein-/ausblenden. */
   update(ctx: TouchContext) {
+    if (this.previewSaved) return;
     const foot = ctx.mode === 'foot', turret = ctx.mode === 'turret', view = ctx.mode === 'view', glider = ctx.mode === 'glider';
     if (ctx.mode !== this.mode) {
       // Moduswechsel: laufende Stick-/Blickgesten beenden

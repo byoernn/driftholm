@@ -908,3 +908,54 @@ Z6 bei 1280 × 720) und `tests/e2e/m6-touch.spec.ts` (TT1/TT3, Z6, R6, E11 bei 6
 | R1 | 10 Stöße à 0,35 in 0,5 s ⇒ `shakeSum` = 0,60; Wackeln 0 % ⇒ Stärke 0 |
 | R7 | Blitze dämpfen ⇒ Herzstein 0,40, Kuppel 0,37 (ohne: 1,0) |
 | Balance | `npm run balance` gegen ca00014: Ausgabe zeilenweise identisch (bit-identisch) |
+
+### 25.2 Umsetzungsnachweis Stufe 2 (Steuerung)
+
+**Umgesetzt**
+| Bereich | Wo | Stand |
+|---|---|---|
+| Bewegung als Aktionen `moveForward/Back/Left/Right` (WASD/Pfeile; Gleiter: Schub und Rollen, LB/RB als Zugabe von Links/Rechts) | `src/input/actions.ts`, `src/input/input.ts` | ✓ |
+| Kontext-Tabelle, feste Aktionen, kontextgenaue Konflikterkennung, Tauschen, gesperrte Codes, Auflösung beim Laden (spätere Belegung gewinnt, die andere fällt auf ihren Standard bzw. ein leeres Feld zurück), wirksame Belegung inkl. Zugaben (Rad, Pad4/5) | `src/input/bindings.ts` (DOM-frei) | ✓ |
+| Reiter **Steuerung**: Bereiche Tastatur & Maus (2 Felder), Gamepad (1 Feld) mit Sticks tauschen, Y-Umkehr, Totzone, Blick-Kurve, Vibration, Tasten-Zeichen; Touch mit Knopfgröße, Deckkraft, Linkshänder, Stick-Bereich, Vibration (nur wenn möglich), „Layout ansehen“; Gleiter. Bereiche je Gerät (Tastatur ab erster Taste, Gamepad ab erstem Signal) | `src/ui/settingsMenu.ts`, `src/ui/texts.ts`, `src/style.css` | ✓ |
+| Belegen: Feld wählen (Klick/Bestätigen, ← → wechselt das Feld) → „Taste …“; Esc bzw. B bricht ab, 5 s ohne Eingabe ⇒ Abbruch; gesperrte Codes ⇒ kurzer Hinweis in der Zeile; Maustasten und Rad über die Tafel; Konflikt ⇒ „Leertaste ist schon „Springen / Jetpack“ (Zu Fuß). Tauschen?“ mit Tauschen/Abbrechen, bei festen Aktionen nur OK | `src/ui/settingsMenu.ts` | ✓ |
+| Gamepad: radiale Totzone (5–30 %, außen 0,95), Kurven Linear/Standard/Fein nur für den Blick, stetige Turm-Feinzone, Trigger-Schwelle 0,3, Sticks tauschen, Rumble (`dual-rumble`) je Ereignis, Hinweis bei `mapping ≠ 'standard'` einmal je Gerät | `src/input/padMath.ts`, `src/input/input.ts`, `src/main.ts` | ✓ |
+| Glyphen: Familie aus `gamepad.id` (Xbox / PlayStation / Nintendo / Neutral), Auswahl im Menü schlägt die Erkennung. Xbox-Stil: Buchstaben; sonst eigene Positions-Punkte (Süd/Ost/West/Nord) und Schulter-Namen L1/R1 bzw. L/R/ZL/ZR – keine Herstellersymbole. Tastaturnamen deutsch, Tastatur-Lage über `navigator.keyboard.getLayoutMap` wo vorhanden | `src/input/glyphs.ts`, `src/ui/keyLabels.ts` | ✓ |
+| Alle Tasten-Hinweise (zu Fuß, Turm, Gleiter, Bauansicht, Menü, Vorrang/Zeitlupe, Fahrthebel, Gürtelziffern, Tafel) aus der Belegung; zwischengespeichert, neu nur bei Änderung von Belegung/Zeichen/Gerät | `src/ui/keyLabels.ts`, `src/ui/hud.ts`, `src/main.ts` | ✓ |
+| Touch: Knopfgröße 70–130 % (`--tz`, Randabstände fest; bei knapper Höhe rücken „Nächster“/„Bremse“ neben „Zielen“), Deckkraft (`--top`), Linkshänder-Spiegelung (Stick rechts, Knöpfe, Pause, Zeitschalter, Vorrang, Fahrthebel, Energie, Treffer gespiegelt), Vorschau über der Szene (Tippen schließt) | `src/input/touch.ts`, `src/style.css` | ✓ |
+| Vibration am Handy: nur Touch-Gerät mit `navigator.vibrate`, sichtbar, nicht im fremden iframe (praktisch Android); Standard „Leicht“, „Stark“ × 1,6, Aus; Abstand ≥ 0,25 s (Gamepad 0,1 s); nie in Pause/Tafeln; Schüsse nur als Rumble | `src/systems/feedback.ts` (`Haptics`, DOM-frei) | ✓ |
+| Hochformat (Pixel 7): Energie rechtsbündig neben dem Herz-Medaillon, Trefferzähler unter dem Zeitschalter links, Gürtel bei 112 px ⇒ keine Überlappung Medaillon/Treffer/Zeitschalter/Vorrang/Gürtel | `src/style.css`, `src/ui/hud.ts` | ✓ |
+| Debug: `rebind(action, slot, code, swap?)`, `padProfile(id)`, `hapticTest(ev)`, `touchRects()`, `touchPreview(on)`, `bindGroups()`, `state().controls` (wirksame Tasten, Familie, Pad-Optionen, Hinweise, Touch-Layout), `state().haptics` (`vibrateLog`, `rumbleLog`) | `src/main.ts` | ✓ |
+
+**Tests:** Unit `rebind.test.ts` (Kontexte, Standard konfliktfrei, E3, E4, Tauschen, Zugaben, Laden, Glyphen R4),
+`padCurve.test.ts` (R3, Kurven, Feinzone, R5-Schwelle), `feedback.test.ts` (R2 Abstand, Stark/Aus, Rumble, Ringpuffer).
+E2E `m6-controls.spec.ts` (T5/E3/E4/Z8 Tastatur und Gamepad, Spielen mit neuer Belegung, Neuladen, Zurücksetzen, R2 Rumble,
+R3, R4, R5, Hinweis bei Nicht-Standard-Pad, Z6 640 × 360/1280 × 720) und `m6-touch-controls.spec.ts` (TT2/E7 130 % ohne
+Überlappung zu Fuß/Turm/Gleiter bei 640 × 360, 844 × 390, 863 × 360, 412 × 839; Linkshänder; Deckkraft 40 %; Vorschau; R2 Touch;
+Hochformat-HUD rechts- und linkshändig).
+
+**Abweichungen (begründet)**
+1. **Kontext-Tabelle (11.1):** Gürtel 1–8/zurück/weiter nur „Zu Fuß“ (im Turm/Gleiter ohne Wirkung); `interact` auch im
+   Gleiter (Abspringen); Feuer/Zielen in Zu Fuß, Turm und Gleiter; Bestätigen/Zurück in Bauansicht und Menü (fest). So ist die
+   Standardbelegung konfliktfrei und E3 verhält sich wie beschrieben.
+2. **Zugaben:** Codes über die Felder hinaus (Rad ↑/↓ für Sockel, Pad4/Pad5 für Turmwechsel und Gleiter-Rollen, Num-Ziffern) bleiben
+   als „+…“ in der Zeile sichtbar und wirken, bis eine Partner-Aktion denselben Code in ein Feld legt.
+3. **Gespeicherte Belegung gleich dem Standard** wird nicht gespeichert – der bestehende Unit-Fall „Gamepad doppelt“ erwartet
+   deshalb `pad = {}` statt `{interact: 'Pad3'}`.
+4. **Z8:** In `m6.spec.ts` werden Belegungszeilen beim Durchlauf nur angesteuert (Belegen prüft T5); mit Gamepad zeigt „Steuerung“
+   6 Zeilen mehr (Gamepad-Optionen), die Erwartung ist `nPad = nKey + 6`.
+5. **Glyphen ohne erkannte ID** (nur simulierte `Pad…`-Codes) zeigen A/B/X/Y wie M1–M5. Nachgebildete Test-Pads (`QA-Testpad`)
+   werden als „Neutral“ erkannt (Positions-Punkte, LB/RB).
+6. **Tab** ist nicht gesperrt, aber fest in Menüs; zu Fuß belegbar. Gamepad-Codes sind auf die 17 Standard-Knöpfe begrenzt.
+7. **Musik ab Werk 70 %** ist bereits so (`tuning.ts`, Unit); die 65 % in `m6-touch.spec.ts` sind der Wert nach +/−/− (kein Fehler).
+
+**Messwerte (lokal, Chromium/SwiftShader, `?test&webgl`)**
+| Ziel | Messung |
+|---|---|
+| Z4 Download | Bundle (gzip -9, JS/CSS/HTML/WASM) 1 995,4 → 2 005,4 KB: **+10,0 KB** für Stufe 2 (M6 bisher ≈ +21 KB, Budget ≤ 30 KB) |
+| Z6 | kleinstes Steuerelement im Reiter Steuerung **44 px** bei 640 × 360 und 1280 × 720 (Belegungsfelder 96 × 44 bzw. 76 × 44) |
+| E3 | Sprung mit E nach dem Tauschen: 1,67 m (A5: 1,6 ± 0,15) |
+| R2 | Rumble je bemanntem Schuss, Abstand ≥ 0,1 s; Touch „Leicht“ Herzstein-Treffer `[50]` ms, zweites Ereignis in 0,1 s entfällt |
+| R5 | RT 0,25 ⇒ 0 Schüsse, 0,35 ⇒ 5 Schüsse in 0,5 s |
+| TT2/E7 | 130 %: keine Überlappung/alles im Bild bei 640 × 360, 844 × 390, 863 × 360, 412 × 839 (zu Fuß, Turm, Gleiter); Linkshänder-Stick rechts bewegt (5,2 m) |
+| Hochformat | Pixel 7 412 × 839: Medaillon 354..394 × 8..48, Energie 206..348 × 8..30, Treffer 14..71 × 116..133, Zeitschalter 66..202 × 12..60, Vorrang 66..198 × 64..104, Gürtel 115..298 × 112..160 – keine Überlappung (linkshändig gespiegelt ebenso) |
+| Prüfläufe | `npm run typecheck` sauber; Unit 30 Dateien / 417 Tests grün; E2E 258/258 grün (36,4 min); `npm run balance` gegen ca00014 inhaltlich identisch (nur Reihenfolge der Ausgabeblöcke verschieden) |

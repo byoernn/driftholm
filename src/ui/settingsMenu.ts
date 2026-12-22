@@ -1,6 +1,10 @@
 import { TUNING } from '../config/tuning';
 import type { Input } from '../input/input';
+import type { Action } from '../input/actions';
+import { BIND_GROUPS, defaultExtras, effective, isReservedCode, slotsOf, SLOTS, type Conflict, type Device } from '../input/bindings';
+import { codeLabel } from '../input/glyphs';
 import { FIELDS, resolvePreset, type QualityLevel, type SettingsStore } from '../systems/settings';
+import type { KeyLabels } from './keyLabels';
 import { TEXT } from './texts';
 
 /**
@@ -12,8 +16,8 @@ import { TEXT } from './texts';
 export type TabId = 'sound' | 'controls' | 'camera' | 'graphics' | 'comfort' | 'info';
 export const TABS: readonly TabId[] = ['sound', 'controls', 'camera', 'graphics', 'comfort', 'info'];
 
-type RowKind = 'slider' | 'choice' | 'button' | 'text';
-interface RowDef { id: string; kind: RowKind; path?: string; text?: string; cls?: string }
+type RowKind = 'slider' | 'choice' | 'button' | 'text' | 'bind';
+interface RowDef { id: string; kind: RowKind; path?: string; text?: string; cls?: string; dev?: Device; action?: Action }
 
 const T = TEXT.settings;
 const slider = (path: string): RowDef => ({ id: path, kind: 'slider', path });
@@ -28,16 +32,50 @@ export interface SettingsMenuHooks {
   onSound(path: string): void;
   /** Versionszeile im Info-Reiter */
   version: string;
+  /** M6 10.2 (Stufe 2): welche Bereiche der Steuerung sichtbar sind */
+  devices(): { keyboard: boolean; pad: boolean; touch: boolean; vibrate: boolean };
+  labels: KeyLabels;
+  input: Input;
 }
+
+/** Belegen: wartet auf eine Taste für Feld slot der Zeile row */
+interface Capture { row: number; slot: number; t: number; skip: boolean; note: string; noteT: number }
+/** offener Konflikt in der Zeile: Tauschen/Abbrechen (fixed: nur OK) */
+interface ConflictState { row: number; slot: number; code: string; c: Conflict; swap: boolean }
+
+const head = (id: string, text: string): RowDef => ({ id: 'head.' + id, kind: 'text', text, cls: 'st-k-head' });
 
 /** Bildschirm-Rechteck (CSS-px) */
 export interface Rect { x: number; y: number; w: number; h: number }
 const rectOf = (el: Element): Rect => { const r = el.getBoundingClientRect(); return { x: r.left, y: r.top, w: r.width, h: r.height }; };
 
-function rowsFor(tab: TabId): RowDef[] {
+function controlRows(d: ReturnType<SettingsMenuHooks['devices']>): RowDef[] {
+  const out: RowDef[] = [];
+  const binds = (dev: Device) => {
+    for (const g of BIND_GROUPS) {
+      out.push(head(`${dev}.${g.ctx}`, `${T.heads[dev]} · ${T.ctx[g.ctx]}`));
+      for (const a of g.actions) out.push({ id: `${dev}.${a}`, kind: 'bind', dev, action: a });
+    }
+  };
+  if (d.keyboard) binds('kb');
+  if (d.pad) {
+    binds('pad');
+    out.push(head('padOpts', T.heads.padOpts), choice('controls.swapSticks'), choice('controls.invertPad'), slider('controls.padDeadInner'),
+      choice('controls.padCurve'), slider('controls.padVibrate'), choice('controls.padGlyphs'));
+  }
+  if (d.touch) {
+    out.push(head('touch', T.heads.touch), slider('touch.scale'), slider('touch.opacity'), choice('touch.leftHanded'), slider('touch.stickZone'));
+    if (d.vibrate) out.push(choice('touch.vibrate'));
+    out.push({ id: 'touchPreview', kind: 'button', text: T.touchPreview });
+  }
+  out.push(head('glider', T.heads.glider), choice('controls.gliderInvert'), choice('controls.autoLevel'));
+  return out;
+}
+
+function rowsFor(tab: TabId, d: ReturnType<SettingsMenuHooks['devices']>): RowDef[] {
   switch (tab) {
     case 'sound': return [slider('audio.master'), slider('audio.fx'), slider('audio.music'), slider('audio.ambience'), choice('audio.bgAudio')];
-    case 'controls': return [choice('controls.gliderInvert'), choice('controls.autoLevel')];
+    case 'controls': return controlRows(d);
     case 'camera': return [slider('camera.sensMouse'), slider('camera.sensPad'), slider('camera.sensTouch'), slider('camera.turretAim'),
       choice('camera.invertMouse'), choice('camera.invertTouch'), slider('camera.fovFoot')];
     // „Effektdichte“ (graphics.fx) ist im Format und in den Stufen enthalten, die Zeile erscheint mit dem Partikel-Budget (Stufe 4)
@@ -79,6 +117,16 @@ export class SettingsMenu {
   private repV = { dir: 0, t: 0 };
   private repH = { dir: 0, t: 0 };
   private drag: { id: number; row: number; x: number; steps: number } | null = null;
+  /** Belegen (Stufe 2): Feld-Fokus in Belegungszeilen, laufendes Belegen, offener Konflikt */
+  slot = 0;
+  cap: Capture | null = null;
+  conflict: ConflictState | null = null;
+  private keyEls: HTMLButtonElement[][] = [];
+  private msgEls: (HTMLElement | null)[] = [];
+  private swapEls: (HTMLButtonElement | null)[] = [];
+  private abortEls: (HTMLButtonElement | null)[] = [];
+  private devSig = '';
+  private pendingMouse = '';
 
   constructor(private store: SettingsStore, private hooks: SettingsMenuHooks) {
     const root = document.createElement('div');
@@ -113,6 +161,13 @@ export class SettingsMenu {
     // Eingaben bleiben in der Tafel (nicht zum Startbildschirm/Spielfeld durchreichen)
     for (const ev of ['click', 'pointerdown', 'mousedown', 'contextmenu'] as const) root.addEventListener(ev, (e) => e.stopPropagation());
     root.addEventListener('contextmenu', (e) => e.preventDefault());
+    // Belegen: Maustasten und Mausrad als Codes (die Tafel fängt sie ab, bevor das Spielfeld sie sieht)
+    root.addEventListener('mousedown', (e) => { if (this.cap && this.rows[this.cap.row]?.dev === 'kb' && !this.cap.skip) this.pendingMouse = 'Mouse' + e.button; });
+    root.addEventListener('wheel', (e) => {
+      if (!this.cap || this.rows[this.cap.row]?.dev !== 'kb' || !e.deltaY) return;
+      e.preventDefault();
+      this.pendingMouse = e.deltaY < 0 ? 'WheelUp' : 'WheelDown';
+    }, { passive: false });
     // Kein DOM-Fokus auf Knöpfen: Enter/Leertaste laufen nur über die Aktionen (sonst doppelt ausgelöst)
     root.addEventListener('mousedown', (e) => e.preventDefault());
     root.addEventListener('focusin', (e) => (e.target as HTMLElement).blur?.());
@@ -129,6 +184,7 @@ export class SettingsMenu {
     if (!this.isOpen) return;
     this.isOpen = false;
     this.drag = null;
+    this.cap = null; this.conflict = null;
     this.root.classList.remove('open');
     this.hooks.onClose(resume);
   }
@@ -136,6 +192,7 @@ export class SettingsMenu {
   setTab(tab: TabId) {
     this.tab = tab;
     this.ask = null;
+    this.cap = null; this.conflict = null; this.slot = 0;
     for (const b of this.tabsEl.children) {
       const on = (b as HTMLElement).dataset.tab === tab;
       b.classList.toggle('on', on);
@@ -148,16 +205,44 @@ export class SettingsMenu {
     this.applyFocus(false);
   }
 
+  private devKey(d: ReturnType<SettingsMenuHooks['devices']>) { return `${+d.keyboard}${+d.pad}${+d.touch}${+d.vibrate}`; }
+
   private build() {
-    this.rows = rowsFor(this.tab);
+    const d = this.hooks.devices();
+    this.devSig = this.devKey(d);
+    this.rows = rowsFor(this.tab, d);
     this.rowsEl.textContent = '';
     this.rowEls = []; this.valueEls = []; this.focusables = []; this.focusRow = [];
+    this.keyEls = []; this.msgEls = []; this.swapEls = []; this.abortEls = [];
     this.rows.forEach((r, i) => {
       const el = document.createElement('div');
       el.className = `st-row st-k-${r.kind}` + (r.cls ? ' ' + r.cls : '');
       el.dataset.id = r.id;
       let val: HTMLElement | null = null;
-      if (r.kind === 'text') {
+      let keys: HTMLButtonElement[] = [], msg: HTMLElement | null = null, swap: HTMLButtonElement | null = null, abort: HTMLButtonElement | null = null;
+      if (r.kind === 'bind') {
+        const lab = document.createElement('div');
+        lab.className = 'st-label';
+        lab.textContent = T.actions[r.action!] ?? r.action!;
+        el.appendChild(lab);
+        const ctl = document.createElement('div');
+        ctl.className = 'st-ctl';
+        for (let k = 0; k < SLOTS[r.dev!]; k++) {
+          const b = document.createElement('button'); b.type = 'button'; b.className = 'st-btn st-key';
+          b.dataset.slot = String(k);
+          b.setAttribute('aria-label', `${T.actions[r.action!] ?? r.action}: ${k === 0 ? T.slotMain : T.slotAlt}`);
+          b.addEventListener('click', () => { if (this.cap || this.conflict) return; this.setFocusRow(i); this.slot = k; this.applyFocus(); this.startCapture(i, k); });
+          keys.push(b); ctl.appendChild(b);
+        }
+        swap = document.createElement('button'); swap.type = 'button'; swap.className = 'st-btn st-swap'; swap.textContent = T.swap;
+        abort = document.createElement('button'); abort.type = 'button'; abort.className = 'st-btn st-abort'; abort.textContent = T.abort;
+        swap.addEventListener('click', () => this.resolveConflict(true));
+        abort.addEventListener('click', () => this.resolveConflict(false));
+        ctl.append(swap, abort);
+        msg = document.createElement('div'); msg.className = 'st-msg';
+        el.append(ctl, msg);
+        this.focusables.push(el); this.focusRow.push(i);
+      } else if (r.kind === 'text') {
         el.textContent = r.id === 'version' ? `${T.version}: ${this.hooks.version}` : r.text ?? '';
       } else if (r.kind === 'button') {
         const b = document.createElement('button');
@@ -191,8 +276,9 @@ export class SettingsMenu {
         el.appendChild(ctl);
         this.focusables.push(el); this.focusRow.push(i);
       }
-      el.addEventListener('pointermove', (e) => { if (e.pointerType === 'mouse' && r.kind !== 'text' && !this.ask) this.setFocusRow(i); });
+      el.addEventListener('pointermove', (e) => { if (e.pointerType === 'mouse' && r.kind !== 'text' && !this.ask && !this.cap && !this.conflict) this.setFocusRow(i); });
       this.rowEls.push(el); this.valueEls.push(val);
+      this.keyEls.push(keys); this.msgEls.push(msg); this.swapEls.push(swap); this.abortEls.push(abort);
       this.rowsEl.appendChild(el);
     });
     this.focusables.push(this.backBtn); this.focusRow.push(-1);
@@ -206,8 +292,104 @@ export class SettingsMenu {
     this.rows.forEach((r, i) => {
       const v = this.valueEls[i];
       if (v && r.path) v.textContent = this.format(r.path);
+      if (r.kind === 'bind') this.refreshBind(i);
     });
     this.footEl.classList.toggle('asking', this.ask !== null);
+  }
+
+  /** Belegungszeile: Feldtexte (Glyphen), leeres Hauptfeld rot, Hörmodus, Konflikt-/Hinweistext */
+  private refreshBind(i: number) {
+    const r = this.rows[i], dev = r.dev!, a = r.action!;
+    const ov = this.store.s.controls;
+    const slots = slotsOf(ov, dev, a);
+    const fam = this.hooks.labels.family;
+    const ex = effective(ov, dev, a).filter((c) => !slots.includes(c) && defaultExtras(dev, a).includes(c));
+    this.keyEls[i].forEach((b, k) => {
+      const listening = this.cap?.row === i && this.cap.slot === k;
+      const c = slots[k] ?? '';
+      let html = listening ? (dev === 'pad' ? T.listenPad : T.listen) : c ? codeLabel(c, fam, true) : '–';
+      if (!listening && k === slots.length - 1 && ex.length) html += `<small>+${ex.map((x) => codeLabel(x, fam, true)).join('/')}</small>`;
+      if (b.innerHTML !== html) b.innerHTML = html;
+      b.classList.toggle('listen', listening);
+      b.classList.toggle('empty', !listening && k === 0 && !c);
+    });
+    const el = this.rowEls[i], msg = this.msgEls[i]!;
+    const cf = this.conflict?.row === i ? this.conflict : null;
+    el.classList.toggle('conflict', !!cf);
+    let text = '';
+    if (cf) {
+      const key = codeLabel(cf.code, fam, false), other = T.actions[cf.c.action] ?? cf.c.action;
+      text = cf.c.fixed ? T.fixedConflict(key, other) : T.conflict(key, other, T.ctx[cf.c.context] ?? cf.c.context);
+      this.swapEls[i]!.style.display = cf.c.fixed ? 'none' : '';
+      this.abortEls[i]!.textContent = cf.c.fixed ? T.ok : T.abort;
+    } else if (this.cap?.row === i) text = this.cap.noteT > 0 ? this.cap.note : dev === 'pad' ? T.listenHintPad : T.listenHint;
+    el.classList.toggle('note', !cf && this.cap?.row === i);
+    if (msg.textContent !== text) msg.textContent = text;
+  }
+
+  /** Belegen beginnen (Feld wählen → „Taste drücken …“) */
+  private startCapture(row: number, slot: number) {
+    this.cap = { row, slot, t: TUNING.settings.rebindTimeout, skip: true, note: '', noteT: 0 };
+    this.pendingMouse = '';
+    this.refreshBind(row);
+    this.applyFocus();
+    this.hooks.onSound('');
+  }
+  private endCapture() {
+    const c = this.cap;
+    this.cap = null;
+    if (c) this.refreshBind(c.row);
+    this.applyFocus();
+  }
+  /** erfasster Code → belegen (Konflikt → Rückfrage in der Zeile) */
+  private applyCode(code: string) {
+    const c = this.cap!;
+    const r = this.rows[c.row];
+    const res = this.store.rebind(r.dev!, r.action!, c.slot, code, false);
+    if (res.ok) { this.endCapture(); this.refresh(); this.hooks.onSound('bind'); return; }
+    if (res.reason === 'reserved' || res.reason === 'invalid') { this.capNote(T.reserved(codeLabel(code, this.hooks.labels.family, false))); return; }
+    this.conflict = { row: c.row, slot: c.slot, code, c: res.conflict!, swap: !res.conflict!.fixed };
+    this.cap = null;
+    this.refreshBind(c.row);
+    this.applyFocus();
+    this.hooks.onSound('');
+  }
+  private capNote(text: string) {
+    const c = this.cap!;
+    c.note = text; c.noteT = TUNING.settings.rebindNoteTime;
+    this.refreshBind(c.row);
+  }
+  /** Konflikt beantworten: Tauschen oder Abbrechen (bei festen Aktionen nur OK = Abbrechen) */
+  private resolveConflict(swap: boolean) {
+    const cf = this.conflict;
+    if (!cf) return;
+    this.conflict = null;
+    const r = this.rows[cf.row];
+    if (swap && !cf.c.fixed) this.store.rebind(r.dev!, r.action!, cf.slot, cf.code, true);
+    this.refresh();
+    this.applyFocus();
+    this.hooks.onSound(swap ? 'bind' : '');
+  }
+
+  /** Belegen (je Bild): Escape/B bricht ab, gesperrte Codes werden gemeldet, 5 s ohne Eingabe → Abbruch */
+  private updateCapture(dt: number, input: Input) {
+    const c = this.cap!;
+    const dev = this.rows[c.row].dev!;
+    if (c.skip) { c.skip = false; this.pendingMouse = ''; return; }
+    if (c.noteT > 0) { c.noteT -= dt; if (c.noteT <= 0) this.refreshBind(c.row); }
+    c.t -= dt;
+    if (c.t <= 0) { this.endCapture(); return; }
+    let code = '';
+    if (this.pendingMouse) { code = this.pendingMouse; this.pendingMouse = ''; }
+    else for (const k of input.pressedCodes()) {
+      if (k === 'Escape' || (dev === 'pad' && k === 'Pad1')) { this.endCapture(); this.hooks.onSound(''); return; }
+      if (k.startsWith('Touch') || k === 'ShiftTab') continue;
+      const isPad = k.startsWith('Pad');
+      if (isPad !== (dev === 'pad')) continue;
+      if (isReservedCode(k)) { this.capNote(T.reserved(codeLabel(k, this.hooks.labels.family, false))); continue; }
+      code = k; break;
+    }
+    if (code) this.applyCode(code);
   }
 
   private format(path: string): string {
@@ -222,6 +404,9 @@ export class SettingsMenu {
     if (path === 'graphics.shadow') return T.values.shadow[String(v)];
     if (path === 'graphics.fx') return T.values.fx[String(v)];
     if (path === 'graphics.fpsCap') return v === 0 ? T.off : String(v);
+    if (path === 'controls.padCurve') return T.values.padCurve[String(v)];
+    if (path === 'controls.padGlyphs') return T.values.padGlyphs[String(v)];
+    if (path === 'touch.vibrate') return T.values.touchVibrate[String(v)];
     if (path === 'camera.fovFoot') return `${v}°`;
     if (f.kind === 'bool') return v ? T.on : T.off;
     if (f.kind === 'sens') return `${(v as number).toFixed(2).replace('.', ',')} ×`;
@@ -273,8 +458,17 @@ export class SettingsMenu {
     if (this.ask) el = this.askYes ? this.yesBtn : this.noBtn;
     else el = this.focusables[Math.min(this.focus, this.focusables.length - 1)];
     if (!el) return;
+    const row = this.focusRow[this.focus];
+    const r = row >= 0 ? this.rows[row] : undefined;
+    if (!this.ask && r?.kind === 'bind') {
+      const cf = this.conflict?.row === row ? this.conflict : null;
+      const target = cf ? (cf.swap ? this.swapEls[row]! : this.abortEls[row]!) : this.keyEls[row][Math.min(this.slot, this.keyEls[row].length - 1)];
+      target.classList.add('focus');
+      if (scroll) el.scrollIntoView?.({ block: 'nearest' });
+      return;
+    }
     el.classList.add('focus');
-    if (scroll && this.focusRow[this.focus] >= 0 && !this.ask) el.scrollIntoView?.({ block: 'nearest' });
+    if (scroll && row >= 0 && !this.ask) el.scrollIntoView?.({ block: 'nearest' });
   }
 
   /** Ziehen über eine Regler-Zeile (Touch und Maus): dragPx je Schritt */
@@ -308,6 +502,22 @@ export class SettingsMenu {
   /** Tastatur/Gamepad (einmal je Bild, Echtzeit) */
   update(dt: number, input: Input) {
     if (!this.isOpen) return;
+    if (this.cap) { this.updateCapture(dt, input); return; }
+    if (this.conflict) {
+      const th0 = TUNING.settings.stickThreshold;
+      const h0 = (input.held('menuRight') || input.stick.x > th0 ? 1 : 0) - (input.held('menuLeft') || input.stick.x < -th0 ? 1 : 0);
+      if (this.repeat(this.repH, h0, dt) && !this.conflict.c.fixed) { this.conflict.swap = !this.conflict.swap; this.applyFocus(); }
+      if (input.pressed('cancel')) this.resolveConflict(false);
+      else if (input.pressed('confirm')) this.resolveConflict(this.conflict.swap && !this.conflict.c.fixed);
+      return;
+    }
+    // Geräte-Bereiche der Steuerung: neu aufbauen, wenn z. B. ein Gamepad dazukommt
+    if (this.tab === 'controls' && this.devKey(this.hooks.devices()) !== this.devSig) {
+      const f = this.focus;
+      this.build();
+      this.focus = Math.min(f, this.focusables.length - 1);
+      this.applyFocus(false);
+    }
     if (input.pressed('pause')) { this.close(true); return; }
     if (input.pressed('cancel')) {
       if (this.ask) this.answer(false);
@@ -341,8 +551,13 @@ export class SettingsMenu {
       f = Math.max(0, Math.min(n - 1, f));
       if (f !== this.focus) { this.focus = f; this.applyFocus(); this.hooks.onSound(''); }
     }
+    const rk = row >= 0 ? this.rows[row].kind : null;
     if (stepH) {
-      if (row >= 0) this.change(row, h);
+      if (rk === 'bind') {
+        const n2 = this.keyEls[row].length;
+        const ns = Math.max(0, Math.min(n2 - 1, this.slot + h));
+        if (ns !== this.slot) { this.slot = ns; this.applyFocus(); this.hooks.onSound(''); }
+      } else if (row >= 0) this.change(row, h);
       else {
         // Fußleiste: Zurück ↔ Reiter zurücksetzen
         const other = this.focusRow.indexOf(row === -1 ? -2 : -1);
@@ -352,6 +567,7 @@ export class SettingsMenu {
     if (input.pressed('confirm')) {
       if (row === -1) this.close(false);
       else if (row === -2) this.openAsk('tab');
+      else if (rk === 'bind') this.startCapture(row, Math.min(this.slot, this.keyEls[row].length - 1));
       else this.activate(row);
     }
   }
@@ -363,7 +579,7 @@ export class SettingsMenu {
     const tabs = [...this.tabsEl.children].map((b) => ({ id: (b as HTMLElement).dataset.tab!, active: b.classList.contains('on'), ...rectOf(b) }));
     const rows = this.rows.map((r, i) => {
       const el = this.rowEls[i];
-      const ctl = [...el.querySelectorAll('button')].map((b) => ({ kind: b.className.replace('st-btn ', ''), ...rectOf(b) }));
+      const ctl = [...el.querySelectorAll('button')].filter((b) => b.offsetParent !== null).map((b) => ({ kind: b.className.replace('st-btn ', '').replace(' focus', ''), ...rectOf(b) }));
       const row = rectOf(el);
       return { id: r.id, kind: r.kind, row, controls: ctl, visible: vis(row, rowsClip) };
     });
@@ -371,6 +587,8 @@ export class SettingsMenu {
     return {
       open: this.isOpen, tab: this.tab, viewport: { w: innerWidth, h: innerHeight }, panel: rectOf(this.root.firstElementChild!),
       tabs, tabsClip, rows, rowsClip, foot, focus: this.focus, focusRow: this.focusRow[this.focus], ask: this.ask,
+      slot: this.slot, capture: this.cap ? { row: this.cap.row, slot: this.cap.slot } : null,
+      conflict: this.conflict ? { row: this.conflict.row, code: this.conflict.code, action: this.conflict.c.action, context: this.conflict.c.context, fixed: this.conflict.c.fixed, swap: this.conflict.swap } : null,
       scroll: { top: this.rowsEl.scrollTop, height: this.rowsEl.scrollHeight, client: this.rowsEl.clientHeight },
     };
   }

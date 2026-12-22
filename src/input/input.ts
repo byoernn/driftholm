@@ -1,83 +1,23 @@
 import { TUNING } from '../config/tuning';
 import { TOUCH_CODES, TouchControls, isTouchDevice } from './touch';
+import { DEFAULT_KEYS, WHEEL_DOWN, WHEEL_UP, type Action } from './actions';
+import { buildKeyMap, type Overrides } from './bindings';
+import { radialDeadzone, shapeLook, type Vec2 } from './padMath';
 
-/** Aktionen statt Tasten: Maus/Tastatur, Gamepad (Codes „PadN“, Standard-Mapping) und Touch gleichwertig. */
-export type Action =
-  | 'jump' | 'sprint' | 'fire' | 'aim' | 'interact' | 'nextTurret' | 'pause'
-  | 'beltSlot1' | 'beltSlot2' | 'beltSlot3' | 'beltSlot4' | 'beltSlot5' | 'beltSlot6' | 'beltSlot7' | 'beltSlot8' | 'beltPrev' | 'beltNext' | 'buildView'
-  | 'viewPrev' | 'viewNext' | 'viewRelicNext' | 'viewRelicPrev' | 'confirm' | 'cancel' | 'drop'
-  | 'menuUp' | 'menuDown' | 'timeSlow' | 'timeFast' | 'timeSetSlow' | 'timeSetNormal' | 'timeSetFast' | 'buildingMenu'
-  | 'glideBoost' | 'glideBrake' | 'glideHome'
-  | 'priorityNext' | 'priorityDefense' | 'priorityShield' | 'priorityMaintenance'
-  | 'viewStoreToggle'
-  | 'driveNext'
-  | 'menuLeft' | 'menuRight' | 'tabPrev' | 'tabNext';
-
-/** Gürtelplätze 1–8 (Start 5 Plätze; 6–8 erst mit Gürtelerweiterungen ab M4) */
-export const BELT_ACTIONS = ['beltSlot1', 'beltSlot2', 'beltSlot3', 'beltSlot4', 'beltSlot5', 'beltSlot6', 'beltSlot7', 'beltSlot8'] as const;
-
-/** Mausrad: eine Raste = ein „gedrückter“ Code in diesem Frame. */
-export const WHEEL_UP = 'WheelUp';
-export const WHEEL_DOWN = 'WheelDown';
-
-const T = TOUCH_CODES;
-export const DEFAULT_KEYS: Record<Action, string[]> = {
-  jump: ['Space', T.jump, 'Pad0'],
-  sprint: ['ShiftLeft', 'ShiftRight', T.sprint, 'Pad10'],
-  fire: ['Mouse0', T.fire, 'Pad7'],
-  aim: ['Mouse2', T.aim, 'Pad6'],
-  interact: ['KeyE', T.interact, 'Pad3'],
-  nextTurret: ['KeyQ', 'Tab', T.nextTurret, 'Pad4', 'Pad5'],
-  // Esc gibt im Browser den Pointer-Lock frei (→ Pause über pointerlockchange); P pausiert/setzt fort
-  pause: ['KeyP', T.pause, 'Pad9'],
-  beltSlot1: ['Digit1', 'Numpad1', T.belt + '1'],
-  beltSlot2: ['Digit2', 'Numpad2', T.belt + '2'],
-  beltSlot3: ['Digit3', 'Numpad3', T.belt + '3'],
-  beltSlot4: ['Digit4', 'Numpad4', T.belt + '4'],
-  beltSlot5: ['Digit5', 'Numpad5', T.belt + '5'],
-  beltSlot6: ['Digit6', 'Numpad6', T.belt + '6'],
-  beltSlot7: ['Digit7', 'Numpad7', T.belt + '7'],
-  beltSlot8: ['Digit8', 'Numpad8', T.belt + '8'],
-  beltPrev: ['Pad14'],
-  beltNext: ['Pad15'],
-  buildView: ['KeyB', 'Pad2'],
-  viewPrev: ['KeyA', 'ArrowLeft', WHEEL_UP, 'Pad14'],
-  viewNext: ['KeyD', 'ArrowRight', WHEEL_DOWN, 'Pad15'],
-  viewRelicNext: ['KeyR', 'Pad5'],
-  viewRelicPrev: ['Pad4'],
-  confirm: ['Mouse0', 'KeyE', 'Enter', 'NumpadEnter', 'Space', 'Pad0', T.confirm],
-  cancel: ['Mouse2', 'Backspace', 'Escape', 'Pad1', T.cancel],
-  drop: ['KeyX', 'Pad3', T.drop],
-  menuUp: ['KeyW', 'ArrowUp', WHEEL_UP, 'Pad12'],
-  menuDown: ['KeyS', 'ArrowDown', WHEEL_DOWN, 'Pad13'],
-  timeSlow: ['KeyT', 'Pad12'],
-  timeFast: ['KeyG', 'Pad13'],
-  timeSetSlow: [T.timeSlow],
-  timeSetNormal: [T.timeNormal],
-  timeSetFast: [T.timeFast],
-  buildingMenu: [T.buildingMenu],
-  // M3 Gleiter (Kontext 'glider' schließt Fuß-, Turm- und Bau-Aktionen aus)
-  glideBoost: ['ShiftLeft', 'Pad10', T.boost],
-  glideBrake: [T.brake],
-  glideHome: ['KeyR', 'Pad1', T.home],
-  // M3.1 Vorrang (Spezifikation M3-1 4.6): V / View weiterschalten; Kreis-Symbol antippen (Touch) bzw. anklicken (freie Maus)
-  priorityNext: ['KeyV', 'Pad8'],
-  priorityDefense: [T.prioDefense],
-  priorityShield: [T.prioShield],
-  priorityMaintenance: [T.prioMaint],
-  // M4 4.3: Bauansicht – Leiste Gürtel ↔ Truhe (nur Kontext Bauansicht; zu Fuß bleibt X = Bauansicht öffnen)
-  viewStoreToggle: ['KeyF', 'Pad2', T.storeToggle],
-  // M5 9.4 Fahrthebel: C / R3 (Pad11) / Hebel-Knopf – Treiben → Fahrt → Volle Fahrt → Treiben, in allen Modi (nicht in Pause/Tafeln)
-  driveNext: ['KeyC', 'Pad11', T.drive],
-  // M6 9.3: Menü-Aktionen (fest, nicht umbelegbar): Wert ändern, Reiter wechseln (Umschalt+Tab = 'ShiftTab')
-  menuLeft: ['KeyA', 'ArrowLeft', 'Pad14'],
-  menuRight: ['KeyD', 'ArrowRight', 'Pad15'],
-  tabPrev: ['KeyQ', 'ShiftTab', 'Pad4'],
-  tabNext: ['KeyE', 'Tab', 'Pad5'],
-};
+export { BELT_ACTIONS, DEFAULT_KEYS, WHEEL_DOWN, WHEEL_UP, type Action } from './actions';
 
 /** M6 10.3: Empfindlichkeit je Gerät (Faktoren auf die Grundwerte) und Y-Umkehr je Gerät */
 export interface LookOptions { mouse: number; pad: number; touch: number; invertMouse: boolean; invertPad: boolean; invertTouch: boolean }
+/** M6 13 (Stufe 2): Gamepad-Feinschliff aus den Einstellungen */
+export interface PadOptions {
+  /** innere Totzone 0..1 (radial) */
+  deadInner: number;
+  /** Exponent der Blickkurve (1 = linear) */
+  curveExp: number;
+  swapSticks: boolean;
+  /** Turm: Feinzone für den Blick-Stick */
+  turret: boolean;
+}
 
 /** Gleiter-Achsen (Spezifikation M3 6.5): Kurve/Nicken −1..1 (oben = Nase hoch), Schub −1..1. */
 export interface GlideAxes { steerX: number; steerY: number; throttle: number }
@@ -112,15 +52,17 @@ export function requestPointerLockSafe(el: HTMLElement): Promise<boolean> {
   });
 }
 
-const DEADZONE = 0.18;
-const dz = (v: number) => (Math.abs(v) < DEADZONE ? 0 : (v - Math.sign(v) * DEADZONE) / (1 - DEADZONE));
+const TRIGGERS = new Set<number>(TUNING.pad.triggerButtons);
 
 export class Input {
   private down = new Set<string>();
   private pressedThisFrame = new Set<string>();
   private padPrev = new Set<number>();
   private padNow = new Set<number>();
+  /** Codes je Aktion (Tastatur wirksam + Touch + Gamepad wirksam); M6 Stufe 2: aus den Belegungen (applyBindings) */
   keys: Record<Action, string[]> = structuredClone(DEFAULT_KEYS);
+  /** Bewegung zu Fuß: nur Tastatur-Codes der Aktionen move* (der Stick ist Achse) */
+  private moveKb: Record<'f' | 'b' | 'l' | 'r', string[]> = { f: [], b: [], l: [], r: [] };
   /** Rohe Maus-Deltas dieses Frames in px (auch ohne Pointer-Lock; Bauansicht-Cursor) */
   mouseRaw = { x: 0, y: 0 };
   private rawDX = 0;
@@ -148,9 +90,27 @@ export class Input {
   lockOnClick = true;
   /** M6: Blick-Faktoren je Gerät aus den Einstellungen (Standard 1/aus = Verhalten wie M1–M5) */
   readonly lookOpts: LookOptions = { mouse: 1, pad: 1, touch: 1, invertMouse: false, invertPad: false, invertTouch: false };
+  /** M6 13: Totzone, Kurve, Sticks tauschen (aus den Einstellungen; Turm setzt main je Bild) */
+  readonly padOpts: PadOptions = { deadInner: 0.15, curveExp: TUNING.pad.curves.standard, swapSticks: false, turret: false };
+  /** M6 10.2: Tastatur bzw. Gamepad je benutzt (Menü zeigt die Bereiche erst dann) */
+  keyboardSeen = false;
+  padSeen = false;
+  /** gamepad.id des zuletzt gesehenen Pads (Glyphen-Familie), null = nie eins gesehen; padIdOverride = Debug padProfile */
+  padId: string | null = null;
+  padIdOverride: string | null = null;
+  /** Gamepad ohne Standard-Belegung gesehen (einmal je id gemeldet) */
+  onNonStandardPad: ((id: string) => void) | null = null;
+  private reportedPads = new Set<string>();
+  /** gerade angeschlossenes Gamepad (für Rumble) */
+  activePad: Gamepad | null = null;
+  /** Belegungen haben sich geändert (Beschriftungen neu) */
+  bindingVersion = 0;
+  private readonly lv: Vec2 = { x: 0, y: 0 };
+  private readonly mv: Vec2 = { x: 0, y: 0 };
 
   constructor(private canvas: HTMLElement) {
     this.touch = new TouchControls((code, isDown) => this.simulate(code, isDown));
+    this.applyBindings(null);
     if (isTouchDevice()) this.setTouch(true);
     window.addEventListener('pointerdown', (e) => {
       if (e.pointerType === 'touch') { if (!this.usingTouch) this.setTouch(true); }
@@ -159,6 +119,7 @@ export class Input {
     window.addEventListener('keydown', (e) => {
       if (e.code === 'Tab') e.preventDefault();
       if (this.usingTouch) this.setTouch(false);
+      this.keyboardSeen = true;
       if (e.code === 'Tab' && e.shiftKey && !e.repeat) this.pressedThisFrame.add('ShiftTab');
       if (!this.down.has(e.code)) this.pressedThisFrame.add(e.code);
       this.down.add(e.code);
@@ -193,10 +154,23 @@ export class Input {
     }, { passive: false });
   }
 
+  /** M6 Stufe 2: Belegungen (Abweichungen) anwenden; null = Standard */
+  applyBindings(ov: Overrides | null) {
+    this.keys = buildKeyMap(ov ?? { keys: {}, pad: {} });
+    const kb = (a: Action) => this.keys[a].filter((c) => !c.startsWith('Pad') && !c.startsWith('Touch'));
+    this.moveKb.f = kb('moveForward'); this.moveKb.b = kb('moveBack'); this.moveKb.l = kb('moveLeft'); this.moveKb.r = kb('moveRight');
+    this.bindingVersion++;
+  }
+
   private setTouch(on: boolean) {
     this.usingTouch = on;
     this.touch.setActive(on);
     if (on) this.usingGamepad = false;
+  }
+
+  private anyDown(codes: readonly string[]): number {
+    for (let i = 0; i < codes.length; i++) if (this.down.has(codes[i])) return 1;
+    return 0;
   }
 
   /** Einmal pro gerendertem Frame aufrufen, bevor die Spiellogik liest. */
@@ -207,12 +181,30 @@ export class Input {
     this.padNow.clear();
     let mx = 0, my = 0, lx = 0, ly = 0, rsx = 0, rsy = 0;
     const pads = navigator.getGamepads ? navigator.getGamepads() : [];
+    const po = this.padOpts;
+    this.activePad = null;
     for (const p of pads) {
       if (!p) continue;
-      p.buttons.forEach((b, i) => { if (b.pressed) this.padNow.add(i); });
-      rsx = p.axes[0] ?? 0; rsy = p.axes[1] ?? 0;
-      mx = dz(rsx); my = -dz(rsy);
-      lx = dz(p.axes[2] ?? 0); ly = dz(p.axes[3] ?? 0);
+      this.activePad = p;
+      this.padSeen = true;
+      if (this.padId !== p.id) this.padId = p.id;
+      if (p.mapping !== 'standard' && !this.reportedPads.has(p.id)) { this.reportedPads.add(p.id); this.onNonStandardPad?.(p.id); }
+      const bs = p.buttons;
+      // M6 13: Trigger (fire/aim) ab value ≥ trigger, sonst pressed
+      for (let i = 0; i < bs.length; i++) {
+        const b = bs[i];
+        if (TRIGGERS.has(i) ? b.value >= TUNING.pad.trigger : b.pressed) this.padNow.add(i);
+      }
+      // Bewegungs-Stick links (Achsen 0/1), Blick-Stick rechts (2/3); „Sticks tauschen“ vertauscht die Paare
+      const a0 = p.axes[0] ?? 0, a1 = p.axes[1] ?? 0, a2 = p.axes[2] ?? 0, a3 = p.axes[3] ?? 0;
+      rsx = po.swapSticks ? a2 : a0; rsy = po.swapSticks ? a3 : a1;
+      const lookX = po.swapSticks ? a0 : a2, lookY = po.swapSticks ? a1 : a3;
+      radialDeadzone(rsx, rsy, po.deadInner, TUNING.pad.deadOuter, this.mv);
+      mx = this.mv.x; my = -this.mv.y;
+      radialDeadzone(lookX, lookY, po.deadInner, TUNING.pad.deadOuter, this.lv);
+      ly = this.lv.y;
+      shapeLook(this.lv, po.curveExp, po.turret);
+      lx = this.lv.x;
       if (mx || my || lx || ly || this.padNow.size) this.usingGamepad = true;
       break;
     }
@@ -223,9 +215,10 @@ export class Input {
     this.stick.y = this.stickOverride ? this.stickOverride.y : rsy;
     this.mouseRaw.x = this.rawDX; this.mouseRaw.y = this.rawDY;
     this.rawDX = 0; this.rawDY = 0;
-    const k = (c: string) => (this.down.has(c) ? 1 : 0);
-    const kx = k('KeyD') + k('ArrowRight') - k('KeyA') - k('ArrowLeft');
-    const ky = k('KeyW') + k('ArrowUp') - k('KeyS') - k('ArrowDown');
+    // M6 11.1: Bewegung über die Aktionen move* (zu Fuß nur Tastatur-Codes; Standard W/↑, S/↓, A/←, D/→)
+    const M = this.moveKb;
+    const kx = this.anyDown(M.r) - this.anyDown(M.l);
+    const ky = this.anyDown(M.f) - this.anyDown(M.b);
     const t = this.touch;
     let x = kx || mx || t.move.x, y = ky || my || t.move.y;
     this.simulate(TOUCH_CODES.sprint, t.sprint);
@@ -242,20 +235,25 @@ export class Input {
     const decay = Math.exp(-dt / G.mouseStickTau);
     ms.x *= decay; ms.y *= decay;
     const ts = TUNING.touch.gliderSensitivity;
-    const roll = kx + k('Pad5') - k('Pad4');
+    // Rollen und Schub über alle Codes der Aktionen (Standard: A/D und LB/RB bzw. W/S)
+    const k = this.keys;
+    const roll = this.anyDown(k.moveRight) - this.anyDown(k.moveLeft);
+    const thr = this.anyDown(k.moveForward) - this.anyDown(k.moveBack);
     const gx = ms.x + mx + t.move.x * ts + roll;
     const gy = ms.y + my + t.move.y * ts;
     this.glide.steerX = Math.max(-1, Math.min(1, gx));
     this.glide.steerY = Math.max(-1, Math.min(1, gy));
-    this.glide.throttle = Math.max(-1, Math.min(1, ky - ly));
+    this.glide.throttle = Math.max(-1, Math.min(1, thr - ly));
 
     const inv = TUNING.camera.invertY ? -1 : 1;
     const lo = this.lookOpts;
     const ms2 = mouseSens * lo.mouse, ts2 = touchSens * lo.touch;
     const ps = TUNING.camera.gamepadSensitivity * dt * lo.pad;
     const tl = t.takeLook();
+    // Blick: Kurve (lx/lookY nach shapeLook), Schub nutzt den rechten Stick linear
+    const lyLook = this.lv.y;
     this.look.x = this.mouseDX * ms2 + lx * ps + tl.x * ts2;
-    this.look.y = (this.mouseDY * ms2 * (lo.invertMouse ? -1 : 1) + ly * ps * (lo.invertPad ? -1 : 1) + tl.y * ts2 * (lo.invertTouch ? -1 : 1)) * inv;
+    this.look.y = (this.mouseDY * ms2 * (lo.invertMouse ? -1 : 1) + lyLook * ps * (lo.invertPad ? -1 : 1) + tl.y * ts2 * (lo.invertTouch ? -1 : 1)) * inv;
     this.mouseDX = 0; this.mouseDY = 0;
   }
 
@@ -275,6 +273,9 @@ export class Input {
   /** Bestimmter Code in diesem Frame gedrückt (z. B. nur Tastatur T, nicht Steuerkreuz). */
   pressedCode(code: string): boolean { return this.pressedThisFrame.has(code); }
 
+  /** M6 Stufe 2 (Belegen): alle in diesem Frame neu gedrückten Codes */
+  pressedCodes(): ReadonlySet<string> { return this.pressedThisFrame; }
+
   /** Kam die Aktion in diesem Frame von einer Gamepad-Taste? */
   pressedByPad(a: Action): boolean { return this.padPressed(a); }
 
@@ -283,8 +284,11 @@ export class Input {
 
   /** Für automatisierte Tests: Taste programmatisch drücken/loslassen. */
   simulate(code: string, isDown: boolean) {
-    if (isDown) { if (!this.down.has(code)) this.pressedThisFrame.add(code); this.down.add(code); }
-    else this.down.delete(code);
+    if (isDown) {
+      if (code.startsWith('Pad')) this.padSeen = true;
+      if (!this.down.has(code)) this.pressedThisFrame.add(code);
+      this.down.add(code);
+    } else this.down.delete(code);
   }
   simulateLook(dx: number, dy: number) { this.mouseDX += dx; this.mouseDY += dy; this.rawDX += dx; this.rawDY += dy; }
 }

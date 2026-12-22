@@ -1,5 +1,6 @@
 import { TUNING, type AutoLevel } from '../config/tuning';
-import { DEFAULT_KEYS } from '../input/input';
+import type { Action } from '../input/actions';
+import { hardenBindings, rebind, type Device, type RebindResult } from '../input/bindings';
 import type { KeyValueStore } from './save';
 
 /**
@@ -19,7 +20,7 @@ export interface Settings {
   v: number;
   audio: { master: number; fx: number; music: number; ambience: number; bgAudio: boolean };
   controls: {
-    /** Abweichungen von DEFAULT_KEYS (Tastatur/Maus: Haupt/Zweit) bzw. Gamepad-Code je Aktion – erst ab Stufe 2 belegbar */
+    /** Abweichungen von DEFAULT_KEYS (Tastatur/Maus: Haupt/Zweit, '' = leer) bzw. Gamepad-Code je Aktion (src/input/bindings.ts) */
     keys: Record<string, string[]>;
     pad: Record<string, string>;
     gliderInvert: boolean; autoLevel: AutoLevel;
@@ -134,53 +135,7 @@ export function stepValue(f: Field, v: unknown, dir: number): unknown {
   }
 }
 
-const ACTIONS = new Set(Object.keys(DEFAULT_KEYS));
-const RESERVED = new Set<string>(['Escape', 'Pad9', 'Pad16', 'MetaLeft', 'MetaRight', 'F1', 'F2', 'F3', 'F4', 'F5', 'F6', 'F7', 'F8', 'F9', 'F10', 'F11', 'F12']);
-export const isReservedCode = (c: string) => RESERVED.has(c);
-const CODE_RE = /^[A-Za-z0-9]{1,24}$/;
-
-/**
- * Belegungen härten (11.2): nur bekannte Aktionen, nur gültige, nicht gesperrte Codes, keine Touch-Codes; höchstens zwei Felder;
- * gleich dem Standard → nicht gespeichert. Doppelte Codes: die spätere Belegung gewinnt, die frühere verliert den Code
- * (leer → Standard). Die kontextgenaue Konfliktprüfung (11.1) folgt mit dem Umbelegen in Stufe 2.
- */
-function hardenKeys(raw: unknown): Record<string, string[]> {
-  const out: Record<string, string[]> = {};
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return out;
-  const owner = new Map<string, string>();
-  for (const [a, codes] of Object.entries(raw as Record<string, unknown>)) {
-    if (!ACTIONS.has(a) || !Array.isArray(codes)) continue;
-    const list: string[] = [];
-    for (const c of codes) {
-      if (typeof c !== 'string' || !CODE_RE.test(c) || RESERVED.has(c) || c.startsWith('Touch') || list.includes(c)) continue;
-      list.push(c);
-      if (list.length >= 2) break;
-    }
-    if (!list.length) continue;
-    for (const c of list) {
-      const prev = owner.get(c);
-      if (prev && out[prev]) { out[prev] = out[prev].filter((x) => x !== c); if (!out[prev].length) delete out[prev]; }
-      owner.set(c, a);
-    }
-    const def = DEFAULT_KEYS[a as keyof typeof DEFAULT_KEYS].filter((c) => !c.startsWith('Touch') && !c.startsWith('Pad'));
-    if (list.length === def.slice(0, 2).length && list.every((c, i) => c === def[i])) continue;
-    out[a] = list;
-  }
-  return out;
-}
-function hardenPad(raw: unknown): Record<string, string> {
-  const out: Record<string, string> = {};
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return out;
-  const owner = new Map<string, string>();
-  for (const [a, c] of Object.entries(raw as Record<string, unknown>)) {
-    if (!ACTIONS.has(a) || typeof c !== 'string' || !/^Pad\d{1,2}$/.test(c) || RESERVED.has(c)) continue;
-    const prev = owner.get(c);
-    if (prev) delete out[prev];
-    owner.set(c, a);
-    out[a] = c;
-  }
-  return out;
-}
+export { isReservedCode } from '../input/bindings';
 
 /** Rohdaten (beliebig) → gültige Einstellungen; unbekannte Felder fallen weg. */
 export function hardenSettings(raw: unknown, env: SettingsEnv): Settings {
@@ -195,7 +150,7 @@ export function hardenSettings(raw: unknown, env: SettingsEnv): Settings {
     if (v !== undefined) setPath(s, path, v);
   }
   const c = r.controls as Record<string, unknown> | undefined;
-  if (c && typeof c === 'object') { s.controls.keys = hardenKeys(c.keys); s.controls.pad = hardenPad(c.pad); }
+  if (c && typeof c === 'object') { const ov = hardenBindings(c.keys, c.pad); s.controls.keys = ov.keys; s.controls.pad = ov.pad; }
   // Stufe gegen Einzelwerte: eine benannte Stufe gibt Auflösung/Schatten/Effekte vor
   const pre = resolvePreset(s.graphics.quality, env);
   if (pre) applyPreset(s, pre);
@@ -280,6 +235,13 @@ export class SettingsStore {
     this.touched();
     this.onChange(path);
     return true;
+  }
+
+  /** M6 Stufe 2: Feld belegen (Konfliktprüfung, Tauschen) – wirkt sofort, speichert nach saveDelay */
+  rebind(dev: Device, action: Action, slot: number, code: string, swap = false): RebindResult {
+    const r = rebind(this.s.controls, dev, action, slot, code, swap);
+    if (r.ok) { this.touched(); this.onChange('controls.bindings'); }
+    return r;
   }
 
   step(path: string, dir: number): boolean {

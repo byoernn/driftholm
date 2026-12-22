@@ -38,7 +38,10 @@ import { SkyMap, type MapInfo, type MapModel } from './ui/skyMap';
 import { SettingsMenu, TABS, type TabId } from './ui/settingsMenu';
 import { TEXT } from './ui/texts';
 import { SettingsStore, resolvePreset, type SettingsEnv } from './systems/settings';
-import { ShakeLimiter } from './systems/feedback';
+import { Haptics, ShakeLimiter, type HapticEvent } from './systems/feedback';
+import { KeyLabels } from './ui/keyLabels';
+import { padFamilyFromId, setKeyboardLayout } from './input/glyphs';
+import { BIND_GROUPS, type Device } from './input/bindings';
 import { AutoScaler } from './systems/graphics';
 import { TimeControl, fixedSteps, type TimeStep } from './systems/time';
 import {
@@ -330,6 +333,34 @@ async function boot() {
   castExclude = player.collider;
 
   const input = new Input(renderer.domElement);
+  // M6 Stufe 2: Beschriftungen aus der Belegung (Hinweise, Toasts, HUD), Tastatur-Lage des Geräts, wo bekannt
+  const KL = new KeyLabels(input, () => settings.s.controls.padGlyphs);
+  {
+    const kbApi = (navigator as Navigator & { keyboard?: { getLayoutMap?: () => Promise<{ get(code: string): string | undefined }> } }).keyboard;
+    kbApi?.getLayoutMap?.().then((m) => { setKeyboardLayout(m); input.bindingVersion++; }, () => { /* ohne Lage */ });
+  }
+  /** `<kbd>` mit der Taste der Aktion für das gerade benutzte Gerät */
+  const kh = (a: Action) => `<kbd>${KL.any(a, input.usingGamepad)}</kbd>`;
+  /** Text-Taste (Toasts) */
+  const kt = (a: Action) => KL.any(a, input.usingGamepad, false);
+  // M6 12.2: Vibration am Handy (Android) und Gamepad-Rumble
+  const inForeignFrame = (() => { try { return window.top !== window.self; } catch { return true; } })();
+  const canVibrate = touchDevice && typeof navigator.vibrate === 'function' && !inForeignFrame;
+  const haptics = new Haptics(
+    canVibrate ? (ms) => { if (document.visibilityState === 'visible') { try { navigator.vibrate(ms as number[]); } catch { /* egal */ } } } : null,
+    (weak, strong, ms) => {
+      const act = (input.activePad as (Gamepad & { vibrationActuator?: { playEffect?: (t: string, p: object) => Promise<unknown> } }) | null)?.vibrationActuator;
+      act?.playEffect?.('dual-rumble', { startDelay: 0, duration: ms, weakMagnitude: Math.min(1, weak), strongMagnitude: Math.min(1, strong) })?.catch?.(() => { /* egal */ });
+    },
+  );
+  /** Rückmeldung an Hand/Gamepad – nicht in Pause und bei Tafeln (12.2) */
+  const haptic = (ev: HapticEvent) => {
+    if (paused || panel !== 'none' || settingsMenu.isOpen) return;
+    haptics.touchOn = canVibrate && input.usingTouch;
+    haptics.padOn = input.usingGamepad;
+    haptics.emit(ev, realClock);
+  };
+  input.onNonStandardPad = () => hud.toast(TEXT.settings.padNonStandard);
   const rig = new CameraRig(camera);
   // M6 12.1: alle Kamerastöße über die Obergrenze (× Kamerawackeln-%, Zeitlupe × 0,5, Dauerfeuer × 0,5)
   const shakeLimiter = new ShakeLimiter();
@@ -337,18 +368,43 @@ async function boot() {
   rig.yaw = 0;
   const targets = new Targets(scene);
   const hud = new Hud();
+  hud.labels = KL;
   hud.setBackend(backendName, params.has('debug'));
   const sfx = new Sfx();
   // M6 9: Einstellungen-Tafel (Hooks greifen auf Funktionen weiter unten zu – erst nach dem Start aufgerufen)
   const settingsMenu = new SettingsMenu(settings, {
     onClose: (resumeGame) => onSettingsClosed(resumeGame),
-    onAction: (id) => { if (id === 'hintsReset') resetHints(); },
+    onAction: (id) => { if (id === 'hintsReset') resetHints(); else if (id === 'touchPreview') openTouchPreview(); },
     onSound: (path) => {
       if (path.startsWith('audio.') && path !== 'audio.bgAudio') sfx.probe(path.slice(6) as 'master' | 'fx' | 'music' | 'ambience');
       else sfx.click();
     },
     version: typeof __BUILD__ !== 'undefined' ? __BUILD__ : 'dev',
+    // M6 10.2: Bereiche der Steuerung je nach Gerät; Beschriftungen aus der Belegung
+    devices: () => ({ keyboard: !touchDevice || input.keyboardSeen, pad: input.padSeen, touch: touchDevice || input.usingTouch, vibrate: canVibrate }),
+    labels: KL,
+    input,
   });
+  // M6 10.2: Vorschau „Layout ansehen“ – Tafel weg, Touch-Ebene halbtransparent über der Szene, Tippen schließt
+  const touchPreviewEl = document.createElement('div');
+  touchPreviewEl.id = 'touch-preview';
+  touchPreviewEl.innerHTML = `<span>${TEXT.settings.previewClose}</span>`;
+  document.body.appendChild(touchPreviewEl);
+  const closeTouchPreview = () => {
+    if (!touchPreviewEl.classList.contains('open')) return;
+    touchPreviewEl.classList.remove('open');
+    input.touch.preview(false);
+    settingsMenu.root.classList.remove('previewing');
+    document.body.classList.remove('touch-previewing');
+  };
+  function openTouchPreview() {
+    input.touch.previewLabel = TEXT.settings.previewInteract;
+    input.touch.preview(true);
+    settingsMenu.root.classList.add('previewing');
+    document.body.classList.add('touch-previewing');
+    touchPreviewEl.classList.add('open');
+  }
+  touchPreviewEl.addEventListener('pointerdown', (e) => { e.preventDefault(); e.stopPropagation(); closeTouchPreview(); });
   const timeCtl = new TimeControl();
   const view = new BuildViewState();
   const menu = new BuildingMenuState();
@@ -665,7 +721,7 @@ async function boot() {
       const e = evs[i];
       switch (e.kind) {
         case 'collision':
-          if (mode === 'glider') { sfx.gliderBump(); shake(GL.shakePerHit * 2); }
+          if (mode === 'glider') { sfx.gliderBump(); shake(GL.shakePerHit * 2); haptic('gliderBump'); }
           burstAt('wood', e.x, e.y, e.z, GL.fx.bump.n, GL.fx.bump.speed);
           break;
         case 'landed':
@@ -847,7 +903,7 @@ async function boot() {
   let vaultHintAt = -1;
   /** Werkbank-Feilen (Echtzeit-Takt, Simulationszeit) */
   let benchFileTimer = 0;
-  const prioKey = () => (input.usingTouch ? '' : input.usingGamepad ? ' [View]' : ' [V]');
+  const prioKey = () => (input.usingTouch ? '' : ` [${kt('priorityNext')}]`);
   /**
    * Rückmeldung zum Umschalten: Klang und sofort ein kurzer Toast. Ein gerade sichtbarer anderer Toast geht dabei nicht verloren:
    * er rückt an den Anfang der Warteschlange und kommt danach noch einmal (früher überschrieben).
@@ -906,7 +962,7 @@ async function boot() {
     if (!prioToasted[i]) { prioToasted[i] = true; queueToast(throttleText(e.circle, e.rank)); }
     if (!prioHintShown && !prioHintQueued()) {
       // „einmal je Mission“ gilt erst als verbraucht, wenn der Hinweis tatsächlich zu sehen war (F4)
-      const text = input.usingTouch ? 'Zeitlupe · Symbol antippen' : input.usingGamepad ? '[↑] Zeitlupe · [View] Vorrang wechseln' : '[T] Zeitlupe · [V] Vorrang wechseln';
+      const text = input.usingTouch ? 'Zeitlupe · Symbol antippen' : `[${kt('timeSlow')}] Zeitlupe · [${kt('priorityNext')}] Vorrang wechseln`;
       queueToast(text, PRI.hintTime, false, { tag: PRIO_HINT_TAG, when: () => sim.inCombat, onShow: () => { prioHintShown = true; prioHintText = text; prioHintUntil = realClock + PRI.hintTime; } });
     }
   };
@@ -1163,6 +1219,7 @@ async function boot() {
     switch (e.kind) {
       case 'buildDone': {
         sfx.bell();
+        haptic('built');
         hud.toast(`Bau fertig: ${BUILDING_NAMES[e.type]}`);
         // Sicherheitsnetz: Figur aus dem Gebäude-Collider schieben
         const s = sim.sockets[e.socket];
@@ -1176,6 +1233,7 @@ async function boot() {
       case 'demolishStart': { const b = socketPos(e.socket); const s = spatial(b.x, b.y, b.z); sfx.demolish(s.dist, s.pan); saveDirty = true; break; }
       case 'destroyed': {
         const b = socketPos(e.socket); const s = spatial(b.x, b.y, b.z); sfx.destroyed(s.dist, s.pan);
+        haptic('buildingLost');
         if (menu.open && menu.socket === e.socket) closeMenu();
         if (sim.mission.phase !== 'lost') sim.mission.stats.lost++; // Statistik ab Niederlage eingefroren
         burstAt('wood', b.x, b.y + C.fx.buildingWood.up, b.z, C.fx.buildingWood.n, C.fx.buildingWood.speed);
@@ -1353,7 +1411,7 @@ async function boot() {
         const big = e.type === 'bomber';
         const sp = spatial(e.x, e.y, e.z);
         if (sp.dist <= TUNING.audio.explosionRange) sfx.explosion(sp.dist, sp.pan, big);
-        if (e.source === 'manned' || e.source === 'glider') { hud.showHit(true); sfx.kill(); }
+        if (e.source === 'manned' || e.source === 'glider') { hud.showHit(true); sfx.kill(); if (big) haptic('bomberKill'); }
         burstAt('fire', e.x, e.y, e.z, big ? C.burstBomber : C.burstSwarmer, big ? C.fx.killFire.bomberSpeed : C.fx.killFire.swarmerSpeed);
         burstAt('cold', e.x, e.y, e.z, big ? C.fx.killCold.bomber : C.fx.killCold.swarmer, C.fx.killCold.speed);
         // Hit-Stop nur bei eigenen Treffern (bemannt, Gleiter, Debug-Treffer), nicht bei Automatik oder Ablauf-Abschüssen
@@ -1393,7 +1451,8 @@ async function boot() {
         break;
       }
       case 'damage': {
-        if (e.target.kind === 'heart') { heartFlash = TUNING.heart.medalFlash; heartView.hit(); sfx.heartHit(); }
+        if (e.target.kind === 'heart') { heartFlash = TUNING.heart.medalFlash; heartView.hit(); sfx.heartHit(); haptic('heartHit'); }
+        else if (e.target.kind === 'glider' && mode === 'glider') haptic('gliderBump');
         else if (e.target.kind === 'socket') hpShow[e.target.id] = C.hpBarAfterHit;
         if (e.absorbed > 0) { const sp = spatial(e.x, e.y, e.z); sfx.shieldPlop(sp.dist, sp.pan); baseView.domeFlash = 1; }
         break;
@@ -1866,7 +1925,7 @@ async function boot() {
     hud.toast(`${missionName(id)} – Ablegen, Räuber in ${mss(sim.mission.timer)}`);
     if (!driveHintShown) {
       driveHintShown = true;
-      const key = input.usingTouch ? 'Hebel antippen' : `[${input.usingGamepad ? 'R3' : 'C'}]`;
+      const key = input.usingTouch ? 'Hebel antippen' : `[${kt('driveNext')}]`;
       queueToast(`Fahrthebel ${key}: Treiben spart, Volle Fahrt eilt – Wartung vor gibt dem Antrieb Vorrang`, TUNING.missions.m3.driveHintTime, true);
       // M5 25: „Verfolger holen auf“ – die Torwache wächst ab gateGrow.from s Fahrzeit
       queueToast(`Die Verfolger holen auf: ab ${mss(TUNING.missions.m3.gateGrow.from)} wächst die Torwache – wer trödelt, trifft am Tor auf mehr`, TUNING.missions.m3.driveHintTime, true);
@@ -2436,6 +2495,7 @@ async function boot() {
         rig.addKick(TUNING.turret.recoilKickDeg * DEG);
         shake(TUNING.camera.shakePerShot, true);
         sfx.shot();
+        if (input.usingGamepad) haptic('shot');
       }
     }
     if (mode !== 'turret') sim.turretStarved = false;
@@ -2458,6 +2518,7 @@ async function boot() {
     // M6 10.3: Empfindlichkeit je Gerät × „Zielen im Turm“ (Faktoren 1 = Verhalten wie M1–M5)
     const SC = settings.s.camera, turretK = mode === 'turret' ? SC.turretAim / 100 : 1, lo = input.lookOpts;
     lo.mouse = SC.sensMouse * turretK; lo.pad = settings.s.camera.sensPad * turretK; lo.touch = SC.sensTouch * turretK;
+    input.padOpts.turret = mode === 'turret';
     input.poll(dt, sens, mode === 'turret' ? TUNING.touch.aimSensitivity : TUNING.touch.lookSensitivity);
     const toggled = handlePause(dt);
     if (paused || toggled) jumpEdge = false;
@@ -3005,8 +3066,9 @@ async function boot() {
     const vals = `${fmt(st.cost, 0)} E · ${fmt(st.buildTime, 0)} s · ${rateText(k.type, k.variant, sim.wind)}`;
     const hasVault = sim.vaultSocket() >= 0;
     const dropWord = hasVault ? (viewStore === 'vault' ? 'Auslagern' : 'Einlagern') : 'Ablegen';
-    const storeKey = hasVault ? ` · ${keyHint('F', 'X')} ${viewStore === 'vault' ? 'Gürtel' : 'Truhe'}` : '';
-    const keys = input.usingTouch ? '' : `<div class="vi-keys">${keyHint('A/D', '←/→')} Sockel · ${keyHint('LMB', 'A')} Bauen · ${keyHint('R', 'LB/RB')} Relikt · ${keyHint('X', 'Y')} ${dropWord}${storeKey} · ${keyHint('RMB', 'B')} Zurück</div>`;
+    const storeKey = hasVault ? ` · ${kh('viewStoreToggle')} ${viewStore === 'vault' ? 'Gürtel' : 'Truhe'}` : '';
+    const gp = input.usingGamepad;
+    const keys = input.usingTouch ? '' : `<div class="vi-keys"><kbd>${KL.pair('viewPrev', 'viewNext', gp)}</kbd> Sockel · ${kh('confirm')} Bauen · ${keyHint(KL.kb('viewRelicNext'), `${KL.pad('viewRelicPrev')}/${KL.pad('viewRelicNext')}`)} Relikt · ${kh('drop')} ${dropWord}${storeKey} · ${kh('cancel')} Zurück</div>`;
     const warn = amber ? ' · <span class="amber">Speicher reicht nicht – Bau dauert länger</span>' : '';
     // Touch: eine Zeile, Sockel vorn (wird bei Platzmangel nicht abgeschnitten) – hält die Kopfleiste flach (QA F2)
     if (input.usingTouch) return { html: `<div>${sock}</div><div>${head} · ${vals}${warn}</div>`, amber };
@@ -3097,9 +3159,9 @@ async function boot() {
     tc.dropLabel = view.open && sim.vaultSocket() >= 0 ? (viewStore === 'vault' ? 'Auslagern' : 'Einlagern') : 'Ablegen';
     input.touch.update(tc);
     const lockHint = !testMode && !paused && !pad && !input.usingTouch && !input.pointerLocked && !view.open && !menu.open ? `<kbd>Klick</kbd> Klicken für Mausblick<br>` : '';
-    const E = keyHint('E', 'Y');
+    const E = kh('interact');
     if (input.usingTouch || view.open || panel !== 'none' || defeatTimer >= 0) hud.setHint('');
-    else if (menu.open) hud.setHint(`${keyHint('W/S', '↑/↓')} Auswahl · ${keyHint('E', 'A')} Bestätigen · ${keyHint('RMB', 'B')} Schließen`);
+    else if (menu.open) hud.setHint(`<kbd>${KL.pair('menuUp', 'menuDown', pad)}</kbd> Auswahl · ${keyHint('E', KL.pad('confirm'))} Bestätigen · ${kh('cancel')} Schließen`);
     else if (mode === 'foot') {
       let h = '';
       if (ns && ns.state === 'empty') h = `${E} Bauen`;
@@ -3114,15 +3176,16 @@ async function boot() {
       else if (nearGliderNow) h = `${E} Gleiter fliegen`;
       else if (sim.glider.state === 'rebuilding' && sim.glider.held && nearPad()) h = `Nachbau nach der Welle · <span class="holdkey">${E}<i></i></span> halten: Nachbau jetzt · ${Math.round(sim.glider.rebuildLeft * GL.rebuildCost / GL.rebuildTime)} E`;
       else if (sim.glider.state === 'rebuilding' && nearPad()) h = `Gleiter wird nachgebaut · ${Math.ceil(sim.glider.rebuildLeft)} s`;
-      else h = `${keyHint('WASD', 'L')} Laufen · ${keyHint('Leertaste', 'A')} Springen (halten: Jetpack) · ${keyHint('Shift', 'L3')} Sprinten · ${keyHint(`1–${sim.belt.slotCount}`, 'X')} Bauen`;
+      else h = `${keyHint(KL.move(), 'L')} Laufen · ${kh('jump')} Springen (halten: Jetpack) · ${kh('sprint')} Sprinten · ${keyHint(`${KL.kb('beltSlot1')}–${KL.kb(BELT_ACTIONS[sim.belt.slotCount - 1])}`, KL.pad('buildView'))} Bauen`;
       hud.setHint(lockHint + h);
     } else if (mode === 'glider') {
-      const R = keyHint('R', 'B');
+      const R = kh('glideHome');
+      const thrPad = KL.pad('moveForward') !== '–' ? `${KL.pad('moveForward')}/${KL.pad('moveBack')}` : 'R↕';
       hud.setHint(glider.state === 'launching' ? '' : glider.state === 'autopilot'
         ? `Autopilot · ${keyHint('Maus', 'L')} Lenken bricht ab · ${E} Abspringen`
-        : lockHint + `${keyHint('Maus', 'L')} Lenken · ${keyHint('A/D', 'LB/RB')} Kurve · ${keyHint('W/S', 'R↕')} Schub · ${keyHint('Shift', 'L3')} Boost · ${keyHint('LMB', 'RT')} MG<br>${R} heim · ${E} abspringen`);
+        : lockHint + `${keyHint('Maus', 'L')} Lenken · <kbd>${KL.pair('moveLeft', 'moveRight', pad)}</kbd> Kurve · ${keyHint(`${KL.kb('moveForward')}/${KL.kb('moveBack')}`, thrPad)} Schub · ${kh('glideBoost')} Boost · ${kh('fire')} MG<br>${R} heim · ${E} abspringen`);
     } else {
-      hud.setHint(lockHint + `${keyHint('Maus', 'R')} Zielen · ${keyHint('LMB', 'RT')} Feuer · ${keyHint('RMB', 'LT')} Zoom · ${keyHint('Q', 'LB/RB')} Nächster Turm · ${E} Aussteigen`);
+      hud.setHint(lockHint + `${keyHint('Maus', 'R')} Zielen · ${kh('fire')} Feuer · ${kh('aim')} Zoom · ${kh('nextTurret')} Nächster Turm · ${E} Aussteigen`);
     }
     hud.setHold(hold.active ? Math.min(1, hold.t / TUNING.build.menuHoldTime) : gliderHoldT >= 0 ? Math.min(1, gliderHoldT / TUNING.maintenance.holdTime) : -1);
 
@@ -3218,7 +3281,7 @@ async function boot() {
       title: panel === 'victory' ? (TUNING.missions[mission.id as MissionId]?.victoryTitle ?? 'Die Insel hält stand') : 'Der Herzstein ist zerbrochen',
       stats: panelStats(),
       buttons: panelButtons(), selected: panelSel, armed: panelArmed,
-      keys: `${keyHint('↑/↓', '↑/↓')} Auswahl · ${keyHint('Enter', 'A')} Bestätigen`,
+      keys: `${keyHint('↑/↓', `${KL.pad('menuUp')}/${KL.pad('menuDown')}`)} Auswahl · ${keyHint('Enter', KL.pad('confirm'))} Bestätigen`,
     });
 
     // Beschriftungen über Sockeln/Gebäuden
@@ -3290,6 +3353,12 @@ async function boot() {
     if (all || path === 'controls.autoLevel') glider.autoLevel = s.controls.autoLevel;
     const lo = input.lookOpts;
     lo.invertMouse = s.camera.invertMouse; lo.invertTouch = s.camera.invertTouch; lo.invertPad = s.controls.invertPad;
+    // M6 Stufe 2: Belegungen, Gamepad-Feinschliff, Touch-Layout, Vibration
+    if (all || path === 'controls.bindings') input.applyBindings(s.controls);
+    const po = input.padOpts;
+    po.deadInner = s.controls.padDeadInner / 100; po.curveExp = TUNING.pad.curves[s.controls.padCurve]; po.swapSticks = s.controls.swapSticks;
+    if (all || path.startsWith('touch.')) input.touch.configure(s.touch.scale / 100, s.touch.opacity / 100, s.touch.leftHanded, s.touch.stickZone / 100);
+    haptics.touchMode = s.touch.vibrate; haptics.padScale = s.controls.padVibrate / 100;
     rig.fovFoot = s.camera.fovFoot;
     const rm = s.comfort.reduceMotion, R = TUNING.feedback.reduceMotion;
     shakeLimiter.scale = rm ? 0 : s.comfort.shake / 100;
@@ -3356,6 +3425,13 @@ async function boot() {
         mode, fps: Math.round(1 / avgDt), time: gameTime, paused,
         // M6 17 (Stufe 1)
         settings: JSON.parse(JSON.stringify(settings.s)),
+        // M6 17 (Stufe 2): wirksame Belegung, Glyphen-Familie, Gamepad-Optionen, Touch-Layout
+        controls: {
+          keys: JSON.parse(JSON.stringify(input.keys)), family: KL.family, padId: input.padIdOverride ?? input.padId, padSeen: input.padSeen,
+          keyboardSeen: input.keyboardSeen, pad: { ...input.padOpts }, move: { ...input.move }, look: { ...input.look }, glide: { ...input.glide },
+          hint: hud.hintText, timeHint: hud.timeHintHtml, moveLabel: KL.move(), jumpLabel: KL.any('jump', input.usingGamepad, false), touch: { ...input.touch.opts, previewing: input.touch.previewing, tight: input.touch.root.classList.contains('tight') },
+        },
+        haptics: { vibrateLog: haptics.log('vibrate'), rumbleLog: haptics.log('rumble'), vibrateCount: haptics.vibrateCount, rumbleCount: haptics.rumbleCount, canVibrate, touchMode: haptics.touchMode, padScale: haptics.padScale },
         settingsMenu: { open: settingsMenu.isOpen, tab: settingsMenu.tab, focus: settingsMenu.focus, ask: settingsMenu.ask, pauseSel, pauseNav },
         graphics: { quality: settings.s.graphics.quality, preset: resolvePreset(settings.s.graphics.quality, settingsEnv), scale: effScale(), shadow: shadowApplied, shadowSetting: settings.s.graphics.shadow, castShadow: sky.sun.castShadow, shadowMapSize: sky.sun.shadow.mapSize.x, fx: settings.s.graphics.fx, fpsCap: settings.s.graphics.fpsCap, adapted: autoScaler.adapted, adaptEnabled, pixelRatio: renderer.getPixelRatio() },
         feedback: { shakeSum: shakeLimiter.sum(realClock), shake: rig.shakeLevel, shakeScale: shakeLimiter.scale, kickMul: rig.kickMul, rollMul: rig.rollMul, boostFovMul: rig.boostFovMul, heartFlash: heartView.flashLevel, domeFlash: baseView.domeFlashLevel, flashMax: heartView.flashMax, fpsVisible: fpsEl.classList.contains('on'), fpsText: fpsEl.textContent, fov: camera.fov },
@@ -3526,6 +3602,18 @@ async function boot() {
     settingsRects: () => settingsMenu.rects(),
     settingsFocusRow: (row: number) => settingsMenu.focusRowAt(row),
     settingsStored: () => { try { return localStorage.getItem(TUNING.settings.key); } catch { return null; } },
+    // ---- M6 17 (Stufe 2): Belegen, Glyphen, Rückmeldung ----
+    /** wie Belegen im Menü inkl. Konfliktprüfung; Gerät aus dem Code (PadN → Gamepad); swap = „Tauschen“ */
+    rebind: (action: Action, slot: number, code: string, swap = false, dev?: Device) => {
+      const r = settings.rebind(dev ?? (code.startsWith('Pad') ? 'pad' : 'kb'), action, slot, code, swap);
+      return r.ok ? { ok: true, swapped: r.swapped ?? null } : { ok: false, reason: r.reason, conflict: r.conflict ? { action: r.conflict.action, context: r.conflict.context, fixed: r.conflict.fixed } : null };
+    },
+    /** gamepad.id simulieren → Glyphen-Familie (null = zurück zum echten Gerät) */
+    padProfile: (id: string | null) => { input.padIdOverride = id; if (id !== null) input.padSeen = true; return id === null ? null : padFamilyFromId(id); },
+    hapticTest: (ev: HapticEvent) => { haptic(ev); return haptics.log('vibrate').length + haptics.log('rumble').length; },
+    touchRects: () => input.touch.rects(),
+    touchPreview: (on: boolean) => { if (on) openTouchPreview(); else closeTouchPreview(); return input.touch.previewing; },
+    bindGroups: () => BIND_GROUPS,
     addShake: (a: number, shot = false) => shake(a, shot),
     flashTest: () => { heartView.hit(); baseView.domeFlash = 1; },
     simulateFps: (v: number | null) => { simFps = v; },

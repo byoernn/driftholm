@@ -217,7 +217,8 @@ describe('M6 Einstellungen – Härtung (E6)', () => {
     expect(by['doppelte Codes'].controls.keys).toEqual({ interact: ['KeyK', 'KeyL'] });
     expect(by['gesperrte Codes'].controls.keys).toEqual({});
     expect(by['zu viele Felder je Aktion'].controls.keys.jump).toEqual(['KeyJ', 'KeyK']);
-    expect(by['Gamepad doppelt'].controls.pad).toEqual({ interact: 'Pad3' });
+    // Stufe 2: die spätere Belegung gewinnt (interact = Pad3 = Standard → nicht gespeichert), jump fällt auf seinen Standard
+    expect(by['Gamepad doppelt'].controls.pad).toEqual({});
     expect(by['v: 99'].audio.music).toBe(20);
     expect(by['Stufe gegen Einzelwerte'].graphics).toMatchObject({ quality: 'low', scale: 60, shadow: 0, fx: 0.5 });
   });

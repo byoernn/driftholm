@@ -1,3 +1,5 @@
+import type { KeyLabels } from './keyLabels';
+import { BELT_ACTIONS as BELT_ACTION_NAMES } from '../input/actions';
 import { TUNING, type DriveStage, type EnergyCircle } from '../config/tuning';
 import type { BeltSlot } from '../systems/belt';
 import type { Mark } from '../systems/buildView';
@@ -149,6 +151,9 @@ const $ = (id: string) => document.getElementById(id)!;
 
 /** DOM-HUD: Fadenkreuz, Kontext-Tasten, Treibstoff, Hitze, Punkte (M1) + Energie, Wind, Zeit, Gürtel, Bauansicht, Gebäudemenü (M2). */
 export class Hud {
+  /** M6 Stufe 2: Tasten-Beschriftungen aus der Belegung (gesetzt von main) */
+  labels: KeyLabels | null = null;
+  private slotKeySig = -1;
   readonly root = $('hud');
   private hint = $('hint');
   private fuel = $('fuel');
@@ -278,6 +283,7 @@ export class Hud {
     document.documentElement.style.setProperty('--ctx-max', `${TL.ctxReservePx}px`);
     document.documentElement.style.setProperty('--locked-opacity', String(TUNING.belt.lockedOpacity));
     document.documentElement.style.setProperty('--store-tab', `${TL.storeTabPx}px`);
+    document.documentElement.style.setProperty('--belt-top-portrait', `${TL.topPxPortrait}px`);
     this.storeTab.className = 'store-tab';
     this.storeTab.innerHTML = '<span></span>';
     this.beltEl.appendChild(this.storeTab);
@@ -642,6 +648,8 @@ export class Hud {
     this.beltTouchTimer = TUNING.belt.touchFullTime;
   }
 
+  get hintText() { return this.hint.textContent ?? ''; }
+  get timeHintHtml() { return this.timeHint.innerHTML; }
   setHint(html: string) {
     if (html !== this.lastHint) { this.hint.innerHTML = html; this.lastHint = html; }
   }
@@ -742,7 +750,14 @@ export class Hud {
     this.timeBox.classList.toggle('deny', this.denyTimer > 0);
     if (t.step === 'slow' || t.reserve < t.reserveMax - 1e-3 || this.denyTimer > 0) this.timeBox.style.opacity = '1';
     this.timeHintTimer = Math.max(0, this.timeHintTimer - dt);
-    const th = s.touch ? '' : s.gamepad ? '<kbd>↑</kbd> Zeitlupe · <kbd>↓</kbd> Schnell' : '<kbd>T</kbd> Zeitlupe · <kbd>G</kbd> Schnell';
+    const K = this.labels;
+    // Gürtel-Tasten (1–8) aus der Belegung – nur bei Änderung neu schreiben
+    if (K && this.slotKeySig !== K.version) {
+      this.slotKeySig = K.version;
+      this.slotEls.forEach((el, i) => { const k = el.querySelector('.key'); if (k) k.textContent = K.kb(BELT_ACTION_NAMES[i]); });
+    }
+    const th = s.touch ? '' : K ? `<kbd>${K.any('timeSlow', s.gamepad)}</kbd> Zeitlupe · <kbd>${K.any('timeFast', s.gamepad)}</kbd> Schnell`
+      : s.gamepad ? '<kbd>↑</kbd> Zeitlupe · <kbd>↓</kbd> Schnell' : '<kbd>T</kbd> Zeitlupe · <kbd>G</kbd> Schnell';
     if (this.timeHint.innerHTML !== th) this.timeHint.innerHTML = th;
     this.timeHint.style.opacity = this.timeHintTimer > 0 ? '1' : '0';
     document.body.classList.toggle('slowmo', t.step === 'slow');
@@ -784,7 +799,9 @@ export class Hud {
         const L = beltTouchLayout(innerWidth, prioRight);
         this.beltLayout = { rows: L.rows, cols: L.cols };
         two = L.rows === 2 && !s.viewOpen;
-        const bottom = TUNING.belt.touchLayout.topPx + (two ? L.h : TUNING.belt.slotPxTouch + 4);
+        const TLp = TUNING.belt.touchLayout;
+        const portrait = innerHeight > innerWidth && innerWidth <= TLp.portraitMaxWidth;
+        const bottom = (portrait ? TLp.topPxPortrait : TLp.topPx) + (two ? L.h : TUNING.belt.slotPxTouch + 4);
         document.documentElement.style.setProperty('--toast-top', `${Math.max(TUNING.belt.touchLayout.toastMinTopPx, bottom + TUNING.belt.touchLayout.toastGapPx)}px`);
         if (s.viewOpen) this.beltLayout = { rows: 1, cols: TUNING.belt.slotsMax };
       } else this.beltLayout = { rows: 1, cols: TUNING.belt.slotsMax };
@@ -824,7 +841,8 @@ export class Hud {
     // Touch: im Turm und im Gleiter ganz aus (Nachbesserung M3)
     this.beltEl.classList.toggle('gone', s.touch && !beltVisible);
     this.storeTab.style.display = s.viewOpen && s.belt.vaultTab ? '' : 'none';
-    const bh = s.gamepad && beltVisible && !s.viewOpen ? '<kbd>←</kbd><kbd>→</kbd> · <kbd>X</kbd> Bauen' : '';
+    const bh = s.gamepad && beltVisible && !s.viewOpen
+      ? (K ? `<kbd>${K.pad('beltPrev')}</kbd><kbd>${K.pad('beltNext')}</kbd> · <kbd>${K.pad('buildView')}</kbd> Bauen` : '<kbd>←</kbd><kbd>→</kbd> · <kbd>X</kbd> Bauen') : '';
     if (this.beltHint.innerHTML !== bh) this.beltHint.innerHTML = bh;
 
     if (this.toastTimer > 0) { this.toastTimer -= dt; if (this.toastTimer <= 0) this.toastEl.classList.remove('show'); }

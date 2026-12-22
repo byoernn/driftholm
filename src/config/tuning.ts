@@ -180,6 +180,11 @@ export const TUNING = {
     stickZone: 0.45,
     /** M3: Stick im Gleiter – Auslenkung × Faktor (ganz ausgelenkt = volle Rate) */
     gliderSensitivity: 1,
+    /**
+     * M6 (Stufe 2) Knopfgröße > 100 %: Höhe der rechten Spalte + Daumenfeld = base + perScale · Größe (px, aus style.css:
+     * Kontextknopf oben 58 + Abstand 8 + Sprung unten 26 + Abstand 14; Höhen 48 + 52 + 62 + 88); passt das nicht → „tight“
+     */
+    tight: { base: 106, perScale: 250, margin: 4 },
   },
   /**
    * M2 – Aufbau (docs/specs/M2-aufbau.md). Nur Daten; Logik liegt in den Systemen.
@@ -632,7 +637,9 @@ export const TUNING = {
     lockedOpacity: 0.45,
     lockedHintCooldown: 3,
     /** M4 3.4: Touch-Layout ein-/zweireihig (px) */
-    touchLayout: { gapPx: 3, padPx: 5, ctxReservePx: 160, sideMarginPx: 12, cols2Row: 4, toastGapPx: 6, storeTabPx: 40, topPx: 50, toastMinTopPx: 124, rightPx: 18, prioRightPx: 198 },
+    touchLayout: { gapPx: 3, padPx: 5, ctxReservePx: 160, sideMarginPx: 12, cols2Row: 4, toastGapPx: 6, storeTabPx: 40, topPx: 50, toastMinTopPx: 124, rightPx: 18, prioRightPx: 198,
+      /** M6 Stufe 2: Hochformat (schmal, hoch) – Gürtel unter Weiche und Energiezeile, Grenze für „schmal“ */
+      topPxPortrait: 112, portraitMaxWidth: 520 },
     /** M4 Nachbesserung L1: zweireihiger Touch-Gürtel ist eingeklappt (eine Reihe: Reihe des gewählten Platzes); die Lasche rechts
      *  (Tippziel tabPx × slotPxTouch) klappt die andere Reihe für expandTime s (Echtzeit) auf; Berührung des Gürtels verlängert */
     fold: { expandTime: 4, tabPx: 40 },
@@ -1488,6 +1495,20 @@ export const TUNING = {
     repeatDelay: 0.35, repeatRate: 0.08, dragPx: 28, stickThreshold: 0.5,
     /** Bedienmaße (px): Zeilenhöhe, Tippfeld, Reiter einzeilig ab dieser Breite */
     rowHeight: 48, minTap: 44, narrowTabs: 700,
+    /** M6 11.1 (Stufe 2): nie belegbare Codes (Pointer-Lock, Pause, Home, Funktionstasten, Systemtasten) */
+    reservedCodes: ['Escape', 'Pad9', 'Pad16', 'MetaLeft', 'MetaRight', 'F1', 'F2', 'F3', 'F4', 'F5', 'F6', 'F7', 'F8', 'F9', 'F10', 'F11', 'F12'] as readonly string[],
+    /** Belegen: so viele s ohne Eingabe → abgebrochen; Rückmeldung „gesperrt“ so lange sichtbar (s) */
+    rebindTimeout: 5, rebindNoteTime: 1.2,
+  },
+  /** M6 13 (Stufe 2): Gamepad – radiale Totzone (innen aus den Einstellungen, außen fest), Blickkurven, Turm-Feinzone, Trigger-Schwelle */
+  pad: {
+    deadOuter: 0.95,
+    /** Blick-Stick: Auslenkung^Exponent (Bewegungs-Stick immer linear) */
+    curves: { linear: 1, standard: 1.6, fine: 2.2 },
+    /** Turm: unter below Auslenkung × mul (präzises Nachführen), darüber stetig zur Kurve zurück */
+    turretFine: { below: 0.4, mul: 0.6 },
+    /** fire/aim (Pad6/Pad7) gelten ab button.value ≥ trigger */
+    trigger: 0.3, triggerButtons: [6, 7] as readonly number[],
   },
   /** M6 10.4: Grafikstufen. scale = Anteil von maxPixelRatio(Touch), shadow = Kantenlänge der Schattenkarte (0 = aus), fx = Effektdichte */
   graphics: {
@@ -1511,6 +1532,14 @@ export const TUNING = {
     reduceMotion: { kickMul: 0.3, boostFov: 0, camRoll: 0, windLinesMul: 0.5 },
     /** Blitze dämpfen: Aufhellung (Herzstein-Treffer, Kuppel) höchstens dieser Anteil */
     dimFlash: 0.4,
+    /**
+     * M6 12.2 (Stufe 2): Vibration am Handy (Android, navigator.vibrate) – Muster in ms (Vibration, Pause, Vibration …) für „Leicht“,
+     * „Stark“ = Vibrationsdauern × strongMul; höchstens eine je touchGap s. Gamepad-Rumble [schwach, stark (0..1), Dauer ms] ×
+     * Gamepad-Vibration %, höchstens eins je padGap s. Protokoll (Debug) hält die letzten logSize Aufrufe.
+     */
+    vibrate: { touchGap: 0.25, padGap: 0.1, strongMul: 1.6, logSize: 32,
+      patterns: { bomberKill: [30], heartHit: [50], buildingLost: [25, 40, 25], gliderBump: [20], built: [12] } as Readonly<Record<string, readonly number[]>> },
+    rumble: { bomberKill: [0.2, 0.6, 120], heartHit: [0.3, 0.8, 180], buildingLost: [0.2, 0.5, 150], gliderBump: [0.4, 0.2, 80], built: [0.15, 0, 60], shot: [0.08, 0, 30] } as Readonly<Record<string, readonly number[]>>,
   },
   render: {
     maxPixelRatio: 2,

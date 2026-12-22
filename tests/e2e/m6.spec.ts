@@ -25,7 +25,9 @@ async function walkAll(page: Page, k: { down: string; left: string; right: strin
     for (let i = 0; i < rows.length; i++) {
       const row = rows[i];
       expect((await rects(page)).focusRow, `${TABS[t]} Fokus`).toBe(r.rows.indexOf(row));
-      if (row.kind === 'button') {
+      if (row.kind === 'bind') {
+        // Belegungszeilen: Erreichbarkeit hier, Belegen selbst prüft m6-controls.spec.ts (T5)
+      } else if (row.kind === 'button') {
         if (row.id === 'hintsReset') {
           await page.evaluate(() => localStorage.setItem('driftholm.hint.gliderPitch', '1'));
           await tap(page, k.confirm);
@@ -186,7 +188,8 @@ test.describe('M6 Stufe 1 – Einstellungen (Desktop)', () => {
     const nPad = await walkAll(page, { down: 'Pad13', left: 'Pad14', right: 'Pad15', next: 'Pad5', confirm: 'Pad0' });
     log('Z8 geänderte Zeilen Tastatur / Gamepad', [nKey, nPad]);
     expect(nKey).toBeGreaterThanOrEqual(24);
-    expect(nPad).toBe(nKey);
+    // Stufe 2: mit erkanntem Gamepad zeigt „Steuerung“ zusätzlich 6 Gamepad-Zeilen (Sticks, Y, Totzone, Kurve, Vibration, Zeichen)
+    expect(nPad).toBe(nKey + 6);
     await tap(page, 'Pad4');
     expect((await menu(page)).tab).toBe('info');
     await tap(page, 'Pad1');
