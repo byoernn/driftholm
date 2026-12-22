@@ -227,10 +227,12 @@ export interface TripEvent {
   part: boolean;
   outcome: '' | 'won' | 'plundered' | 'timeout';
   resume: number;
+  /** M7 6: Sturmgut – verwehte Bündel (taken/hooked wie beim Wrack) */
+  gone: string[];
 }
 
 export function newTripEvent(kind: TravelEventKind, at: number, seed: number): TripEvent {
-  return { kind, at, phase: 'pending', t: 0, seed: seed >>> 0, first: false, taken: [], hooked: [], sold: 0, bought: false, part: false, outcome: '', resume: -1 };
+  return { kind, at, phase: 'pending', t: 0, seed: seed >>> 0, first: false, taken: [], hooked: [], sold: 0, bought: false, part: false, outcome: '', resume: -1, gone: [] };
 }
 
 export interface Trip {
@@ -274,6 +276,8 @@ export type VoyageEvent =
   | { kind: 'arrived'; leg: LegId; node: NodeId; first: boolean }
   /** Beidrehen (Ereignisbeginn) – Wrack: first = erstes Wrack des Spielstands */
   | { kind: 'heave'; leg: LegId; event: TravelEventKind; first: boolean }
+  /** M7 6: Sturmgut voraus (ohne Beidrehen); first = erstes Sturmgut des Spielstands */
+  | { kind: 'cargo'; leg: LegId; first: boolean }
   /** Besucher (Wrack/Floß) liegt an */
   | { kind: 'eventReady'; leg: LegId; event: TravelEventKind }
   /** Weiterfahrt nach dem Ereignis (auto = Hinterhalt nach resumeDelay) */
@@ -482,6 +486,7 @@ export class Voyage {
       tr.dist += tr.speed * h;
       tr.away += tr.speed * h;
       if (ev && ev.phase === 'done') ev.t += h;
+      if (ev && ev.phase === 'pending' && ev.kind === 'cargo' && tr.dist >= ev.at * tr.length - 1e-9) this.cargoAhead();
       if (ev && ev.phase === 'pending' && heaves(ev.kind) && tr.dist >= ev.at * tr.length - 1e-9 && tr.dist < tr.length - 1e-6) this.heave();
       else if (tr.passage && tr.gate === 0 && tr.dist >= TUNING.missions.m3.gateAt - tr.speed * TUNING.missions.m3.gateBrake / 2 - 1e-9) {
         // M5 9.2: Tor – die Insel bremst linear in gateBrake s und hält genau bei gateAt, bis die Torwelle vorbei ist
@@ -528,9 +533,26 @@ export class Voyage {
     this.events.push({ kind: 'heave', leg: tr.leg, event: ev.kind, first: ev.first });
   }
 
+  /** M7 6.2: Sturmgut voraus – kein Beidrehen, die Bündel ziehen während der Fahrt vorbei */
+  private cargoAhead() {
+    const tr = this.trip!, ev = tr.event!;
+    ev.phase = 'active'; ev.t = 0;
+    ev.first = this.cargoSeen === 0;
+    this.cargoSeen++;
+    this.events.push({ kind: 'cargo', leg: tr.leg, first: ev.first });
+  }
+
   /** Debug forceEvent(kind): Ereignis auf dem laufenden Teilstück jetzt (nicht beim Anlegen, nicht während eines Ereignisses). */
   forceEvent(kind: TravelEventKind): boolean {
     const tr = this.trip;
+    if (tr && kind === 'cargo' && (tr.status === 'sailing' || tr.status === 'undocking')) {
+      // M7 Debug spawnCargo: Sturmgut jetzt (ohne Beidrehen)
+      if (tr.status === 'undocking') { tr.status = 'sailing'; tr.t = 0; tr.ramp = 1; tr.speed = this.target(tr); }
+      const pe = this.plan[tr.leg];
+      tr.event = newTripEvent(kind, Math.max(0, Math.min(1, tr.dist / tr.length)), pe?.seed ?? ((this.seed ^ hashStr(tr.leg)) >>> 0));
+      this.cargoAhead();
+      return true;
+    }
     if (!tr || !heaves(kind) || tr.status === 'docking' || tr.status === 'event') return false;
     if (tr.status === 'undocking') { tr.status = 'sailing'; tr.t = 0; tr.ramp = 1; tr.speed = this.target(tr); }
     const pe = this.plan[tr.leg];
@@ -599,7 +621,7 @@ export class Voyage {
     if (tr.status !== 'sailing') return;
     let end = tr.length - 1e-3;
     const ev = tr.event;
-    if (ev && ev.phase === 'pending' && heaves(ev.kind)) end = Math.min(end, ev.at * tr.length - 0.5);
+    if (ev && ev.phase === 'pending' && (heaves(ev.kind) || ev.kind === 'cargo')) end = Math.min(end, ev.at * tr.length - 0.5);
     if (tr.passage && tr.gate === 0) end = Math.min(end, TUNING.missions.m3.gateAt - 0.5);
     const d = Math.max(0, Math.min(m, end - tr.dist));
     tr.dist += d;
@@ -699,7 +721,7 @@ export function wreckPartIds(): string[] {
 
 /** Ereignis-Zustand für den Speicherstand (11.1) */
 export interface TripEventSave {
-  kind: TravelEventKind; phase: TripEvent['phase']; first?: boolean; taken?: string[]; hooked?: string[];
+  kind: TravelEventKind; phase: TripEvent['phase']; first?: boolean; taken?: string[]; hooked?: string[]; gone?: string[];
   sold?: number; bought?: boolean; part?: boolean; outcome?: TripEvent['outcome'];
 }
 function saveEvent(e: TripEvent): TripEventSave {
@@ -707,6 +729,7 @@ function saveEvent(e: TripEvent): TripEventSave {
   if (e.kind === 'wreck') { o.first = e.first; o.taken = [...e.taken]; o.hooked = [...e.hooked]; }
   else if (e.kind === 'trader') { o.sold = e.sold; o.bought = e.bought; o.part = e.part; }
   else if (e.kind === 'ambush' && e.outcome) o.outcome = e.outcome;
+  else if (e.kind === 'cargo') { o.first = e.first; o.taken = [...e.taken]; o.hooked = [...e.hooked]; o.gone = [...e.gone]; }
   return o;
 }
 
@@ -728,6 +751,18 @@ function loadEvent(raw: unknown, leg: LegId, pe: PlanEntry | undefined, seed: nu
     e.sold = typeof r.sold === 'number' && Number.isFinite(r.sold) ? Math.max(0, Math.min(TUNING.travel.trader.sellMax, Math.floor(r.sold))) : 0;
     e.bought = r.bought === true;
     e.part = r.part === true;
+  }
+  if (kind === 'cargo') {
+    // M7 A26: Sturmgut – Bündel-IDs c0…; laufend (active) bleibt laufend (kein zweites „voraus“), am Haken Hängendes liefert der
+    // Aufrufer beim Laden ab (der Gleiter steht nach dem Laden am Steg)
+    const cid = Array.from({ length: TUNING.travel.cargo.count }, (_, i) => `c${i}`);
+    const list = (x: unknown) => Array.isArray(x) ? [...new Set(x.filter((y): y is string => typeof y === 'string' && cid.includes(y)))] : [];
+    e.first = r.first === true;
+    e.taken = list(r.taken);
+    e.gone = list(r.gone).filter((x) => !e.taken.includes(x));
+    e.hooked = list(r.hooked).filter((x) => !e.taken.includes(x) && !e.gone.includes(x)).slice(0, TUNING.glider.snag.max);
+    e.phase = r.phase === 'active' || r.phase === 'done' || status === 'docking' ? 'active' : 'pending';
+    return e;
   }
   const done = r.phase === 'done' || status === 'docking';
   if (status === 'event' && kind !== 'calm' && !(kind === 'ambush' && (r.outcome === 'won' || r.outcome === 'plundered' || r.outcome === 'timeout'))) e.phase = 'active';

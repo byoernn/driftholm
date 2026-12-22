@@ -254,6 +254,36 @@ export const R: Record<string, Recipe> = {
   /** Windspiel (Kristall), A6 */
   chime: r(3, 1.2, 1, 'mus', (k) => glass(k, 0, 1760, 1.15, 0.14)),
 
+  // ---------- M7 Gewitter (gebacken, Budget audio.bake.bakeBudgetM7) ----------
+  /** Blitzeinschlag: scharfer Riss (Hochpass-Knall) + Körper + Glut-Knistern im Ausklang */
+  strike: r(1, 0.6, 2, 'fx', (k, v) => {
+    const q = v ? 0.93 : 1.05;
+    noise(k, 0, 0.03, 'highpass', 5200 * q, 3800 * q, 0.7, 0.75);
+    noise(k, 0.004, 0.22, 'bandpass', 2400 * q, 700, 0.9, 0.45);
+    noise(k, 0.01, 0.5, 'lowpass', 900 * q, 90, 0.8, 0.55);
+    tone(k, 0, 'sine', 120 * q, 40, 0.45, 0.4);
+    crackle(k, 0.05, 0.45, 10 + v * 3, 0.2);
+  }, 0.18),
+  /** Blitzfänger fängt: Glasanschlag (Kristall) + kurzes Knistern + tiefes Brummen */
+  rodCatch: r(1, 0.5, 2, 'fx', (k, v) => {
+    glass(k, 0, v ? 932 : 880, 0.45, 0.12);
+    crackle(k, 0, 0.25, 7, 0.22);
+    tone(k, 0, 'triangle', 73, 70, 0.45, 0.2, 0.02);
+    noise(k, 0, 0.025, 'highpass', 4200, 3000, 0.7, 0.4);
+  }),
+  /** Kettenblitz: helles Zischen mit Glas-Teiltönen (Tonhöhe je Sprung über die Abspielrate) */
+  chain: r(1, 0.4, 1, 'fx', (k) => {
+    noise(k, 0, 0.32, 'bandpass', 5200, 2600, 1.2, 0.4, 0.01);
+    noise(k, 0, 0.02, 'highpass', 6000, 5000, 0.7, 0.35);
+    glass(k, 0.01, 1568, 0.36, 0.07);
+    crackle(k, 0.02, 0.3, 6, 0.15);
+  }),
+  /** Funkenkuppel: aufsteigender Glasschimmer über weichem Rauschen */
+  sparkDome: r(1, 0.4, 1, 'fx', (k) => {
+    for (let i = 0; i < 3; i++) tone(k, i * 0.06, 'sine', 1046 * (1 + 0.26 * i), 1046 * (1 + 0.26 * i) * 1.02, 0.3, 0.06, 0.01);
+    noise(k, 0, 0.38, 'bandpass', 2400, 4800, 1.4, 0.16, 0.08);
+  }),
+
   // ---------- seltene Klänge (live) ----------
   /** Zupf-Probe (Regler Musik) */
   probe: r(1, 0.5, 0, 'mus', (k) => { tone(k, 0, 'triangle', 293.7, 293.7, 0.45, 0.25, 0.003); tone(k, 0, 'sine', 587.3, 587.3, 0.25, 0.08, 0.003); }),
@@ -359,6 +389,19 @@ export const R: Record<string, Recipe> = {
   // ---- Reise, Abschluss ----
   /** Plünderung: aufsteigendes Knistern (Funkenstrom) */
   plunder: r(0, 2.1, 0, 'fx', (k) => { crackle(k, 0, 2, 24, 0.22); noise(k, 0, 2, 'bandpass', 600, 2600, 1.5, 0.12, 0.5); }),
+  /** M7: Donner – Riss (nah) und rollendes Grollen; v = Ferne 0 (nah) … 3 (fern, dumpfer). Live (selten). */
+  thunder: r(2, 2.6, 0, 'fx', (k, v) => {
+    const far = Math.max(0, Math.min(3, v)) / 3;
+    if (far < 0.5) noise(k, 0, 0.12, 'bandpass', 1800, 600, 0.8, 0.4 * (1 - far));
+    noise(k, 0.02, 2.4, 'lowpass', 420 - 220 * far, 60, 0.7, 0.55, 0.12);
+    for (let i = 0; i < 4; i++) noise(k, 0.25 + i * (0.35 + k.r() * 0.25), 0.7, 'lowpass', 260 - 80 * far, 70, 0.8, 0.32 - 0.05 * i, 0.08);
+    tone(k, 0, 'sine', 48, 32, 1.8, 0.3, 0.1);
+  }, 0.25),
+  /** M7: Blitzmal – steigendes Knistern über 2 s (live) */
+  strikeWarn: r(1, 2, 0, 'fx', (k) => {
+    for (let i = 0; i < 4; i++) crackle(k, i * 0.45, 0.45, 3 + i * 3, 0.08 + 0.05 * i);
+    noise(k, 0, 1.95, 'highpass', 1800, 5200, 1, 0.12, 1.6);
+  }),
   /** Baubeginn: Holz setzt auf */
   buildStart: r(1, 0.3, 0, 'fx', (k) => { wood(k, 0, 180, 0.14, 0.4); wood(k, 0.07, 230, 0.08, 0.2); }),
 };

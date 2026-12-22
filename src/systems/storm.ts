@@ -306,10 +306,10 @@ export class Storm {
     this.begin(this.strikesHere < this.firstGround);
   }
 
-  /** Abstand der Blitze (Beginn zu Beginn): Stufe 2/3 laut Tabelle; Zellen wie Stufe 2 */
+  /** Abstand der Blitze (Beginn zu Beginn): Stufe 2/3 laut Tabelle; Zellen storm.strike.cellEvery */
   private every(lv: StormLevel, cell: boolean): readonly number[] {
     const L = TUNING.storm.levels;
-    return (cell ? L[2].strikeEvery : L[Math.max(2, lv) as 2 | 3].strikeEvery) ?? L[2].strikeEvery!;
+    return cell ? TUNING.storm.strike.cellEvery : L[Math.max(2, lv) as 2 | 3].strikeEvery ?? L[2].strikeEvery!;
   }
 
   /** Blitzmal beginnen: Ziel über den Kampf wählen; ohne Ziel fällt der Blitz aus. */

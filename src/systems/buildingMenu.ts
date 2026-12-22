@@ -169,11 +169,12 @@ export function workbenchHeader(p: Progress): MenuHeader {
   };
 }
 
-export function heartMenuHeader(hp: number, wave: number, wavesTotal: number): MenuHeader {
+export function heartMenuHeader(hp: number, wave: number, wavesTotal: number, storm = false): MenuHeader {
   const H = TUNING.heart;
   return {
     title: 'Herzstein', variant: '', socket: -1, hp: Math.round(hp), maxHp: H.hp,
-    rate: `Reparatur ${H.repairHpPerSec} HP/s · ${fmt(H.repairCostPerHp, 2)} E je HP`,
+    // M7 4.3: im Sturmgürtel – der Herzstein ist nie Blitzziel
+    rate: `Reparatur ${H.repairHpPerSec} HP/s · ${fmt(H.repairCostPerHp, 2)} E je HP${storm ? ' · leitet Blitze in den Fels' : ''}`,
     progress: null, paused: false, pylon: '', sub: `HP ${Math.round(hp)} / ${H.hp} · Welle ${wave}/${wavesTotal}`,
   };
 }

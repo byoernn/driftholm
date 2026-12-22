@@ -109,6 +109,12 @@ export class Player {
 
   /** M7 4.2: Böen-Beschleunigung (m/s², Welt xz) – vom Spiel je Schritt aus dem Sturm gesetzt; wirkt nur in der Luft */
   gustX = 0; gustZ = 0;
+  /** M7 4.3: sanfter Schubs vom Blitz weg – Restzeit (s) und Geschwindigkeit (m/s, Welt xz); läuft über den Controller (kein Sturz) */
+  private nudgeT = 0; private nudgeVx = 0; private nudgeVz = 0;
+  nudge(nx: number, nz: number, dist: number, time = 0.25) {
+    if (this.dead) return;
+    this.nudgeT = time; this.nudgeVx = nx * dist / time; this.nudgeVz = nz * dist / time;
+  }
 
   /** Ein fester Physikschritt. camYaw bestimmt, was "vorne" ist. */
   fixedStep(dt: number, move: { x: number; y: number }, camYaw: number, sprint: boolean, jumpPressed: boolean, jumpHeld: boolean) {
@@ -125,6 +131,11 @@ export class Player {
     inp.sprint = sprint; inp.jumpPressed = jumpPressed; inp.jumpHeld = jumpHeld;
     inp.gustX = this.gustX; inp.gustZ = this.gustZ;
     const res = stepMovement(this.state, inp, dt, this.controller.computedGrounded());
+    if (this.nudgeT > 0) {
+      const k = Math.min(dt, this.nudgeT);
+      this.nudgeT -= dt;
+      res.dx += this.nudgeVx * k; res.dz += this.nudgeVz * k;
+    }
     this.controller.computeColliderMovement(this.collider, { x: res.dx, y: res.dy, z: res.dz }, undefined, FOOT_QUERY_GROUPS);
     const m = this.controller.computedMovement();
     // Decke getroffen -> vertikale Geschwindigkeit kappen

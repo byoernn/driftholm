@@ -964,7 +964,7 @@ export const TUNING = {
       passageDone: { label: 'Passage', hint: 'befahren · ruhige Fahrt', icon: 'arch' },
       locked: { label: 'Gesperrt', hint: 'folgt', icon: 'lock' },
       // M7 3.4: Gegenden des Sturmgürtels (Zeichen: wind = Böen, bolt = Blitzfeder, eye = Spirale)
-      stormfront: { label: 'Sturmfront', hint: 'Böen, Wetterleuchten', icon: 'wind' },
+      stormfront: { label: 'Sturmfront', hint: 'Böen, Wetterleuchten, kurze Gewitterzelle', icon: 'wind' },
       thundercell: { label: 'Gewitterzelle', hint: 'Blitze, Räuber gesichtet', icon: 'bolt' },
       gustlane: { label: 'Böenschneise', hint: 'starke Böen, viel Treibgut', icon: 'wind' },
       eyewall: { label: 'Augenwand', hint: 'nur mit Laternenlicht', icon: 'eye' },
@@ -1145,12 +1145,15 @@ export const TUNING = {
      * Härte der Welle (× cellDamageMul des Teilstücks). Figur näher als nudgeRadius m: Schubs nudge m, kein Schaden. Licht: Einschlag
      * +flashLight für flashTime s („Blitze dämpfen“ flashDim), Wetterleuchten +sheetLight für sheetTime s alle sheetEvery s (Stufe ≥ 1;
      * gedämpft sheetDim); höchstens maxFlashesPerSec Aufhellungen je s Echtzeit. Brandfleck scorchTime s (Pool scorchPool).
-     * Donner nach Abstand / sound s. Strahl boltTime s. Zellen: erste firstGround Einschläge auf Boden (Teilstück mit firstGround).
+     * Donner nach Abstand / sound s. Strahl boltTime s. Erster Blitz frühestens firstMin s nach Beginn. Zellen: Abstand cellEvery, erste
+     * firstGround Einschläge auf Boden (Teilstück mit firstGround).
      */
     strike: {
       warn: 2.0, groundShare: 0.25, groundClear: 4, groundR: [5, 20] as readonly number[], damage: 60, nudgeRadius: 2.5, nudge: 1.5,
       flashLight: 0.35, flashTime: 0.12, flashDim: 0.12, sheetLight: 0.15, sheetTime: 0.2, sheetDim: 0.05, sheetEvery: [6, 20] as readonly number[],
       maxFlashesPerSec: 3, scorchTime: 6, scorchPool: 6, sound: 340, boltTime: 0.15, firstMin: 3,
+      /** Gewitterzellen auf Fahrt: Abstand der Blitze (s, gleichverteilt) – V4 (Schaden je Zelle 120–260 HP) */
+      cellEvery: [8, 12] as readonly number[],
       /** Darstellung: Blitzmal-Radius (m), Funken je Einschlag (× Effektdichte), Vorleuchten-Säule (Höhe m), Kamerawackeln/Vibration */
       markRadius: 1.6, sparks: 12, glowHeight: 60, shake: 0.15, shakeRange: 30, nearSound: 40,
     },

@@ -286,6 +286,8 @@ export class Hud {
   private sparkLine = document.createElement('div');
   private sparkN = -2;
   private sparkAt: EnergyCircle | null = null;
+  /** M7 Debug: Text des Funken-Zählers ('' = verborgen) */
+  get sparkText(): string { return this.sparkN >= 0 ? this.sparkEl.textContent ?? '' : ''; }
   private sailMark = document.createElement('i');
   /** Touch/Maus wählt einen Knopf der Sieg-/Niederlage-Tafel */
   onPanelButton: ((index: number) => void) | null = null;

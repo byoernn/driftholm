@@ -126,6 +126,9 @@ export function createSky(scene: THREE.Scene, shadowMapSize = 2048) {
   const from: Look = { near: 180, far: 1300, r: 0, g: 0, b: 0, sun: 1, cool: 0 }, to: Look = { ...from }, cur: Look = { ...from };
   lookOf(0, from); lookOf(0, to); lookOf(0, cur);
   let target = 0, blend = 1;
+  /** M7 4.5: Aufhellung (Einschlag, Wetterleuchten) – Anteil zusätzliche Helligkeit, vom Spiel je Bild gesetzt */
+  let flash = 0;
+  const white = new THREE.Color('#e8f0ff');
 
   return {
     sun,
@@ -139,7 +142,7 @@ export function createSky(scene: THREE.Scene, shadowMapSize = 2048) {
         lookOf(level, to);
         blend = 0;
       }
-      if (blend >= 1 && level === 0 && cur.near === 180) return;
+      if (blend >= 1 && level === 0 && cur.near === 180 && flash <= 0) return;
       blend = Math.min(1, blend + dt / TUNING.storm.blendTime);
       const k = blend;
       cur.near = from.near + (to.near - from.near) * k; cur.far = from.far + (to.far - from.far) * k;
@@ -155,7 +158,17 @@ export function createSky(scene: THREE.Scene, shadowMapSize = 2048) {
       hemi.intensity = hemi0 * (0.55 + 0.45 * cur.sun);
       hemi.color.copy(hemiSky0).lerp(coolTint, cur.cool);
       hemi.groundColor.copy(hemiGround0).lerp(hemiGroundStorm, d * 0.7);
+      if (flash > 0) {
+        // Wolken leuchten von innen: Himmelslicht und Kuppel heller, Nebel etwas lichter (kein Vollbild-Weiß)
+        hemi.intensity *= 1 + flash * 2.2;
+        sun.intensity *= 1 + flash;
+        skyMat.color.lerp(white, Math.min(1, flash * 1.6));
+        fog.color.lerp(white, Math.min(1, flash * 0.8));
+      }
     },
+    /** M7 4.5: Aufhellung 0..1 (bereits durch „Blitze dämpfen“ und den Begrenzer gegangen) */
+    setFlash(f: number) { flash = Math.max(0, f); },
+    get flash() { return flash; },
     /** M5 4.3: Verschiebung der vorbeiziehenden Welt (m, Weltachsen); 0,0 = Lage wie bisher */
     setTravelOffset(x: number, z: number) { ox = x; oz = z; },
     update(t: number) {

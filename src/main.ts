@@ -17,6 +17,8 @@ import { Sig } from './core/sig';
 import { Targets } from './world/targets';
 import { HeartView } from './world/heartView';
 import { CombatView, type BurstKind } from './world/combatView';
+import { StormView } from './world/stormView';
+import { FlashLimiter, newStrikeTarget } from './systems/storm';
 import { createLaunchPad } from './world/launchPad';
 import { GliderView } from './world/gliderView';
 import { GliderSim, forwardOf, type CastHit, type GliderInput } from './systems/glider';
@@ -34,7 +36,7 @@ import { CrownFade } from './world/crownFade';
 import { KniffFindsView } from './world/kniffFinds';
 import { AnchorPlace, PassageScenery, TravelStreaks, type StreakStorm, apparentWindDeg, clampDir, tripHeading } from './world/voyageView';
 import { EventView } from './world/eventView';
-import { ambushSetup, plunderText, relicLabel, sellPay, sellPrice, traderOffer, traderRows, cheapestPart, WreckState, type TraderRow } from './systems/travelEvents';
+import { ambushSetup, plunderText, relicLabel, sellPay, sellPrice, traderOffer, traderRows, cheapestPart, WreckState, CargoState, cargoParts, type TraderRow } from './systems/travelEvents';
 import { SkyMap, type MapInfo, type MapModel } from './ui/skyMap';
 import { SettingsMenu, TABS, type TabId } from './ui/settingsMenu';
 import { TEXT } from './ui/texts';
@@ -55,10 +57,10 @@ import {
 import { InteractHold, interactKind } from './systems/interact';
 import { edgeGap, neighborPlacement, onHomeIsland, pushOut, socketReach } from './systems/geometry';
 import { applySave, freshVoyageSeed, loadFrom, saveTo, snapshot } from './systems/save';
-import { DRIVE_STAGES, EVENT_KINDS, departBlock, legBetween, legOpen, legSheet, legUnlocked, nodeDef, nodeName, nodeSheet, NODE_IDS, sheetUnlocked, voyagePlan as computePlan } from './systems/voyage';
+import { DRIVE_STAGES, EVENT_KINDS, departBlock, legBetween, legOpen, legSheet, legUnlocked, nodeDef, nodeName, nodeSheet, NODE_IDS, sheetUnlocked, voyagePlan as computePlan, voyageRegion } from './systems/voyage';
 import {
   allowedOnSocket, BUILDING_NAMES, buildingStats, fmt, isBuildingType, isVariant, parseRelicKey, relicKey,
-  VARIANT_NAMES, type BuildingType, type Variant,
+  VARIANT_NAMES, rodMaxCharges, rodRadius, type BuildingType, type Variant,
 } from './systems/types';
 
 type Mode = 'foot' | 'turret' | 'glider';
@@ -330,6 +332,8 @@ async function boot() {
   sim.autoMaintenance = !testMode && TUNING.maintenance.autoInCalm;
   sim.calmRules = !testMode;
   const combatView = new CombatView(scene, touchDevice);
+  // M7 Stufe 2: Blitzmal, Blitzstrahl, Kettenblitz, Brandflecken
+  const stormView = new StormView(scene);
 
   const player = new Player(RAPIER, world, spawn);
   scene.add(player.mesh);
@@ -493,6 +497,8 @@ async function boot() {
   let activeTurret = -1;
   let activeTurretObj: Turret | null = null;
   let paused = !testMode;
+  /** M6-Einstellungen „Blitze dämpfen“, „Bewegung reduzieren“ (M7: Gewitter) */
+  let dimFlashes = false, reduceMotion = false;
   const overlay = document.getElementById('start')!;
   const canvas = renderer.domElement;
   let mouseStartPending = false;
@@ -765,7 +771,7 @@ async function boot() {
           // endStep hat den Nachbau dieses Schritts schon eingeordnet: wartet er (Kampf, kein Auftrag), folgt er nach der Welle
           hud.toast(sim.glider.held ? 'Gleiter zerstört – Nachbau nach der Welle' : `Gleiter zerstört – Nachbau am Steg (${GL.rebuildCost} E)`);
           // M5 6.2: Treibgut am Haken segelt an seinen Platz zurück
-          wreck.release();
+          wreck.release(); cargo.release();
           saveDirty = true;
           break;
         }
@@ -1442,10 +1448,55 @@ async function boot() {
   /** Treffer je Quelle und Gegnertyp (Debug-API, Balance-Messung) */
   /** Kuppel-Durchtritte gesamt (Debug-API) */
   let domePasses = 0;
+  /** M7: letzte Einschläge (Debug state().storm.strike.log) */
+  const strikeLog: { t: number; kind: string; socket: number; from: number; damage: number; nudge: boolean }[] = [];
+  const combatPlayer = { x: 0, y: 0, z: 0 };
+  let strikeHintShown = false;
   const hitStats = { auto: { swarmer: 0, bomber: 0 }, manned: { swarmer: 0, bomber: 0 }, glider: { swarmer: 0, bomber: 0 } };
   const handleCombatEvent = (e: CombatEvent) => {
     switch (e.kind) {
       case 'hailFired': burstAt('smoke', e.x, e.y + 0.3, e.z, 3, 1.5); break;
+      // ---------- M7 Gewitter ----------
+      case 'strikeWarn': {
+        stormView.warn(e.x, e.y, e.z);
+        // 4.3: einmal je Sitzung erklärt – der Herzstein ist nie Ziel
+        if (!strikeHintShown) { strikeHintShown = true; queueToast('Blitzmal! Der Herzstein leitet Blitze in den Fels – Gebäude ziehen sie an', TUNING.ui.toastTime, false); }
+        const sp = spatial(e.x, e.y, e.z); sfx.strikeWarn(sp.dist, sp.pan);
+        break;
+      }
+      case 'strike': {
+        const S = TUNING.storm.strike;
+        stormView.strike(e.x, e.y, e.z, e.top, e.target === 'ground', Math.random);
+        skyFlash(false);
+        const sp = spatial(e.x, e.top, e.z);
+        sfx.strike(sp.dist, sp.pan);
+        burstAt('coldSpark', e.x, e.top, e.z, S.sparks, 7);
+        if (e.target === 'ground') burstAt('dust', e.x, e.y + 0.2, e.z, 6, 2.5);
+        if (!reduceMotion && sp.dist < S.shakeRange) shake(S.shake * (1 - sp.dist / S.shakeRange));
+        if (sp.dist < TUNING.feedback.strikeNearRange) haptic('strikeNear');
+        if (e.nudge && mode === 'foot') player.nudge(e.nx, e.nz, S.nudge);
+        if (e.target === 'building' && e.socket >= 0) hpShow[e.socket] = C.hpBarAfterHit;
+        strikeLog.push({ t: gameTime, kind: e.target, socket: e.socket, from: e.from, damage: e.damage, nudge: e.nudge });
+        if (strikeLog.length > 32) strikeLog.shift();
+        break;
+      }
+      case 'rodCharge': {
+        const sp = spatial(e.x, e.y, e.z); sfx.rodCatch(sp.dist, sp.pan);
+        burstAt('coldSpark', e.x, e.y, e.z, 10, 4);
+        if (e.overflow) queueToast(`Blitzfänger voll – +${e.energy} E`, TUNING.ui.toastTime, true);
+        break;
+      }
+      case 'chain': {
+        stormView.chain(e.pts, Math.random);
+        for (let i = 1; i < e.pts.length / 3; i++) {
+          const x = e.pts[i * 3], y = e.pts[i * 3 + 1], z = e.pts[i * 3 + 2];
+          burstAt('coldSpark', x, y, z, 6, 6);
+          const sp = spatial(x, y, z); sfx.chain(sp.dist, sp.pan, i - 1);
+        }
+        break;
+      }
+      case 'sparkDome': sfx.sparkDome(); baseView.domeFlash = 1; queueToast('Funkenkuppel – Kuppeln verstärkt', TUNING.ui.toastTime, false); break;
+      case 'rodEnergy': burstAt('brass', e.x, e.y, e.z, 6, 3); break;
       case 'hailBurst': {
         burstAt('brass', e.x, e.y, e.z, C.hail.burstParticles, 6);
         const sp = spatial(e.x, e.y, e.z); sfx.hailBurst(sp.dist, sp.pan);
@@ -1925,7 +1976,10 @@ async function boot() {
     // M7 3.4: Sturm auf der Fahrt (Böen; Gewitterzelle mit Lage auf der Strecke)
     if (l.storm) {
       const c = l.storm.cell;
-      lines.push(`Sturm: Böen${l.storm.gustMul ? ` ×${String(l.storm.gustMul).replace('.', ',')}` : ''}${c ? ` · Gewitterzelle bei ${Math.round(c[0] * l.length)}–${Math.round(c[1] * l.length)} m` : ''}`);
+      // M7 Stufe 2 (Lead-Punkt 4): Text folgt dem Verhalten – Blitze in der Zelle erst nach dem Blitzfänger-Fund, E–F halber Schaden
+      const live = sim.collected.has('E1') || voyage.cargoSeen > 0;
+      const cellText = c ? ` · Gewitterzelle bei ${Math.round(c[0] * l.length)}–${Math.round(c[1] * l.length)} m${live ? ` – Blitze treffen Gebäude${(l.storm.cellDamageMul ?? 1) < 1 ? ' (halber Schaden)' : ''}` : ' – noch ohne Blitze'}` : '';
+      lines.push(`Sturm: Böen${l.storm.gustMul ? ` ×${String(l.storm.gustMul).replace('.', ',')}` : ''}${cellText}`);
     }
     if (d.teaser) lines.push(d.teaser);
     if (d.kind === 'mission' && !missionWon(d.mission) && d.mission === nextMission(mission.id)) {
@@ -2086,6 +2140,15 @@ async function boot() {
   // ---------- M5 Etappe 2: Ereignisse (5.3 Beidrehen, 6 Wrack, 7 Händler, 8 Hinterhalt) ----------
   const eventView = new EventView(scene, world, RAPIER, island.edge, island.heightAt);
   const wreck = new WreckState();
+  /** M7 6: Sturmgut (Bündel ruhen in der Welt, die Insel fährt vorbei) */
+  const cargo = new CargoState();
+  const cargoGust = { ux: 0, uz: 0, env: 0 };
+  /** Sturmgut-Zustand an das Ereignis binden (Sturmgut voraus, Laden) */
+  const ensureCargo = () => {
+    const tr = voyage.trip, ev = tr?.event;
+    if (!tr || !ev || ev.kind !== 'cargo' || ev.phase !== 'active') return;
+    if (cargo.seed !== ev.seed || cargo.taken !== ev.taken) cargo.setup(ev.seed, cargoParts(ev.seed, ev.first, ev.at, tr.length), ev.taken, ev.hooked, ev.gone);
+  };
   /** Tausch-Tafel: zweiter Schritt („… geben“) und Seite */
   let traderGiving: 'part' | 'scroll' | null = null;
   let traderPage = 0;
@@ -2148,6 +2211,17 @@ async function boot() {
   };
   /** Treibgut vom Haken abliefern (Landung am Steg) */
   const deliverHooked = () => {
+    // M7 6.2: Sturmgut-Bündel am Haken – Inhalt wie Treibgut (Gürtel ⇒ Truhe ⇒ Steg)
+    if (cargo.active && cargo.hooked.length > 0) {
+      const ids = cargo.deliver();
+      for (const id of ids) {
+        const i = cargo.index(id);
+        if (i < 0) continue;
+        const q = cargo.pos[i];
+        giveContent(cargo.parts[i].key, q.x, q.y, q.z, true);
+      }
+      if (ids.length) { hud.toast(ids.length === 1 ? 'Sturmgut abgeliefert' : `${ids.length} Sturmgut-Bündel abgeliefert`); doSave(); }
+    }
     if (!wreck.active || wreck.hooked.length === 0) return;
     const ids = wreck.deliver();
     for (const id of ids) {
@@ -2171,6 +2245,22 @@ async function boot() {
     } else if (eventView.wreck && wreck.hooked.length === 0) { eventView.hideWreck(); if (!ev || ev.kind !== 'wreck' || ev.phase === 'done') wreck.clear(); }
     eventView.showRaft(!!ev && ev.kind === 'trader' && visitor.off >= 0);
     if (eventView.raft.visible) eventView.placeRaft(visitor.off, visitor.dir, gameTime);
+    // M7 6: Sturmgut – Bündel ziehen vorbei, verwehen hinter der Insel; Fanghaken wie beim Treibgut
+    if (ev && ev.kind === 'cargo' && ev.phase === 'active') ensureCargo();
+    if (cargo.active) {
+      const tr = voyage.trip;
+      if (tr && ev && ev.kind === 'cargo') {
+        const st = sim.storm;
+        cargoGust.ux = st.ux; cargoGust.uz = st.uz; cargoGust.env = st.env;
+        const lost = cargo.step(h, tr.dist, tripHeading(voyage), ISLAND_RIM_Y, cargoGust, gameTime * TUNING.travel.cargo.bobFreq * Math.PI * 2);
+        if (lost > 0) { saveDirty = true; if (cargo.drifting() === 0 && cargo.hooked.length === 0 && cargo.taken.length < cargo.parts.length) queueToast('Sturmgut vom Sturm verweht', TUNING.ui.toastTime, true); }
+        if (glider.airborne) {
+          const id = cargo.snag(glider.x, glider.y, glider.z);
+          if (id) { sfx.snagClack(); hud.toast(`Sturmgut am Haken (${cargo.hooked.length}/${GL.snag.max})`); }
+        }
+      } else if (cargo.hooked.length === 0) cargo.clear();
+      if (glider.airborne) cargo.carry(glider.x, glider.y, glider.z, wreck.hooked.length);
+    }
     if (!wreck.active) return;
     wreck.step(h);
     const live = !!activeEvent('wreck');
@@ -2242,7 +2332,7 @@ async function boot() {
     if (!sg.end() && !force) return;
     traderRowsCache = traderRows({
       stored: sim.stored, capacity: sim.capacity, relics: traderRelics(), canStore: (k) => { const p = parseRelicKey(k); return !!p && sim.canStore(relicKey(p.type, p.variant)); },
-      sold: ev.sold, bought: ev.bought, part: ev.part, buyKey: traderOffer(ev.seed), learned: sim.progress.learned, done: sim.progress.done,
+      sold: ev.sold, bought: ev.bought, part: ev.part, buyKey: traderOffer(ev.seed, voyageRegion(voyage) === 'storm'), learned: sim.progress.learned, done: sim.progress.done,
       giving: traderGiving, page: traderPage, leaveBlock: leave,
     });
     menuRowsCache = traderRowsCache.map((r) => ({ id: r.kind === 'close' ? 'close' : r.kind, label: r.label, sub: r.sub, enabled: r.enabled, reason: r.reason, glutLoss: false, key: r.key }));
@@ -2335,6 +2425,7 @@ async function boot() {
   /** Nach dem Laden: Ereignis-Zustand herstellen (Wrack anlegen, Hinterhalt ab der Vorwarnung) */
   const restoreEvent = () => {
     wreck.clear();
+    cargo.clear();
     eventView.hideWreck();
     heartConfirm = false;
     const ev = tripEvent();
@@ -2346,6 +2437,11 @@ async function boot() {
       wreck.clear();
     }
     if (ev.kind === 'wreck' && voyage.trip!.status === 'event') ensureWreck();
+    // M7 A26: Sturmgut-Bündel am Haken gelten nach dem Laden als abgeliefert (der Gleiter steht am Steg)
+    if (ev.kind === 'cargo' && ev.phase === 'active') {
+      ensureCargo();
+      if (cargo.hooked.length > 0) deliverHooked();
+    }
     if (ev.kind === 'ambush' && voyage.trip!.status === 'event' && !ev.outcome) {
       const sd = sim.mission.side;
       if (sd) mission.startSide(sd.dirOffset, sd.reward, sd.hpMul); else startAmbush();
@@ -2368,6 +2464,12 @@ async function boot() {
           if (e.event === 'wreck') ensureWreck();
           saveDirty = true; doSave();
         }
+      } else if (e.kind === 'cargo') {
+        // M7 6.2: Sturmgut voraus – kein Beidrehen
+        sfx.bell();
+        toastNow({ text: TUNING.travel.cargo.toast, time: TUNING.ui.toastTime, calm: true });
+        ensureCargo();
+        saveDirty = true; doSave();
       } else if (e.kind === 'eventReady') {
         sfx.ropeCreak();
         queueToast(e.event === 'wreck' ? 'Wrack liegt an – Kisten an Deck, Treibgut per Gleiter' : 'Krämerfloß liegt an – an der Kante handeln', TUNING.ui.toastTime, true);
@@ -2388,7 +2490,7 @@ async function boot() {
       } else if (e.kind === 'arrived') {
         // Treibgut, das noch am Haken hängt, wird spätestens jetzt abgeliefert
         deliverHooked();
-        wreck.clear(); eventView.hideWreck(); eventView.showRaft(false);
+        wreck.clear(); cargo.clear(); eventView.hideWreck(); eventView.showRaft(false);
         // M6 6.5: Ankunft spielt das Heimkehr-Motiv (mit Glocke)
         sfx.homecoming();
         saveDirty = true;
@@ -2909,6 +3011,9 @@ async function boot() {
         sim.beginStep(h);
         stepTurrets(h);
         glider.step(h);
+        // M7 4.3: Blitze kennen die Figur (nie Ziel, Schubs bei Nähe)
+        if (mode === 'foot' && !player.dead) { combatPlayer.x = player.position.x; combatPlayer.y = player.position.y; combatPlayer.z = player.position.z; combat.player = combatPlayer; }
+        else combat.player = null;
         combat.step(h);
         mission.step(h);
         mission.reportThreat();
@@ -3003,11 +3108,12 @@ async function boot() {
       const tr = voyage.trip;
       const spd = tr ? tr.speed : 0, hd = tr ? tripHeading(voyage) : 0;
       sky.setTravelOffset(travelOx, travelOz);
-      stormVisuals(simDt);
+      stormVisuals(simDt, paused ? 0 : dt);
       streaks.update(spd, hd, simDt, paused ? 0 : dt, streakStorm);
       passageScenery.update(voyage, simDt);
       // M5 6: Kisten, Treibgut (Lichtsäulen) und Haken-Seile
       if (wreck.active) eventView.syncParts(wreck, !!eventView.wreck, gameTime, glider.x, glider.y, glider.z);
+      eventView.syncCargo(cargo.active ? cargo : null, gameTime, glider.x, glider.y, glider.z, camera.position);
       baseView.windFromDeg = apparentWindDeg(spd, hd);
       if (!paused) sfx.setTravelWind(spd);
       sfx.setTravel(!!tr);
@@ -3210,10 +3316,51 @@ async function boot() {
   /** M7 4.2: Sturm-Anteil der Windlinien (Regen, Schlierenwand) – ein Objekt, je Bild gefüllt */
   const streakStorm: StreakStorm = { rain: 0, fromDeg: TUNING.storm.fromDeg, wall: -1, ux: 0, uz: 0 };
   let stormWarnsSeen = 0;
+  /**
+   * M7 4.5: Aufhellung (Einschlag +35 % 120 ms, Wetterleuchten +15 % 200 ms; „Blitze dämpfen“ 12 % / 5 %); höchstens
+   * maxFlashesPerSec je Sekunde Echtzeit (FlashLimiter) – überzählige fallen weg, der Klang bleibt.
+   */
+  const flashLimiter = new FlashLimiter();
+  const rodSparkAcc = sim.sockets.map(() => 0);
+  const rodTip = new THREE.Vector3();
+  const flashState = { amp: 0, t: 0, time: 1, sheetNext: 8, sheets: 0, strikes: 0 };
+  const skyFlash = (sheet: boolean): boolean => {
+    const S = TUNING.storm.strike;
+    if (!flashLimiter.allow(realClock)) return false;
+    flashState.amp = sheet ? (dimFlashes ? S.sheetDim : S.sheetLight) : (dimFlashes ? S.flashDim : S.flashLight);
+    flashState.time = sheet ? S.sheetTime : S.flashTime;
+    flashState.t = flashState.time;
+    if (sheet) flashState.sheets++; else flashState.strikes++;
+    return true;
+  };
   const camDir = new THREE.Vector3();
   /** M7 4.2/4.4: Sturm-Darstellung je Bild – Sicht, Regen, Schlierenwand, Wimpel, Ton (nur lesen, keine Allokation) */
-  const stormVisuals = (simDt: number) => {
+  const stormVisuals = (simDt: number, realDt: number) => {
     const st = sim.storm;
+    // M7 4.5: Wetterleuchten ab Stufe 1 alle sheetEvery s (Simulationszeit), fernes Grollen
+    const SS = TUNING.storm.strike;
+    if (st.level >= 1 && simDt > 0) {
+      flashState.sheetNext -= simDt;
+      if (flashState.sheetNext <= 0) {
+        flashState.sheetNext = SS.sheetEvery[0] + (SS.sheetEvery[1] - SS.sheetEvery[0]) * Math.random();
+        if (skyFlash(true)) sfx.sheetThunder(Math.random() * 1.6 - 0.8, 0.6 + Math.random() * 2);
+      }
+    }
+    flashState.t = Math.max(0, flashState.t - realDt);
+    sky.setFlash(flashState.t > 0 ? flashState.amp * (flashState.t / flashState.time) : 0);
+    stormView.update(simDt, realClock, dimFlashes);
+    // M7 5.4: bei Ladung kriechen Funken die Zinken hinauf (× Effektdichte)
+    if (simDt > 0) {
+      const rate = TUNING.build.buildings.lightningRod.sparkRate * stormView.fx;
+      for (const q of sim.sockets) {
+        if (q.state !== 'ready' || q.type !== 'lightningRod' || q.charges <= 0) { rodSparkAcc[q.id] = 0; continue; }
+        rodSparkAcc[q.id] += simDt * rate * q.charges;
+        while (rodSparkAcc[q.id] >= 1) {
+          rodSparkAcc[q.id] -= 1;
+          if (baseView.rodPoint(q.id, Math.floor(Math.random() * 5), rodTip)) burstAt('coldSpark', rodTip.x, rodTip.y, rodTip.z, 1, 1.2);
+        }
+      }
+    }
     sky.setStorm(st.level, simDt);
     combatView.setStormRim(st.level > 0);
     const R = TUNING.storm.rain;
@@ -3475,7 +3622,7 @@ async function boot() {
         hud.setMenu({ title: 'Krämerfloß', variant: '', socket: -2, hp: 0, maxHp: 0, rate: traderGiving ? 'Welches Relikt gibst du?' : '', progress: null, paused: false, pylon: '', sub: `Speicher ${Math.floor(sim.storedNet)} E` }, menuRowsCache, menu.hovered, menu.glutArmed, menu.shakeRow, menu.anim, input.usingTouch);
       } else if (menu.socket === HEART_MENU) {
         const wave = sim.mission.phase === 'won' || sim.mission.side ? mission.wavesTotal : Math.min(mission.wavesTotal, sim.mission.wavesDone + 1);
-        hud.setMenu(heartMenuHeader(sim.heartHp, wave, mission.wavesTotal), menuRowsCache, menu.hovered, menu.glutArmed, menu.shakeRow, menu.anim, input.usingTouch);
+        hud.setMenu(heartMenuHeader(sim.heartHp, wave, mission.wavesTotal, sim.storm.region === 'storm'), menuRowsCache, menu.hovered, menu.glutArmed, menu.shakeRow, menu.anim, input.usingTouch);
       } else {
         const s = sim.sockets[menu.socket];
         if (s && s.type) hud.setMenu(menuHeader(s, sim.wind, s.type === 'vault' ? { used: sim.vault.slots.filter((x) => !!x).length, slots: sim.vault.slotCount, stack: sim.vault.stackLimit } : undefined), menuRowsCache, menu.hovered, menu.glutArmed, menu.shakeRow, menu.anim, input.usingTouch);
@@ -3582,7 +3729,8 @@ async function boot() {
     const fm = s.comfort.dimFlashes ? TUNING.feedback.dimFlash : 1;
     heartView.flashMax = fm; baseView.flashMax = fm; combatView.flashMax = fm;
     // M6 12.3 (Stufe 4): Effektdichte wirkt sofort auf Partikel-Budget, Partikel je Ausbruch und Windlinien
-    combatView.fx = s.graphics.fx; streaks.density = s.graphics.fx;
+    combatView.fx = s.graphics.fx; streaks.density = s.graphics.fx; stormView.fx = s.graphics.fx;
+    dimFlashes = s.comfort.dimFlashes; reduceMotion = rm;
     fpsEl.classList.toggle('on', s.comfort.showFps);
     if (s.comfort.showFps && !all && path === 'comfort.showFps') fpsLabelT = 0;
     if (all || path.startsWith('graphics.')) {
@@ -3667,7 +3815,7 @@ async function boot() {
         trader: tripEvent()?.kind === 'trader' ? {
           open: menu.open && menu.socket === TRADER, near: nearTraderNow, giving: traderGiving,
           rows: menu.open && menu.socket === TRADER ? traderRowsCache.map((r) => ({ kind: r.kind, key: r.key ?? null, label: r.label, enabled: r.enabled, reason: r.reason })) : [],
-          sold: tripEvent()!.sold, bought: tripEvent()!.bought, part: tripEvent()!.part, offer: traderOffer(tripEvent()!.seed),
+          sold: tripEvent()!.sold, bought: tripEvent()!.bought, part: tripEvent()!.part, offer: traderOffer(tripEvent()!.seed, voyageRegion(voyage) === 'storm'),
           gap: eventView.raftGap, plank: { x: eventView.plankEnd.x, y: eventView.plankEnd.y, z: eventView.plankEnd.z }, raft: { x: eventView.raftPos.x, y: eventView.raftPos.y, z: eventView.raftPos.z, visible: eventView.raft.visible },
         } : null,
         map: {
@@ -3686,7 +3834,22 @@ async function boot() {
           pennant: { phase: hudCtx.gust!.phase, screenDeg: hudCtx.gust!.screenDeg },
           glider: { driftX: glider.driftX, driftZ: glider.driftZ, gustAx: glider.gustAx, gustAz: glider.gustAz },
           player: { gust: player.state.gustAccel },
+          // M7 Stufe 2: Blitze (Zeitplan, Ziel, Zähler), Aufhellungen (Begrenzer), Darstellung
+          strike: {
+            live: sim.storm.strikeLive, phase: sim.storm.strikePhase, t: sim.storm.strikeT, next: sim.storm.strikeNext, warns: sim.storm.strikeWarns, count: sim.storm.strikes,
+            target: { ...sim.storm.target }, last: { ...sim.storm.last }, damageMul: sim.storm.damageMul, stats: { ...combat.strikeStats }, log: strikeLog.map((q) => ({ ...q })),
+            marks: stormView.marksShown, bolts: stormView.boltsShown,
+          },
+          flashes: { shown: flashLimiter.shown, dropped: flashLimiter.dropped, times: flashLimiter.times(), sheets: flashState.sheets, strikes: flashState.strikes, level: sky.flash, dim: dimFlashes },
         },
+        rods: {
+          list: sim.sockets.filter((q) => q.state === 'ready' && q.type === 'lightningRod').map((q) => ({ socket: q.id, variant: q.variant, charges: q.charges, max: rodMaxCharges(q.variant!), radius: rodRadius(q.variant!), x: q.x, z: q.z })),
+          total: sim.rodCharges, sparkDome: sim.sparkDome, hold: sim.rodHold, hud: hud.sparkText,
+        },
+        cargo: cargo.active ? {
+          parts: cargo.parts.map((q, i) => ({ id: q.id, key: q.key, x: cargo.pos[i].x, y: cargo.pos[i].y, z: cargo.pos[i].z, s: q.s, lat: q.lat, taken: cargo.taken.includes(q.id), hooked: cargo.hooked.includes(q.id), gone: cargo.gone.includes(q.id), returning: cargo.returning(i) })),
+          drifting: cargo.drifting(), shift: { x: cargo.shiftX, z: cargo.shiftZ },
+        } : null,
         player: { x: p.x, y: p.y, z: p.z, vx: player.state.vx, vy: player.state.vy, vz: player.state.vz, grounded: player.state.grounded, fuel: player.state.fuel, jetpack: player.state.jetpackActive, dead: player.dead, facing: player.facingYaw },
         turret: t
           ? { index: ti, yaw: t.state.yaw, pitch: t.state.pitch, aimYaw: t.state.aimYaw, aimPitch: t.state.aimPitch, heat: t.state.heat, overheated: t.state.overheated, starved: mode === 'turret' && sim.turretStarved }
@@ -4098,6 +4261,54 @@ async function boot() {
     forceGust: (dir?: number, level?: number) => {
       const lv = level === 1 || level === 2 || level === 3 ? level : undefined;
       sim.storm.force(dir, lv);
+      return true;
+    },
+    /**
+     * M7 16: Blitz jetzt – ohne Ziel über die Zielwahl, mit { socket } auf ein Gebäude (umgelenkt wie im Spiel), mit { x, z } auf
+     * freien Boden. Blitzmal läuft normal (2 s).
+     */
+    forceStrike: (t?: { socket?: number; x?: number; z?: number }) => {
+      const st = sim.storm;
+      if (!t) return st.forceStrike();
+      const g = newStrikeTarget();
+      if (typeof t.socket === 'number') {
+        const q = sim.sockets[t.socket];
+        if (!q || (q.state !== 'ready' && q.state !== 'building')) return false;
+        let rod = -1, best = Infinity;
+        for (const r of sim.sockets) {
+          if (r.state !== 'ready' || r.type !== 'lightningRod') continue;
+          const d = Math.hypot(r.x - q.x, r.z - q.z);
+          if (d <= rodRadius(r.variant!) && d < best) { best = d; rod = r.id; }
+        }
+        const id = rod >= 0 ? rod : q.id;
+        g.kind = rod >= 0 ? 'rod' : 'building'; g.socket = id; g.from = q.id;
+        g.x = sim.sockets[id].x; g.z = sim.sockets[id].z; g.y = baseView.socketTop(id);
+      } else {
+        g.kind = 'ground'; g.x = t.x ?? 8; g.z = t.z ?? 8; g.y = island.heightAt(g.x, g.z);
+      }
+      if (!st.forceStrike(g)) return false;
+      combat.events.push({ kind: 'strikeWarn', target: g.kind, socket: g.socket, from: g.from, x: g.x, y: g.y, z: g.z });
+      return true;
+    },
+    /** M7 16: Ladungen eines Blitzfängers setzen (geklemmt) */
+    setCharges: (socket: number, n: number) => {
+      const q = sim.sockets[socket];
+      if (!q || q.state !== 'ready' || q.type !== 'lightningRod') return false;
+      q.charges = Math.max(0, Math.min(rodMaxCharges(q.variant!), Math.floor(n)));
+      return true;
+    },
+    /** M7 16: Sturmgut jetzt (laufende Fahrt) */
+    spawnCargo: () => {
+      if (!voyage.forceEvent('cargo')) return false;
+      handleVoyageEvents();
+      return true;
+    },
+    /** M7 16: Bündel i an den Haken (ohne Flug) */
+    hookCargo: (i: number) => {
+      ensureCargo();
+      const q = cargo.parts[i];
+      if (!cargo.active || !q || !cargo.open(i) || cargo.hooked.length >= GL.snag.max) return false;
+      cargo.hooked.push(q.id);
       return true;
     },
     /** M5 14: Ereignis auf dem laufenden Teilstück jetzt */

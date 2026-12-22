@@ -76,8 +76,9 @@ export function wreckParts(seed: number, first: boolean): WreckPart[] {
 }
 
 /** Händler-Angebot (7.2): Kauf-Relikt aus buyPool per Ereignis-Seed */
-export function traderOffer(seed: number): RelicKey {
-  const P = TUNING.travel.trader.buyPool;
+export function traderOffer(seed: number, storm = false): RelicKey {
+  // M7 6.3: im Sturmgürtel eigener Pool (mit Glut-Blitzfänger); Wolkenmeer bitgleich
+  const P = storm ? TUNING.travel.trader.buyPoolStorm : TUNING.travel.trader.buyPool;
   const rnd = mulberry32((seed ^ 0x85ebca6b) >>> 0);
   return P[Math.floor(rnd() * P.length) % P.length] as RelicKey;
 }
@@ -359,5 +360,142 @@ export class WreckState {
   }
 
   /** Teil auf dem Rückweg? */
+  returning(i: number) { return this.back[i]?.t >= 0; }
+}
+
+// ---------- M7 6: Sturmgut ----------
+
+/** Bündel eines Sturmguts: Inhalt, Lage entlang der Fahrt (s ab Teilstück-Beginn, m), seitlich (m, + = links), Höhe zur Inselkante */
+export interface CargoPart { id: string; key: string; s: number; lat: number; y: number }
+
+/**
+ * Bündel eines Sturmguts (6.2) aus dem Ereignis-Seed: Lage s = at · Länge + spawnAhead + i · spacing (rückt nach vorn, wenn das letzte
+ * sonst näher als endMargin am Ziel läge, nie näher als minAhead beim Erscheinen), seitlich lateral abwechselnd, Höhe height. Erstes
+ * Sturmgut des Spielstands: firstKey + 2 aus pool, sonst 3 aus pool – jedes Bündel eine andere Art.
+ */
+export function cargoParts(seed: number, first: boolean, at: number, length: number): CargoPart[] {
+  const C = TUNING.travel.cargo;
+  const rnd = mulberry32((seed ^ 0x27d4eb2f) >>> 0);
+  const keys = first ? [C.firstKey, ...pickDistinct(C.pool.filter((k) => k !== C.firstKey), C.count - 1, rnd)] : pickDistinct(C.pool, C.count, rnd);
+  const start = at * length;
+  let s0 = start + C.spawnAhead;
+  const last = length - C.endMargin - (C.count - 1) * C.spacing;
+  if (s0 > last) s0 = Math.max(start + C.minAhead, last);
+  const side = rnd() < 0.5 ? 1 : -1;
+  const out: CargoPart[] = [];
+  for (let i = 0; i < C.count; i++) {
+    const lat = (C.lateral[0] + (C.lateral[1] - C.lateral[0]) * rnd()) * (i % 2 === 0 ? side : -side);
+    const y = C.height[0] + (C.height[1] - C.height[0]) * rnd();
+    out.push({ id: `c${i}`, key: keys[i % keys.length], s: s0 + i * C.spacing, lat, y });
+  }
+  return out;
+}
+
+/**
+ * Sturmgut-Zustand (6.2): Bündel ruhen in der Welt (die Insel fährt vorbei), Böen versetzen sie weich quer. Fanghaken wie beim Wrack
+ * (6.2 M5), Abliefern bei der Landung. Listen taken/hooked/gone gehören dem Ereignis (werden direkt geändert). Keine Allokation je
+ * Schritt.
+ */
+export class CargoState {
+  parts: CargoPart[] = [];
+  pos: PartPos[] = [];
+  /** Rückweg nach Zerstörung des Gleiters (s, < 0 = keiner) */
+  back: { t: number; x: number; y: number; z: number }[] = [];
+  taken: string[] = [];
+  hooked: string[] = [];
+  gone: string[] = [];
+  seed = -1;
+  /** weicher Böen-Versatz (m, Welt) */
+  shiftX = 0; shiftZ = 0;
+
+  setup(seed: number, parts: CargoPart[], taken: string[], hooked: string[], gone: string[]) {
+    this.seed = seed;
+    this.parts = parts;
+    this.pos = parts.map(() => ({ x: 0, y: 0, z: 0 }));
+    this.back = parts.map(() => ({ t: -1, x: 0, y: 0, z: 0 }));
+    this.taken = taken; this.hooked = hooked; this.gone = gone;
+    this.shiftX = 0; this.shiftZ = 0;
+  }
+  clear() { this.parts = []; this.pos = []; this.back = []; this.taken = []; this.hooked = []; this.gone = []; this.seed = -1; }
+  get active() { return this.parts.length > 0; }
+  index(id: string) { for (let i = 0; i < this.parts.length; i++) if (this.parts[i].id === id) return i; return -1; }
+  /** Bündel treibt noch (nicht geborgen, nicht am Haken, nicht verweht) */
+  open(i: number) { const id = this.parts[i].id; return !this.taken.includes(id) && !this.hooked.includes(id) && !this.gone.includes(id); }
+  /** noch treibende Bündel */
+  drifting(): number { let n = 0; for (let i = 0; i < this.parts.length; i++) if (this.open(i)) n++; return n; }
+
+  /**
+   * Lage fortschreiben (fester Schritt): dist = gefahrene Strecke, headingDeg = Kurs, edgeY = Inselkante; Böe (ux/uz, env 0..1)
+   * versetzt weich um bis zu gustShift m. Bündel weiter als despawnBehind hinter der Insel verwehen (ID in `gone`, Rückgabe: Anzahl).
+   */
+  step(h: number, dist: number, headingDeg: number, edgeY: number, gust: { ux: number; uz: number; env: number }, bob = 0): number {
+    const C = TUNING.travel.cargo, S = TUNING.glider.snag;
+    const k = 1 - Math.exp(-h / C.gustShiftTime);
+    this.shiftX += (gust.ux * gust.env * C.gustShift - this.shiftX) * k;
+    this.shiftZ += (gust.uz * gust.env * C.gustShift - this.shiftZ) * k;
+    const a = headingDeg * DEG, fx = Math.cos(a), fz = Math.sin(a);
+    let lost = 0;
+    for (let i = 0; i < this.parts.length; i++) {
+      const p = this.parts[i];
+      const rel = p.s - dist;
+      const hx = fx * rel - fz * p.lat + this.shiftX, hz = fz * rel + fx * p.lat + this.shiftZ;
+      const hy = edgeY + p.y + Math.sin(bob + i * 2.1) * C.bobAmp;
+      const b = this.back[i], q = this.pos[i];
+      if (b.t >= 0) {
+        b.t -= h;
+        if (b.t <= 1e-9) b.t = -1;
+        else {
+          const u = 1 - b.t / S.returnTime, e = u * u * (3 - 2 * u);
+          q.x = b.x + (hx - b.x) * e; q.y = b.y + (hy - b.y) * e + Math.sin(u * Math.PI) * S.returnArc; q.z = b.z + (hz - b.z) * e;
+          continue;
+        }
+      }
+      if (this.hooked.includes(p.id)) continue;
+      q.x = hx; q.y = hy; q.z = hz;
+      if (rel < -C.despawnBehind && this.open(i)) { this.gone.push(p.id); lost++; }
+    }
+    return lost;
+  }
+
+  /** Fanghaken: fliegender Gleiter näher als snag.radius an einem treibenden Bündel → am Haken (höchstens snag.max) */
+  snag(gx: number, gy: number, gz: number): string | null {
+    const S = TUNING.glider.snag;
+    if (this.hooked.length >= S.max) return null;
+    for (let i = 0; i < this.parts.length; i++) {
+      if (!this.open(i) || this.back[i].t >= 0) continue;
+      const q = this.pos[i];
+      if (Math.hypot(q.x - gx, q.y - gy, q.z - gz) < S.radius) { this.hooked.push(this.parts[i].id); return this.parts[i].id; }
+    }
+    return null;
+  }
+
+  /** Bündel am Haken mitführen; offset: Anzahl der Wrack-Teile, die schon am Seil hängen */
+  carry(gx: number, gy: number, gz: number, offset = 0) {
+    const S = TUNING.glider.snag;
+    for (let k = 0; k < this.hooked.length; k++) {
+      const i = this.index(this.hooked[k]);
+      if (i < 0) continue;
+      const q = this.pos[i];
+      q.x = gx; q.y = gy - S.ropeDrop - (k + offset) * S.ropeGap; q.z = gz;
+    }
+  }
+
+  deliver(): string[] {
+    const out = [...this.hooked];
+    this.hooked.length = 0;
+    for (const id of out) if (!this.taken.includes(id)) this.taken.push(id);
+    return out;
+  }
+
+  /** Gleiter zerstört: Bündel segeln zurück an ihren Platz in der Welt */
+  release() {
+    for (const id of this.hooked) {
+      const i = this.index(id);
+      if (i < 0) continue;
+      const q = this.pos[i], b = this.back[i];
+      b.t = TUNING.glider.snag.returnTime; b.x = q.x; b.y = q.y; b.z = q.z;
+    }
+    this.hooked.length = 0;
+  }
   returning(i: number) { return this.back[i]?.t >= 0; }
 }

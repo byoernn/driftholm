@@ -932,6 +932,27 @@ export class Sfx {
   hailBurst(dist: number, pan: number) { if (this.gate('hailBurst')) this.at('hailBurst', dist, pan, TUNING.audio.explosionRange); }
   bombIntercept(dist: number, pan: number) { if (this.gate('intercept')) this.at('intercept', dist, pan, TUNING.audio.explosionRange); }
 
+  // ---------- M7 Gewitter ----------
+  /** Blitzmal: steigendes Knistern am Ziel */
+  strikeWarn(dist: number, pan: number) { this.at('strikeWarn', dist, pan, TUNING.audio.explosionRange * 1.5); }
+  /** Einschlag sofort; Donner nach Abstand / Schallgeschwindigkeit (nah sofort), ferner dumpfer */
+  strike(dist: number, pan: number) {
+    const S = TUNING.storm.strike;
+    this.at('strike', dist, pan, TUNING.audio.explosionRange * 2);
+    const far = Math.min(3, Math.floor(dist / 60));
+    const delay = dist <= S.nearSound ? 0 : dist / S.sound;
+    this.play('thunder', 0.9 * Math.max(0.35, 1 - dist / 400), pan * 0.5, delay, 1, -1, far);
+  }
+  rodCatch(dist: number, pan: number) { this.at('rodCatch', dist, pan, TUNING.audio.explosionRange * 1.5); }
+  /** Kettenblitz: Sprung k höher */
+  chain(dist: number, pan: number, hop = 0) {
+    const a = this.att(dist, TUNING.audio.explosionRange * 1.5);
+    if (a >= 0) this.play('chain', a, pan, hop * 0.07, 1 + hop * 0.12);
+  }
+  sparkDome() { this.play('sparkDome'); }
+  /** Wetterleuchten: fernes, leises Grollen (Stufe ≥ 1) */
+  sheetThunder(pan: number, delay: number) { this.play('thunder', 0.35, pan, delay, 1, 3, 3); }
+
 }
 
 const NOOP = () => {};
