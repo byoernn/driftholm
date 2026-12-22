@@ -394,8 +394,9 @@ Es ist der einzige neue Feindtyp in M7.
 ### 8.2 Der Sturmträger (eigene Form)
 Ein langgestreckter Rumpf aus kaltem, schiefergrauem Blech mit kantigen Spanten (Feindseite: kalt und symmetrisch,
 ART-DIRECTION 6), darüber zwei **Segelwerke** – Rotorgondeln mit gespannten, türkis leuchtenden Sturmsegeln, die Blitze rufen –, am
-Bauch eine **Luke** für Schwärmer und vorn ein **Kiel** mit Kernglas. Länge 32 m. Keine Besatzung sichtbar; beim Absturz öffnen
-sich bunte Rettungsschirme (Märchenton, USK-Hinweis M6 14).
+Bauch eine **Luke** für Schwärmer und vorn ein **Kiel** mit Kernglas. Länge 32 m. Keine Besatzung sichtbar (Flugmaschinen ohne
+sichtbare Piloten, Altersempfehlung ab 6); beim Absturz lösen sich bunte **Fracht-/Beuteschirme** – Kisten mit Relikt-Beute, die
+zur Insel schweben (Märchenton, M6 14; Entscheidung Frage 8 in 23).
 
 | Teil | HP (× Missionshärte) | Trefferkugel | Regel |
 |---|---|---|---|
@@ -420,7 +421,7 @@ sich bunte Rettungsschirme (Märchenton, USK-Hinweis M6 14).
 | **1 Vorhut** | Ruhe vorbei | Welle: 0 s · 0° · 10 S + 2 B; 15 s · 180° · 8 S + 2 B (Härte 1,4) | Stufe 2 |
 | **2 Der Sturmträger** | 20 s nach Phase 1 | Sturmträger taucht 300 m voraus aus der Wolkenwand auf (Kamerafahrt 2 s, nur ohne „Bewegung reduzieren“), dazu Begleitgruppe 6 S; Luke/Teppich/Blitzruf | Stufe 2 |
 | **3 Sturmruf** | Kiel < 35 % | Sturmträger sinkt auf 22 m, Teppich alle 30 s, Blitze ohne Mast-Ruf alle 6–10 s (Stufe 3) | Stufe 3 |
-| **Sieg** | Kiel 0 | Absturz in die Wolken (4 s), Schirme, das Auge reißt auf: Sonne, Nebel 0 → Epilog (9) | → 0 |
+| **Sieg** | Kiel 0 | Absturz in die Wolken (4 s), Fracht-/Beuteschirme (Relikt-Beute), das Auge reißt auf: Sonne, Nebel 0 → Epilog (9) | → 0 |
 
 - **Checkpoints** am Beginn jeder Phase (Sturmträger-Zustand inkl. Teil-HP; Phase 3 beginnt mit dem Stand beim Unterschreiten).
 - **Belohnung:** Kernglas des Sturmträgers = Relikt `lightningRod:glut` + Sieg (der Fortschritt danach ist der Epilog).
@@ -701,7 +702,7 @@ Seiten waren schon in früheren Runden nicht abrufbar. Es gelten die Befunde aus
 | Wetter als Spielmechanik | Im Vorbild **unbekannt**. Belegt sind Wind als Klangträger (drei Wind-Loops, **[einzelne Quelle]**) und wechselndes Licht je Gebiet **[gesichert]** | Licht und Stimmung je Region | Wetter **wirkt** (Böen, Blitze) und ist angekündigt; Gewitter nur im Kampf, damit die Ruhe Ruhe bleibt (Rhythmus, ESSENCE 6.4) |
 | Biome mit eigener Stimmung | „sattgrüne Wiesen … vulkanische Ruinen … frostige Klippen“ **[einzelne Quelle]** | eine Region je Kartenblatt mit eigener Licht-/Nebel-Signatur | eigene Region „Sturm“ (nicht in der Quelle genannt), eigener Glas-Lead (M6) – gegen die kritisierte Eintönigkeit |
 | Gebäude, die Umweltenergie nutzen | Windräder/Windmühlen als Teil der Architektur **[gesichert für die Gebäudetypen]**; ein Blitz-Gebäude ist **unbekannt** | Erzeuger an Wetter gekoppelt | Blitzfänger als Schutz **und** Quelle, Ziel über den vorhandenen Vorrang statt eigener Bedienung (Säule 3) |
-| Endgegner / großes Luftschiff | Ob das Vorbild Bossgegner hatte, ist **unbekannt**; im Genre allgemein üblich (Boss mit Schwachstellen) | Endgegner mit zerstörbaren Teilen | Teile beeinflussen sein Verhalten (weniger Blitze, langsamer, Hülle fällt) – lesbar über eine dreiteilige Leiste; keine Besatzung sichtbar, Rettungsschirme (Ton, USK) |
+| Endgegner / großes Luftschiff | Ob das Vorbild Bossgegner hatte, ist **unbekannt**; im Genre allgemein üblich (Boss mit Schwachstellen) | Endgegner mit zerstörbaren Teilen | Teile beeinflussen sein Verhalten (weniger Blitze, langsamer, Hülle fällt) – lesbar über eine dreiteilige Leiste; keine Besatzung sichtbar, Fracht-/Beuteschirme mit Relikt-Beute (Ton, Altersempfehlung ab 6; keine Personen) |
 | Missionsvielfalt | Kritik: Missionen **repetitiv** **[gesichert]** | – | M4 hat ein Ziel *neben* dem Überleben (Laterne), M5 einen Endgegner; jede Mission bringt ein neues Element (GDD 2) |
 | Kampagnenende | Kritik: Story bricht ab, „unzusammenhängend“ **[gesichert, dass es Kritik gab]** | – | klarer Abschluss des ersten Bogens mit kurzem Epilog im Märchenton; freies Spiel danach (Lehre: schlanke, gut erzählte Beats, ESSENCE 6.4) |
 | Bergen in der Luft | Ausflüge auf fremde Inseln (u. a. per Jetpack) **[gesichert]**; Bergen im Flug **unbekannt** | Ausflug während der Reise | Bündel ziehen an der fahrenden Insel vorbei; der Fahrthebel bestimmt die Zeit (Kopplung mit M5) |
@@ -729,7 +730,7 @@ ART-DIRECTION, M6 4.3).
 | **neu** `src/world/stormView.ts` | Regen, Schlierenwand, Blitzmal, Blitzstrahl, Brandflecken, Funken |
 | `src/world/buildingModels.ts` | Blitzfänger (Kristall/Glut), Ladungs-Glühen |
 | `src/world/voyageView.ts`, `eventView.ts` | Ankerinseln F/G/H, Sturmlaterne, Glasfelsen, Sturmgut-Bündel, Augenwand |
-| `src/world/combatView.ts` | Sturmträger (Modell, Teile, Luke, Absturz, Schirme), Kettenblitz, Randglanz der Gegner |
+| `src/world/combatView.ts` | Sturmträger (Modell, Teile, Luke, Absturz, Fracht-/Beuteschirme), Kettenblitz, Randglanz der Gegner |
 | `src/ui/skyMap.ts` | Blätter, Reiter, Randknoten, Zellen-Zeichen |
 | `src/ui/hud.ts`, `src/style.css` | Wimpel-Böenpfeil, Funkenzähler an der Weiche, Laterne in der Wellenzeile, Sturmträger-Leiste, Epilog-Tafel, **`body.at-start`** (11) |
 | `src/audio/bake.ts`, `audio.ts`, `music.ts` | Rezepte 10, Donner-Verzögerung, Regen-/Mast-Schleifen, Glas-Lead, Sturm-Puls, Epilog |
@@ -900,7 +901,77 @@ für den Playtest (Stufe 1 sofort wegen des Startbildschirm-Fixes).
 7. **Endgegner-Dauer** ≈ 4–7 min (Phase 2+3) – für eine Handy-Sitzung passend? Standard: ja; Checkpoint je Phase.
 8. **Rettungsschirme beim Absturz** des Sturmträgers (zeigt: niemand kommt zu Schaden) – gewünscht für Ton und Altersfreigabe?
    Standard: ja.
+   **Entscheidung (Lead):** **Keine Rettungsschirme mit Personen** – das Spiel zeigt keine Menschen an Bord (Altersempfehlung ab 6,
+   „Flugmaschinen ohne sichtbare Piloten“). Stattdessen lösen sich beim Absturz **Fracht-/Beuteschirme**: Kisten mit Relikt-Beute
+   schweben an bunten Schirmen zur Insel (8.2, 8.3, 17). Alle übrigen Fragen: Standard angenommen.
 9. **Kamerafahrt beim Auftauchen** des Sturmträgers (2 s, nicht bei „Bewegung reduzieren“) – oder keine Kamerabewegung?
    Standard: ja, kurz.
 10. **Epilog-Text** (Entwurf in 9) – Ton passend, oder lieber noch kürzer (3 Zeilen)? Standard: 5 Zeilen, später mit Erzählerstimme
     ersetzbar (M6 1.2).
+
+---
+
+## 24. Umsetzungsnachweis Stufe 1 (Startbildschirm, Kartenblatt, Region, Böen)
+
+**Entscheidungen des Leads:** alle offenen Fragen (23) mit dem Standard angenommen, **außer Frage 8**: keine Rettungsschirme mit
+Personen, stattdessen Fracht-/Beuteschirme mit Relikt-Beute (eingetragen in 8.2, 8.3, 17, 18, 23). Betrifft Stufe 4.
+
+**Umgesetzt**
+| Bereich | Wo | Stand |
+|---|---|---|
+| Startbildschirm-Fix (11): `body.at-start` blendet `#hud`, `#touch`, `#toast` aus (`visibility: hidden`), entfernt beim Start; `?test` startet ohne; `state().startScreen` | `index.html`, `src/style.css`, `src/main.ts` | ✓ |
+| Blätter `travel.sheets` (Wolkenmeer, Sturmgürtel ab Sieg M3), Reiter aus Segeltuch (≥ 44 × 40 px), Randknoten (1. Tipp wählt, 2. Tipp blättert; Schloss, solange das Zielblatt gesperrt ist), Sturmblatt mit Schraffur, Blitz- und Augen-Zeichen; Q/Umschalt+Tab/LB zurück, Tab/RB weiter, E bleibt „Ablegen“ | `src/ui/skyMap.ts`, `src/main.ts`, `src/style.css` | ✓ |
+| Kontext „Karte“ in der Belegung, Kontexttabelle (`contextTable`, `contextDoubles`), `mapSheetStep` | `src/input/bindings.ts` | ✓ |
+| Wegpunkte F/G/H mit Ankerinseln, Teilstücke E–F, F–G, E–G (Pools, Böenschneise × 1,5) und G–H (gesperrt bis Sieg M4), Regionen; Relikt F1 | `src/config/tuning.ts` | ✓ |
+| Sturm-Plan aus eigenem Strom `mulberry32(seed ^ hash('storm'))`, Regeln 3.4, Rückfall-Plan; Wolkenmeer-Teil unverändert (`cloudPlan`); Ereignisart `cargo` hinten an `EVENT_KINDS` | `src/systems/voyage.ts` | ✓ |
+| Sturm DOM-frei (`Storm`): Stufe je Region/Kampf/Teilstück, Böen-Zeitplan je Ort und Welle (`mulberry32(seed ^ hash(Ort) ^ Welle)`), Vorwarnung 2,5 s → Böe 3 s (Rampe 0,5 s), Beschleunigungen Gleiter/Figur/Geschosse/Bomben, Windrad-Faktor, Wind im Gürtel (Mittel 0,9) | `src/systems/storm.ts`, `src/systems/base.ts` | ✓ |
+| Wirkung: Bolzen, Bomben, eigene Schüsse, Hagel (Geschwindigkeitszuwachs je Schritt), Bomber-`gustLead` 0,7, Gleiter-Querversatz + Rollimpuls 8°, Figur nur in der Luft, Windräder × millMul – überall nur bei `env > 0` (Wolkenmeer bitgleich) | `src/systems/combat.ts`, `src/systems/glider.ts`, `src/player/movement.ts`, `src/player/player.ts` | ✓ |
+| Sicht 4.4: Nebel/Farbe/Sonne/Himmelslicht je Stufe mit 4 s Überblendung; Regen und Schlierenwand (12 Linien) im Windlinien-Pool (+0 Draw Calls, Helligkeit je Instanz); Randglanz der Gegner; Marker ab 120 m auch im Bild | `src/world/sky.ts`, `src/world/voyageView.ts`, `src/world/combatView.ts`, `src/main.ts` | ✓ |
+| Wimpel: schwenkt mit Messingpfeil in Schubrichtung (bildbezogen), Rand pulsiert zweimal; Touch: eigener Wimpel rechts unter dem Zähler während Vorwarnung/Böe; Böen-Schicht des Winds steigt in der Vorwarnung (`audio.wind.stormGustDb`) | `src/ui/hud.ts`, `index.html`, `src/style.css`, `src/audio/audio.ts` | ✓ |
+| Speicher v6: `voyage.cargoSeen`, `campaign`; Migration v5 → v6 (Sturm-Plan aus dem Seed, rekursiv in Checkpoint/Startstand); Härtung je Blatt-Teil, Wegpunkte gesperrter Blätter, Fahrten auf gesperrten Teilstücken, Kampagne | `src/systems/save.ts`, `src/systems/voyage.ts` | ✓ |
+| Debug: `state().storm` (Stufe, Region, Böe, Nebel, Regen/Wand, Wimpel, Gleiter-Versatz, Figur), `setStorm`, `forceGust`, `state().map.sheet/sheets`, `mapSheet`, `mapEdgeTap`, `winMission` | `src/main.ts` | ✓ |
+| Harness: `Scenario.storm`, `gustAlways` (Dauerböe), `aimGust`; `Result.storm` | `tests/sim/harness.ts` | ✓ |
+
+**Tests:** Unit `tests/unit/storm.test.ts` (A9–A11, Zeitplan, gustLead, Wind/Windräder), `m7save.test.ts` (V14/A7, v6 rund,
+Migration v5 an E/an D mit Checkpoint, 15 manipulierte Stände), `m7bindings.test.ts` (0 Doppelbelegungen je Kontext – Standard
+und nach jedem Tauschen –, Karte, `mapSheetStep`). Balance `tests/sim/m7.test.ts` (V2, V3; `test.skip` in CI). E2E
+`tests/e2e/m7.spec.ts` (T1 1280 × 720, T2 Tastatur, T3 Böen) und `tests/e2e/m7-touch.spec.ts` (T1, TT1 Karte, TT1 Böen bei
+915 × 412, 844 × 390, 640 × 360, Pixel 7 quer und hoch). Screenshots `tests/e2e/screenshots/m7-start-*`, `m7-map-storm-*`,
+`m7-map-edge-*`, `m7-gust-*`.
+
+**Messwerte**
+| # | Ergebnis |
+|---|---|
+| V1 | m31/m4/m5-Messungen (`npm run balance`, 10 Tests) vor (93285e5) und nach M7 Stufe 1: Ausgabe zeilengleich (311 Zeilen, nur Reihenfolge der parallelen Dateien verschieden) – **bitgleich** ✓ |
+| V14/A7 | Seeds 1–1000: Regeln 3.4 in 100 %, Rückfall **0/1000**; Wolkenmeer-Teil bitgleich zum v5-Plan (FNV über alle 1000 Pläne = `75855158`, wie 93285e5) ✓ |
+| A10 | Vorwarnung 150 Frames (2,5 s), Böe 3 s ± 1 Frame; Stufe 2: Gleiter 6,0, Figur am Boden 0, in der Luft 2,0 m/s²; E2E-Gleiter nach einer Böe 14,99 m/s Versatz in Schubrichtung, quer 0, nach 6 s < 1 m/s ✓ |
+| A11 | Geschoss 140 m/s über 75 m: 0,85 ± 0,1 m; Bombe aus 28 m: 4,2 ± 0,4 m (Unit, gleiche Integration wie `combat.ts`) ✓ |
+| A17 | Nebel nach 4 s 120/620 (Stufe 1), 90/460 (Stufe 2); Sonne 0,75/0,6 ✓ |
+| V2 | Dauerböe Stärke 2, M3-Insel W3, Seeds 1–10: Automatik 72,0 % → 70,6 % (**−2,0 %**, Ziel −20 … −40 % ✗); bemannt mit Vorhalten 72,8 % → 70,1 % (−3,7 %, Ziel ≥ −10 % ✓) |
+| V3 | Knappe Insel W5, Seeds 1–10: Herz-Treffer je Bombe 1,00 ohne Böe, 1,00 in Dauerböe, 1,00 mit Böen-Zeitplan (Ziel ≥ 60 % ✓); Lee/Luv **nicht messbar** – keine Bombe trifft ein Gebäude |
+
+**Abweichungen (begründet)**
+1. **Relikt E1 (Blitzfänger an der Stillen Bucht)** folgt mit dem Gebäude in Stufe 2; F1 ist da.
+2. **G und H** sind in Stufe 1 Rastplätze mit Hinweis („Mission 4 „Gewitterwacht“ – folgt“, „Mission 5 – folgt“); G–H ist bis zum
+   Sieg in M4 gesperrt. Ereignis `cargo` steht im Plan, wirkt aber erst mit dem Sturmgut (Stufe 2) – die Fahrt läuft dann ruhig.
+3. **Karte:** `menuUp/menuDown` gehören nicht zum Kontext „Karte“ (Mausrad wäre doppelt mit viewPrev/viewNext belegt); die Karte
+   wertet sie wie bisher zusätzlich aus. Randknoten tragen `data-edge` statt `data-node` (Selektoren bleiben eindeutig).
+4. **Touch-Wimpel:** In der Touch-Energiezeile ist der Wimpel seit M6 ausgeblendet (Platz). Für die Böe erscheint ein eigener
+   Wimpel mit Pfeil rechts unter dem Zähler (`#gust-touch`, nur während Vorwarnung und Böe, gespiegelt bei Linkshändern;
+   E2E prüft, dass er nichts überlappt).
+5. **Randglanz** ist ein kalt-türkiser Eigenleucht-Anteil des Feind-Materials (`storm.enemyRim`), kein Fresnel-Rand – gleiche
+   Wirkung gegen den Nebel ohne neuen Shader.
+6. **Neue Werte:** `storm.gust.gliderDriftTau` 1,2 s (der Gleiter-Versatz klingt nach der Böe ab, sonst triebe er endlos),
+   `storm.fog[].cool`, `storm.rain.fallSpeed/length`, `storm.gust.wall*/pulses/firstMin`, `audio.wind.stormGustDb` 7.
+7. **Angepasste Alt-Tests** (A30): Speicherversion 5 → `TUNING.save.version` (m3-qa QA-4, m4 T9, m5-qa QA5-4), m2 B1 (F1 an A
+   verborgen), m5 T1 (Plan enthält Sturm-Teilstücke mit `cargo`; das F-Schloss sitzt am Randknoten).
+
+**Offene Punkte**
+1. **V2 verfehlt:** Die Automatik verliert in Dauerböe nur ≈ 2 % Trefferquote. Grund: Trefferradius der Gegner
+   (`radius · hitRadiusFactor`) ist groß gegen den Versatz (0,85 m auf 75 m; die meisten Schüsse fallen auf kürzere Entfernung).
+   Die Stellschraube 14.1 (`gustAccel` ± 1) reicht dafür nicht; „Bemannen lohnt in Böen“ trägt so nicht. Vorschlag für den
+   Designer: `gust.projectileMul` (heute 1) für Geschosse anheben oder V2 als „spürbar, nicht entscheidend“ umformulieren.
+2. **V3 Lee/Luv** ist mit den vorhandenen Szenarien nicht messbar (alle Bomben treffen den Herzstein). Braucht ein Szenario mit
+   Gebäuden in Bombenreichweite des Herzsteins oder einen Abwurf-Streuwert – Messung mit Stufe 2/3 nachholen.
+3. Infofeld nennt schon „Wetterleuchten“/„Gewitterzelle“, Blitze kommen erst in Stufe 2.
+4. Playtest A32 (Böen fühlen sich fair an, Pixel 7) steht aus.
