@@ -490,6 +490,13 @@ body.touch-mode #panel.three .pn-btn { min-height: 64px; font-size: 14px; paddin
 #skymap .sm-count { position: absolute; bottom: calc(50% + var(--sm-node, 18px) / 2 + 1px); left: 50%; transform: translateX(-50%); white-space: nowrap;
   font-size: 11px; color: #8a3b22; font-weight: bold; background: #f3e6c8d9; border-radius: 4px; padding: 0 3px; line-height: 1.25; pointer-events: none; }
 #skymap .sm-count:empty { display: none; }
+/* Beschriftung über dem Wegpunkt, wenn sie unten kollidieren würde (skyMap.placeLabels); Zähler wechselt nach unten; --dx schiebt in die Karte */
+#skymap .sm-label { transform: translateX(calc(-50% + var(--dx, 0px))); }
+#skymap .sm-node.lab-up .sm-label { top: auto; bottom: calc(50% + var(--sm-node, 18px) / 2 + 1px); }
+#skymap .sm-node.lab-up .sm-count { bottom: auto; top: calc(50% + var(--sm-node, 18px) / 2 + 1px); }
+/* Hochformat: Karte oben über die volle Breite, Infofeld darunter; ✕ sitzt in der Titelzeile des Infofelds (Top per relayout) */
+#skymap.portrait .sm-frame { flex-direction: column; }
+#skymap.portrait .sm-info { flex: 1 1 auto; min-height: 0; overflow-y: auto; }
 #skymap .sm-trip { z-index: 1; position: absolute; width: 22px; height: 22px; margin: -11px 0 0 -11px; border-radius: 50%; background: #fff3c4; box-shadow: 0 0 0 2px #2f4a6e; display: flex; align-items: center; justify-content: center; pointer-events: none; }
 #skymap .sm-trip path { fill: none; stroke: #2f4a6e; stroke-width: 2; }
 #skymap .sm-info { flex: none; display: flex; flex-direction: column; gap: 4px; min-width: 0; padding: 4px 2px 0; text-align: left; }
