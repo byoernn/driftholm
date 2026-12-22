@@ -213,7 +213,7 @@ test.describe('QA M3 – Ablauf Niederlage / Sieg / Checkpoint', () => {
     s = await st(page);
     expect(s.time).toBe(t0);
     expect(Math.hypot(s.glider.x - g0.x, s.glider.z - g0.z)).toBeLessThan(1e-6);
-    // Gamepad: ↓ dann ↑ und wieder ↓, A → „Weiter bauen“ (M4 8.3: Knopf 0 ist „Weiter: Sturmkante“)
+    // Gamepad: ↓ dann ↑ und wieder ↓, A → „Weiter bauen“ (M5 3.1: Knopf 0 ist „Zur Himmelskarte“)
     await padTap(page, 13);
     expect((await st(page)).hud.panelSel).toBe(1);
     await padTap(page, 12);
@@ -278,7 +278,7 @@ test.describe('QA M3 – Speichern / Laden', () => {
     await advQ(page, 30);
     expect((await st(page)).mission.phase).toBe('warning');
     const cpRaw = JSON.parse((await raw())!);
-    expect(cpRaw.version).toBe(4); // M4 12: Speicherstand Version 4
+    expect(cpRaw.version).toBe(5); // M5 11: Speicherstand Version 5
     expect(cpRaw.checkpoint).not.toBeNull();
     expect(cpRaw.checkpoint.checkpoint ?? null).toBeNull();
     await advQ(page, 9 * 60);
@@ -710,7 +710,7 @@ test.describe('QA M3 – Randfälle', () => {
     await call(page, 'setEnergy', 0);
     await tap(page, 'KeyE');
     let s = await st(page);
-    expect(s.buildingMenu.rows).toEqual(['repair', 'workbench', 'close']); // M4: Werkbank-Zeile am Herzstein
+    expect(s.buildingMenu.rows).toEqual(['repair', 'workbench', 'map', 'close']); // M4: Werkbank-Zeile, M5: Himmelskarte
     await tap(page, 'KeyE');
     s = await st(page);
     expect(s.heart.repairing).toBe(true);

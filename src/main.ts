@@ -1,6 +1,6 @@
 import * as THREE from 'three/webgpu';
 import RAPIER from '@dimforge/rapier3d-compat';
-import { TUNING, type EnergyCircle, type MissionId, type WaveReward } from './config/tuning';
+import { TUNING, type EnergyCircle, type MissionId, type LegId, type NodeId, type WaveReward } from './config/tuning';
 import { isTouchDevice, TOUCH_CODES, type TouchContext } from './input/touch';
 import { BELT_ACTIONS, Input, requestPointerLockSafe, type Action } from './input/input';
 import { FOOT_QUERY_GROUPS, ROCK_GROUPS } from './core/physicsGroups';
@@ -21,16 +21,20 @@ import { createLaunchPad } from './world/launchPad';
 import { GliderView } from './world/gliderView';
 import { GliderSim, forwardOf, type CastHit, type GliderInput } from './systems/glider';
 import { CombatSim, type CombatEvent } from './systems/combat';
-import { isMissionId, Mission, missionName, nextMission, type MissionEvent } from './systems/mission';
+import { gateGrowth, gateNextGrowth, gateSize, isMissionId, isPassageMission, Mission, missionName, nextMission, type MissionEvent } from './systems/mission';
 import { isKniffId, KNIFF_IDS, kniffCost, kniffName, kniffTime } from './systems/progress';
 import { crackStage, heartPercent, mss } from './systems/heart';
-import { CIRCLE_NAMES, Hud, newWorldLabel, type EdgeMarker, type EnemyBar, type HudState, type PrioHud, type WorldLabel } from './ui/hud';
+import { CIRCLE_NAMES, Hud, newWorldLabel, type DriveHud, type EdgeMarker, type EnemyBar, type HudState, type PrioHud, type WorldLabel } from './ui/hud';
 import { Sfx } from './audio/audio';
 import { BaseSim, CIRCLES, type SimEvent, type SpawnPoint } from './systems/base';
 import { BaseView } from './world/baseView';
 import { RelicsView } from './world/relicsView';
 import { CrownFade } from './world/crownFade';
 import { KniffFindsView } from './world/kniffFinds';
+import { AnchorPlace, PassageScenery, TravelStreaks, apparentWindDeg, clampDir, tripHeading } from './world/voyageView';
+import { EventView } from './world/eventView';
+import { ambushSetup, plunderText, relicLabel, sellPay, sellPrice, traderOffer, traderRows, cheapestPart, WreckState, type TraderRow } from './systems/travelEvents';
+import { SkyMap, type MapInfo, type MapModel } from './ui/skyMap';
 import { TimeControl, fixedSteps, type TimeStep } from './systems/time';
 import {
   BuildViewState, clockwiseOrder, cursorPick, fitView, fitViewPx, initialSelection, markReason, marksSignature, nearestPoint,
@@ -41,7 +45,8 @@ import {
 } from './systems/buildingMenu';
 import { InteractHold, interactKind } from './systems/interact';
 import { edgeGap, neighborPlacement, onHomeIsland, pushOut, socketReach } from './systems/geometry';
-import { applySave, loadFrom, saveTo, snapshot } from './systems/save';
+import { applySave, freshVoyageSeed, loadFrom, saveTo, snapshot } from './systems/save';
+import { DRIVE_STAGES, EVENT_KINDS, departBlock, legBetween, legOpen, nodeDef, nodeName, NODE_IDS, voyagePlan as computePlan } from './systems/voyage';
 import {
   allowedOnSocket, BUILDING_NAMES, buildingStats, fmt, isBuildingType, isVariant, parseRelicKey, relicKey,
   VARIANT_NAMES, type BuildingType, type Variant,
@@ -53,6 +58,8 @@ const ZERO = { x: 0, y: 0 };
 const HEART_MENU = -1;
 /** Menü-Kennung der Werkbank (Tafel am Herzstein, M4 2.4) */
 const WORKBENCH = -2;
+/** Menü-Kennung der Tausch-Tafel (Krämerfloß, M5 7.2) */
+const TRADER = -3;
 type Panel = 'none' | 'victory' | 'defeat';
 
 async function boot() {
@@ -103,19 +110,71 @@ async function boot() {
   const nbPos = new THREE.Vector3(place.x, NI.yOffset, place.z);
   nb.group.position.copy(nbPos);
   scene.add(nb.group);
-  world.createCollider(RAPIER.ColliderDesc.trimesh(nb.colliderVertices, nb.colliderIndices).setTranslation(nbPos.x, nbPos.y, nbPos.z));
-  world.createCollider(RAPIER.ColliderDesc.trimesh(nb.rockVertices, nb.rockIndices).setTranslation(nbPos.x, nbPos.y, nbPos.z).setCollisionGroups(ROCK_GROUPS));
+  // M5 4.5: Mooszahn ist die Ankerinsel von Wegpunkt A (gleiche Werte, gleiche Collider-Lagen); die übrigen Ankerinseln werden vorab
+  // gebaut und versteckt (kein Ruckeln beim Anlegen), ihre Collider wandern mit und sind abseits des Ankerplatzes abgeschaltet
+  const anchors = new AnchorPlace(island.edge);
+  const anchorA = anchors.add('A', nb, nbPos, NI.edgeGap);
+  anchors.collider(anchorA, world.createCollider(RAPIER.ColliderDesc.trimesh(nb.colliderVertices, nb.colliderIndices).setTranslation(nbPos.x, nbPos.y, nbPos.z)), 0, 0, 0);
+  anchors.collider(anchorA, world.createCollider(RAPIER.ColliderDesc.trimesh(nb.rockVertices, nb.rockIndices).setTranslation(nbPos.x, nbPos.y, nbPos.z).setCollisionGroups(ROCK_GROUPS)), 0, 0, 0);
   const nbHeightAt = (x: number, z: number) => nb.heightAt(x - nbPos.x, z - nbPos.z) + nbPos.y;
+  const anchorCrowns: THREE.Mesh[] = [];
+  /** M5 9.6: Wasserfall der Stillen Bucht – Wasserband über die Kante zur Heimatinsel hin, Gischtwolke unten (eigene Form) */
+  const addWaterfall = (d: ReturnType<typeof createIsland>, pos: THREE.Vector3) => {
+    const WF = TUNING.travel.visual.waterfall;
+    const a = Math.atan2(-pos.z, -pos.x) + WF.offsetDeg * DEG;
+    const e = d.edge(a);
+    const rx = Math.cos(a) * (e - 1.2), rz = Math.sin(a) * (e - 1.2);
+    const top = d.heightAt(rx, rz);
+    const mat = new THREE.MeshBasicMaterial({ color: WF.color, transparent: true, opacity: 0.72, side: THREE.DoubleSide, depthWrite: false });
+    const band = new THREE.Mesh(new THREE.PlaneGeometry(WF.width, WF.drop, 1, 6), mat);
+    const bp = band.geometry.attributes.position as THREE.BufferAttribute;
+    // nach außen fallender Bogen
+    for (let i = 0; i < bp.count; i++) { const t = (WF.drop / 2 - bp.getY(i)) / WF.drop; bp.setZ(i, 2.5 * t * t + 0.4); }
+    band.geometry.computeVertexNormals();
+    band.position.set(Math.cos(a) * e, top - WF.drop / 2 + 0.3, Math.sin(a) * e);
+    band.rotation.y = Math.PI / 2 - a;
+    const mist = new THREE.Mesh(new THREE.SphereGeometry(WF.width * 1.1, 8, 6), new THREE.MeshBasicMaterial({ color: '#ffffff', transparent: true, opacity: 0.35, depthWrite: false }));
+    mist.scale.set(1.3, 0.55, 1.3);
+    mist.position.set(Math.cos(a) * (e + 2.9), top - WF.drop, Math.sin(a) * (e + 2.9));
+    d.group.add(band, mist);
+  };
+  for (const nd of TUNING.travel.nodes) {
+    const A = nd.anchor;
+    if (!A || nd.id === 'A') continue;
+    const d = createIsland(A.seed, A.radius, { plateau: A.plateau, depth: A.depth });
+    const pl = neighborPlacement(island.edge, d.edge, TUNING.travel.dock.angleDeg, A.edgeGap);
+    const pos = new THREE.Vector3(pl.x, A.yOffset, pl.z);
+    d.group.position.copy(pos);
+    scene.add(d.group);
+    const an = anchors.add(nd.id, d, pos, A.edgeGap);
+    anchors.collider(an, world.createCollider(RAPIER.ColliderDesc.trimesh(d.colliderVertices, d.colliderIndices).setTranslation(pos.x, pos.y, pos.z)), 0, 0, 0);
+    anchors.collider(an, world.createCollider(RAPIER.ColliderDesc.trimesh(d.rockVertices, d.rockIndices).setTranslation(pos.x, pos.y, pos.z).setCollisionGroups(ROCK_GROUPS)), 0, 0, 0);
+    decorateIsland(d, A.seed + 5, TUNING.relics.spawns.filter((r) => r.island === nd.id).map((r) => ({ x: Math.cos(r.angleDeg * DEG) * r.r, z: Math.sin(r.angleDeg * DEG) * r.r, r: 2 })), { count: Math.round(A.radius * 0.7), roots: 10, crowns: anchorCrowns });
+    d.group.children.forEach((c, i) => {
+      if (i === 0 || c.position.y < -1) return;
+      anchors.collider(an, world.createCollider(RAPIER.ColliderDesc.cylinder(1.0, 0.35 * c.scale.x + 0.15).setTranslation(c.position.x + pos.x, c.position.y + pos.y + 1, c.position.z + pos.z)), c.position.x, c.position.y + 1, c.position.z);
+    });
+    if (nd.id === TUNING.travel.visual.waterfall.node) addWaterfall(d, pos);
+  }
+  /** Ankerinsel eines Fundorts ('neighbor' = Mooszahn) */
+  const anchorOf = (isl: string) => anchors.anchors.get((isl === 'neighbor' ? 'A' : isl) as NodeId)!;
 
   // Fundorte (Polar relativ zur jeweiligen Inselmitte, y = Boden + floatHeight)
   const spawnPoints: SpawnPoint[] = TUNING.relics.spawns.map((r) => {
     const a = r.angleDeg * DEG;
     const home = r.island === 'home';
     const lx = Math.cos(a) * r.r, lz = Math.sin(a) * r.r;
+    if (!home && r.island !== 'neighbor') {
+      // M5: Rastplatz-Relikte (B1, C1) auf ihrer Ankerinsel
+      const an = anchorOf(r.island);
+      const x = lx + an.dock.x, z = lz + an.dock.z;
+      return { id: r.id, x, y: an.data.heightAt(lx, lz) + an.dock.y + TUNING.relics.floatHeight, z, type: r.building as BuildingType, variant: r.variant as Variant };
+    }
     const x = home ? lx : lx + nbPos.x, z = home ? lz : lz + nbPos.z;
     const ground = home ? island.heightAt(x, z) : nbHeightAt(x, z);
     return { id: r.id, x, y: ground + TUNING.relics.floatHeight, z, type: r.building as BuildingType, variant: r.variant as Variant };
   });
+  TUNING.relics.spawns.forEach((r, i) => { if (r.island !== 'home') anchors.attach(anchorOf(r.island), spawnPoints[i]); });
 
   // M4 2.5: Kniff-Funde – K1 auf einer Felsnase unter dem Inselrand, K2 im Schatten eines Moosfelsens auf Mooszahn
   const PF = TUNING.progress;
@@ -144,6 +203,7 @@ async function boot() {
     const ground = home ? island.heightAt(x, z) : nbHeightAt(x, z);
     return { id: f.id, x, y: ground + PF.scroll.floatHeight, z, kniff: f.kniff };
   });
+  PF.finds.forEach((f, i) => { if (f.island !== 'home' && !f.ledge) anchors.attach(anchorA, findPoints[i]); });
   for (const L of findLedges) {
     world.createCollider(RAPIER.ColliderDesc.cylinder(L.thickness / 2, L.radius).setTranslation(L.x, L.top - L.thickness / 2, L.z));
     const W = L.wall;
@@ -177,18 +237,22 @@ async function boot() {
   for (const f of nbFinds) {
     // Moosfels weiter außen, die Rolle liegt in seinem Schatten (Sonne kommt von außen); Collider = Darstellung (ein Radius)
     const a = f.deg * DEG, rx = nbPos.x + Math.cos(a) * (f.r + FL.rockOffset), rz = nbPos.z + Math.sin(a) * (f.r + FL.rockOffset);
-    findsView.addMossRock(rx, nbHeightAt(rx, rz) - FL.rockSink, rz, FL.rockRadius);
-    world.createCollider(RAPIER.ColliderDesc.ball(FL.rockRadius).setTranslation(rx, nbHeightAt(rx, rz) + FL.rockColliderLift, rz));
+    // M5: Moosfels gehört zur Ankerinsel (lokal in ihrer Gruppe, Collider wandert mit)
+    findsView.addMossRock(rx - nbPos.x, nbHeightAt(rx, rz) - FL.rockSink - nbPos.y, rz - nbPos.z, FL.rockRadius, nb.group);
+    const ry = nbHeightAt(rx, rz) + FL.rockColliderLift;
+    anchors.collider(anchorA, world.createCollider(RAPIER.ColliderDesc.ball(FL.rockRadius).setTranslation(rx, ry, rz)), rx - nbPos.x, ry - nbPos.y, rz - nbPos.z);
   }
   /** Klingeln der Rollen (Echtzeit-Takt je Fund) */
   const chimeTimers = findPoints.map((_, i) => i * FL.chimeStagger);
   const crownFade = new CrownFade();
   crownFade.add(crowns);
+  crownFade.add(anchorCrowns);
   // Bäume/Felsen bekommen einfache Collider
   const decorColliders = (data: IslandData, off: THREE.Vector3) => {
     data.group.children.forEach((c, i) => {
-      if (i === 0 || c.position.y < -1) return;
-      world.createCollider(RAPIER.ColliderDesc.cylinder(1.0, 0.35 * c.scale.x + 0.15).setTranslation(c.position.x + off.x, c.position.y + off.y + 1, c.position.z + off.z));
+      if (i === 0 || c.position.y < -1 || c.userData.noCollider) return;
+      const col = world.createCollider(RAPIER.ColliderDesc.cylinder(1.0, 0.35 * c.scale.x + 0.15).setTranslation(c.position.x + off.x, c.position.y + off.y + 1, c.position.z + off.z));
+      if (data === nb) anchors.collider(anchorA, col, c.position.x, c.position.y + 1, c.position.z);
     });
   };
   decorColliders(island, new THREE.Vector3());
@@ -202,7 +266,7 @@ async function boot() {
   // ---------- Kampf (M3) ----------
   const insideEdge = (x: number, z: number, edge: (a: number) => number) => Math.hypot(x, z) <= edge(Math.atan2(z, x));
   const combat = new CombatSim(sim, {
-    groundAt: (x, z) => insideEdge(x, z, island.edge) ? island.heightAt(x, z) : insideEdge(x - nbPos.x, z - nbPos.z, nb.edge) ? nbHeightAt(x, z) : null,
+    groundAt: (x, z) => insideEdge(x, z, island.edge) ? island.heightAt(x, z) : anchors.groundAt(x, z),
     heartBase,
     socketBase: (id) => baseView.sockets[id].bottom.y,
   });
@@ -225,7 +289,7 @@ async function boot() {
       out.toi = hit.time_of_impact; out.nx = hit.normal1.x; out.ny = hit.normal1.y; out.nz = hit.normal1.z;
       return true;
     },
-    groundAt: (x, z) => insideEdge(x, z, island.edge) ? island.heightAt(x, z) : insideEdge(x - nbPos.x, z - nbPos.z, nb.edge) ? nbHeightAt(x, z) : null,
+    groundAt: (x, z) => insideEdge(x, z, island.edge) ? island.heightAt(x, z) : anchors.groundAt(x, z),
     onHome: (x, z) => onHomeIsland(x, z, island.edge),
     heartBase,
   });
@@ -280,8 +344,12 @@ async function boot() {
     if (!store) return 'none';
     const r = loadFrom(store, sim, (m) => console.warn(m));
     if (r === 'migrated') doSave(true);
+    // Review R4: unlesbarer Stand → neues Spiel (sim.reset setzt den Test-Seed) mit eigenem Fahrplan-Seed
+    if (r === 'invalid' && !testMode) sim.voyage.setSeed(freshVoyageSeed());
     return r;
   };
+  // M5 5.2: neues Spiel zieht einen Fahrplan-Seed (Testmodus: testSeed); ein geladener Stand bringt seinen eigenen mit
+  if (!testMode) sim.voyage.setSeed(freshVoyageSeed());
   if (saveEnabled && !params.has('fresh')) doLoad();
   else if (saveEnabled) doSave();
   glider.sync();
@@ -290,7 +358,8 @@ async function boot() {
   const START_TOAST = `Räuber sind unterwegs – erste Welle in ${mss(TUNING.waves.calmFirst * TUNING.mission.difficulty.calmMul)}. Bau deine Verteidigung!`;
   let pendingToast = !testMode && sim.mission.phase === 'calm' && sim.mission.wavesDone === 0 && sim.mission.timer >= mission.calmTime(0) - 1 ? START_TOAST : '';
   // Neuladen während einer Welle: Checkpoint ist geladen → Vorwarnung dieser Welle beginnt erneut (M3 10, C56)
-  if (sim.mission.phase === 'warning' || sim.mission.phase === 'attack') {
+  // (Hinterhalt-Checkpoint: die Nebenwelle beginnt in restoreEvent erneut ab der Vorwarnung, M5 8.3)
+  if ((sim.mission.phase === 'warning' || sim.mission.phase === 'attack') && !sim.mission.side) {
     mission.startWarning(sim.mission.wavesDone + 1);
     pendingToast = `Welle ${sim.mission.wavesDone + 1} beginnt erneut`;
     if (testMode) hud.toast(pendingToast);
@@ -368,7 +437,7 @@ async function boot() {
   else input.lockOnClick = false;
   document.addEventListener('pointerlockchange', () => {
     // Tafel offen: Maus wird für die Knöpfe freigegeben, das ist keine Pause
-    if (!document.pointerLockElement && !testMode && !paused && panel === 'none' && defeatTimer < 0) showPause();
+    if (!document.pointerLockElement && !testMode && !paused && panel === 'none' && !skyMap.isOpen && defeatTimer < 0) showPause();
   });
   const handlePause = (): boolean => {
     if (paused) {
@@ -555,9 +624,10 @@ async function boot() {
           break;
         case 'landed':
           if (e.pilot && mode === 'glider') { leaveGlider(null, null); sfx.thunk(); }
+          deliverHooked();
           saveDirty = true;
           break;
-        case 'docked': saveDirty = true; break;
+        case 'docked': deliverHooked(); saveDirty = true; break;
         case 'autopilotCancelled': hint('Autopilot aus'); break;
         case 'destroyed': {
           const sp = spatial(e.x, e.y, e.z);
@@ -570,6 +640,8 @@ async function boot() {
           }
           // endStep hat den Nachbau dieses Schritts schon eingeordnet: wartet er (Kampf, kein Auftrag), folgt er nach der Welle
           hud.toast(sim.glider.held ? 'Gleiter zerstört – Nachbau nach der Welle' : `Gleiter zerstört – Nachbau am Steg (${GL.rebuildCost} E)`);
+          // M5 6.2: Treibgut am Haken segelt an seinen Platz zurück
+          wreck.release();
           saveDirty = true;
           break;
         }
@@ -751,6 +823,22 @@ async function boot() {
     if (input.pressed('priorityShield')) setPriority('shield');
     if (input.pressed('priorityMaintenance')) setPriority('maintenance');
   };
+  /** M5 9.4: Fahrthebel – C / R3 / Hebel-Knopf: Treiben → Fahrt → Volle Fahrt → Treiben (alle Modi; nicht in Pause/Tafeln) */
+  const handleDrive = () => {
+    if (!input.pressed('driveNext')) return;
+    if (!voyage.driveUnlocked) return;
+    const i = DRIVE_STAGES.indexOf(voyage.drive);
+    sim.setDrive(DRIVE_STAGES[(i + 1) % DRIVE_STAGES.length]);
+    sfx.leverClack();
+    hud.toast(`Fahrthebel: ${TUNING.travel.drive.names[voyage.drive]}`, TUNING.travel.drive.toastTime);
+    saveDirty = true;
+    // Review R5: im Kampf gilt im Speicher der Checkpoint – Stellung dort nachtragen (wie der Vorrang, F3)
+    if (store && saveEnabled && sim.checkpoint && sim.mission.phase !== 'calm' && sim.mission.phase !== 'won') saveCheckpoint();
+  };
+  hud.onDrivePress = (down) => {
+    if (down && !input.usingTouch && input.pointerLocked) return;
+    input.simulate(TOUCH_CODES.drive, down);
+  };
   const PRIO_CODES: Record<EnergyCircle, string> = { defense: TOUCH_CODES.prioDefense, shield: TOUCH_CODES.prioShield, maintenance: TOUCH_CODES.prioMaint };
   hud.onPrioPress = (c, down) => {
     // Maus: nur bei freiem Zeiger (gesperrter Zeiger klickt ins Spiel); Touch immer
@@ -849,7 +937,6 @@ async function boot() {
   const closeMenu = () => { if (menu.open) { menu.close(); sfx.woodClick(); } };
   /** Herzstein-Menü (M3 2): Zeilen nur bei Änderung neu bauen */
   const heartRowsSig = new Sig();
-  const nextMissionName = () => { const n = sim.mission.phase === 'won' ? nextMission(mission.id) : null; return n ? missionName(n) : undefined; };
   const heartInput: HeartMenuInput = { heartHp: 0, heartRepairing: false, heartRepairCost: () => sim.heartRepairCost(), progress: sim.progress, inCombat: false };
   /** Auftrag in die Änderungsprüfung (ohne Zeichenketten – Review R4) */
   const addJobSig = (sg: Sig) => {
@@ -857,15 +944,27 @@ async function boot() {
     sg.add(j ? j.id : '').add(j ? j.level : 0).add(j ? Math.round(j.progress * 100) : 0).add(j ? j.held : false).add(j ? Math.round(j.drawn) : 0);
   };
   const refreshHeartRows = (force = false) => {
+    const hi = heartInput;
     const sg = heartRowsSig.begin().add(Math.round(sim.heartHp)).add(sim.heartRepairing).add(Math.round(sim.heartRepairCost()));
     addJobSig(sg);
-    if (!sg.add(sim.progress.readyMask()).add(sim.inCombat).add(sim.mission.phase).add(mission.id).end() && !force) return;
-    const hi = heartInput;
+    const ev = sim.voyage.trip?.event;
+    const contShown = !!ev && sim.voyage.trip!.status === 'event' && (ev.kind === 'wreck' || ev.kind === 'trader');
+    const contWhy = contShown ? continueReason() : '';
+    sg.add(contShown).add(contWhy).add(heartConfirm).add(contShown && ev!.kind === 'wreck' ? wreck.outside() : 0);
+    if (!sg.add(sim.progress.readyMask()).add(sim.inCombat).add(sim.mission.phase).add(mission.id).add(sim.voyage.trip ? Math.round(sim.voyage.trip.dist / sim.voyage.trip.length * 100) : -1).end() && !force) return;
+    const nOut = contShown && ev!.kind === 'wreck' ? wreck.outside() : 0;
+    hi.cont = contShown ? { reason: contWhy, sub: nOut > 0 ? `${nOut} Bergegut draußen` : '' } : null;
+    hi.confirm = heartConfirm && contShown ? `Noch ${nOut} ${nOut === 1 ? 'Bergegut' : 'Bergegüter'} draußen` : null;
     hi.heartHp = sim.heartHp; hi.heartRepairing = sim.heartRepairing; hi.progress = sim.progress; hi.inCombat = sim.inCombat;
-    hi.phase = sim.mission.phase; hi.nextMission = nextMissionName();
+    hi.phase = sim.mission.phase;
+    // M5 3.1: „Himmelskarte“ bzw. unterwegs „Fahrt: Lichtbank · 62 %“
+    const tr = sim.voyage.trip;
+    hi.mapLabel = tr ? `Fahrt: ${nodeName(tr.to)} · ${Math.round(Math.max(0, Math.min(1, tr.dist / tr.length)) * 100)} %` : 'Himmelskarte';
+    hi.mapSub = tr ? 'Karte ansehen' : '';
     menuRowsCache = heartMenuRows(hi);
   };
   const openHeartMenu = () => {
+    heartConfirm = false;
     menu.openAt(HEART_MENU, false);
     refreshHeartRows(true);
     sfx.paper();
@@ -892,6 +991,7 @@ async function boot() {
   const refreshAnyMenu = () => {
     if (menu.socket === WORKBENCH) refreshBenchRows();
     else if (menu.socket === HEART_MENU) refreshHeartRows();
+    else if (menu.socket === TRADER) refreshTraderRows();
     else refreshMenuRows(sim.sockets[menu.socket]);
   };
   const execMenuRow = (index: number) => {
@@ -901,8 +1001,12 @@ async function boot() {
     if (a.kind === 'deny') { sfx.deny(); return; }
     if (a.kind === 'arm') { sfx.deny(); return; }
     if (a.kind !== 'exec') return;
+    if (id === TRADER) { execTrader(a.id, rows[index]); return; }
     switch (a.id) {
       case 'workbench': openWorkbench(); break;
+      case 'continue': doContinue(); break;
+      case 'confirmGo': doContinue(true); break;
+      case 'back': heartConfirm = false; menu.hovered = 0; refreshHeartRows(true); sfx.woodClick(); break;
       case 'kniff': {
         const k = rows[index]?.kniff;
         if (k && sim.startKniff(k)) { sfx.woodClick(); if (TUNING.progress.workbench.closeOnStart) closeMenu(); else refreshBenchRows(true); }
@@ -911,7 +1015,7 @@ async function boot() {
       }
       case 'jobCancel': sim.cancelKniff(); sfx.woodClick(); refreshBenchRows(true); break;
       case 'more': benchPage++; menu.hovered = 0; refreshBenchRows(true); sfx.paper(); break;
-      case 'mission': { const n = nextMission(mission.id); closeMenu(); if (n) startMission(n); break; }
+      case 'map': closeMenu(); openMap(); break;
       case 'enter': closeMenu(); enterTurret(id); break;
       case 'toggle': sim.togglePylon(id); sfx.woodClick(); break;
       case 'repair': if (id === HEART_MENU) sim.repairHeart(); else sim.repair(id); sfx.woodClick(); break;
@@ -984,7 +1088,7 @@ async function boot() {
   };
   const handleTime = () => {
     // Gamepad im Gebäudemenü: Steuerkreuz ↑/↓ navigiert statt Zeitwechsel
-    const skipPad = menu.open;
+    const skipPad = menu.open || skyMap.isOpen;
     if (anyPressed('timeSlow', skipPad)) setTime(timeCtl.step === 'slow' ? 'normal' : 'slow');
     if (anyPressed('timeFast', skipPad)) setTime(timeCtl.step === 'fast' ? 'normal' : 'fast');
     if (input.pressed('timeSetSlow')) setTime('slow');
@@ -1197,7 +1301,7 @@ async function boot() {
         burstAt('spark', e.x, e.y, e.z, C.fx.hit.n, C.fx.hit.speed);
         break;
       case 'kill': {
-        mission.countKill();
+        mission.countKill(e.wave);
         // Abschuss-Bonus Zeitreserve (M3 7.1), gedeckelt
         timeCtl.reserve = Math.min(timeCtl.reserveMax, timeCtl.reserve + TUNING.time.reserve.killBonus[e.type]);
         const big = e.type === 'bomber';
@@ -1211,7 +1315,7 @@ async function boot() {
         if (big) rig.addShake(C.shakeBomb * Math.max(0, 1 - sp.dist / C.shakeBomberRange));
         break;
       }
-      case 'escaped': mission.countEscaped(); break;
+      case 'escaped': mission.countEscaped(1, e.wave); break;
       case 'boltFired': {
         const sp = spatial(e.x, e.y, e.z);
         if (sp.dist <= TUNING.audio.boltRange) sfx.bolt(sp.dist, sp.pan);
@@ -1230,6 +1334,8 @@ async function boot() {
         break;
       }
       case 'boltImpact': burstAt('spark', e.x, e.y, e.z, C.fx.boltImpact.n, C.fx.boltImpact.speed); break;
+      // M5 QA F1: Geschosse der plündernden Räuber verpuffen (kleiner Rauch-/Funkenhauch, kein Schaden, kein Knall)
+      case 'fizzle': burstAt('smoke', e.x, e.y, e.z, e.bomb ? C.fx.fizzle.bomb : C.fx.fizzle.bolt, C.fx.fizzle.speed); burstAt('spark', e.x, e.y, e.z, C.fx.fizzle.sparks, C.fx.fizzle.speed); break;
       case 'domePass': {
         // warmer Ring an der Durchtrittsstelle, Normale der Halbellipsoid-Hülle (M3 5.3)
         const b = baseView.socketBottom(e.pylon), s = sim.sockets[e.pylon];
@@ -1260,6 +1366,8 @@ async function boot() {
   let spareSimEvents: SimEvent[] = [];
   let spareCombatEvents: CombatEvent[] = [];
   let spareMissionEvents: MissionEvent[] = [];
+  /** M5 8.2: Funkenstrom der Plünderung (s, Simulationszeit) */
+  let plunderStream = 0;
   const handleMissionEvent = (e: MissionEvent) => {
     switch (e.kind) {
       case 'warning': {
@@ -1273,6 +1381,7 @@ async function boot() {
         // M3.1 4.6: Vorrang im Vorwarnungs-Toast (niemand geht mit vergessenem „Wartung vor“ in die Welle)
         // vor allen anderen wartenden Toasts (F6)
         queueToast(`Räuber im Anflug · Vorrang: ${CIRCLE_NAMES[sim.priority]}${prioKey()}`, TUNING.ui.toastTime, false, { front: true });
+        mapAlert(`Räuber im Anflug · Vorrang: ${CIRCLE_NAMES[sim.priority]}`);
         // B1: Sturmkante setzt den Vorrang voraus – einmal zu Beginn der ersten Vorwarnung erklären (hinter dem Vorwarnungs-Toast)
         if (mission.id === 'm2' && e.wave === 1 && !stormHintShown) {
           stormHintShown = true;
@@ -1285,11 +1394,51 @@ async function boot() {
         sfx.hornBlast();
         sfx.setDrums(true);
         targets.setEnabled(false);
-        const w = mission.waves[e.wave - 1];
+        const w = mission.def(e.wave - 1);
         combatView.setWarning(w ? w.groups.map((g) => g.dir) : []);
         break;
       }
-      case 'attack': combatView.setWarning([]); targets.setEnabled(false); sfx.setDrums(true); break;
+      case 'attack': case 'sideAttack': combatView.setWarning([]); targets.setEnabled(false); sfx.setDrums(true); break;
+      case 'sideWarning': {
+        // M5 8.1/8.3: Hinterhalt – Checkpoint vom Beginn der Vorwarnung, sofort gespeichert; Vorrang im Toast
+        sim.checkpoint = snapshot(sim, Date.now()) as unknown as Record<string, unknown>;
+        if (store && saveEnabled) saveTo(store, sim, Date.now());
+        if (timeCtl.enemiesStarted()) { sfx.setTimeStep('normal'); sfx.timeChange('normal'); }
+        dropCombatToasts();
+        toastNow({ text: `Hinterhalt! · Vorrang: ${CIRCLE_NAMES[sim.priority]}${prioKey()}`, time: TUNING.ui.toastTime, calm: false }, () => false);
+        mapAlert(`Hinterhalt! · Vorrang: ${CIRCLE_NAMES[sim.priority]}`);
+        prioToasted.fill(false);
+        heartReminded = false;
+        benchToasted = false;
+        sfx.hornBlast();
+        sfx.setDrums(true);
+        targets.setEnabled(false);
+        combatView.setWarning(e.dirs);
+        if (menu.open && (menu.socket === TRADER || menu.socket === WORKBENCH)) closeMenu();
+        break;
+      }
+      case 'sideEnd': {
+        sim.checkpoint = null;
+        dropCombatToasts();
+        if (e.outcome === 'won') {
+          hud.toast('Hinterhalt abgewehrt');
+          const rt = rewardText(e.rewards);
+          if (rt) toastQueue.push({ text: `Belohnung: ${rt}`, time: TUNING.ui.toastTime });
+        } else if (e.outcome === 'plundered') {
+          hud.toast(plunderText(e.plunderE, e.plunderRelic));
+          // sichtbarer Energie-Funkenstrom vom Herzstein zu den abdrehenden Räubern
+          for (const en of combat.enemies) if (en.alive) burstAt('spark', en.x, en.y, en.z, 6, 4);
+          burstAt('spark', 0, heartBase + HT.height, 0, 24, 9);
+          plunderStream = TUNING.travel.plan.plunderFx;
+        } else hud.toast('Die Räuber drehen ab');
+        voyage.ambushEnded(e.outcome);
+        sfx.hornBlast(1, true);
+        sfx.setDrums(false);
+        targets.setEnabled(true);
+        combatView.setWarning([]);
+        saveDirty = true;
+        break;
+      }
       case 'waveEnd': {
         sim.checkpoint = null;
         // „überstanden“ und Belohnung zuerst; Hinweise der beginnenden Ruhe, die in diesem Bild schon angestoßen wurden (Wartung
@@ -1311,6 +1460,17 @@ async function boot() {
         saveDirty = true;
         break;
       }
+      case 'gate': {
+        // M5 9.2: Tor – ausstehende Wellen entfallen, die Torwelle beginnt (Vorwarnung kam im selben Schritt)
+        if (e.skipped.length) queueToast(`Die Verfolger fallen zurück – ${e.skipped.length === 1 ? '1 Welle' : `${e.skipped.length} Wellen`} entfallen`, TUNING.ui.toastTime);
+        queueToast(`Torwache: ${e.size} Räuber`, TUNING.ui.toastTime);
+        break;
+      }
+      case 'gateGrow': {
+        // M5 25: Torwache wächst mit der Fahrzeit – beim ersten Mal erklärt, danach kurz
+        queueToast(e.grown === 1 ? `Die Verfolger holen auf – Torwache wächst auf ${e.size} Räuber` : `Torwache wächst: ${e.size} Räuber`, TUNING.ui.toastTime);
+        break;
+      }
       case 'won': openPanel('victory'); saveDirty = true; break;
       case 'lost': startDefeat(); break;
       default: break;
@@ -1320,6 +1480,7 @@ async function boot() {
   // ----- Sieg / Niederlage (M3 4.4, 4.5) -----
   const openPanel = (p: Panel) => {
     panel = p; panelSel = 0; panelArmed = false;
+    closeMap();
     closeOverlays();
     hold.cancel();
     input.lockOnClick = false;
@@ -1413,6 +1574,12 @@ async function boot() {
         sim.heartRepairing = false;
         mission.begin(id);
       }
+      // M5 R40: Passage – angelegt an D (missionStart), sofort wieder ablegen
+      if (isPassageMission(id) && !voyage.trip) {
+        const l = TUNING.travel.legs.find((q) => q.mission === id && (q.a === voyage.node || q.b === voyage.node));
+        if (l) { voyage.driveUnlocked = true; voyage.depart(l.a === voyage.node ? l.b : l.a, undefined, true); }
+        anchors.update(voyage, null, carry);
+      }
       sim.missionStart = ms ?? snapshot(sim, Date.now()) as unknown as Record<string, unknown>;
       sim.checkpoint = null;
       mission.paused = false;
@@ -1432,7 +1599,10 @@ async function boot() {
     combatView.setWarning([]);
     // QA F6: Funde sind dauerhafte Erkundungsfunde – auch der frische Neubeginn behält sie (Stufe gelernt, nicht ausgebaut)
     const keptFinds = [...sim.progress.found];
+    // M5: Neubeginn behält den Fahrplan-Seed (gleiche Reise)
+    const keptSeed = sim.voyage.seed;
     sim.reset();
+    sim.voyage.setSeed(keptSeed);
     sim.keepFinds(keptFinds);
     mission.reset();
     mission.paused = false;
@@ -1453,33 +1623,545 @@ async function boot() {
     if (store && saveEnabled) saveTo(store, sim, Date.now());
     hud.toast(START_TOAST);
   };
-  /** M4 8.3: Sieg-Tafel mit „Weiter: <nächste Mission>“, falls es eine gibt */
-  const victoryNext = () => (panel === 'victory' ? nextMission(mission.id) : null);
+  /** M5 3.1: Sieg-Tafel jeder Mission: „Zur Himmelskarte“ (vorausgewählt), „Weiter bauen“, „Mission neu beginnen“ */
   const panelButtons = (): string[] => {
     // Mission 1 beginnt frisch (Bauten weg); spätere Missionen kehren zum Stand beim Missionsbeginn zurück
     const armed = mission.id === TUNING.missions.order[0] ? 'Wirklich? Bauten gehen verloren' : 'Wirklich? Zurück zum Missionsbeginn';
     const restart = panelArmed ? armed : 'Mission neu beginnen';
     if (panel === 'defeat') return [`Welle ${Math.min(mission.wavesTotal, sim.mission.wavesDone + 1)} wiederholen`, restart];
-    const n = victoryNext();
-    return n ? [`Weiter: ${missionName(n)}`, 'Weiter bauen', restart] : ['Weiter bauen', restart];
+    return ['Zur Himmelskarte', 'Weiter bauen', restart];
   };
-  const panelCount = () => (panel === 'victory' && victoryNext() ? 3 : 2);
+  const panelCount = () => (panel === 'victory' ? 3 : 2);
   /** Tafel-Knopf ausführen; Neubeginn (letzter Knopf) braucht eine Bestätigung. */
   const panelChoose = (i: number) => {
     if (panel === 'none') return;
     const last = panelCount() - 1;
     if (i === last && !panelArmed) { panelArmed = true; panelSel = last; sfx.deny(); return; }
     const was = panel;
-    const next = victoryNext();
     panel = 'none'; panelArmed = false;
     input.lockOnClick = !input.usingTouch && !testMode;
     sfx.woodClick();
     if (i === last) restartMission();
     else if (was === 'defeat') loadCheckpoint();
-    else if (next && i === 0) startMission(next);
+    else if (i === 0) openMap();
     // Sieg „Weiter bauen“: freies Spiel, Mission bleibt 'won'
   };
   hud.onPanelButton = (i) => { if (panel !== 'none') { panelSel = i; panelChoose(i); } };
+
+  // ---------- M5 Reise: Himmelskarte (3), Fahrt (4), Ankerplatz (4.5) ----------
+  const voyage = sim.voyage;
+  const streaks = new TravelStreaks(scene, isTouchDevice());
+  const passageScenery = new PassageScenery(scene, isTouchDevice());
+  /** Verschiebung der vorbeiziehenden Welt (m) – nur Darstellung */
+  let travelOx = 0, travelOz = 0;
+  const carry = new THREE.Vector3();
+  let anchorsDirty = false;
+  let mapUiTimer = 0, mapFrame = 0, renderCount = 0;
+  const onHomeNow = () => mode !== 'glider' && !player.dead && onHomeIsland(player.position.x, player.position.z, island.edge);
+  const blockReason = () => departBlock({ phase: sim.mission.phase, onHome: onHomeNow(), trip: !!voyage.trip });
+  let driveHintShown = false;
+  const tripFrac = () => { const tr = voyage.trip; return tr ? Math.max(0, Math.min(1, tr.dist / tr.length)) : 0; };
+  /** offene (nicht geborgene) Relikte je Wegpunkt */
+  const openRelics = (id: NodeId) => {
+    let n = 0;
+    TUNING.relics.spawns.forEach((r) => { if ((r.island === 'neighbor' ? 'A' : r.island) === id && !sim.collected.has(r.id)) n++; });
+    return n;
+  };
+  const round5 = (v: number) => Math.round(v / 5) * 5;
+  const missionWon = (m: string | undefined) => !!m && (TUNING.missions.order.indexOf(m as MissionId) < TUNING.missions.order.indexOf(mission.id as MissionId) || (m === mission.id && sim.mission.phase === 'won'));
+  const nodeKind = (id: NodeId) => {
+    const d = nodeDef(id);
+    if (d.kind === 'locked') return 'gesperrt';
+    if (d.kind === 'mission') return `Mission ${TUNING.missions.order.indexOf(d.mission as MissionId) + 1}`;
+    return 'Rast';
+  };
+  const regionIcon = (l: (typeof TUNING.travel.legs)[number]) => TUNING.travel.regions[l.region]?.icon ?? 'calm';
+  const mapLegs = TUNING.travel.legs.map((l) => ({ id: l.id, a: l.a, b: l.b, done: false, open: legOpen(l), icon: regionIcon(l), ev: false }));
+  const mapModel: MapModel = { node: 'A', visited: [], reachable: [], legs: mapLegs, relics: {}, won: {}, trip: null };
+  const buildMapModel = (): MapModel => {
+    const m = mapModel;
+    m.node = voyage.node; m.visited = voyage.visited; m.reachable = voyage.reachable();
+    // R6: befahrene Teilstücke tragen das Symbol ihres Ereignisses (aus dem Fahrplan; Stille: Strich)
+    for (const l of mapLegs) {
+      l.done = voyage.legDone(l.id as LegId);
+      const pe = voyage.plan[l.id as LegId];
+      l.ev = l.done && !!pe;
+      l.icon = l.ev ? pe!.kind : regionIcon(TUNING.travel.legs.find((q) => q.id === l.id)!);
+    }
+    m.relics = {}; m.won = {};
+    for (const id of NODE_IDS) { const n = openRelics(id); if (n) m.relics[id] = n; if (missionWon(nodeDef(id).mission)) m.won[id] = true; }
+    const tr = voyage.trip;
+    m.trip = tr ? { from: tr.from, to: tr.to, frac: Math.round(tripFrac() * 50) / 50 } : null;
+    return m;
+  };
+  const mapInfo = (sel: NodeId | null): MapInfo | null => {
+    if (!sel) return null;
+    const d = nodeDef(sel);
+    const n = openRelics(sel);
+    // L2: Name in Zeile 1, Art und Relikte klein darunter
+    const title = d.name;
+    const sub = `${nodeKind(sel)}${n ? ` · ${n === 1 ? '1 Relikt' : `${n} Relikte`}` : ''}`;
+    const tr = voyage.trip;
+    if (tr) {
+      const ev = tr.event;
+      const held = tr.status === 'event' && ev ? (ev.kind === 'wreck' ? 'Beigedreht · Wrack' : ev.kind === 'trader' ? 'Beigedreht · Krämerfloß' : 'Beigedreht · Hinterhalt') : '';
+      const lines = sel === tr.to ? [held || `Fahrt · ${Math.round(tripFrac() * 100)} %`, `noch ≈ ${Math.max(0, Math.round(tr.length - tr.dist))} m`] : ['Erst nach der Ankunft wählbar'];
+      return { title, sub, lines, warn: '', button: 'Ablegen', blocked: 'Unterwegs', canGo: false };
+    }
+    if (sel === voyage.node) return { title, sub, lines: ['Hier liegt die Insel'], warn: '', button: '', blocked: '', canGo: false };
+    const l = legBetween(voyage.node, sel);
+    if (d.kind === 'locked') return { title, sub, lines: ['Sturmgürtel – folgt'], warn: '', button: '', blocked: '', canGo: false };
+    if (!l) return { title, sub, lines: ['Nicht direkt erreichbar'], warn: '', button: '', blocked: '', canGo: false };
+    // QA F9: nach dem Sieg ist die Passage eine gewöhnliche Fahrt („Passage: befahren · ruhige Fahrt“, ohne „Mission 3“)
+    const reg = TUNING.travel.regions[l.mission && missionWon(l.mission) && TUNING.travel.regions[`${l.region}Done`] ? `${l.region}Done` : l.region];
+    if (!legOpen(l)) return { title, sub, lines: [`${reg?.label ?? ''}: ${reg?.hint ?? ''}`, 'Passage folgt'], warn: '', button: '', blocked: '', canGo: false };
+    const pm = passageMission(sel);
+    if (pm) {
+      // M5 9.1: Passage – die Mission beginnt mit dem Ablegen
+      const pe = voyage.estimateTo(sel, sim.storedNet, Math.max(0, sim.income - sim.drain), true)!;
+      const blocked = blockReason();
+      return {
+        title, sub: `${missionName(pm)} · ${TUNING.missions.m3.list.length} Wellen + Tor`,
+        lines: [`${l.length} m · ≈ ${mss(round5(pe.time))} · ≈ ${round5(pe.cost)} E`, `Speicher ${Math.floor(sim.storedNet)} E`, 'Die Mission beginnt mit dem Ablegen'],
+        warn: '', button: 'Mission beginnen', blocked, canGo: !blocked,
+      };
+    }
+    const est = voyage.estimateTo(sel, sim.storedNet, Math.max(0, sim.income - sim.drain))!;
+    const lines = [`${l.length} m · ≈ ${mss(round5(est.time))} · ≈ ${round5(est.cost)} E`, `Speicher ${Math.floor(sim.storedNet)} E`];
+    if (reg) lines.push(`${reg.label}: ${reg.hint}`);
+    if (d.kind === 'mission' && !missionWon(d.mission) && d.mission === nextMission(mission.id)) {
+      const mc = TUNING.missions[d.mission as MissionId] as { waves?: readonly unknown[] } | undefined;
+      const waves = mc?.waves?.length;
+      lines.push(`${missionName(d.mission as MissionId)}${waves ? ` · ${waves} Wellen` : ''} · Ankunft beginnt die Ruhe (${mss(TUNING.waves.calmFirst * TUNING.mission.difficulty.calmMul)})`);
+    }
+    const warn = est.drift ? `Speicher reicht für ≈ ${Math.round(est.coverage * 100)} % – danach Grundfahrt (langsamer, ≈ ${mss(round5(est.time))})` : '';
+    const blocked = blockReason();
+    return { title, sub, lines, warn, button: 'Ablegen', blocked, canGo: !blocked };
+  };
+  const skyMap = new SkyMap(document.body);
+  /** L1: Hinweisband im Infofeld (Restzeit s, Echtzeit) */
+  let mapAlertT = 0;
+  const mapAlert = (text: string) => { if (!skyMap.isOpen) return; skyMap.setAlert(text); mapAlertT = TUNING.travel.map.alertTime; };
+  /** Wählbare Wegpunkte (Tastatur/Gamepad): erreichbare Nachbarn; unterwegs nur das Ziel */
+  const mapCycle = (): NodeId[] => voyage.trip ? [voyage.trip.to] : voyage.reachable();
+  const mapSelect = (id: NodeId) => { if (skyMap.selected !== id) { skyMap.selected = id; sfx.tick(); } mapUiTimer = 0; };
+  const openMap = () => {
+    if (menu.open) closeMenu();
+    if (view.open) closeBuildView();
+    const c = mapCycle();
+    skyMap.selected = c[0] ?? null;
+    skyMap.open();
+    hud.root.classList.add('map');
+    document.body.classList.add('map-open');
+    hud.holdToasts = true;
+    mapAlertT = 0;
+    input.lockOnClick = false;
+    if (document.pointerLockElement) document.exitPointerLock();
+    skyMap.update(buildMapModel(), mapInfo(skyMap.selected));
+    sfx.paper();
+  };
+  const closeMap = () => {
+    if (!skyMap.isOpen) return;
+    skyMap.close();
+    hud.root.classList.remove('map');
+    document.body.classList.remove('map-open');
+    // L1: zurückgehaltene Toasts nachholen
+    hud.holdToasts = false;
+    for (const q of hud.takeHeld()) queueToast(q.text, q.time);
+    input.lockOnClick = !input.usingTouch && !testMode;
+    sfx.woodClick();
+  };
+  /** Ablegen zum gewählten Wegpunkt (Knopf, E/Enter, A) */
+  const departTo = (to: NodeId): string => {
+    const why = blockReason();
+    if (why) { sfx.deny(); hint(why); return why; }
+    const pm = passageMission(to);
+    if (pm) return departPassage(to, pm);
+    if (!voyage.depart(to)) { sfx.deny(); return 'Nicht direkt erreichbar'; }
+    closeMap();
+    hud.toast(`Ablegen – Kurs ${nodeName(to)}`);
+    saveDirty = true;
+    return '';
+  };
+  /**
+   * M5 9.1: Passage-Mission beginnt mit dem Ablegen. Fahrthebel wird freigeschaltet; missionStart ist der Stand angelegt an D mit
+   * begonnener Mission (R33); „Mission neu beginnen“ lädt ihn und legt sofort wieder ab (R40).
+   */
+  const departPassage = (to: NodeId, id: MissionId): string => {
+    resetRunState();
+    mission.begin(id);
+    voyage.driveUnlocked = true;
+    // R33: missionStart = angelegt an D (Mission 3 begonnen, noch nicht abgelegt); dann Ablegen
+    sim.missionStart = snapshot(sim, Date.now()) as unknown as Record<string, unknown>;
+    if (!voyage.depart(to, undefined, true)) { sfx.deny(); return 'Nicht direkt erreichbar'; }
+    closeMap();
+    if (store && saveEnabled) saveTo(store, sim, Date.now());
+    hud.toast(`${missionName(id)} – Ablegen, Räuber in ${mss(sim.mission.timer)}`);
+    if (!driveHintShown) {
+      driveHintShown = true;
+      const key = input.usingTouch ? 'Hebel antippen' : `[${input.usingGamepad ? 'R3' : 'C'}]`;
+      queueToast(`Fahrthebel ${key}: Treiben spart, Volle Fahrt eilt – Wartung vor gibt dem Antrieb Vorrang`, TUNING.missions.m3.driveHintTime, true);
+      // M5 25: „Verfolger holen auf“ – die Torwache wächst ab gateGrow.from s Fahrzeit
+      queueToast(`Die Verfolger holen auf: ab ${mss(TUNING.missions.m3.gateGrow.from)} wächst die Torwache – wer trödelt, trifft am Tor auf mehr`, TUNING.missions.m3.driveHintTime, true);
+    }
+    saveDirty = true;
+    return '';
+  };
+  /** Mission der Passage zum Ziel (nur wenn sie die nächste Mission ist und die jetzige gewonnen) */
+  const passageMission = (to: NodeId): MissionId | null => {
+    const l = legBetween(voyage.node, to);
+    const m = l?.mission;
+    return m && isPassageMission(m) && sim.mission.phase === 'won' && nextMission(mission.id) === m ? m as MissionId : null;
+  };
+  const mapGo = () => { const s = skyMap.selected; if (s) departTo(s); else sfx.deny(); };
+  skyMap.onSelect = (id) => mapSelect(id);
+  skyMap.onGo = () => mapGo();
+  skyMap.onClose = () => closeMap();
+  const handleMap = () => {
+    const c = mapCycle();
+    const step = (d: number) => {
+      if (c.length === 0) return;
+      const i = skyMap.selected ? c.indexOf(skyMap.selected) : -1;
+      mapSelect(c[i < 0 ? 0 : (i + d + c.length) % c.length]);
+    };
+    if (input.pressed('viewNext') || input.pressed('menuDown')) step(1);
+    else if (input.pressed('viewPrev') || input.pressed('menuUp')) step(-1);
+    const st = menu.stick(input.stick.y);
+    if (st !== 0) step(st);
+    input.touch.takeTaps();
+    if (input.pressed('cancel')) closeMap();
+    // Linksklick gehört der Tafel (Knopf), nicht der Aktion „bestätigen“
+    else if (input.keys.confirm.some((k) => k !== 'Mouse0' && input.pressedCode(k))) mapGo();
+  };
+  /** Fester Schritt: Ankerinseln setzen, Figur mitnehmen, Welt verschieben (nach sim.endStep, vor world.step). */
+  const stepAnchors = (h: number) => {
+    const tr = voyage.trip;
+    if (tr) {
+      const a = tripHeading(voyage) * DEG, d = tr.speed * h * TUNING.travel.visual.cloudScrollMul;
+      travelOx -= Math.cos(a) * d; travelOz -= Math.sin(a) * d;
+    }
+    anchors.update(voyage, mode === 'foot' && !player.dead ? player.position : null, carry);
+    if (anchors.moved) anchorsDirty = true;
+    if (carry.x !== 0 || carry.y !== 0 || carry.z !== 0) player.shift(carry.x, carry.y, carry.z);
+  };
+  anchors.update(voyage, null, carry);
+  // ---------- M5 Etappe 2: Ereignisse (5.3 Beidrehen, 6 Wrack, 7 Händler, 8 Hinterhalt) ----------
+  const eventView = new EventView(scene, world, RAPIER, island.edge, island.heightAt);
+  const wreck = new WreckState();
+  /** Tausch-Tafel: zweiter Schritt („… geben“) und Seite */
+  let traderGiving: 'part' | 'scroll' | null = null;
+  let traderPage = 0;
+  /** Wrack-Rückfrage im Herzstein-Menü (6.3) */
+  let heartConfirm = false;
+  /** tr.away beim Weiterfahren – Besucher treibt um die seitdem gefahrene Strecke ab */
+  let visitorAway0 = 0;
+  /** zweiter Glockenschlag beim Beidrehen (s, Echtzeit; < 0 = keiner) */
+  let bellAgain = -1;
+  let nearTraderNow = false;
+  const tripEvent = () => voyage.trip?.event ?? null;
+  /** laufendes Ereignis einer Art (angelegt bzw. aktiv) */
+  const activeEvent = (kind: string) => { const ev = tripEvent(); return ev && ev.kind === kind && voyage.trip!.status === 'event' && ev.phase === 'active' ? ev : null; };
+  /** Lage des Besuchers: Abstand vom Ankerplatz (−1 = nicht da) und Richtung (rad) */
+  const visitor = { off: -1, dir: 0 };
+  const computeVisitor = () => {
+    const tr = voyage.trip, ev = tr?.event;
+    visitor.off = -1;
+    if (!tr || !ev || (ev.kind !== 'wreck' && ev.kind !== 'trader')) return;
+    if (ev.phase === 'arrive') {
+      const u = Math.min(1, ev.t / TUNING.travel.dock.dockTime), e = u * u * (3 - 2 * u);
+      visitor.off = TUNING.travel.plan.approach * (1 - e); visitor.dir = clampDir(tripHeading(voyage)) * DEG;
+    } else if (ev.phase === 'active') visitor.off = 0;
+    else if (ev.phase === 'done') {
+      const off = tr.away - visitorAway0;
+      if (Number.isFinite(off) && off >= 0 && off < TUNING.travel.dock.spawnDistance) { visitor.off = off; visitor.dir = clampDir(tripHeading(voyage) + 180) * DEG; }
+    }
+  };
+  /** Wrack-Zustand an das Ereignis binden (Beidrehen, Laden) */
+  const ensureWreck = () => {
+    const ev = tripEvent();
+    if (!ev || ev.kind !== 'wreck') return;
+    if (wreck.seed !== ev.seed || wreck.taken !== ev.taken) wreck.setup(ev.seed, ev.first, ev.taken, ev.hooked);
+    eventView.showWreck(ev.seed);
+  };
+  /** Steg-Ablage für Treibgut, wenn Gürtel und Truhe voll sind */
+  const padDrop = (key: string) => {
+    const a = GL.padAngleDeg * DEG, r = island.edge(a) - GL.padInset - 1.5;
+    const x = Math.cos(a) * r, z = Math.sin(a) * r;
+    const k = parseRelicKey(key);
+    if (k) sim.pushDropped({ key: relicKey(k.type, k.variant), x, y: island.heightAt(x, z) + TUNING.relics.floatHeight, z, age: TUNING.belt.dropPickupDelay, left: true });
+  };
+  /** Inhalt eines geborgenen Teils verteilen (Kniff-Rolle lernen, Relikt in Gürtel/Truhe bzw. ablegen). fromPad: Treibgut am Steg */
+  const giveContent = (key: string, x: number, y: number, z: number, fromPad: boolean): boolean => {
+    if (key.startsWith('kniff:')) {
+      const id = key.slice(6);
+      if (isKniffId(id)) {
+        sim.learnKniff(id, 1, 'event');
+        sfx.kniffFound();
+      }
+      return true;
+    }
+    const k = parseRelicKey(key);
+    if (!k) return true;
+    const r = sim.giveSalvage(relicKey(k.type, k.variant), x, y, z);
+    if (r === 'full') { if (fromPad) { padDrop(key); hint('Gürtel und Truhe voll – am Steg abgelegt'); return true; } return false; }
+    sfx.relic(k.variant === 'glut');
+    queueToast(`Bergegut: ${relicLabel(key)}${r === 'vault' ? ' – in die Truhe' : ''}`, TUNING.ui.toastTime, true);
+    return true;
+  };
+  /** Treibgut vom Haken abliefern (Landung am Steg) */
+  const deliverHooked = () => {
+    if (!wreck.active || wreck.hooked.length === 0) return;
+    const ids = wreck.deliver();
+    for (const id of ids) {
+      const i = wreck.index(id);
+      if (i < 0) continue;
+      const q = wreck.pos[i];
+      giveContent(wreck.parts[i].key, q.x, q.y, q.z, true);
+    }
+    if (ids.length) { hud.toast(ids.length === 1 ? 'Treibgut abgeliefert' : `${ids.length} Treibgut abgeliefert`); doSave(); }
+  };
+  /** Fester Schritt: Besucher-Lage, Wrack-Teile, Deck-Kisten, Fanghaken (nach stepAnchors) */
+  const stepEvents = (h: number) => {
+    computeVisitor();
+    const ev = tripEvent();
+    const wreckOn = !!ev && ev.kind === 'wreck' && visitor.off >= 0;
+    if (wreckOn) {
+      ensureWreck();
+      eventView.placeWreck(visitor.off, visitor.dir);
+      const wd = eventView.wreck!;
+      wreck.place(eventView.wreckPos.x, eventView.wreckPos.y, eventView.wreckPos.z, wd.heightAt, ISLAND_RIM_Y, TUNING.relics.floatHeight);
+    } else if (eventView.wreck && wreck.hooked.length === 0) { eventView.hideWreck(); if (!ev || ev.kind !== 'wreck' || ev.phase === 'done') wreck.clear(); }
+    eventView.showRaft(!!ev && ev.kind === 'trader' && visitor.off >= 0);
+    if (eventView.raft.visible) eventView.placeRaft(visitor.off, visitor.dir, gameTime);
+    if (!wreck.active) return;
+    wreck.step(h);
+    const live = !!activeEvent('wreck');
+    // Deck-Kisten: aufsammeln wie Relikte (Gürtel, sonst Truhe, sonst bleibt die Kiste liegen)
+    if (live && mode === 'foot' && !player.dead) {
+      const p = player.position;
+      for (let i = 0; i < wreck.parts.length; i++) {
+        const part = wreck.parts[i];
+        if (part.kind !== 'deck' || !wreck.open(i)) continue;
+        const q = wreck.pos[i];
+        const near = Math.hypot(p.x - q.x, p.z - q.z) <= TUNING.relics.pickupRadius && Math.abs(p.y - q.y) <= TUNING.relics.pickupHeight;
+        if (!near) { wreck.blocked[i] = false; continue; }
+        if (wreck.blocked[i]) continue;
+        if (giveContent(part.key, q.x, q.y, q.z, false)) { wreck.taken.push(part.id); saveDirty = true; doSave(); }
+        else wreck.blocked[i] = true;
+      }
+    }
+    // Fanghaken (nur fliegend, nur solange das Wrack anliegt)
+    if (glider.airborne) {
+      if (live) {
+        const id = wreck.snag(glider.x, glider.y, glider.z);
+        if (id) { sfx.snagClack(); hud.toast(`Treibgut am Haken (${wreck.hooked.length}/${GL.snag.max})`); }
+      }
+      wreck.carry(glider.x, glider.y, glider.z);
+    }
+  };
+  /** Figur steht nicht auf der eigenen Insel (z. B. auf dem Wrack) */
+  const offHome = () => mode === 'foot' && !player.dead && !onHomeIsland(player.position.x, player.position.z, island.edge);
+  /** Grund, warum „Weiterfahren“ grau ist ('' = darf) */
+  const continueReason = () => {
+    const why = voyage.continueBlock();
+    if (why) return why;
+    if (offHome()) return 'Erst auf die eigene Insel zurück';
+    return '';
+  };
+  /** Weiterfahren (Herzstein-Zeile, Händler, Debug): Rückfrage bei offenem Bergegut (6.3). confirmed: Rückfrage bestätigt */
+  const doContinue = (confirmed = false): string => {
+    const why = continueReason();
+    if (why) { sfx.deny(); hint(why); return why; }
+    const ev = tripEvent()!;
+    if (ev.kind === 'wreck' && !confirmed && wreck.outside() > 0) {
+      heartConfirm = true;
+      if (menu.open && menu.socket === HEART_MENU) { refreshHeartRows(true); menu.hovered = 0; }
+      return 'confirm';
+    }
+    heartConfirm = false;
+    if (!voyage.continueTrip()) { sfx.deny(); return 'Keine Fahrt'; }
+    if (menu.open && (menu.socket === HEART_MENU || menu.socket === TRADER)) closeMenu();
+    return '';
+  };
+  // ----- Tausch-Tafel (7.2) -----
+  const traderSig = new Sig();
+  let traderRowsCache: TraderRow[] = [];
+  const traderRelics = (): { key: string; n: number }[] => {
+    const out: { key: string; n: number }[] = [];
+    const add = (key: string, n: number) => { const e = out.find((q) => q.key === key); if (e) e.n += n; else out.push({ key, n }); };
+    for (const s of sim.belt.slots) if (s) add(s.key, s.n);
+    for (const s of sim.vault.slots) if (s) add(s.key, s.n);
+    return out;
+  };
+  const refreshTraderRows = (force = false) => {
+    const ev = tripEvent();
+    if (!ev) return;
+    const sg = traderSig.begin().add(Math.floor(sim.stored)).add(Math.floor(sim.capacity)).add(ev.sold).add(ev.bought).add(ev.part).add(traderGiving ?? '').add(traderPage);
+    for (const s of sim.belt.slots) sg.add(s ? s.key : '').add(s ? s.n : 0);
+    for (const s of sim.vault.slots) sg.add(s ? s.key : '').add(s ? s.n : 0);
+    const leave = continueReason();
+    sg.add(sim.progress.readyMask()).add(sim.progress.learned.sail).add(leave);
+    if (!sg.end() && !force) return;
+    traderRowsCache = traderRows({
+      stored: sim.stored, capacity: sim.capacity, relics: traderRelics(), canStore: (k) => { const p = parseRelicKey(k); return !!p && sim.canStore(relicKey(p.type, p.variant)); },
+      sold: ev.sold, bought: ev.bought, part: ev.part, buyKey: traderOffer(ev.seed), learned: sim.progress.learned, done: sim.progress.done,
+      giving: traderGiving, page: traderPage, leaveBlock: leave,
+    });
+    menuRowsCache = traderRowsCache.map((r) => ({ id: r.kind === 'close' ? 'close' : r.kind, label: r.label, sub: r.sub, enabled: r.enabled, reason: r.reason, glutLoss: false, key: r.key }));
+    if (menu.hovered >= menuRowsCache.length) menu.hovered = menuRowsCache.length - 1;
+  };
+  const openTrader = (): boolean => {
+    if (!activeEvent('trader')) return false;
+    if (view.open) closeBuildView();
+    menu.openAt(TRADER, false);
+    traderGiving = null; traderPage = 0;
+    refreshTraderRows(true);
+    sfx.paper();
+    return true;
+  };
+  /** Zeile der Tausch-Tafel ausführen (nach menu.confirm) – jeder Handel speichert sofort */
+  const execTrader = (id: string, row: MenuRow | undefined) => {
+    const ev = activeEvent('trader');
+    if (!ev) { closeMenu(); return; }
+    const T = TUNING.travel.trader;
+    const key = row?.key;
+    const k = key ? parseRelicKey(key) : null;
+    switch (id) {
+      case 'sell': {
+        if (!k || ev.sold >= T.sellMax) { sfx.deny(); return; }
+        const rk = relicKey(k.type, k.variant);
+        // QA F8: ausgezahlt wird bis zur Speichergrenze; ohne Platz kein Verkauf (der Zähler sold bleibt über Neuladen erhalten)
+        const pay = sellPay(sellPrice(rk), sim.stored, sim.capacity);
+        if (pay <= 0 || !sim.takeRelic(rk)) { sfx.deny(); return; }
+        sim.credit(pay);
+        ev.sold++;
+        sfx.tradeClink();
+        hint(`${relicLabel(rk)} verkauft · +${pay} E`);
+        break;
+      }
+      case 'buy': {
+        if (!k || ev.bought) { sfx.deny(); return; }
+        const rk = relicKey(k.type, k.variant);
+        if (sim.stored < T.buyGlut - 1e-9 || !sim.canStore(rk)) { sfx.deny(); return; }
+        sim.setEnergy(sim.stored - T.buyGlut);
+        const p = eventView.raftPos;
+        sim.giveSalvage(rk, p.x, p.y + 1, p.z);
+        ev.bought = true;
+        sfx.tradeClink();
+        hint(`${relicLabel(rk)} gekauft · −${T.buyGlut} E`);
+        break;
+      }
+      case 'part': case 'scroll': traderGiving = id; traderPage = 0; menu.hovered = 0; sfx.paper(); break;
+      case 'give': {
+        if (!k || ev.part || !traderGiving) { sfx.deny(); return; }
+        const rk = relicKey(k.type, k.variant);
+        const what = traderGiving;
+        const part = cheapestPart(sim.progress.learned, sim.progress.done);
+        if (what === 'part' && !part) { sfx.deny(); traderGiving = null; break; }
+        if (what === 'scroll' && sim.progress.learned.sail > 0) { sfx.deny(); traderGiving = null; break; }
+        if (!sim.takeRelic(rk)) { sfx.deny(); return; }
+        if (what === 'part' && part) {
+          const refund = sim.finishKniffNow(part);
+          hud.toast(`Fertigteil: ${kniffName(part)} ${sim.progress.done[part]}/${TUNING.progress.kniffe[part].levels} fertig${refund > 0 ? ` · +${Math.round(refund)} E zurück` : ''}`);
+        } else sim.learnKniff('sail', 1, 'event');
+        ev.part = true;
+        traderGiving = null;
+        sfx.tradeClink();
+        break;
+      }
+      case 'back': traderGiving = null; menu.hovered = 0; sfx.woodClick(); break;
+      case 'more': traderPage++; menu.hovered = 0; sfx.paper(); break;
+      case 'continue': doContinue(); return;
+      case 'close': closeMenu(); return;
+      default: return;
+    }
+    refreshTraderRows(true);
+    saveDirty = true;
+    doSave();
+  };
+  /** Kontextknopf „Handeln“: Figur ≤ interactRange vom Planken-Ende (horizontal), auf Kantenhöhe */
+  const nearTrader = (): boolean => {
+    if (mode !== 'foot' || player.dead || !activeEvent('trader')) return false;
+    updateFeet();
+    const p = eventView.plankEnd;
+    return Math.hypot(feet.x - p.x, feet.z - p.z) <= TUNING.travel.trader.interactRange && Math.abs(feet.y - p.y) <= TUNING.turret.interactMaxHeight;
+  };
+  /** Hinterhalt: Nebenwelle beginnen (Beidrehen bzw. Laden) */
+  const startAmbush = () => {
+    const ev = tripEvent();
+    if (!ev || ev.kind !== 'ambush' || ev.outcome) return;
+    const tr = voyage.trip;
+    const a = ambushSetup(ev.seed, { sockets: sim.sockets, headingDeg: tr ? tripHeading(voyage) : 0, legsDone: voyage.legsDone.length });
+    mission.startSide(a.dirOffset, a.reward, a.hpMul);
+  };
+  /** Nach dem Laden: Ereignis-Zustand herstellen (Wrack anlegen, Hinterhalt ab der Vorwarnung) */
+  const restoreEvent = () => {
+    wreck.clear();
+    eventView.hideWreck();
+    heartConfirm = false;
+    const ev = tripEvent();
+    if (!ev) return;
+    // Review R3: nach dem Weiterfahren gespeichertes Treibgut am Haken gilt als angekommen – beim Laden abliefern
+    if (ev.kind === 'wreck' && ev.phase === 'done' && ev.hooked.length > 0) {
+      wreck.setup(ev.seed, ev.first, ev.taken, ev.hooked);
+      deliverHooked();
+      wreck.clear();
+    }
+    if (ev.kind === 'wreck' && voyage.trip!.status === 'event') ensureWreck();
+    if (ev.kind === 'ambush' && voyage.trip!.status === 'event' && !ev.outcome) {
+      const sd = sim.mission.side;
+      if (sd) mission.startSide(sd.dirOffset, sd.reward, sd.hpMul); else startAmbush();
+    }
+  };
+  // geladener Stand: Ereignis herstellen (Wrack liegt an, Hinterhalt beginnt ab der Vorwarnung)
+  restoreEvent();
+  /** Reise-Ereignisse (Ton, Toast, Speichern, Ankunft an einem Missions-Wegpunkt) */
+  const handleVoyageEvents = () => {
+    if (voyage.events.length === 0) return;
+    for (const e of voyage.events) {
+      if (e.kind === 'undock' || e.kind === 'docking') sfx.ropeCreak();
+      else if (e.kind === 'heave') {
+        // 5.3 Beidrehen: Glocke ×2, Toast mit Ereignisart, Speichern; der Hinterhalt beginnt sofort mit der Vorwarnung
+        sfx.bell(); bellAgain = TUNING.travel.plan.bellGap;
+        heartConfirm = false;
+        if (e.event === 'ambush') startAmbush();
+        else {
+          toastNow({ text: TUNING.travel.plan.heaveToast[e.event] ?? 'Insel dreht bei', time: TUNING.ui.toastTime, calm: true });
+          if (e.event === 'wreck') ensureWreck();
+          saveDirty = true; doSave();
+        }
+      } else if (e.kind === 'eventReady') {
+        sfx.ropeCreak();
+        queueToast(e.event === 'wreck' ? 'Wrack liegt an – Kisten an Deck, Treibgut per Gleiter' : 'Krämerfloß liegt an – an der Kante handeln', TUNING.ui.toastTime, true);
+      } else if (e.kind === 'resume') {
+        visitorAway0 = voyage.trip ? voyage.trip.away : 0;
+        heartConfirm = false;
+        if (menu.open && menu.socket === TRADER) closeMenu();
+        queueToast('Weiterfahrt', TUNING.ui.toastTime, true);
+        saveDirty = true; doSave();
+      } else if (e.kind === 'gate') {
+        // M5 9.2: Tor – die Insel bremst und hält, bis die Torwelle vorbei ist
+        sfx.bell(); bellAgain = TUNING.travel.plan.bellGap;
+        queueToast('Das Tor – die Insel hält, bis die Torwelle vorbei ist', TUNING.ui.toastTime, false, { front: true });
+      } else if (e.kind === 'gatePassed') {
+        sfx.ropeCreak();
+        queueToast(`Tor frei – Kurs ${nodeName(voyage.trip ? voyage.trip.to : voyage.node)}`, TUNING.ui.toastTime, true);
+        saveDirty = true;
+      } else if (e.kind === 'arrived') {
+        // Treibgut, das noch am Haken hängt, wird spätestens jetzt abgeliefert
+        deliverHooked();
+        wreck.clear(); eventView.hideWreck(); eventView.showRaft(false);
+        sfx.bell();
+        saveDirty = true;
+        const d = nodeDef(e.node);
+        if (d.kind === 'mission' && d.mission && sim.mission.phase === 'won' && nextMission(mission.id) === d.mission) {
+          startMission(d.mission as MissionId);
+          hud.toast(`${d.name} erreicht – Räuber in ${mss(sim.mission.timer)}`);
+        } else hud.toast(`${d.name} erreicht`);
+      }
+    }
+    voyage.events.length = 0;
+  };
   const handlePanel = () => {
     const last = panelCount() - 1;
     if (input.pressed('menuUp') || input.pressed('timeSlow')) { panelSel = Math.max(0, panelSel - 1); panelArmed = false; sfx.tick(); }
@@ -1514,13 +2196,13 @@ async function boot() {
     for (let x = mg; x <= W - mg; x += EDGE_STEP) { push(x, mg); push(x, H - mg); }
     for (let y = mg; y <= H - mg; y += EDGE_STEP) { push(mg, y); push(W - mg, y); }
   };
-  const TOUCH_CONTROLS = ['.tbtn', '.time-switch', '#belt', '#energy', '#heart-medal', '#prio .pc'];
+  const TOUCH_CONTROLS = ['.tbtn', '.time-switch', '#belt', '#energy', '#heart-medal', '#prio .pc', '#drive'];
   let markersShown = 0;
   const updateMarkers = (dt: number) => {
     let n = 0;
     const ph = sim.mission.phase;
     if (ph === 'warning') {
-      const w = mission.waves[mission.wave - 1];
+      const w = mission.waveDef();
       if (w) {
         for (const g of w.groups) {
           if (n >= markerCand.length) break;
@@ -1703,7 +2385,7 @@ async function boot() {
     const toggled = handlePause();
     if (paused || toggled) jumpEdge = false;
     // Kontext zu Beginn des Bilds: Eingaben eines frisch geöffneten Kontexts erst ab dem nächsten Bild
-    const viewWasOpen = view.open, menuWasOpen = menu.open;
+    const viewWasOpen = view.open, menuWasOpen = menu.open, mapWasOpen = skyMap.isOpen;
     let contextChanged = false;
     let simDt = 0;
     if (!paused && !toggled && panel !== 'none') {
@@ -1712,13 +2394,19 @@ async function boot() {
       jumpEdge = false;
     } else if (!paused && !toggled) {
       const live = defeatTimer < 0;
-      if (live) { handleTime(); handlePriority(); }
+      if (live) { handleTime(); handlePriority(); handleDrive(); }
       nearSocketNow = live ? nearestSocket() : -1;
       nearHeartNow = live && nearSocketNow < 0 && nearHeart();
       nearGliderNow = live && nearSocketNow < 0 && !nearHeartNow && nearGlider();
+      nearTraderNow = live && nearSocketNow < 0 && !nearHeartNow && !nearGliderNow && nearTrader();
+      if (bellAgain >= 0) { bellAgain -= dt; if (bellAgain < 0) sfx.bell(); }
       if (live) {
 
-      if (mode === 'turret') {
+      if (mapWasOpen) {
+        // ----- Himmelskarte (M5 3.3): Simulation läuft weiter, Eingaben gehören der Karte -----
+        handleMap();
+        if (!skyMap.isOpen) contextChanged = true;
+      } else if (mode === 'turret') {
         if (activeTurret >= 0 && !isReadyTurret(activeTurret)) { mannedLost = activeTurret; exitTurret(); }
         else if (input.pressed('interact')) { exitTurret(); contextChanged = true; }
         else if (input.pressed('nextTurret')) {
@@ -1791,8 +2479,10 @@ async function boot() {
           // automatisch schließen: zu weit weg
           updateFeet();
           const B = TUNING.build;
-          const mx = s ? baseView.sockets[menu.socket].bottom.x : 0, mz = s ? baseView.sockets[menu.socket].bottom.z : 0;
-          const r0 = s ? B.interactBaseRadius : HT.radius;
+          const trader = menu.socket === TRADER;
+          const mx = s ? baseView.sockets[menu.socket].bottom.x : trader ? eventView.plankEnd.x : 0, mz = s ? baseView.sockets[menu.socket].bottom.z : trader ? eventView.plankEnd.z : 0;
+          const r0 = s ? B.interactBaseRadius : trader ? TUNING.travel.trader.interactRange - B.interactRange : HT.radius;
+          if (trader && !activeEvent('trader')) closeMenu();
           if (menu.open && Math.hypot(feet.x - mx, feet.z - mz) > r0 + B.interactRange + B.buildingMenu.closeExtraRange) closeMenu();
         }
         if (!menu.open) contextChanged = true;
@@ -1815,6 +2505,8 @@ async function boot() {
           openMenu(near, false); contextChanged = menu.open;
         } else if ((input.pressed('interact') || input.pressed('buildingMenu')) && nearHeartNow) {
           openHeartMenu(); contextChanged = true;
+        } else if (input.pressed('interact') && nearTraderNow) {
+          contextChanged = openTrader();
         } else if (input.pressed('interact') && nearGliderNow) {
           // M3.1 5: beschädigt im Kampf – Tippen = fliegen, Halten = Reparatur jetzt (ausdrücklicher Auftrag)
           if (sim.glider.held) gliderHoldT = 0;
@@ -1867,12 +2559,12 @@ async function boot() {
       }
 
       // Blick / Zielen (Echtzeit)
-      if (mode === 'foot' && !view.open && !menu.open) rig.look(input.look.x, input.look.y);
+      if (mode === 'foot' && !view.open && !menu.open && !mapWasOpen) rig.look(input.look.x, input.look.y);
       else if (mode === 'turret' && activeTurretObj) activeTurretObj.aim(input.look.x, input.look.y);
       }
 
       // ----- Simulation (Zeitfaktor) -----
-      const footControl = live && mode === 'foot' && !view.open && !menu.open && !contextChanged;
+      const footControl = live && mode === 'foot' && !view.open && !menu.open && !skyMap.isOpen && !mapWasOpen && !contextChanged;
       // Gleiter-Eingabe (Aktionen bzw. Debug-Überschreibung); im Startlauf wirkungslos (glider.ts)
       const gi = glider.input;
       if (gliderOverride) Object.assign(gi, gliderOverride);
@@ -1926,10 +2618,13 @@ async function boot() {
         mission.step(h);
         mission.reportThreat();
         sim.endStep(h);
+        stepAnchors(h);
+        stepEvents(h);
         player.beforePhysics();
         world.step();
         player.afterPhysics();
       }
+      handleVoyageEvents();
       // Turm-Ausrichtung: bemannt in Echtzeit, Automatik dreht im Simulationsschritt (M3 5.1)
       for (const s of sim.sockets) {
         if (s.state !== 'ready' || s.type !== 'turret') continue;
@@ -1957,6 +2652,15 @@ async function boot() {
       if (combat.events.length) spareCombatEvents = drainEvents(combat, spareCombatEvents, handleCombatEvent);
       if (mission.events.length) spareMissionEvents = drainEvents(mission, spareMissionEvents, handleMissionEvent);
       if (menu.open && menu.socket >= 0 && sim.sockets[menu.socket].state === 'empty') closeMenu();
+      // M5 8.2: Funkenstrom der Plünderung – Funken wandern vom Herzstein zu den abdrehenden Räubern
+      if (plunderStream > 0 && simDt > 0) {
+        plunderStream -= simDt;
+        const u = (realClock * TUNING.travel.plan.plunderFxRate) % 1;
+        for (const en of combat.enemies) {
+          if (!en.alive) continue;
+          burstAt('spark', en.x * u, heartBase + HT.height + (en.y - heartBase - HT.height) * u, en.z * u, 1, 1.5);
+        }
+      }
       // Niederlage-Sequenz (Echtzeit), danach Tafel
       if (defeatTimer >= 0) { defeatTimer += dt; if (defeatTimer >= TUNING.mission.defeatTime - 1e-9) endDefeat(); }
       pumpToasts();
@@ -1974,6 +2678,7 @@ async function boot() {
     const hr = Math.max(0, sim.heartHp / HT.hp);
     heartFlash = Math.max(0, heartFlash - dt);
     heartView.update(hr, crackStage(hr), simDt, paused ? 0 : dt, defeatTimer >= 0 ? Math.min(1, defeatTimer / TUNING.mission.defeatTime) : 0);
+    heartView.setHelm(sim.progress.done.sail, voyage.driveActive, simDt);
     // M4 2.4: Werkbock + Fortschrittsring, Feilen im Takt (räumlich, nur solange der Auftrag läuft)
     {
       const j = sim.progress.job, WB = TUNING.progress.workbench;
@@ -1991,11 +2696,29 @@ async function boot() {
     combatView.sync(combat, simDt, paused ? 0 : dt);
     gliderView.sync(glider, paused ? 0 : dt, simDt, sim.glider.state === 'rebuilding' ? 1 - sim.glider.rebuildLeft / GL.rebuildTime : -1, camera);
     launchPad.lamp.visible = glider.state !== 'launching' || Math.floor(realClock * GL.padLampToggles) % 2 === 0;
-    launchPad.sock.rotation.y = launchPad.angle - (TUNING.wind.fromDeg + 180) * DEG + Math.sin(realClock * GL.sockSwayRate) * GL.sockSwayAmp * sim.wind;
+    launchPad.sock.rotation.y = launchPad.angle - (baseView.windFromDeg + 180) * DEG + Math.sin(realClock * GL.sockSwayRate) * GL.sockSwayAmp * sim.wind;
     if (!paused) sfx.setGlider(mode === 'glider' && glider.state !== 'docked', glider.f.speed / GL.speedBoost);
     if (!paused) { sfx.update(dt); enemyAudio(); }
     for (let i = 0; i < hpShow.length; i++) hpShow[i] = Math.max(0, hpShow[i] - dt);
     sfx.setJetpack(!paused && mode === 'foot' && !player.dead && player.state.jetpackActive);
+    // M5 4.3: vorbeiziehende Welt, Fahrtwind, scheinbarer Wind (nur Darstellung)
+    {
+      const tr = voyage.trip;
+      const spd = tr ? tr.speed : 0, hd = tr ? tripHeading(voyage) : 0;
+      sky.setTravelOffset(travelOx, travelOz);
+      streaks.update(spd, hd, simDt, paused ? 0 : dt);
+      passageScenery.update(voyage, simDt);
+      // M5 6: Kisten, Treibgut (Lichtsäulen) und Haken-Seile
+      if (wreck.active) eventView.syncParts(wreck, !!eventView.wreck, gameTime, glider.x, glider.y, glider.z);
+      baseView.windFromDeg = apparentWindDeg(spd, hd);
+      if (!paused) sfx.setTravelWind(spd);
+      if (anchorsDirty) { anchorsDirty = false; crownFade.recenter(); }
+      if (skyMap.isOpen) {
+        if (mapAlertT > 0) { mapAlertT -= dt; if (mapAlertT <= 0) skyMap.setAlert(''); }
+        mapUiTimer -= dt;
+        if (mapUiTimer <= 0) { mapUiTimer = 0.2; skyMap.update(buildMapModel(), mapInfo(skyMap.selected)); }
+      }
+    }
     sky.update(gameTime);
 
     // Darstellung von Sockeln, Gebäuden, Relikten
@@ -2069,12 +2792,21 @@ async function boot() {
 
     updateHud(dt, barrel);
 
-    if (draw) renderer.render(scene, camera);
+    // M5 3.1: offene Karte auf Touch-Geräten – 3D-Szene nur jedes mapFrameSkip-te Bild
+    mapFrame = skyMap.isOpen && input.usingTouch ? (mapFrame + 1) % TUNING.render.mapFrameSkip : 0;
+    if (draw && mapFrame === 0) { renderer.render(scene, camera); renderCount++; }
     input.endFrame();
     for (const c of releaseNext.splice(0)) input.simulate(c, false);
   };
 
   const defeatCam = { x: 0, y: 0, z: 0 };
+  const driveHud: DriveHud = { visible: false, stage: 'cruise', throttled: false, touch: false, dim: false, sailing: false, line: '' };
+  const driveLine = (tr: NonNullable<typeof voyage.trip>) => {
+    const gate = tr.passage && tr.gate === 0 ? ` · Tor in ${mss(etaTo(TUNING.missions.m3.gateAt))}${gateGrowText()}` : '';
+    // QA F5: in „Treiben“ (kein Bedarf) und beigedreht steht die Stufe statt der Versorgung – die Zeile bleibt in allen Stufen
+    const head = voyage.driveActive ? `${Math.round(tr.supply * 100)} %` : TUNING.travel.drive.names[voyage.drive];
+    return `Antrieb: ${head} · ${tr.speed.toFixed(1).replace('.', ',')} m/s${gate}`;
+  };
   const prioHud: PrioHud = {
     visible: true, priority: 'defense', expanded: false, touch: false, dim: false, combat: false,
     circles: CIRCLES.map((c) => ({ circle: c, rank: 1, state: 'full' as const, warn: false, pre: false, held: 0, pct: 100, eta: -1 })),
@@ -2153,7 +2885,7 @@ async function boot() {
     energy: { stored: 0, capacity: 0, netSmoothed: 0, starved: false, wind: 0 },
     time: { step: 'normal', display: 1, sinceChange: 0, reserve: 0, reserveMax: 0, denied: false },
     belt: { slots: [], selected: 0, stackLimit: 0 },
-    viewOpen: false, menuOpen: false,
+    viewOpen: false, menuOpen: false, tradeOpen: false,
   };
   /** Gleiter-HUD: Werte, Fadenkreuz in Konvergenzentfernung (warm über Gegnern im Zielhilfe-Kegel), Lenkpunkt der Maus */
   const ghState = { speed: 0, speedMax: GL.speedBoost, boosting: false, boost: 1, heat: 0, overheated: false, hp: 1, reticle: null as { x: number; y: number } | null, warm: false, steer: null as { x: number; y: number } | null };
@@ -2205,14 +2937,54 @@ async function boot() {
 
   const heartCol = new THREE.Color(), heartColFull = new THREE.Color(TUNING.heart.colorFull), heartColMid = new THREE.Color(TUNING.heart.colorMid);
   const waveOut: [string, '' | 'warn' | 'won'] = ['', ''];
+  /** M5 9.5 / QA F3: Restzeit bis Strecke m mit der Geschwindigkeit der Hebelstufe (Anfahr-Rampe eingerechnet; dock: + Anlegen) */
+  const etaTo = (m: number, dock = false) => voyage.etaTo(m, dock);
+  /**
+   * M5 25 / QA F4, F7: Torwache bei jetziger Fahrzeit in der Wellenzeile. Desktop vor dem ersten Wachsen „Torwache 18 · wächst in
+   * 1:12“, danach „Torwache 19“; Touch kurz „Wache 18“ (die Wellenzeile steht dort zwischen Energieleiste und Medaillon – die Frist
+   * steht in der Zeitlupe-Zeile).
+   */
+  const gateWord = () => {
+    const t = sim.mission.passage?.time ?? 0, n = gateGrowth(t);
+    if (input.usingTouch) return `Wache ${gateSize(n)}`;
+    return n === 0 ? `Torwache ${gateSize(0)} · wächst in ${mss(gateNextGrowth(t) - t)}` : `Torwache ${gateSize(n)}`;
+  };
+  /**
+   * Zeitlupe: „ · Torwache 19 · +1 in 0:08“ (bis die Höchststufe erreicht ist); vor dem Wachsen „ · Torwache 18 · wächst in 1:12“
+   * (Touch „ · Wache wächst in 1:12“, danach „ · Wache 19“).
+   */
+  const gateGrowText = () => {
+    const t = sim.mission.passage?.time ?? 0, n = gateGrowth(t), nx = gateNextGrowth(t);
+    if (n === 0) return input.usingTouch ? ` · Wache wächst in ${mss(nx - t)}` : ` · Torwache ${gateSize(0)} · wächst in ${mss(nx - t)}`;
+    if (input.usingTouch) return ` · Wache ${gateSize(n)}`;
+    return ` · Torwache ${gateSize(n)}${Number.isFinite(nx) ? ` · +1 in ${mss(nx - t)}` : ''}`;
+  };
   const waveLine = (): [string, '' | 'warn' | 'won'] => {
     const d = sim.mission, n = mission.wavesTotal;
     // M4 8.3: Missionsname in Ruhe (ab Mission 2; Touch ohne Namen)
     const named = mission.id !== TUNING.missions.order[0] && !input.usingTouch ? `${mission.name} · ` : '';
+    const tr = sim.voyage.trip, pass = d.passage && tr?.passage ? d.passage : null;
+    if (pass && tr && (d.phase === 'calm' || d.phase === 'warning' || d.phase === 'attack')) {
+      // M5 9.5: Passage – Strecke immer sichtbar; Torwelle eigens benannt
+      const way = `${Math.floor(Math.min(tr.dist, tr.length))}/${tr.length} m`;
+      const gateWave = d.wavesDone + 1 >= n;
+      if (d.phase === 'calm') {
+        waveOut[0] = d.wavesDone >= n ? `${named}${way} · Ankunft in ${mss(etaTo(tr.length, true))}`
+          : d.wavesDone >= n - 1 ? `${named}${way} · Tor in ${mss(etaTo(TUNING.missions.m3.gateAt))} · ${gateWord()}`
+            : `${named}${way} · Welle ${d.wavesDone + 1} in ${mss(d.timer)} · ${gateWord()}`;
+        waveOut[1] = '';
+      } else if (d.phase === 'warning') { waveOut[0] = `${gateWave ? 'Torwelle' : 'Räuber im Anflug'} · ${mss(d.timer)}`; waveOut[1] = 'warn'; }
+      else { const k = mission.enemiesLeft; waveOut[0] = `${gateWave ? 'Torwelle' : `Welle ${d.wavesDone + 1}/${n}`} · ${k} Räuber · ${way}`; waveOut[1] = ''; }
+      return waveOut;
+    }
     if (d.phase === 'calm') { waveOut[0] = `${named}Welle ${Math.min(n, d.wavesDone + 1)}/${n} in ${mss(d.timer)}`; waveOut[1] = ''; }
+    else if (d.side && d.phase === 'warning') { waveOut[0] = `Hinterhalt · ${mss(d.timer)}`; waveOut[1] = 'warn'; }
+    else if (d.side && d.phase === 'attack') { const k = mission.enemiesLeft; waveOut[0] = `Hinterhalt · ${k} Räuber`; waveOut[1] = ''; }
     else if (d.phase === 'warning') { waveOut[0] = `Räuber im Anflug · ${mss(d.timer)}`; waveOut[1] = 'warn'; }
     else if (d.phase === 'attack') { const k = mission.enemiesLeft; waveOut[0] = `Welle ${d.wavesDone + 1}/${n} · ${k} ${k === 1 ? 'Räuber' : 'Räuber'}`; waveOut[1] = ''; }
-    else if (d.phase === 'won') { waveOut[0] = mission.id === TUNING.missions.order[0] ? 'Insel gehalten' : `${mission.name} gehalten`; waveOut[1] = 'won'; }
+    else if (d.phase === 'won' && sim.voyage.trip?.status === 'event') { const ev = sim.voyage.trip.event!; waveOut[0] = ev.kind === 'wreck' ? 'Beigedreht · Wrack' : ev.kind === 'trader' ? 'Beigedreht · Krämerfloß' : ev.resume >= 0 ? `Weiterfahrt in ${Math.ceil(ev.resume)} s` : 'Beigedreht'; waveOut[1] = ''; }
+    else if (d.phase === 'won' && sim.voyage.trip) { const tr = sim.voyage.trip; waveOut[0] = `Fahrt: ${nodeName(tr.to)} · ${Math.round(Math.min(1, tr.dist / tr.length) * 100)} %`; waveOut[1] = ''; }
+    else if (d.phase === 'won') { waveOut[0] = mission.id === TUNING.missions.order[0] ? 'Insel gehalten' : isPassageMission(mission.id) ? `${mission.name} durchquert` : `${mission.name} gehalten`; waveOut[1] = 'won'; }
     else { waveOut[0] = 'Herzstein zerbrochen'; waveOut[1] = 'warn'; }
     return waveOut;
   };
@@ -2235,11 +3007,12 @@ async function boot() {
       else if (ns.state === 'building') touchLabel = '⚙ Baustelle';
       else if (ns.state === 'ready') touchLabel = ns.type === 'turret' ? 'Turm besetzen' : ns.type === 'pylon' ? 'Schild an/aus' : '⚙ Gebäude';
     } else if (nearHeartNow && mode === 'foot' && !view.open && !menu.open) touchLabel = '⚙ Herzstein';
+    else if (nearTraderNow && !view.open && !menu.open) touchLabel = 'Handeln';
     if (panel !== 'none' || defeatTimer >= 0) touchLabel = '';
     const gear = !!ns && mode === 'foot' && !view.open && !menu.open && ns.state === 'ready' && (ns.type === 'turret' || ns.type === 'pylon');
     // Kontextobjekte werden wiederverwendet (keine Speicheranlage je Bild, Review R7)
     const tc = touchCtx;
-    tc.mode = view.open ? 'view' : menu.open || panel !== 'none' ? 'menu' : mode; tc.paused = paused; tc.interactLabel = touchLabel; tc.gear = gear;
+    tc.mode = view.open ? 'view' : menu.open || panel !== 'none' || skyMap.isOpen ? 'menu' : mode; tc.paused = paused; tc.interactLabel = touchLabel; tc.gear = gear;
     tc.timeStep = timeCtl.step; tc.reserve = timeCtl.reserveMax > 0 ? timeCtl.reserve / timeCtl.reserveMax : 0;
     tc.reserveLow = timeCtl.reserve < TUNING.time.reserve.lowWarn; tc.timeDenied = timeDenied;
     tc.canConfirm = view.canConfirm && view.socket >= 0 && !!viewSlots()[view.relicSlot];
@@ -2258,6 +3031,7 @@ async function boot() {
       else if (ns && ns.type === 'pylon') h = `${E} Schild an/aus · <span class="holdkey">${E}<i></i></span> halten: Gebäude`;
       else if (ns) h = `${E} Gebäude`;
       else if (nearHeartNow) h = `${E} Herzstein`;
+      else if (nearTraderNow) h = `${E} Handeln`;
       else if (nearGliderNow && sim.glider.held) h = `${E} fliegen · <span class="holdkey">${E}<i></i></span> halten: reparieren · ≈ ${Math.max(1, Math.round((GL.hp - sim.glider.hp) * GL.dockRepairCostPerHp))} E`;
       else if (nearGliderNow) h = `${E} Gleiter fliegen`;
       else if (sim.glider.state === 'rebuilding' && sim.glider.held && nearPad()) h = `Nachbau nach der Welle · <span class="holdkey">${E}<i></i></span> halten: Nachbau jetzt · ${Math.round(sim.glider.rebuildLeft * GL.rebuildCost / GL.rebuildTime)} E`;
@@ -2294,7 +3068,7 @@ async function boot() {
     hs.belt.slots = vaultView ? sim.vault.slots : sim.belt.slots; hs.belt.selected = view.open ? view.relicSlot : sim.belt.selected;
     hs.belt.stackLimit = vaultView ? sim.vault.stackLimit : sim.belt.stackLimit;
     hs.belt.store = vaultView ? 'vault' : 'belt'; hs.belt.vaultTab = view.open && sim.vaultSocket() >= 0;
-    hs.viewOpen = view.open; hs.menuOpen = menu.open;
+    hs.viewOpen = view.open; hs.menuOpen = menu.open; hs.tradeOpen = menu.open && menu.socket === TRADER;
     hud.update(dt, hs);
     hud.setGlider(mode === 'glider' ? gliderHud() : null);
     // M3.1 4.7: Energie-Weiche
@@ -2321,6 +3095,15 @@ async function boot() {
     for (let i = 0; i < 3; i++) if (sim.circles[i].got > sGot) { sGot = sim.circles[i].got; strongest = i; }
     ph.flow = anyActive && strongest >= 0 ? CIRCLES[strongest] : null;
     hud.setPriority(ph, dt);
+    // M5 9.4: Fahrthebel und Antriebs-Zeile
+    const dh = driveHud, tr = voyage.trip;
+    dh.visible = ph.visible && voyage.driveUnlocked;
+    dh.stage = voyage.drive; dh.touch = ph.touch; dh.dim = ph.dim;
+    dh.sailing = !!tr && voyage.driveActive;
+    dh.throttled = dh.sailing && tr!.demand > 0 && tr!.supply < 1 - 1e-3;
+    // QA F5: Antriebs-Zeile in der Zeitlupe in jeder Hebelstufe (auch Treiben), solange die Insel unterwegs ist
+    dh.line = ph.expanded && !!tr && voyage.driveUnlocked ? driveLine(tr) : '';
+    hud.setDrive(dh);
     // Rang-1-Vorwarnung: „Speicher leer in 0:08“ (Rang 1 nach Verbrauchern, L4); ohne gemessene Prognose nur „Abwehr wird knapp“ (F1)
     let r1 = sim.circles[0];
     for (const k of sim.circles) if (k.rank === 1) r1 = k;
@@ -2335,8 +3118,10 @@ async function boot() {
     if (menu.open || menu.anim > 0) {
       if (menu.socket === WORKBENCH) {
         hud.setMenu(workbenchHeader(sim.progress), menuRowsCache, menu.hovered, menu.glutArmed, menu.shakeRow, menu.anim, input.usingTouch);
+      } else if (menu.socket === TRADER) {
+        hud.setMenu({ title: 'Krämerfloß', variant: '', socket: -2, hp: 0, maxHp: 0, rate: traderGiving ? 'Welches Relikt gibst du?' : '', progress: null, paused: false, pylon: '', sub: `Speicher ${Math.floor(sim.storedNet)} E` }, menuRowsCache, menu.hovered, menu.glutArmed, menu.shakeRow, menu.anim, input.usingTouch);
       } else if (menu.socket === HEART_MENU) {
-        const wave = sim.mission.phase === 'won' ? mission.wavesTotal : Math.min(mission.wavesTotal, sim.mission.wavesDone + 1);
+        const wave = sim.mission.phase === 'won' || sim.mission.side ? mission.wavesTotal : Math.min(mission.wavesTotal, sim.mission.wavesDone + 1);
         hud.setMenu(heartMenuHeader(sim.heartHp, wave, mission.wavesTotal), menuRowsCache, menu.hovered, menu.glutArmed, menu.shakeRow, menu.anim, input.usingTouch);
       } else {
         const s = sim.sockets[menu.socket];
@@ -2411,8 +3196,38 @@ async function boot() {
       const t = ti >= 0 ? baseView.turret(ti) : null;
       const e = sim.energySnapshot();
       const near = nearestSocket(true);
+      const tr = voyage.trip;
+      const an = anchors.anchors.get(tr ? tr.to : voyage.node);
+      const est = skyMap.selected && !tr ? voyage.estimateTo(skyMap.selected, sim.storedNet, Math.max(0, sim.income - sim.drain)) : null;
+      const info = skyMap.isOpen ? mapInfo(skyMap.selected) : null;
+      const rc = skyMap.isOpen ? skyMap.rects() : null;
       return {
         mode, fps: Math.round(1 / avgDt), time: gameTime, paused,
+        // M5 14
+        voyage: {
+          seed: voyage.seed, node: voyage.node, visited: [...voyage.visited], legsDone: [...voyage.legsDone], plan: voyage.plan, drive: voyage.drive, driveUnlocked: voyage.driveUnlocked,
+          trip: tr ? { leg: tr.leg, dir: tr.dir, from: tr.from, to: tr.to, dist: tr.dist, length: tr.length, speed: tr.speed, supply: tr.supply, demand: tr.demand, status: tr.status, drawn: tr.drawn, event: tr.event, passage: tr.passage, gate: tr.gate } : null,
+          driveActive: voyage.driveActive, driveVisible: hud.driveVisible,
+          anchor: an ? { node: an.id, x: an.pos.x, z: an.pos.z, colliders: an.collidersOn, present: an.present } : null,
+        },
+        wreck: wreck.active ? {
+          parts: wreck.parts.map((q, i) => ({ id: q.id, kind: q.kind, x: wreck.pos[i].x, y: wreck.pos[i].y, z: wreck.pos[i].z, key: q.key, taken: wreck.taken.includes(q.id), hooked: wreck.hooked.includes(q.id), returning: wreck.returning(i), homeX: wreck.home[i].x, homeY: wreck.home[i].y, homeZ: wreck.home[i].z })),
+          gap: eventView.wreck ? edgeGap(eventView.wreckPos.x, eventView.wreckPos.z, island.edge, eventView.wreck.edge) : -1,
+          x: eventView.wreckPos.x, y: eventView.wreckPos.y, z: eventView.wreckPos.z, visitorOff: visitor.off, outside: wreck.outside(), confirm: heartConfirm,
+        } : null,
+        trader: tripEvent()?.kind === 'trader' ? {
+          open: menu.open && menu.socket === TRADER, near: nearTraderNow, giving: traderGiving,
+          rows: menu.open && menu.socket === TRADER ? traderRowsCache.map((r) => ({ kind: r.kind, key: r.key ?? null, label: r.label, enabled: r.enabled, reason: r.reason })) : [],
+          sold: tripEvent()!.sold, bought: tripEvent()!.bought, part: tripEvent()!.part, offer: traderOffer(tripEvent()!.seed),
+          gap: eventView.raftGap, plank: { x: eventView.plankEnd.x, y: eventView.plankEnd.y, z: eventView.plankEnd.z }, raft: { x: eventView.raftPos.x, y: eventView.raftPos.y, z: eventView.raftPos.z, visible: eventView.raft.visible },
+        } : null,
+        map: {
+          open: skyMap.isOpen, selected: skyMap.selected, reachable: voyage.reachable(),
+          nodes: rc ? Object.entries(rc.nodes).map(([id, r]) => ({ id, ...r })) : [],
+          confirm: rc && info ? { ...rc.go, enabled: info.canGo, reason: info.blocked, label: info.button } : null,
+          estimate: est ? { length: est.length, time: est.time, cost: est.cost, coverage: est.coverage } : null,
+          info,
+        },
         player: { x: p.x, y: p.y, z: p.z, vx: player.state.vx, vy: player.state.vy, vz: player.state.vz, grounded: player.state.grounded, fuel: player.state.fuel, jetpack: player.state.jetpackActive, dead: player.dead, facing: player.facingYaw },
         turret: t
           ? { index: ti, yaw: t.state.yaw, pitch: t.state.pitch, aimYaw: t.state.aimYaw, aimPitch: t.state.aimPitch, heat: t.state.heat, overheated: t.state.overheated, starved: mode === 'turret' && sim.turretStarved }
@@ -2476,6 +3291,8 @@ async function boot() {
           kills: sim.mission.stats.kills, escaped: sim.mission.stats.escaped, lost: sim.mission.stats.lost, time: sim.mission.stats.time,
           paused: mission.paused, checkpoint: !!sim.checkpoint, attackTime: mission.attackTime,
           id: mission.id, name: mission.name, missionStart: !!sim.missionStart, missionsWon: [...sim.missionsWon],
+          side: sim.mission.side ? { ...sim.mission.side } : null,
+          passage: sim.mission.passage ? { ...sim.mission.passage, skipped: [...sim.mission.passage.skipped] } : null,
         },
         heart: (() => {
           const hr = Math.max(0, sim.heartHp / HT.hp);
@@ -2525,10 +3342,10 @@ async function boot() {
         reserve: { value: timeCtl.reserve, max: timeCtl.reserveMax, regenPerSec: timeCtl.regenPerSec, sinceSlow: timeCtl.sinceSlow },
         audio: { lowpass: sfx.fxLowpass, drums: sfx.drums, horn: sfx.horn, voices: sfx.voiceCount, chimes: sfx.chimes },
         hud: {
-          toast: hud.toastText, slowmo: document.body.classList.contains('slowmo'),
+          toast: hud.toastText, slowmo: document.body.classList.contains('slowmo'), heldToasts: hud.heldToasts, mapAlert: skyMap.alert,
           scoreText: document.getElementById('score-box')?.textContent?.replace(/\s+/g, ' ').trim() ?? '',
           waveText: hud.waveText, heartText: hud.heartTextValue, markers: markerSnapshot(), markersShown,
-          overlay: panel === 'none' ? 'none' : panel, panelSel, panelArmed, panelButtons: panel === 'none' ? [] : panelButtons(),
+          overlay: panel === 'none' ? 'none' : panel, map: skyMap.isOpen, panelSel, panelArmed, panelButtons: panel === 'none' ? [] : panelButtons(),
           priority: {
             visible: hud.prioVisible, expanded: hud.prioExpanded, notches: hud.notchPositions(), bar: hud.energyBarRect(),
             hint: realClock < prioHintUntil ? prioHintText : '', eta: hud.prioEtaText, heartWrench: heartReminderOn(),
@@ -2552,7 +3369,7 @@ async function boot() {
     /** fertige Türme in Sockelreihenfolge (M1-kompatibel) */
     turretPositions: () => readyTurrets().map((id) => { const t = baseView.turret(id)!; return { x: t.group.position.x, y: t.group.position.y, z: t.group.position.z }; }),
     sockets: sockState,
-    relics: () => spawnPoints.map((s) => ({ id: s.id, island: TUNING.relics.spawns.find((r) => r.id === s.id)!.island, x: s.x, y: s.y, z: s.z, building: s.type, variant: s.variant, collected: sim.collected.has(s.id) })),
+    relics: () => spawnPoints.map((s) => ({ id: s.id, island: TUNING.relics.spawns.find((r) => r.id === s.id)!.island, x: s.x, y: s.y, z: s.z, building: s.type, variant: s.variant, collected: sim.collected.has(s.id), hidden: !!s.hidden })),
     dropped: () => sim.dropped.map((d) => ({ key: d.key, x: d.x, y: d.y, z: d.z, pickable: sim.droppedPickable(d) })),
     neighborIsland: () => ({ x: nbPos.x, y: nbPos.y, z: nbPos.z, edgeGap: edgeGap(nbPos.x, nbPos.z, island.edge, nb.edge), groundY: nbHeightAt(nbPos.x, nbPos.z), homeGroundY: island.heightAt(0, 0) }),
     decor: () => ({ home: homeDecor, neighbor: nbDecor.map((d) => ({ x: d.x + nbPos.x, z: d.z + nbPos.z })) }),
@@ -2606,7 +3423,12 @@ async function boot() {
     setStick: (x: number, y: number) => { input.stickOverride = { x, y }; },
     clearStick: () => { input.stickOverride = null; },
     save: () => doSave(true),
-    load: () => { const r = doLoad(); timeCtl.configureReserve(sim.reserveMax, sim.reserveRegen, true); forceDockGlider(); return r; },
+    load: () => {
+      const r = doLoad(); timeCtl.configureReserve(sim.reserveMax, sim.reserveRegen, true); forceDockGlider();
+      if (sim.mission.side) combat.clearAll();
+      restoreEvent(); anchors.update(voyage, null, carry);
+      return r;
+    },
     clearSave: () => { try { store?.removeItem(TUNING.save.key); } catch { /* egal */ } },
     hudRects: () => {
       const r = (sel: string) => { const el = document.querySelector(sel) as HTMLElement | null; if (!el) return null; const b = el.getBoundingClientRect(); return { x: b.x, y: b.y, w: b.width, h: b.height, visible: getComputedStyle(el).display !== 'none' && b.width > 0 }; };
@@ -2616,6 +3438,7 @@ async function boot() {
         menu: r('#bmenu'), viewInfo: r('#view-info'), time: r('#time-display'),
         fire: r('.tbtn-fire'), boost: r('.tbtn-boost'), brake: r('.tbtn-brake'), home: r('.tbtn-home'), gliderHud: r('#glider-hud'), heartMedal: r('#heart-medal'),
         prio: r('#prio'), prioDefense: r('#prio .pc[data-c="defense"]'), prioShield: r('#prio .pc[data-c="shield"]'), prioMaint: r('#prio .pc[data-c="maintenance"]'),
+        drive: r('#drive'),
       };
     },
     // ----- M3 -----
@@ -2689,13 +3512,95 @@ async function boot() {
       if (c === 'restart') { panelArmed = true; panelChoose(1); } else panelChoose(0);
       return true;
     },
-    victoryChoice: (c: 'continue' | 'restart' | 'next') => {
+    /** M5: 'next'/'map' = „Zur Himmelskarte“ (öffnet die Karte) */
+    victoryChoice: (c: 'continue' | 'restart' | 'next' | 'map') => {
       if (panel !== 'victory') return false;
       const n = panelCount();
-      if (c === 'next' && n < 3) return false;
-      if (c === 'restart') { panelArmed = true; panelChoose(n - 1); } else panelChoose(c === 'next' ? 0 : n - 2);
+      if (c === 'restart') { panelArmed = true; panelChoose(n - 1); } else panelChoose(c === 'next' || c === 'map' ? 0 : n - 2);
       return true;
     },
+    // ----- M5 Reise -----
+    openMap: () => { if (panel !== 'none') return false; openMap(); return skyMap.isOpen; },
+    closeMap: () => { closeMap(); return !skyMap.isOpen; },
+    mapOpen: () => { if (panel !== 'none') return false; openMap(); return skyMap.isOpen; },
+    mapClose: () => { closeMap(); return !skyMap.isOpen; },
+    mapState: () => ({
+      open: skyMap.isOpen, selected: skyMap.selected, layout: { ...skyMap.layout }, rects: skyMap.isOpen ? skyMap.rects() : null,
+      info: mapInfo(skyMap.selected), reachable: voyage.reachable(), block: blockReason(), hudHidden: hud.root.classList.contains('map'),
+    }),
+    mapTap: (id: string) => { if (!skyMap.isOpen || !NODE_IDS.includes(id as NodeId)) return false; mapSelect(id as NodeId); return true; },
+    mapNodeCenter: (id: string) => skyMap.nodeCenter(id as NodeId),
+    /** „Ablegen“ wie der Knopf; Rückgabe: Sperrgrund ('' = abgelegt) */
+    mapConfirm: () => { const s = skyMap.selected; return s ? departTo(s) : 'nichts gewählt'; },
+    /** Fahrt starten (ohne Karte). instant: sofort ankommen (auch zu nicht benachbarten Wegpunkten – Tests); force: Sperre übergehen */
+    travelTo: (id: string, opts: { instant?: boolean; force?: boolean; event?: string } = {}) => {
+      if (!NODE_IDS.includes(id as NodeId) || nodeDef(id as NodeId).kind === 'locked') return 'unbekannt';
+      const to = id as NodeId;
+      if (opts.instant) {
+        if (voyage.trip) voyage.arrive();
+        if (voyage.node !== to) {
+          const first = !voyage.visited.includes(to);
+          const l = legBetween(voyage.node, to);
+          voyage.node = to;
+          if (first) voyage.visited.push(to);
+          if (l && !voyage.legsDone.includes(l.id)) voyage.legsDone.push(l.id);
+          voyage.events.push({ kind: 'arrived', leg: (l?.id ?? 'A-B') as LegId, node: to, first });
+        }
+        anchors.update(voyage, null, carry);
+        handleVoyageEvents();
+        return '';
+      }
+      if (!opts.force) { const why = blockReason(); if (why) return why; }
+      const pm = passageMission(to);
+      if (pm && !opts.event) return departPassage(to, pm);
+      const ev = EVENT_KINDS.find((k) => k === opts.event);
+      return voyage.depart(to, ev) ? (closeMap(), saveDirty = true, '') : 'Nicht direkt erreichbar';
+    },
+    travelState: () => {
+      const tr = voyage.trip;
+      return {
+        node: voyage.node, visited: [...voyage.visited], legsDone: [...voyage.legsDone], seed: voyage.seed, drive: voyage.drive,
+        trip: tr ? { ...tr, event: tr.event ? { ...tr.event } : null } : null, remaining: voyage.remaining(), driveActive: voyage.driveActive,
+        anchors: [...anchors.anchors.values()].map((a) => ({ id: a.id, present: a.present, colliders: a.collidersOn, x: a.pos.x, y: a.pos.y, z: a.pos.z, dockX: a.dock.x, dockZ: a.dock.z, gap: edgeGap(a.pos.x, a.pos.z, island.edge, a.data.edge) })),
+        offset: { x: travelOx, z: travelOz }, windFromDeg: baseView.windFromDeg, streaks: streaks.visible, hidden: sim.spawns.filter((p) => p.hidden).map((p) => p.id),
+        block: blockReason(),
+      };
+    },
+    /** Laufende Fahrt sofort beenden (Ankunft) */
+    skipTravel: () => { if (!voyage.trip) return false; voyage.arrive(); anchors.update(voyage, null, carry); handleVoyageEvents(); return true; },
+    /** Strecke vorrücken (m, nur in der Fahrt) */
+    advanceTrip: (m: number) => { voyage.advance(m); return voyage.trip ? voyage.trip.dist : -1; },
+    /** gezeichnete Bilder seit dem Start (M5 R7: Karte auf Touch nur jedes 2. Bild) */
+    renderCount: () => renderCount,
+    setVoyageSeed: (seed: number) => { voyage.setSeed(seed); return voyage.seed; },
+    /** Plan des Spielstands bzw. (mit Seed) Plan berechnen ohne Wirkung (M5 14) */
+    voyagePlan: (seed?: number) => JSON.parse(JSON.stringify(seed === undefined ? voyage.plan : computePlan(seed >>> 0))),
+    /** M5 14: Ereignis auf dem laufenden Teilstück jetzt */
+    forceEvent: (kind: string) => {
+      const k = EVENT_KINDS.find((q) => q === kind);
+      if (!k || !voyage.forceEvent(k)) return false;
+      handleVoyageEvents();
+      return true;
+    },
+    /** M5 14: Fahrthebel (Stufe; freigeschaltet ab Mission 3 – Debug setzt ihn unabhängig davon) */
+    setDrive: (stage: string) => { const st = DRIVE_STAGES.find((q) => q === stage); if (!st) return false; voyage.drive = st; return true; },
+    /** M5 14: Treibgut i an den Haken (ohne Flug) */
+    snagDrift: (i: number) => {
+      if (!activeEvent('wreck')) return false;
+      ensureWreck();
+      const d = wreck.parts.filter((p) => p.kind === 'drift')[i];
+      if (!d || !wreck.open(wreck.index(d.id)) || wreck.hooked.length >= GL.snag.max) return false;
+      wreck.hooked.push(d.id);
+      return true;
+    },
+    /** M5 14: Tausch-Tafel öffnen (wie „Handeln“) bzw. Zeile antippen */
+    traderOpen: () => openTrader(),
+    traderTap: (row: number) => { if (!menu.open || menu.socket !== TRADER) return false; menu.hovered = row; execMenuRow(row); return true; },
+    /** M5 14: wie „Weiterfahren“ (Rückfrage: 'confirm'; zweiter Aufruf mit confirm: true bestätigt) */
+    continueTrip: (opts: { confirm?: boolean } = {}) => doContinue(!!opts.confirm),
+    /** Herzstein-Menü öffnen (Debug, ohne Weg) */
+    heartMenuOpen: () => { openHeartMenu(); return menuRowsCache.map((r) => r.id); },
+    heartTap: (row: number) => { if (!menu.open || menu.socket !== HEART_MENU) return false; menu.hovered = row; execMenuRow(row); return true; },
     // ----- M4 -----
     learnKniff: (id: string, n = 1) => (isKniffId(id) ? sim.learnKniff(id, n, 'debug') : 0),
     completeKniff: (id: string, n = 1) => {
@@ -2726,6 +3631,13 @@ async function boot() {
     findKniff: (id: string) => { const f = PF.finds.find((q) => q.id === id || q.kniff === id); return f ? sim.collectFind(f.id) : false; },
     finds: () => findPoints.map((f) => ({ ...f, found: sim.progress.found.includes(f.id) })),
     startMission: (id: string) => { if (!isMissionId(id)) return false; startMission(id); return true; },
+    /** M5 Etappe 3: Hebel-Stufe und Passage-Zustand (Tor, Fahrzeit, entfallene Wellen) */
+    passageState: () => {
+      const tr = voyage.trip, p = sim.mission.passage;
+      return { drive: voyage.drive, unlocked: voyage.driveUnlocked, dist: tr?.dist ?? -1, gate: tr?.gate ?? -1, passage: !!tr?.passage, speed: tr?.speed ?? 0, supply: tr?.supply ?? 1, demand: tr?.demand ?? 0, time: p?.time ?? -1, skipped: p ? [...p.skipped] : [], scenery: passageScenery.visible, sails: sim.progress.done.sail,
+        /** M5 25: Torwache – Stufe und Räuber bei jetziger Fahrzeit bzw. am Tor (gateT) */
+        guard: { grown: gateGrowth(p?.gateT ?? p?.time ?? 0), size: gateSize(gateGrowth(p?.gateT ?? p?.time ?? 0)), gateT: p?.gateT ?? -1 } };
+    },
     combatShots: () => combat.shots.filter((q) => q.alive).map((q) => ({ x: q.x, y: q.y, z: q.z, source: q.source })),
     bombs: () => combat.bombs.filter((q) => q.alive).map((q) => ({ x: q.x, y: q.y, z: q.z, vx: q.vx, vy: q.vy, vz: q.vz })),
     /** M4: Bombe ohne Bomber (Hagelturm-Tests); y Standard: Bomber-Flughöhe über dem Herzstein */

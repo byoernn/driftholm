@@ -6,7 +6,7 @@ import { TUNING, type KniffId } from '../config/tuning';
  * Gürtel-Plätze und Stapellimit, Zeitreserve-Kapazität und Aufladen, Erzeuger-Faktoren. Die Energie des Auftrags zieht BaseSim
  * im Kreis Wartung (wie ein Bau); im Kampf ruht er (held).
  */
-export const KNIFF_IDS: readonly KniffId[] = ['beltSlot', 'stack', 'reserve', 'regen', 'windmill', 'generator'];
+export const KNIFF_IDS: readonly KniffId[] = ['beltSlot', 'stack', 'reserve', 'regen', 'windmill', 'generator', 'sail'];
 
 export function isKniffId(v: unknown): v is KniffId {
   return typeof v === 'string' && (KNIFF_IDS as readonly string[]).includes(v);
@@ -14,7 +14,7 @@ export function isKniffId(v: unknown): v is KniffId {
 
 export interface KniffJob { id: KniffId; level: number; progress: number; drawn: number; held: boolean }
 
-const zero = (): Record<KniffId, number> => ({ beltSlot: 0, stack: 0, reserve: 0, regen: 0, windmill: 0, generator: 0 });
+const zero = (): Record<KniffId, number> => ({ beltSlot: 0, stack: 0, reserve: 0, regen: 0, windmill: 0, generator: 0, sail: 0 });
 
 export type StartRefusal = 'none' | 'busy' | 'nothing' | 'combat';
 
@@ -138,6 +138,8 @@ export class Progress {
   /** Windrad-Faktor (exakt 1 ohne Ausbau – Regression bitgleich) */
   get windmillMul(): number { return this.done.windmill > 0 ? 1 + (TUNING.progress.kniffe.windmill.mul - 1) * this.done.windmill : 1; }
   get generatorIncome(): number { return TUNING.progress.kniffe.generator.income * this.done.generator; }
+  /** M5 5.4: Antriebs-Bedarf × (1 − rateCut · Stufen); exakt 1 ohne Ausbau */
+  get sailMul(): number { return this.done.sail > 0 ? 1 - TUNING.progress.kniffe.sail.rateCut * this.done.sail : 1; }
   get generatorCapacity(): number { return TUNING.progress.kniffe.generator.capacity * this.done.generator; }
 
   /** Wirkung einer Stufe als kurzer Text (Werkbank-Zeile) – Werte aus TUNING (Review R3). */
@@ -151,6 +153,7 @@ export class Progress {
       case 'regen': return `Aufladen +${deNum(K.regen.perLevel)} s/s`;
       case 'windmill': return `Windräder × ${deNum(K.windmill.mul)}`;
       case 'generator': return `Generatoren +${deNum(K.generator.income)} E/s`;
+      case 'sail': return `Antrieb × ${deNum(1 - K.sail.rateCut * level)}`;
     }
   }
 
@@ -163,6 +166,7 @@ export class Progress {
       case 'regen': return `Aufladen ${deNum(this.reserveRegen)} s/s`;
       case 'windmill': return `Windräder × ${deNum(this.windmillMul)}`;
       case 'generator': return `Generatoren +${deNum(this.generatorIncome)} E/s, +${deNum(this.generatorCapacity)} Speicher`;
+      case 'sail': return `Antrieb × ${deNum(this.sailMul)}`;
     }
   }
 

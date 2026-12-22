@@ -84,7 +84,7 @@ function relicModel(type: BuildingType, variant: Variant, withBeam: boolean): { 
   return { root, spin, beam };
 }
 
-interface SpawnVisual { id: string; base: THREE.Vector3; root: THREE.Group; spin: THREE.Group; beam: THREE.Mesh | null; bounce: number; bounceDir: THREE.Vector3; phase: number }
+interface SpawnVisual { sp: SpawnPoint; id: string; base: THREE.Vector3; root: THREE.Group; spin: THREE.Group; beam: THREE.Mesh | null; bounce: number; bounceDir: THREE.Vector3; phase: number }
 interface DroppedVisual { key: RelicKey; root: THREE.Group; spin: THREE.Group; phase: number }
 interface Flyer { root: THREE.Group; from: THREE.Vector3; t: number; dur: number; active: boolean; key: RelicKey }
 
@@ -100,7 +100,7 @@ export class RelicsView {
       const m = relicModel(sp.type, sp.variant, true);
       m.root.position.set(sp.x, sp.y, sp.z);
       this.group.add(m.root);
-      this.spawns.push({ id: sp.id, base: new THREE.Vector3(sp.x, sp.y, sp.z), root: m.root, spin: m.spin, beam: m.beam, bounce: 0, bounceDir: new THREE.Vector3(1, 0, 0), phase: sp.x * 0.37 + sp.z * 0.11 });
+      this.spawns.push({ sp, id: sp.id, base: new THREE.Vector3(sp.x, sp.y, sp.z), root: m.root, spin: m.spin, beam: m.beam, bounce: 0, bounceDir: new THREE.Vector3(1, 0, 0), phase: sp.x * 0.37 + sp.z * 0.11 });
     }
     scene.add(this.group);
   }
@@ -143,7 +143,9 @@ export class RelicsView {
     const spin = (R.spinDegPerSec * Math.PI) / 180;
     for (const s of this.spawns) {
       const collected = sim.collected.has(s.id);
-      if (collected) { s.root.visible = false; continue; }
+      // M5 4.5: Fundorte von Ankerinseln wandern mit (Lage aus dem SpawnPoint); fehlt die Insel, ist der Fund verborgen
+      if (collected || s.sp.hidden) { s.root.visible = false; continue; }
+      s.base.set(s.sp.x, s.sp.y, s.sp.z);
       s.root.visible = true;
       let off = 0;
       if (s.bounce > 0) {

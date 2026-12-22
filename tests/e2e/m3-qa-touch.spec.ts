@@ -206,7 +206,7 @@ test.describe('QA M3 Touch – Kampf und Gleiter', () => {
       expect((await st(page)).hud.overlay).toBe('victory');
       await check('sieg');
       for (const b of await page.locator('#panel .pn-btn').all()) expect((await b.boundingBox())!.height).toBeGreaterThanOrEqual(64);
-      // M4: drei Knöpfe, „Weiter bauen“ ist der zweite (der erste startet die Sturmkante)
+      // M4: drei Knöpfe, „Weiter bauen“ ist der zweite (der erste öffnet die Himmelskarte)
       await expect(page.locator('#panel .pn-btn').nth(1)).toHaveText('Weiter bauen');
       await tapEl(page, '#panel .pn-btn', 1);
       await adv(page, 2);

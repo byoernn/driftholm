@@ -95,7 +95,7 @@ test.describe('M3 Kampf (E2E)', () => {
     expect(s.buildingMenu.open).toBe(true);
     expect(s.buildingMenu.socket).toBe(-1);
     // M4 2.4: Herzstein-Menü hat die Zeile Werkbank
-    expect(s.buildingMenu.rows).toEqual(['repair', 'workbench', 'close']);
+    expect(s.buildingMenu.rows).toEqual(['repair', 'workbench', 'map', 'close']);
     await expect(page.locator('#bmenu .bm-title')).toContainText('Herzstein');
     await expect(page.locator('#bmenu .bm-title small')).toContainText('HP 400 / 800 · Welle 1/5');
     await expect(page.locator('#bmenu .bm-row').first()).toContainText('≈ 20 E');
@@ -370,8 +370,8 @@ test.describe('M3 Kampf (E2E)', () => {
     expect(s.mission.phase).toBe('won');
     expect(s.hud.overlay).toBe('victory');
     await expect(page.locator('#panel .pn-title')).toHaveText('Die Insel hält stand');
-    // M4 8.3: „Weiter: Sturmkante“ vorausgewählt, dann „Weiter bauen“, „Mission neu beginnen“
-    expect(s.hud.panelButtons).toEqual(['Weiter: Sturmkante', 'Weiter bauen', 'Mission neu beginnen']);
+    // M5 3.1: „Zur Himmelskarte“ vorausgewählt, dann „Weiter bauen“, „Mission neu beginnen“
+    expect(s.hud.panelButtons).toEqual(['Zur Himmelskarte', 'Weiter bauen', 'Mission neu beginnen']);
     expect(s.hud.panelSel).toBe(0);
     await page.screenshot({ path: `${SHOTS}/m3-victory.png` });
     // Tastatur: ↓ ↓ dann ↑ und Enter → „Weiter bauen“

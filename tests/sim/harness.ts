@@ -7,12 +7,13 @@ import * as THREE from 'three/webgpu';
 import { TUNING } from '../../src/config/tuning';
 import { DEG, Rng } from '../../src/core/math';
 import { BaseSim, CIRCLES } from '../../src/systems/base';
-import type { EnergyCircle, KniffId, MissionId } from '../../src/config/tuning';
+import type { EnergyCircle, KniffId, LegId, MissionId } from '../../src/config/tuning';
 import { KNIFF_IDS, kniffCost } from '../../src/systems/progress';
 import { TimeControl } from '../../src/systems/time';
 import { newHailRuns, newHailShot, stepHail } from '../../src/turret/hailTower';
 import { CombatSim, leadPoint } from '../../src/systems/combat';
 import { Mission } from '../../src/systems/mission';
+import { ambushSetup } from '../../src/systems/travelEvents';
 import { neighborPlacement } from '../../src/systems/geometry';
 import { buildingStats, type BuildingType, type Variant } from '../../src/systems/types';
 import { createIsland } from '../../src/world/island';
@@ -21,6 +22,9 @@ import { aimError, anglesFromDir, autoTarget, autoTrack, rotateTurret } from '..
 import { newAutoRuns, newAutoShot, stepAutoTurret, stepMannedTurret, type AutoTurretCtx } from '../../src/turret/autoTurret';
 
 /** Tuning-Überschreibungen für Messreihen: "enemies.swarmer.weaveDeg=0;combat.autoTurret.spreadDeg=2" (Zahlen; Listen als 1,2,3). */
+/** M5 13.6: Rhythmus-Regel des Harness – nur aus sichtbaren Angaben (Phase in der Wellenzeile, Füllstand der Energieleiste) */
+export const RHYTHM = { fullMin: 0.6, calmLow: 'cruise', waveDrive: 'cruise', lowMin: 0.3 } as const satisfies NonNullable<Scenario['rhythm']>;
+
 export function applyOverrides(ov: string | undefined) {
   for (const kv of (ov ?? '').split(';').filter(Boolean)) {
     const [path, v] = kv.split('=');
@@ -92,6 +96,34 @@ export interface Scenario {
   slowGreedy?: boolean;
   /** M4 Nachmessung: Bot baut in der Ruhe zerstörte Gebäude mit dem zurückgekehrten Kristall-Relikt aus dem Gürtel wieder auf */
   rebuildInCalm?: boolean;
+  // ----- M5 Etappe 2 (13.2 V4/V5) -----
+  /** Hinterhalt statt Welle: Nebenwelle wie im Spiel (Vorwarnung, Angriff, Plünderung), Lage/Belohnung aus ambushSetup(seed) */
+  ambush?: boolean;
+  /** Hinterhalt: Kurs des Teilstücks (Grad, Standard A–C 340) und befahrene Teilstücke (Standard 0) */
+  ambushHeading?: number;
+  ambushLegs?: number;
+  /** Ruhebetrieb der Kuppeln (main.ts außerhalb des Testmodus; Standard: nur Kampagne) */
+  calmRules?: boolean;
+  /** Energie zusätzlich zum Startspeicher (V7b: Händler-Gewinn), nach den Bauten */
+  energyAdd?: number;
+  // ----- M5 Etappe 3 (13.2 V8–V13) -----
+  /**
+   * Mission 3 „Schleierpass“: Passage D→E wie im Spiel (Mission.begin('m3'), voyage.depart mit Passage), Wellen nach Fahrzeit, Tor,
+   * Ankunft = Sieg. Bot-Regel des Fahrthebels (13.1/13.6): fixed:<Stufe>; rhythm = RHYTHM (in Ruhe Volle Fahrt ab 60 % Speicher, sonst
+   * Fahrt; Vorwarnung/Welle Fahrt, unter 30 % Treiben); dash = Volle Fahrt + Vorrang Wartung durchgehend.
+   */
+  passage?: boolean;
+  driveRule?: 'fixed:drift' | 'fixed:cruise' | 'fixed:full' | 'rhythm' | 'dash';
+  /** Passage: Herz-Reparatur in jedem Ruhe-Stück (Standard an; V12 passiv: aus) */
+  repairHeart?: boolean;
+  /** V13: ab Beginn der Torwelle Speicher 0 und alle Erzeuger zerstört */
+  starveAtGate?: boolean;
+  /** V13 (13.6): Herzstein fällt nie unter 1 HP – prüft nur, dass Torwelle und Restweg ohne Energie enden (keine Sackgasse) */
+  holdHeart?: boolean;
+  /** Passage: Abbruch nach so vielen s Simulationszeit (Sicherheitsnetz) */
+  passageMaxTime?: number;
+  /** Rhythmus-Regel (Messreihe 13.6, Standard RHYTHM): Volle Fahrt in Ruhe ab Speicher ≥ fullMin, sonst calmLow; in Wellen waveDrive, unter lowMin Treiben */
+  rhythm?: { fullMin: number; calmLow: 'cruise' | 'drift'; waveDrive: 'cruise' | 'drift'; lowMin: number };
 }
 
 export interface CircleStats {
@@ -170,6 +202,14 @@ export interface Result {
   energyUsed: number;
   /** Wiederaufbauten des Bots (rebuildInCalm) */
   rebuilt: number;
+  /** M5 Hinterhalt: Ausgang, Dauer des Angriffs (s), geplünderte Energie */
+  ambush: { outcome: string; time: number; plunderE: number; plunderRelic: string | null } | null;
+  /**
+   * M5 Passage (13.1): Ankunft (Fahrzeit s, −1 = nicht angekommen), Tor erreicht (Fahrzeit s), Wellen gekämpft/entfallen (ohne Tor),
+   * Beute-Energie (Abschüsse + Energie-Belohnungen, E), Relikt-/Kniff-Belohnungen, mittlere Antriebs-Versorgung je Abschnitt
+   * (Ruhe / Kampf), Speicher am Tor, Herz am Ende (HP)
+   */
+  passage: { arriveTime: number; gateTime: number; wavesFaced: number; wavesSkipped: number; lootE: number; rewardsTaken: number; supplyCalm: number; supplyCombat: number; storedAtGate: number; heartEnd: number; heartGate: number; heartMin: number; won: boolean; /** Stufe und Räuber der Torwache (gateGrow) */ gateGrown: number; gateSize: number; /** QA-Nachbesserung: Fahrzeit bei Vorwarnung/Ende je Welle (Torwelle zuletzt) */ waveTimes: { wave: number; warn: number; end: number }[] } | null;
 }
 
 /** Fehlalarm: Folge-Fenster nach dem Ende einer Vorwarnung (s Sim) */
@@ -207,7 +247,7 @@ export async function runScenario(sc: Scenario): Promise<Result> {
   // M3.1: wie im Spiel (main.ts setzt beides außerhalb des Testmodus)
   sim.autoMaintenance = true;
   // Ruhebetrieb der Kuppeln nur in der Kampagne (Einzelwellen starten ohne Vorwarnung, Kuppeln wie hochgefahren)
-  sim.calmRules = !!sc.campaign;
+  sim.calmRules = sc.calmRules ?? !!sc.campaign;
   if (sc.priority) sim.setPriority(sc.priority);
   const insideEdge = (x: number, z: number, edge: (a: number) => number) => Math.hypot(x, z) <= edge(Math.atan2(z, x));
   const bottoms = TUNING.build.sockets.map((s) => new THREE.Vector3(s.x, island!.heightAt(s.x, s.z) - 0.15, s.z));
@@ -222,6 +262,7 @@ export async function runScenario(sc: Scenario): Promise<Result> {
   for (const id of sc.remove ?? []) sim.demolish(id, { instant: true });
   for (const b of sc.builds ?? []) sim.build(b.socket, b.type, b.variant, { instant: true, free: true });
   if (sc.energy !== undefined) sim.setEnergy(sc.energy);
+  if (sc.energyAdd) sim.setEnergy(sim.stored + sc.energyAdd);
   if (sc.heartHp !== undefined) sim.heartHp = sc.heartHp;
   for (const id of sc.autoOff ?? []) sim.setTurretAuto(id, false);
 
@@ -256,7 +297,7 @@ export async function runScenario(sc: Scenario): Promise<Result> {
     circles: { defense: newCs(), shield: newCs(), maintenance: newCs() }, shieldSupplyAvg: 1, waves: [], heartEnd: 0, lostWave: 0,
     gliderHeldAtEnd: false, gliderRebuildStart: -1, switches: 0, shieldTime: 0, combats: 0, heartBy: { bomb: 0, bolt: 0, absorbed: 0 },
     hail: { bursts: 0, swarmerHits: 0, bomberHits: 0, bombsDowned: 0, energy: 0, byKind: {}, watchTime: 0, idleTime: 0, busyTime: 0 }, bombsDropped: 0, waveStats: [], kniffeDone: [], kniffLog: [],
-    heartRepairDeferred: 0, calmIncome: 0, kniffSpent: 0, energyUsed: 0, rebuilt: 0,
+    heartRepairDeferred: 0, calmIncome: 0, kniffSpent: 0, energyUsed: 0, rebuilt: 0, ambush: null, passage: null,
   };
   // Energieverbrauch messen: jede Abbuchung läuft über draw (Kreise der Weiche)
   {
@@ -386,10 +427,28 @@ export async function runScenario(sc: Scenario): Promise<Result> {
       if (sim.canBuild(id, type, 'crystal') && sim.build(id, type, 'crystal')) res.rebuilt++;
     }
   };
+  /** M5 Passage: Fahrthebel- und Reparatur-Bot (13.1) */
+  const passageBot = () => {
+    if (!sc.passage) return;
+    const v = sim.voyage, ph = mission.phase;
+    if (sc.repairHeart !== false && ph === 'calm' && !sim.heartRepairing && sim.heartHp < TUNING.heart.hp - 1e-6) sim.repairHeart();
+    const rule = sc.driveRule ?? 'fixed:cruise';
+    if (rule.startsWith('fixed:')) v.drive = rule.slice(6) as 'drift' | 'cruise' | 'full';
+    else if (rule === 'dash') { v.drive = 'full'; if (sim.priority !== 'maintenance') setPrio('maintenance'); }
+    else {
+      // Rhythmus (13.6, nur HUD-Angaben: Wellenzeile und Energieleiste): in Ruhe Volle Fahrt ab 60 % Speicher, sonst Fahrt;
+      // ab Vorwarnung bis Wellenende Fahrt, unter 30 % Speicher Treiben
+      const R = sc.rhythm ?? RHYTHM;
+      const share = sim.stored / Math.max(1, sim.capacity);
+      const wave = ph === 'warning' || ph === 'attack';
+      v.drive = wave ? (share >= R.lowMin ? R.waveDrive : 'drift') : share >= R.fullMin ? 'full' : R.calmLow;
+    }
+  };
   const bot = () => {
     kniffBot();
     rebuildBot();
     reserveBot();
+    passageBot();
     if (mission.phase !== 'attack') return;
     const sp = sc.priorityScript;
     while (sp && scriptI < sp.length && sp[scriptI].t <= atk + 1e-9) setPrio(sp[scriptI++].priority);
@@ -411,6 +470,10 @@ export async function runScenario(sc: Scenario): Promise<Result> {
     }
     if (sc.repairHeartAt !== undefined && Math.abs(atk - sc.repairHeartAt) < h / 2) sim.repairHeart();
   };
+  let gateGrown = -1, gateSize = -1;
+  const waveTimes: { wave: number; warn: number; end: number }[] = [];
+  let lootE = 0, rewardsTaken = 0, gateTime = -1, storedAtGate = -1, wavesFaced = 0, heartGate = -1, heartMin = Infinity;
+  const supC = { calm: 0, calmN: 0, combat: 0, combatN: 0 };
   const step = () => {
     simT += h;
     if (atk >= 0) atk += h;
@@ -433,9 +496,14 @@ export async function runScenario(sc: Scenario): Promise<Result> {
     }
     if (mission.phase === 'calm') res.calmIncome += sim.productionRate() * h;
     combat.step(h);
+    if (sc.holdHeart && sim.heartHp < 1) sim.heartHp = 1;
     mission.step(h);
     mission.reportThreat();
     sim.endStep(h);
+    if (sc.passage) heartMin = Math.min(heartMin, sim.heartHp);
+    if (sc.passage && sim.voyage.trip && sim.voyage.driveActive) {
+      if (sim.inCombat) { supC.combat += sim.voyage.trip.supply; supC.combatN++; } else { supC.calm += sim.voyage.trip.supply; supC.calmN++; }
+    }
     sc.probe?.(sim, atk, simT);
     if (sc.trace) for (const ev of sim.events) if (ev.kind === 'circleWarn' || ev.kind === 'circleThrottled') sc.trace.push(`${atk.toFixed(1)} W${sim.mission.wavesDone + 1} E${sim.stored.toFixed(0)} net${sim.netSmoothed.toFixed(1)} ${sim.priority[0]} ${ev.kind} ${ev.circle}`);
     for (const ev of sim.events) {
@@ -454,11 +522,11 @@ export async function runScenario(sc: Scenario): Promise<Result> {
     sim.events.length = 0;
     for (const ev of combat.events) {
       if (sc.trace && (ev.kind === 'bombDropped' || (ev.kind === 'kill' && ev.type === 'bomber') || (ev.kind === 'damage' && ev.target.kind !== 'socket') )) sc.trace.push(`${atk.toFixed(1)} E${sim.stored.toFixed(0)} ${sim.priority[0]} ${ev.kind} ${'x' in ev ? `${ev.x.toFixed(0)},${ev.z.toFixed(0)}` : ''} ${ev.kind === 'damage' ? ev.amount.toFixed(0) : ''}`);
-      if (ev.kind === 'kill') { mission.countKill(); if (tc && ev.source !== 'script') tc.reserve = Math.min(tc.reserveMax, tc.reserve + TUNING.time.reserve.killBonus[ev.type]); }
+      if (ev.kind === 'kill') { lootE += ev.loot; mission.countKill(ev.wave); if (tc && ev.source !== 'script') tc.reserve = Math.min(tc.reserveMax, tc.reserve + TUNING.time.reserve.killBonus[ev.type]); }
       else if (ev.kind === 'enemyHit' && ev.source === 'hail') res.hail[ev.type === 'swarmer' ? 'swarmerHits' : 'bomberHits']++;
       else if (ev.kind === 'bombDropped') res.bombsDropped++;
       else if (ev.kind === 'bombIntercepted') res.hail.bombsDowned++;
-      else if (ev.kind === 'escaped') mission.countEscaped();
+      else if (ev.kind === 'escaped') mission.countEscaped(1, ev.wave);
       else if (ev.kind === 'enemyHit' && (ev.source === 'auto' || ev.source === 'manned')) {
         res.hits[ev.source][ev.type]++;
         const en = combat.enemies.find((q) => q.id === ev.id);
@@ -471,7 +539,24 @@ export async function runScenario(sc: Scenario): Promise<Result> {
       }
     }
     combat.events = [];
-    for (const ev of mission.events) if (ev.kind === 'attack') { atk = 0; scriptI = 0; shieldWarned = false; }
+    for (const ev of mission.events) {
+      if (ev.kind === 'attack' || ev.kind === 'sideAttack') { atk = 0; scriptI = 0; shieldWarned = false; }
+      if (ev.kind === 'sideEnd') res.ambush = { outcome: ev.outcome, time: atk, plunderE: ev.plunderE, plunderRelic: ev.plunderRelic };
+      if (ev.kind === 'warning' && sc.passage && ev.wave < mission.wavesTotal) wavesFaced++;
+      if (ev.kind === 'warning' && sc.passage) waveTimes.push({ wave: ev.wave, warn: sim.mission.passage?.time ?? -1, end: -1 });
+      if (ev.kind === 'waveEnd' && sc.passage) { const w = waveTimes.find((q) => q.wave === ev.wave && q.end < 0); if (w) w.end = sim.mission.passage?.time ?? -1; }
+      if (ev.kind === 'waveEnd' && sc.passage) {
+        for (const r of ev.rewards) { if (r.kind === 'energy') lootE += r.amount; else rewardsTaken++; }
+        if (ev.wave === mission.wavesTotal) heartGate = sim.heartHp;
+      }
+      if (ev.kind === 'gate' && sc.passage) {
+        gateTime = sim.mission.passage?.time ?? -1; storedAtGate = sim.stored; gateGrown = ev.grown; gateSize = ev.size;
+        if (sc.starveAtGate) {
+          for (const s of sim.sockets) if (s.state === 'ready' && (s.type === 'generator' || s.type === 'windmill')) sim.demolish(s.id, { instant: true });
+          sim.setEnergy(0);
+        }
+      }
+    }
     mission.events = [];
     // Vorwarnzeit: Welle beginnt mit dem Kampf (Vorwarnungs-Phase oder direkt Angriff)
     if (sim.inCombat && !wasCombat) { res.combats++; for (const c of CIRCLES) { wWarn[c] = wPre[c] = -1; wThr[c] = false; } }
@@ -541,7 +626,45 @@ export async function runScenario(sc: Scenario): Promise<Result> {
       used: res.energyUsed - used0, time: t, minEnergy: minE, income: t > 0 ? incSum / t : 0,
     });
   };
-  if (sc.campaign) {
+  if (sc.passage) {
+    // M5 9: Passage D→E wie im Spiel – Mission 3 beginnt mit dem Ablegen an der Sturmkante
+    sim.missionsWon = ['m1', 'm2'];
+    sim.voyage.node = 'D';
+    sim.voyage.visited = ['A', 'D'];
+    sim.voyage.driveUnlocked = true;
+    sim.mission.id = 'm3';
+    mission.begin('m3');
+    sim.voyage.depart('E', undefined, true);
+    if (sc.energy !== undefined) sim.setEnergy(sc.energy);
+    const maxP = (sc.passageMaxTime ?? 1500) / h;
+    let mt = 0;
+    for (let guard = 0; guard < maxP; guard++) {
+      const ph0 = mission.phase;
+      step();
+      if (ph0 === 'attack' && mission.phase !== 'attack') res.waves.push({ wave: sim.mission.wavesDone, phase: mission.phase, heartDmg: 0, energyEnd: Math.round(sim.stored) });
+      if (mission.phase === 'won' || mission.phase === 'lost') break;
+      mt += h;
+    }
+    if (mission.phase === 'lost') res.lostWave = sim.mission.wavesDone + 1;
+    const P = sim.mission.passage;
+    res.passage = {
+      arriveTime: mission.phase === 'won' ? mt : -1, gateTime, wavesFaced, wavesSkipped: P ? P.skipped.length : 5 - wavesFaced, waveTimes, lootE, rewardsTaken,
+      supplyCalm: supC.calmN ? supC.calm / supC.calmN : 1, supplyCombat: supC.combatN ? supC.combat / supC.combatN : 1, storedAtGate,
+      heartEnd: sim.heartHp, heartGate, heartMin, won: mission.phase === 'won', gateGrown, gateSize,
+    };
+    t = mt;
+  } else if (sc.ambush) {
+    // M5 8: Mission gewonnen (Fahrt), Nebenwelle wie beim Beidrehen; Vorwarnung läuft mit (Kuppeln fahren hoch)
+    sim.mission.phase = 'won';
+    sim.mission.wavesDone = mission.wavesTotal;
+    // Etappe 3: Anflug von der schwächsten Seite (Kurs A–C, erstes Teilstück mit Hinterhalt), Härte nach Streckenfortschritt
+    const a = ambushSetup(sc.seed, { sockets: sim.sockets, headingDeg: sc.ambushHeading ?? 340, legsDone: sc.ambushLegs ?? 0 });
+    mission.startSide(a.dirOffset, a.reward, a.hpMul);
+    if (sc.energy !== undefined) sim.setEnergy(sc.energy);
+    let guard = 0;
+    while (sim.mission.side && guard++ < (TUNING.travel.ambush.warningTime + TUNING.travel.ambush.attackTimeout + 30) / h) step();
+    t = Math.max(0, atk);
+  } else if (sc.campaign) {
     // echte Abfolge: Ruhe (calmTime) → Vorwarnung → Angriff → Ruhe …; Herz-HP wird übernommen
     const calm = sc.calmTime ?? 90;
     mission.startWave(1, { skipCalm: false });
@@ -562,6 +685,7 @@ export async function runScenario(sc: Scenario): Promise<Result> {
     if (mission.phase === 'lost') res.lostWave = sc.wave;
   }
   res.energyEnd = Math.round(sim.stored);
+  if (sc.ambush) res.lostWave = 0;
   if (sc.tail && mission.phase === 'calm') {
     const full = TUNING.glider.rebuildTime;
     for (let i = 0, n = Math.round(sc.tail / h); i < n; i++) {
@@ -596,5 +720,66 @@ export async function runScenario(sc: Scenario): Promise<Result> {
   }
   res.shieldSupplyAvg = shieldN ? shieldSum / shieldN : 1;
   world.free();
+  return res;
+}
+
+// ---------- M5 13.1: Fahrt eines Teilstücks (Reise-Modul DOM-frei, gleiche Logik wie das Spiel) ----------
+export interface TripScenario {
+  leg: LegId;
+  seed: number;
+  /** Speicher zu Beginn als Anteil der Kapazität (0..1) */
+  storedShare: number;
+  /** alle Erzeuger vor dem Start abreißen (nur Grundstrom) */
+  noProducers?: boolean;
+  /** Fahrtrichtung: Start am Ende b statt a */
+  reverse?: boolean;
+}
+export interface TripResult {
+  /** Fahrzeit ohne Ab-/Anlegen (s) und gesamt (s) */
+  time: number; total: number;
+  /** nominale Fahrzeit (Länge / Stufen-Geschwindigkeit) */
+  nominal: number;
+  drawn: number; income: number; minStored: number; avgSupply: number; minSpeed: number; arrived: boolean;
+}
+/** M1-Ende-Insel (13.1) */
+export const M1_END_ISLAND: { socket: number; type: BuildingType; variant: Variant }[] = [
+  { socket: 0, type: 'turret', variant: 'crystal' }, { socket: 1, type: 'turret', variant: 'crystal' }, { socket: 2, type: 'turret', variant: 'crystal' },
+  { socket: 3, type: 'pylon', variant: 'glut' }, { socket: 4, type: 'generator', variant: 'crystal' }, { socket: 5, type: 'generator', variant: 'glut' },
+  { socket: 6, type: 'windmill', variant: 'crystal' }, { socket: 7, type: 'windmill', variant: 'glut' },
+];
+export function runTrip(sc: TripScenario): TripResult {
+  const sim = new BaseSim();
+  sim.autoMaintenance = true;
+  for (let i = 0; i < sim.sockets.length; i++) sim.demolish(i, { instant: true });
+  if (!sc.noProducers) for (const b of M1_END_ISLAND) sim.build(b.socket, b.type, b.variant, { instant: true, free: true });
+  else for (const b of M1_END_ISLAND) if (b.type === 'turret' || b.type === 'pylon') sim.build(b.socket, b.type, b.variant, { instant: true, free: true });
+  for (const [id, n] of [['beltSlot', 1], ['reserve', 1], ['stack', 1]] as const) { sim.progress.learn(id, n); sim.progress.complete(id, n); }
+  sim.applyProgress();
+  sim.mission.phase = 'won';
+  const h = TUNING.physics.fixedStep;
+  // Seed: anderer Zeitpunkt im Windverlauf
+  for (let t = 0; t < sc.seed * 7.3; t += h) { sim.beginStep(h); sim.endStep(h); }
+  sim.setEnergy(sim.capacity * sc.storedShare);
+  const L = TUNING.travel.legs.find((l) => l.id === sc.leg)!;
+  const v = sim.voyage;
+  v.node = sc.reverse ? L.b : L.a;
+  v.depart(sc.reverse ? L.a : L.b, 'calm');
+  const res: TripResult = { time: 0, total: 0, nominal: L.length / TUNING.travel.drive[v.drive].speed, drawn: 0, income: 0, minStored: Infinity, avgSupply: 0, minSpeed: Infinity, arrived: false };
+  let supN = 0;
+  for (let i = 0; i < 60 * 60 * 20 && v.trip; i++) {
+    const sailing = v.trip.status === 'sailing';
+    sim.beginStep(h);
+    sim.endStep(h);
+    res.total += h;
+    if (sailing) {
+      res.time += h;
+      res.income += sim.income * h;
+      res.minStored = Math.min(res.minStored, sim.stored);
+      if (v.trip) { res.avgSupply += v.trip.supply; supN++; if (v.trip.ramp >= 1) res.minSpeed = Math.min(res.minSpeed, v.trip.speed); }
+    }
+    if (v.trip) res.drawn = v.trip.drawn;
+  }
+  res.arrived = !v.trip;
+  res.avgSupply /= Math.max(1, supN);
   return res;
 }

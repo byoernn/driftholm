@@ -1,9 +1,10 @@
-import { TUNING, type EnergyCircle, type KniffId } from '../config/tuning';
+import { TUNING, type DriveStage, type EnergyCircle, type KniffId } from '../config/tuning';
 import { windAt } from './wind';
 import { Belt } from './belt';
 import { socketBlocked } from './geometry';
 import { Progress, kniffCost, kniffTime, recordFindIn } from './progress';
 import { Vault } from './vault';
+import { Voyage } from './voyage';
 import { allowedOnSocket, atMaxCount, buildingStats, relicKey, typeCount, type BuildingType, type RelicKey, type Variant } from './types';
 
 /**
@@ -61,7 +62,20 @@ export interface MissionData {
   /** Restzeit der Phase (s, Simulationszeit) */
   timer: number;
   stats: { kills: number; escaped: number; lost: number; time: number };
+  /**
+   * M5 8.1: Nebenwelle (Hinterhalt) – solange gesetzt, laufen warning/attack ohne Missionsdaten (wavesDone, Statistik) zu ändern;
+   * danach kehrt die Phase nach `prev` zurück. dirOffset (Grad) und reward (Relikt-Schlüssel) aus dem Ereignis-Seed.
+   */
+  side?: SideWave | null;
+  /**
+   * M5 9: Passage (Mission 3) – Fahrzeit seit dem Ablegen (s), Ende der letzten Welle in Fahrzeit (s, −1 = noch keine), entfallene
+   * Wellen (1-basiert), gateT = Fahrzeit beim Erreichen des Tors (legt die Größe der Torwache fest, gateGrow; fehlt = noch nicht am
+   * Tor). Strecke und Tor-Zustand stehen in der Fahrt (voyage.trip).
+   */
+  passage?: { time: number; lastEnd: number; skipped: number[]; gateT?: number } | null;
 }
+
+export interface SideWave { kind: 'ambush'; dirOffset: number; reward: string; prev: MissionPhase; /** Etappe 3: Härte nach Streckenfortschritt (fehlt = travel.ambush.hpMul) */ hpMul?: number }
 
 /** Gleiter-Zustand im Speicherstand (M3 6/10) – die Flug-Logik liefert ein eigenes Arbeitspaket. */
 export interface GliderData {
@@ -165,7 +179,7 @@ export type SimEvent =
   /** M3.1 Nachbesserung (Lead C): Ruhe beginnt nach einer Welle, in der ein Kreis gedrosselt war (Hinweis „mehr Erzeuger bauen“) */
   | { kind: 'energyShort' }
   /** M4: Kniff gelernt (Welle, Fund, Debug), Werkbank-Auftrag begonnen/fertig/abgebrochen */
-  | { kind: 'kniffLearned'; id: KniffId; source: 'wave' | 'find' | 'debug' | 'migrate' }
+  | { kind: 'kniffLearned'; id: KniffId; source: 'wave' | 'find' | 'debug' | 'migrate' | 'event' }
   | { kind: 'kniffDone'; id: KniffId; level: number }
   | { kind: 'jobStart'; id: KniffId; level: number }
   | { kind: 'jobCancel'; id: KniffId; refund: number }
@@ -192,7 +206,8 @@ export interface DroppedRelic {
 }
 
 /** Fundort mit Weltposition (vom Aufrufer gesetzt, da abhängig von der Inselgeometrie). */
-export interface SpawnPoint { id: string; x: number; y: number; z: number; type: BuildingType; variant: Variant }
+/** M5: hidden = Fundort liegt auf einer Ankerinsel, die gerade nicht am Ankerplatz ist (nicht aufsammelbar) */
+export interface SpawnPoint { id: string; x: number; y: number; z: number; type: BuildingType; variant: Variant; hidden?: boolean }
 
 export interface EnergySnapshot {
   stored: number; capacity: number; income: number; drain: number; net: number; netSmoothed: number; wind: number; starved: boolean;
@@ -222,7 +237,7 @@ export class BaseSim {
   /** Fundorte mit Weltposition (für pickup) */
   spawns: SpawnPoint[] = [];
   /** M4 2.5: Kniff-Funde in der Welt (Weltposition der Rolle) – vom Spiel gesetzt, im Harness leer */
-  findPoints: { id: string; x: number; y: number; z: number; kniff: KniffId }[] = [];
+  findPoints: { id: string; x: number; y: number; z: number; kniff: KniffId; hidden?: boolean }[] = [];
   /** Bodenhöhe der Heimatinsel (für abgelegte Relikte); Standard 0 für Tests */
   groundAt: (x: number, z: number) => number = () => 0;
   stored = 0;
@@ -233,6 +248,8 @@ export class BaseSim {
   readonly progress = new Progress();
   /** M4 4: Truhenhaus-Fächer (gespeichert; nur mit fertigem Truhenhaus nutzbar) */
   readonly vault = new Vault();
+  /** M5: Reise – Wegpunkt, Fahrplan, Fahrt; der Antrieb ist ein Verbraucher im Kreis Wartung (endStep) */
+  readonly voyage = new Voyage();
   /** M4 8.3: gewonnene Missionen und Missions-Startstand (vollständiger Stand ohne missionStart/checkpoint) */
   missionsWon: string[] = [];
   missionStart: Record<string, unknown> | null = null;
@@ -330,6 +347,7 @@ export class BaseSim {
     this.belt.reset();
     this.progress.reset();
     this.vault.reset();
+    this.voyage.reset();
     this.missionsWon = [];
     this.missionStart = null;
     this.reserveOverride = { max: null, regen: null };
@@ -387,6 +405,8 @@ export class BaseSim {
     }
     const g = this.glider;
     if (this.progress.job && !this.progress.job.held) m = true;
+    // M5 4.2: Antrieb (Fahrt) im Kreis Wartung
+    if (this.voyage.driveActive) m = true;
     if (this.heartRepairing || g.state === 'rebuilding' || (g.state === 'docked' && this.gliderAtPad && g.hp < TUNING.glider.hp)) m = true;
     const cs = this.circles, r = this.lastReq;
     // wer im letzten Schritt Energie angefordert hat, hat offensichtlich einen Verbraucher (auch ohne Gebäude, z. B. Tests)
@@ -433,6 +453,16 @@ export class BaseSim {
   request(c: EnergyCircle, amount: number) { if (amount > 0) this.circles[CIRCLES.indexOf(c)].req += amount; }
 
   /** Vorrang setzen (wie Tippen); kostet nichts, wirkt sofort. */
+  /**
+   * Review R5: Hebel-Stufe setzen – wie der Vorrang eine Spielerentscheidung: der Checkpoint übernimmt sie („Welle wiederholen“,
+   * Neuladen im Kampf).
+   */
+  setDrive(stage: DriveStage) {
+    this.voyage.drive = stage;
+    const v = this.checkpoint?.voyage as { drive?: unknown } | undefined;
+    if (v && typeof v === 'object') v.drive = stage;
+  }
+
   setPriority(c: EnergyCircle): boolean {
     if (!CIRCLES.includes(c)) return false;
     // neue Schwellen: Vorwarnung Stufe 2 wieder scharf (die Lage ist neu, Spezifikation 6.4.2)
@@ -653,7 +683,7 @@ export class BaseSim {
   // ---------- M4: Kniffe und Werkbank ----------
 
   /** Kniff lernen (Welle, Fund, Debug). Gibt die gelernten Stufen zurück. */
-  learnKniff(id: KniffId, n = 1, source: 'wave' | 'find' | 'debug' | 'migrate' = 'debug'): number {
+  learnKniff(id: KniffId, n = 1, source: 'wave' | 'find' | 'debug' | 'migrate' | 'event' = 'debug'): number {
     const got = this.progress.learn(id, n);
     if (got > 0) this.events.push({ kind: 'kniffLearned', id, source });
     return got;
@@ -684,6 +714,70 @@ export class BaseSim {
     this.stored = Math.min(this.stored + refund, this.capacity);
     this.events.push({ kind: 'jobCancel', id: j.id, refund });
     return true;
+  }
+
+  /**
+   * M5 7.2 Fertigteil: nächste Stufe des Kniffs sofort fertig (ohne Energie und Zeit). Läuft gerade ein Auftrag desselben Kniffs,
+   * wird er beendet und `drawn` voll erstattet. Gibt die Erstattung zurück (−1 = keine ausbaubare Stufe).
+   */
+  finishKniffNow(id: KniffId): number {
+    if (this.progress.open(id) <= 0) return -1;
+    const j = this.progress.job;
+    let refund = 0;
+    if (j && j.id === id) { refund = j.drawn; this.progress.job = null; this.stored = Math.min(this.capacity, this.stored + refund); }
+    this.completeKniff(id, 1);
+    return refund;
+  }
+
+  /**
+   * M5 6.2 Bergegut: Relikt in den Gürtel, sonst als Funke in die Truhe; 'full' = beides voll (Aufrufer lässt es liegen bzw. legt
+   * es ab). (x, y, z): Startpunkt des Funkens.
+   */
+  giveSalvage(key: RelicKey, x: number, y: number, z: number): 'belt' | 'vault' | 'full' {
+    if (this.belt.canAdd(key)) { this.belt.add(key, 1); this.events.push({ kind: 'pickedUp', key }); return 'belt'; }
+    if (this.toVault(key, x, y, z)) return 'vault';
+    this.events.push({ kind: 'beltFull', key, spawn: null, reason: this.belt.fullReason(key) ?? 'slots', vaultFull: this.vaultSocket() >= 0 });
+    return 'full';
+  }
+
+  /** M5 7.2: Relikt abgeben (Händler) – erst aus dem Gürtel, dann aus der Truhe. */
+  takeRelic(key: RelicKey): boolean {
+    if (this.belt.count(key) > 0) return this.belt.remove(key, 1) === 1;
+    if (this.vault.count(key) > 0) return this.vault.remove(key, 1) === 1;
+    return false;
+  }
+
+  /** Bestand einer Relikt-Art in Gürtel + Truhe */
+  relicCount(key: RelicKey): number { return this.belt.count(key) + this.vault.count(key); }
+
+  /** Passt ein Relikt in Gürtel oder Truhe? */
+  canStore(key: RelicKey): boolean { return this.belt.canAdd(key) || (this.vaultSocket() >= 0 && this.vault.canAccept(key)); }
+
+  /** M5 8.2 Plünderung: Anteil des Speichers geht verloren (Guthaben anteilig). Gibt die Menge zurück. */
+  plunder(share: number): number {
+    const take = Math.max(0, Math.min(1, share)) * this.stored;
+    const k = this.stored > 1e-9 ? (this.stored - take) / this.stored : 0;
+    this.stored -= take;
+    for (const c of this.circles) c.credit *= k;
+    return take;
+  }
+
+  /**
+   * M5 QA F2: Plünderung mit festem Ziel `want` (E): nimmt bis zu `want` aus dem Speicher (Guthaben anteilig); fehlen mehr als
+   * `restMin` E, wird ersatzweise ein Relikt genommen – zuerst aus der Truhe, sonst aus dem Gürtel, jeweils die häufigste Art
+   * (Gleichstand: die billigere, also Kristall vor Glut). Gibt Energie und Relikt zurück (null = keins).
+   */
+  plunderLoot(want: number, restMin: number): { energy: number; relic: RelicKey | null } {
+    const take = Math.max(0, Math.min(want, this.stored));
+    const k = this.stored > 1e-9 ? (this.stored - take) / this.stored : 0;
+    this.stored -= take;
+    for (const c of this.circles) c.credit *= k;
+    let relic: RelicKey | null = null;
+    if (want - take > restMin) {
+      relic = commonestRelic(this.vault.slots) ?? commonestRelic(this.belt.slots);
+      if (relic && !(this.vault.count(relic) > 0 ? this.vault.remove(relic, 1) === 1 : this.belt.remove(relic, 1) === 1)) relic = null;
+    }
+    return { energy: take, relic };
   }
 
   /** M4 2.5: Fund-Kniff aufsammeln (einmalig je Fund). */
@@ -976,6 +1070,10 @@ export class BaseSim {
 
   /** Schritt 4 + 5: Bau und Reparatur (Kreis Wartung, automatische Aufträge im Kampf wartend), Abriss, Relikt-Rückkehr, Zeit, Bilanz, Kreise. */
   endStep(h: number) {
+    // M5 5.4: Zugsegel senkt den Antriebs-Bedarf (exakt 1 ohne Ausbau)
+    this.voyage.rateMul = this.progress.sailMul;
+    // M5 9.2: nach einer Niederlage hält die Insel (Stand für „Welle wiederholen“ kommt aus dem Checkpoint)
+    this.voyage.halted = this.mission.phase === 'lost';
     const hpRate = TUNING.build.repair.hpPerSec;
     // nach einer Niederlage läuft keine Auto-Wartung (auch keine im Kampf angelegten automatischen Aufträge)
     const lost = this.mission.phase === 'lost';
@@ -1027,8 +1125,12 @@ export class BaseSim {
         want += jobWant;
       }
     }
+    // M5 4.2: Antrieb als ausdrücklicher Verbraucher (auch im Kampf, mit dem Rang des Kreises); teilt die Einnahme mit Bau/Reparatur
+    const driveWant = this.voyage.driveWant(h);
+    want += driveWant;
     const paid = want > 0 ? this.draw('maintenance', want) : 0;
     const ratio = want > 0 ? paid / want : 0;
+    if (this.voyage.trip) { this.voyage.feed(driveWant * ratio, driveWant, h); this.voyage.step(h); }
     if (this.heartRepairing) {
       const got = heartWant * ratio;
       this.heartWaiting = got < heartWant - EPS;
@@ -1507,9 +1609,9 @@ export class BaseSim {
     const near = (x: number, y: number, z: number) => Math.hypot(px - x, pz - z) <= R.pickupRadius && Math.abs(py - y) <= R.pickupHeight;
     let n = 0;
     // M4 2.5: Kniff-Rollen – immer aufsammelbar (kein Gürtel nötig)
-    for (const f of this.findPoints) if (!this.progress.found.includes(f.id) && near(f.x, f.y, f.z)) { this.collectFind(f.id); n++; }
+    for (const f of this.findPoints) if (!f.hidden && !this.progress.found.includes(f.id) && near(f.x, f.y, f.z)) { this.collectFind(f.id); n++; }
     for (const sp of this.spawns) {
-      if (this.collected.has(sp.id) || !near(sp.x, sp.y, sp.z)) continue;
+      if (sp.hidden || this.collected.has(sp.id) || !near(sp.x, sp.y, sp.z)) continue;
       if (this.collect(sp.id, sp.type, sp.variant) === 'ok') n++;
     }
     for (let i = this.dropped.length - 1; i >= 0; i--) {
@@ -1610,4 +1712,14 @@ export class BaseSim {
   completeDemolitions() {
     for (const s of this.sockets) if (s.state === 'demolishing') this.finishDemolish(s);
   }
+}
+
+/** M5 QA F2: häufigste Relikt-Art eines Fachs (Gleichstand: Kristall vor Glut, dann vordere Stelle); null = leer */
+export function commonestRelic(slots: readonly ({ key: RelicKey; n: number } | null)[]): RelicKey | null {
+  let best: { key: RelicKey; n: number } | null = null;
+  for (const s of slots) {
+    if (!s || s.n <= 0) continue;
+    if (!best || s.n > best.n || (s.n === best.n && best.key.endsWith(':glut') && s.key.endsWith(':crystal'))) best = s;
+  }
+  return best ? best.key : null;
 }

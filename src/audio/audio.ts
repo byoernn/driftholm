@@ -46,6 +46,8 @@ export class Sfx {
   private propFilter: BiquadFilterNode | null = null;
   /** Fahrtwind-Anteil 0..1 (lauter Wind mit Gleiter-Tempo) */
   private flightWind = 0;
+  /** M5 4.3: Fahrtwind-Zuschlag (Pegel, 0 = steht) */
+  private travelWind = 0;
   private gunVariant = 0;
   /** Gleiter-Propeller hörbar (Tests) */
   propeller = false;
@@ -185,6 +187,7 @@ export class Sfx {
     let g = A.windGainMin + (A.windGainMax - A.windGainMin) * k;
     // Gleiter: Fahrtwind wird mit dem Tempo lauter und heller
     g += this.flightWind * A.gliderWindGain;
+    g += this.travelWind;
     if (this.slow) g *= Math.pow(10, A.slowWindDb / 20);
     this.windGain.gain.setTargetAtTime(g, this.ctx.currentTime, 0.5);
     this.windFilter?.frequency.setTargetAtTime(360 + 200 * k + 700 * this.flightWind, this.ctx.currentTime, 0.8);
@@ -557,6 +560,44 @@ export class Sfx {
       this.tone(this.fx, t, 'sine', 60, 45, 0.16, 0.22);
       this.tone(this.fx, t + 0.22, 'sine', 55, 42, 0.18, 0.16);
     });
+  }
+
+  /** M5 4.3: Windrauschen steigt mit der Fahrt (speed m/s). Nur bei spürbarer Änderung neu setzen. */
+  setTravelWind(speed: number) {
+    const W = TUNING.audio.travelWindGain;
+    const g = W.min + (W.max - W.min) * Math.max(0, Math.min(1, speed / W.atSpeed));
+    if (Math.abs(g - this.travelWind) > 0.01 || (g === 0 && this.travelWind !== 0)) { this.travelWind = g; this.setWind(this.windLevel); }
+  }
+
+  /** M5 4.3: Taue knarzen beim Ab-/Anlegen (eigener Klang: zwei gezogene, gefilterte Sägezahn-Töne). */
+  ropeCreak() {
+    if (!this.ctx || !this.gate('rope')) return;
+    this.voice(0.6, () => {
+      const ctx = this.ctx!, t = ctx.currentTime, p = this.pitch;
+      for (const [d, f0, f1] of [[0, 140, 110], [0.35, 120, 95]] as const) {
+        const o = ctx.createOscillator(); o.type = 'sawtooth';
+        o.frequency.setValueAtTime(f0 * p, t + d); o.frequency.linearRampToValueAtTime(f1 * p, t + d + 0.4);
+        const f = ctx.createBiquadFilter(); f.type = 'bandpass'; f.frequency.value = 700 * p; f.Q.value = 6;
+        const g = ctx.createGain(); g.gain.setValueAtTime(0.0001, t + d); g.gain.linearRampToValueAtTime(0.07, t + d + 0.08); g.gain.exponentialRampToValueAtTime(0.0008, t + d + 0.45);
+        o.connect(f).connect(g).connect(this.fx); o.start(t + d); o.stop(t + d + 0.5);
+        this.collect?.push(o);
+      }
+    });
+  }
+
+  /** M5 6.2 Fanghaken: Seil-Klack (kurzer Holz-Tock + gespannter, hochgleitender Ton). */
+  snagClack() {
+    const ctx = this.ctx; if (!ctx) return;
+    const t = ctx.currentTime, p = this.pitch;
+    this.noiseBurst(this.fx, t, 0.05, 'bandpass', 2400 * p, 1600 * p, 5, 0.4);
+    this.tone(this.fx, t + 0.02, 'triangle', 330 * p, 520 * p, 0.12, 0.12, 0.003);
+  }
+
+  /** M5 7.2 Handel: zwei helle Messing-Klicks (Münzwaage). */
+  tradeClink() {
+    const ctx = this.ctx; if (!ctx) return;
+    const t = ctx.currentTime, p = this.pitch;
+    for (const [d, f] of [[0, 1480], [0.07, 1980]] as const) this.tone(this.ui, t + d, 'sine', f * p, f * p, 0.16, 0.07, 0.002);
   }
 
   /** Knarzen der ganzen Insel (Herz unter lowWarn). */

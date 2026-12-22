@@ -2,6 +2,12 @@
  * Alle Spielwerte an einem Ort. Einheiten: Meter, Sekunden, Grad (wo angegeben).
  * Änderungen nach Playtests hier vornehmen – nie als Magic Numbers im Code.
  */
+/**
+ * Mooszahn: Seed, Radius, Plateau, Tiefe, kürzester Kante-zu-Kante-Abstand zur Heimatinsel (m), Höhe relativ zur Heimatinsel
+ * (negativ = tiefer). Gemeinsam für neighborIsland und die Ankerinsel von Wegpunkt A (M5 4.5: bitgleich).
+ */
+const MOOSZAHN = { seed: 41, radius: 12, plateau: 1.0, depth: 14, edgeGap: 12, yOffset: -4 } as const;
+
 export const TUNING = {
   physics: {
     fixedStep: 1 / 60,
@@ -551,6 +557,8 @@ export const TUNING = {
       regen: { name: 'Schnelles Aufziehen', levels: 1, cost: [40], time: [10], perLevel: 0.1 },
       windmill: { name: 'Zweiter Flügelkranz', levels: 1, cost: [60], time: [12], mul: 1.25 },
       generator: { name: 'Druckkessel', levels: 1, cost: [60], time: [12], income: 0.6, capacity: 50 },
+      /** M5 5.4: Antriebs-Bedarf × (1 − rateCut · Stufen) */
+      sail: { name: 'Zugsegel', levels: 2, cost: [30, 50], time: [8, 10], rateCut: 0.2 },
     },
     jobsAtOnce: 1,
     holdInCombat: true,
@@ -688,6 +696,8 @@ export const TUNING = {
     propHzMax: 150,
     propGain: 0.07,
     gliderWindGain: 0.22,
+    /** M5 4.3: Fahrtwind – Zuschlag zum Wind-Ambiente steigt linear bis atSpeed m/s auf max */
+    travelWindGain: { min: 0, max: 0.35, atSpeed: 12 },
   },
   /** Zeitsteuerung (Spezifikation 6) */
   time: {
@@ -761,19 +771,167 @@ export const TUNING = {
       { id: 'N1', island: 'neighbor', r: 3, angleDeg: 0, building: 'pylon', variant: 'crystal' },
       { id: 'N2', island: 'neighbor', r: 6, angleDeg: 120, building: 'turret', variant: 'glut' },
       { id: 'N3', island: 'neighbor', r: 7, angleDeg: 240, building: 'windmill', variant: 'crystal' },
+      // M5 10: Rast-Relikte auf den Ankerinseln von Lichtbank (B) und Gratwacht (C) – relativ zur jeweiligen Inselmitte
+      { id: 'B1', island: 'B', r: 3, angleDeg: 40, building: 'windmill', variant: 'crystal' },
+      { id: 'C1', island: 'C', r: 4, angleDeg: 200, building: 'generator', variant: 'crystal' },
     ],
   },
+  /** Mooszahn (M2 4.1) – seit M5 die Ankerinsel von Wegpunkt A (travel.nodes[0].anchor, dieselben Werte) */
   neighborIsland: {
-    seed: 41,
-    radius: 12,
-    plateau: 1.0,
-    depth: 14,
-    /** Richtung von der Heimatinselmitte (Grad, atan2(z, x)) */
+    ...MOOSZAHN,
+    /** Richtung von der Heimatinselmitte (Grad, atan2(z, x)) – zugleich der Ankerplatz (travel.dock.angleDeg) */
     angleDeg: 135,
-    /** kürzester Kante-zu-Kante-Abstand entlang der Verbindungslinie */
-    edgeGap: 12,
-    /** Höhe relativ zur Heimatinsel (negativ = tiefer) */
-    yOffset: -4,
+  },
+  /**
+   * M5 – Reisen (docs/specs/M5-reisen.md). Himmelskarte, Fahrt, Ankerplatz. Strecken m, Zeiten s Simulationszeit, Winkel Grad
+   * (atan2(z, x)). Die Heimatinsel bleibt im Ursprung; bewegt wird die Welt (nur Darstellung) und die Ankerinsel.
+   */
+  travel: {
+    /** Karte (3.2–3.5): Tafelmaße Desktop, Kartenanteil, Nieten (px), Tippfelder, Rundung der Schätzung (E, s) */
+    map: {
+      widthMax: 960, heightMax: 560, widthShare: 0.8, mapShare: 0.7, nodePx: 18, nodePxTouch: 22, nodeHitPx: 44, minNodeGapPx: 56,
+      confirmHeightPx: 48, closePx: 40, edgePx: 8, infoMinPx: 210, gapPx: 8, roundEnergy: 5, roundTime: 5,
+      /** Kartenkoordinaten der Wegpunkte (travel.nodes[].map) laufen über 0..spanX × 0..spanY; Innenrand der Kartenfläche (px) */
+      spanX: 100, spanY: 60, padPx: 26,
+      /** L1: bei offener Karte zurückgehaltene Toasts (höchstens so viele, älteste fallen weg); Hinweisband im Infofeld (s) */
+      heldToasts: 4, alertTime: 6,
+    },
+    /** Wegpunkte (Tabelle 10). anchor: Ankerinsel (Seed, Radius, Plateau, Tiefe, Kantenabstand, Höhe); A = bisherige Nachbarinsel */
+    nodes: [
+      { id: 'A', name: 'Mooszahn', kind: 'mission', mission: 'm1', map: { x: 10, y: 30 }, anchor: MOOSZAHN },
+      { id: 'B', name: 'Lichtbank', kind: 'rest', map: { x: 32, y: 14 }, anchor: { seed: 57, radius: 8, plateau: 1.0, depth: 10, edgeGap: 12, yOffset: -3 } },
+      { id: 'C', name: 'Gratwacht', kind: 'rest', map: { x: 32, y: 46 }, anchor: { seed: 63, radius: 9, plateau: 1.0, depth: 12, edgeGap: 12, yOffset: -5 } },
+      { id: 'D', name: 'Sturmkante', kind: 'mission', mission: 'm2', map: { x: 56, y: 30 }, anchor: { seed: 71, radius: 10, plateau: 1.2, depth: 24, edgeGap: 14, yOffset: -2 } },
+      { id: 'E', name: 'Stille Bucht', kind: 'rest', map: { x: 82, y: 30 }, anchor: { seed: 83, radius: 11, plateau: 0.8, depth: 14, edgeGap: 12, yOffset: -4 } },
+      { id: 'F', name: 'Sturmgürtel', kind: 'locked', map: { x: 96, y: 12 }, anchor: null },
+    ] as readonly TravelNodeDef[],
+    /** Teilstücke (5.1): Länge m, Kurs (nur Darstellung), Gegend; mission = Passage (ohne umgesetzte Mission: „folgt“) */
+    legs: [
+      { id: 'A-B', a: 'A', b: 'B', length: 640, heading: 20, region: 'cloudbank', pool: { wreck: 3, calm: 1 } },
+      { id: 'A-C', a: 'A', b: 'C', length: 720, heading: 340, region: 'ridge', pool: { trader: 2, ambush: 2 } },
+      { id: 'B-C', a: 'B', b: 'C', length: 480, heading: 270, region: 'crosswind', pool: { wreck: 1, trader: 1, ambush: 1 } },
+      { id: 'B-D', a: 'B', b: 'D', length: 800, heading: 350, region: 'ridgeRaiders', pool: { ambush: 2, trader: 1, wreck: 1 } },
+      { id: 'C-D', a: 'C', b: 'D', length: 600, heading: 30, region: 'cloudbankDrift', pool: { wreck: 2, trader: 1 } },
+      { id: 'D-E', a: 'D', b: 'E', length: 1100, heading: 0, region: 'passage', mission: 'm3' },
+      { id: 'E-F', a: 'E', b: 'F', length: 0, heading: 0, region: 'locked', locked: true },
+    ] as readonly TravelLegDef[],
+    /** Gegend-Texte (Kartenzeichen: feather = Treibgut-Feder, lantern = Laterne + Bolzen, wind, arch, lock) */
+    regions: {
+      cloudbank: { label: 'Wolkenbank', hint: 'ruhige Luft, Treibgut gesichtet', icon: 'feather' },
+      cloudbankDrift: { label: 'Wolkenbank', hint: 'Treibgut gesichtet', icon: 'feather' },
+      ridge: { label: 'Grat', hint: 'Handelsroute, Räuber gesichtet', icon: 'lantern' },
+      ridgeRaiders: { label: 'Grat', hint: 'Räuber gesichtet', icon: 'lantern' },
+      crosswind: { label: 'Querwind', hint: 'wechselhaft', icon: 'wind' },
+      passage: { label: 'Passage', hint: 'Mission 3 · Fahrt unter Beschuss', icon: 'arch' },
+      /** QA F9: Gegend `<region>Done` gilt nach dem Sieg in der Mission des Teilstücks */
+      passageDone: { label: 'Passage', hint: 'befahren · ruhige Fahrt', icon: 'arch' },
+      locked: { label: 'Gesperrt', hint: 'folgt', icon: 'lock' },
+    } as Record<string, { label: string; hint: string; icon: string }>,
+    /**
+     * Fahrplan (5.2): je Teilstück Los nach `legs[].pool`, eventAt gleichverteilt, Seed im Testmodus testSeed. Regeln je einfachem
+     * Weg A→D (`paths`): ≥ minWreckPerPath Wracks, ≤ maxAmbushPerPath Hinterhalte; jede Art ≥ 1× im Plan. Verletzt → neu ziehen
+     * (höchstens maxTries), danach `fallback`.
+     */
+    plan: {
+      eventAtMin: 0.35, eventAtMax: 0.65, testSeed: 1, maxTries: 128, maxAmbushPerPath: 1, minWreckPerPath: 1,
+      fallback: { 'A-B': 'wreck', 'A-C': 'trader', 'B-C': 'ambush', 'B-D': 'wreck', 'C-D': 'wreck' } as Partial<Record<LegId, TravelEventKind>>,
+      paths: [['A-B', 'B-D'], ['A-C', 'C-D'], ['A-B', 'B-C', 'C-D'], ['A-C', 'B-C', 'B-D']] as readonly (readonly LegId[])[],
+      /**
+       * Beidrehen (5.3): Bremsen s; Toast-Texte je Art. Darstellung: Besucher (Wrack/Floß) fährt aus approach m heran (in dockTime),
+       * zweiter Glockenschlag nach bellGap s; Plünderungs-Funkenstrom plunderFx s mit plunderFxRate Durchläufen je s
+       */
+      heaveTime: 6, approach: 120, bellGap: 0.7, plunderFx: 1.5, plunderFxRate: 2.3,
+      heaveToast: { wreck: 'Insel dreht bei – ein Wrack treibt heran', trader: 'Insel dreht bei – ein Krämerfloß legt an', ambush: 'Insel dreht bei – Hinterhalt!' } as Record<string, string>,
+    },
+    /**
+     * Wrack (6.2): Insel (Seed aus dem Ereignis), Kantenabstand/Höhe wie Ankerinseln; Deck-Kisten (Abstand von der Wrackmitte m,
+     * Winkel-Streuung), Treibgut (Lage relativ zur Heimatinselmitte, Höhe relativ zur Inselkante); erstes Wrack: Kniff-Rolle.
+     * leaveTime: Wrack treibt nach dem Weiterfahren so lange ab (s, nur Darstellung).
+     */
+    wreck: {
+      radius: 6, plateau: 0.6, depth: 6, edgeGap: 10, yOffset: -3,
+      deckCount: 2, deckPool: ['windmill:glut', 'generator:glut', 'turret:glut', 'pylon:glut'] as readonly string[], deckR: 2.6,
+      driftCount: 2, driftDist: [40, 75] as readonly number[], driftHeight: [-8, 22] as readonly number[], driftSectorDeg: 70,
+      driftMinGap: 15, padClearDeg: 20, beamRange: 220, firstWreckKniff: 'sail' as KniffId, firstWreckGlut: 1,
+      driftPool: ['windmill:glut', 'generator:glut', 'turret:glut', 'pylon:glut'] as readonly string[],
+      leaveTime: 10, bobAmp: 0.25, bobFreq: 0.35,
+    },
+    /**
+     * Händler (7): Planke dockGap m an der Kante, Reichweite des Kontextknopfs (m vom Planken-Ende), Preise (E), Grenzen je Besuch.
+     * Das Floß ist eine kleine Plattform (Radius raftRadius m), Planke plankLength m lang.
+     */
+    trader: {
+      dockGap: 0.6, interactRange: 3, sellCrystal: 20, sellGlut: 35, sellMax: 3,
+      buyPool: ['turret:glut', 'pylon:glut', 'generator:glut', 'windmill:glut'] as readonly string[], buyGlut: 60, partPrice: 1,
+      noLoopFactor: 1.6, maxRows: 6, raftRadius: 3.2, plankLength: 2.2, yOffset: -0.9,
+    },
+    /**
+     * Hinterhalt (8): Vorwarnung/Angriff (s), Gruppen (Richtung relativ, + dirOffset aus dem Ereignis-Seed), Belohnung, Plünderung
+     * (Herz-Anteil, Speicher-Anteil), Weiterfahrt nach resumeDelay s. wave: Wellen-Kennung der Nebenwelle im Kampf-Modul.
+     */
+    ambush: {
+      warningTime: 10, attackTimeout: 120,
+      // Etappe 3 (Leitentscheidung V4/V5, Designer-Freigabe): Hauptgruppe 8 S + 4 B aus der schwächsten Richtung, nach 15 s 6 S + 3 B
+      // 40° daneben; Härte 1,2 (+0,05 je befahrenem Teilstück, höchstens 3) – vorher 6 S / 4 S + 1 B, Härte 1, Drehung per Los
+      groups: [{ t: 0, dir: 0, swarmers: 8, bombers: 4 }, { t: 15, dir: 40, swarmers: 6, bombers: 3 }] as readonly WaveGroupDef[],
+      dirOffsets: [0, 45, 90, 135, 180, 225, 270, 315] as readonly number[], hpMul: 1.2,
+      /**
+       * Etappe 3 (Leitentscheidung V4/V5): Anflug aus der am schwächsten verteidigten Richtung (Abwehr-Gewicht je Bauart, cos-gewichtet;
+       * mainDir = Gruppen-Richtung, die dorthin zeigt), Gleichstand ± tie → näher am Heck. Härte steigt je befahrenem Teilstück.
+       */
+      weakSide: { mainDir: 0, tie: 0.05, glutMul: 1.5, weights: { turret: 1, pylon: 0.5 } as Record<string, number> },
+      hpPerLeg: 0.05, hpLegs: 3,
+      rewards: [{ kind: 'energy', amount: 30 }] as readonly WaveReward[],
+      rewardPool: ['turret:glut', 'pylon:glut', 'windmill:glut'] as readonly string[],
+      plunderAt: 0.2, plunderShare: 0.4, resumeDelay: 5, wave: 100,
+      /**
+       * QA-Nachbesserung F2: plunderShare bezieht sich auf den Speicher bei Angriffsbeginn. Fehlen beim Plündern mehr als
+       * plunderRestMin E, nehmen die Räuber ersatzweise ein Relikt (Truhe vor Gürtel, die häufigste Art; bei Gleichstand die billigere).
+       */
+      plunderRestMin: 1,
+      /** Belohnungs-Relikt neben dem Herzstein: Winkel (Grad) */
+      rewardAngleDeg: 200,
+    },
+    /** M5 3.1/5.4: Steuerpult an der Herzstein-Wiege (lokal zur Wiege, vor Skalierung) – Mast trägt das Zugsegel */
+    helm: { x: -1.9, z: 1.0, yawDeg: 30, mastHeight: 3.2, wheelSpin: 0.6 },
+    /** Antrieb (4.2): Stufen (Geschwindigkeit voll versorgt m/s, Bedarf E/s), Beschleunigen/Bremsen (s), Kreis */
+    drive: {
+      drift: { speed: 4, rate: 0 }, cruise: { speed: 8, rate: 1.0 }, full: { speed: 12, rate: 3 },
+      default: 'cruise' as DriveStage, accelTime: 6, decelTime: 6, unlockMission: 'm3', circle: 'maintenance' as EnergyCircle,
+      /**
+       * M5 9.4 Fahrthebel: Namen der Stufen, Toast nach dem Umschalten (s, Echtzeit), HUD-Maße (Desktop-Symbol, Touch-Tippfeld px);
+       * Touch-Lage unter dem Pause-Knopf links neben der Weiche (left/top px, ≥ gapPx zur Weiche).
+       */
+      names: { drift: 'Treiben', cruise: 'Fahrt', full: 'Volle Fahrt' } as Record<DriveStage, string>,
+      toastTime: 1.2, deskPx: 28, touchPx: 44, touchLeftPx: 14, touchTopPx: 64, gapPx: 6,
+      /** QA-Nachbesserung F3: Ankunfts-/Tor-Schätzung rechnet mit mindestens dieser Geschwindigkeit (m/s; Schutz gegen 0) */
+      etaMinSpeed: 1,
+    },
+    /**
+     * Ankerplatz (4.5): Ablegen/Anlegen (s), Collider ab Kantenabstand colliderDrop m, Ankerinsel sichtbar bis spawnDistance m,
+     * Richtung angleDeg. approachMaxDeg: Anfahrt/Abfahrt der Ankerinsel weicht höchstens so weit von der radialen Richtung des
+     * Ankerplatzes ab – so kreuzt keine Ankerinsel die Heimatinsel (Umsetzungsnotiz).
+     */
+    dock: { undockTime: 8, dockTime: 8, colliderDrop: 40, spawnDistance: 400, angleDeg: 135, approachMaxDeg: 75 },
+    /**
+     * Darstellung (4.3). cloudWrap: Umlaufkasten der Wolkenbänke und fernen Inseln (m; 1800 statt 1200: alle heutigen Wolkenbänke
+     * liegen ≤ 740 m weit und damit außerhalb der Randzone – beim ersten Verschieben springt und schrumpft nichts; Umsetzungsnotiz),
+     * wrapFade: Ein-/Ausblenden am Kastenrand (m, über die Größe). Ferne Inseln: die vorhandenen aus sky.ts ziehen mit (keine neuen
+     * Formen, keine Collider). streaks: Windlinien (eine InstancedMesh), sichtbar ab minSpeed m/s.
+     */
+    visual: {
+      cloudScrollMul: 1.0, cloudWrap: 1800, wrapFade: 150,
+      streaks: { count: 40, countTouch: 20, minSpeed: 6, length: 7, area: 70, height: [-6, 22] as readonly number[] },
+      apparentWindMix: 0.5,
+      /** M5 3.4/9.6: Passage-Kulisse – Felsnadeln unter der Insel (Spitzen ≤ tipMax relativ zur Kante, seitlich side m) und Torfelsen */
+      passage: {
+        needles: 36, needlesTouch: 20, seed: 4242, span: 420, side: [90, 160] as readonly number[], tipMax: -22, tipSpread: 14,
+        height: [40, 90] as readonly number[], thickness: 0.14, color: '#6d6474',
+        gateColor: '#a08c7c', gateWidth: 9, gateBottom: -70, gateTop: 30, gateSide: 70, gateOpenDist: 40, gateOpenTime: 4,
+      },
+      /** M5 9.6: Wasserfall der Stillen Bucht (Winkel relativ zur Richtung Heimatinsel, Grad) */
+      waterfall: { node: 'E' as NodeId, offsetDeg: 25, width: 3.2, drop: 30, color: '#cfeaf6' },
+    },
   },
   save: {
     /**
@@ -781,7 +939,8 @@ export const TUNING = {
      * Version 2 (Gürtel, abgelegte Relikte, Reparatur) und 1 werden migriert.
      */
     key: 'driftholm.save.v1',
-    version: 4,
+    /** M5 11: Version 5 = Version 4 + Reise (voyage); v4 wird migriert */
+    version: 5,
     /** Migration v1: überzählige Relikt-Arten werden im Kreis mit diesem Radius um den Spawnpunkt abgelegt (m) */
     migrateDropRadius: 3,
     /**
@@ -957,7 +1116,7 @@ export const TUNING = {
    * M4 8 – Missionsfolge. m1 nutzt `waves` (Ruhezeiten, Liste); m2 „Sturmkante“ eigene Liste, Vorwarnung/Timeout wie `waves`.
    */
   missions: {
-    order: ['m1', 'm2'] as readonly MissionId[],
+    order: ['m1', 'm2', 'm3'] as readonly MissionId[],
     m1: { name: 'Erste Wacht', victoryTitle: 'Die Insel hält stand' },
     m2: {
       name: 'Sturmkante',
@@ -988,6 +1147,38 @@ export const TUNING = {
           rewards: [{ kind: 'kniff', id: 'stack' }, { kind: 'relic', key: 'hailTower:glut' }], hpMul: 1.3,
         },
       ] as readonly WaveDef[],
+    },
+    /**
+     * M5 9 – Mission 3 „Schleierpass“: Passage D–E, Fahrt unter Beschuss. Wellen nach Fahrzeit (`at`, s seit dem Ablegen; Vorwarnung
+     * warningTime s vorher), fällige Welle wartet bis Wellenende + minGap; Tor bei gateAt m (Insel bremst gateBrake s, noch nicht
+     * begonnene Wellen entfallen), dann Torwelle `gate`, danach die letzten Meter bis E. Antriebs-Bedarf in der Passage × passWindMul.
+     * Richtungen relativ zum Kurs (0° = von vorn, 180° = von hinten). driveHintTime: einmaliger Hebel-Hinweis (s, Echtzeit).
+     * Balance Fahrthebel (M5 25): Strecke 1100 m, Tor bei 950 m, Wellen 35/120/160/200 s (W5 entfällt, QA-Nachbesserung); drehen in der Passage alle Übrigen einer
+     * Welle schon ab, ist sie vorbei. Die Torwache wächst mit der Fahrzeit (gateGrow).
+     */
+    m3: {
+      name: 'Schleierpass',
+      victoryTitle: 'Durch den Schleier',
+      length: 1100, gateAt: 950, passWindMul: 5, minGap: 10, warningTime: 15, attackTimeout: 180, gateBrake: 6, driveHintTime: 5,
+      list: [
+        { at: 35, groups: [{ t: 0, dir: 180, swarmers: 8, bombers: 0 }], rewards: [{ kind: 'energy', amount: 20 }] },
+        { at: 120, groups: [{ t: 0, dir: 150, swarmers: 6, bombers: 0 }, { t: 10, dir: 210, swarmers: 4, bombers: 0 }], rewards: [{ kind: 'energy', amount: 20 }] },
+        { at: 160, groups: [{ t: 0, dir: 120, swarmers: 8, bombers: 1 }, { t: 15, dir: 240, swarmers: 6, bombers: 1 }], rewards: [{ kind: 'relic', key: 'turret:glut' }] },
+        // QA-Nachbesserung (Abschnitt 26): Welle 5 entfällt – auch „Treiben“ kämpft W4 bis ans Tor (W4 endet bei Ankunft am Tor,
+        // 10/10); ihre Belohnung, der Glut-Schildpylon, kommt mit Welle 4, der letzten regelmäßig erreichten Welle
+        { at: 200, groups: [{ t: 0, dir: 90, swarmers: 8, bombers: 2 }, { t: 15, dir: 270, swarmers: 8, bombers: 2 }], rewards: [{ kind: 'energy', amount: 30 }, { kind: 'relic', key: 'pylon:glut' }], hpMul: 1.15 },
+      ] as readonly WaveDef[],
+      gate: {
+        // M5 25: Torwache lauert an den Torfelsen (Anflug 130 m statt 220 m), Grundbesetzung 18 – mit den Verfolgern höchstens 24
+        groups: [{ t: 0, dir: 0, swarmers: 4, bombers: 6, dist: 130 }, { t: 5, dir: 330, swarmers: 2, bombers: 6, dist: 130 }],
+        rewards: [{ kind: 'kniff', id: 'sail' }, { kind: 'relic', key: 'generator:glut' }], hpMul: 1.5,
+      } as WaveDef,
+      /**
+       * Leitentscheidung „Verfolger holen auf“ (13.6, 25): Die Torwache wächst mit der Fahrzeit bis zum Tor. Ab `from` s je `every` s
+       * eine Stufe (höchstens `max`); je Stufe kommen `swarmers`/`bombers` in einer Verfolger-Gruppe (Richtung `dir`, `t` s nach
+       * Beginn der Torwelle) dazu, Härte + `hpPer`. Grundbesetzung + max Stufen ≤ combat.maxEnemies (nie mehr als 24 zugleich).
+       */
+      gateGrow: { from: 95, every: 12, max: 6, dir: 180, t: 10, dist: 130, swarmers: 0, bombers: 1, hpPer: 0.04 },
     },
   },
   /** Kampf: Grenzen, Automatik-Türme, Rückmeldung (Spezifikation 5, 8, 12) */
@@ -1077,6 +1268,8 @@ export const TUNING = {
       hit: { n: 4, speed: 6 }, boltImpact: { n: 3, speed: 5 },
       killFire: { swarmerSpeed: 9, bomberSpeed: 14 }, killCold: { swarmer: 4, bomber: 8, speed: 6 },
       bombFire: { speed: 10 }, bombWood: { n: 6, speed: 7 }, buildingWood: { n: 14, speed: 8, up: 1.5 },
+      /** M5 QA F1: verpuffende Bombe/Bolzen nach der Plünderung (Rauch-Teilchen je Bombe/Bolzen, Funken, Tempo) */
+      fizzle: { bomb: 5, bolt: 2, sparks: 3, speed: 2.5 },
     },
     /** Gruppen-Pfeil der Vorwarnung zielt auf diese Höhe (m); Bedienelemente (Touch) für Marker so oft neu vermessen (s, Echtzeit) */
     groupMarkerHeight: 30,
@@ -1101,6 +1294,8 @@ export const TUNING = {
     padLength: 6,
     padWidth: 1.2,
     padClearRadius: 5,
+    /** M5 6.2 Fanghaken: Treibgut hängt sich an, wenn die Gleitermitte näher als radius m kommt; höchstens max; Rückkehr s */
+    snag: { radius: 3.5, max: 2, returnTime: 4, ropeDrop: 2.2, ropeGap: 1.1, returnArc: 3 },
     /** Liegeplatz: Gleitermitte so weit vom Fußpunkt entlang des Stegs (m), Höhe der Gleitermitte über den Planken (m) */
     dockOffset: 1.8,
     rideHeight: 0.7,
@@ -1263,6 +1458,8 @@ export const TUNING = {
     maxPixelRatioTouch: 1.5,
     shadowMapSize: 2048,
     shadowMapSizeTouch: 1024,
+    /** M5 3.1: bei offener Himmelskarte zeichnet die Szene auf Touch-Geräten nur jedes n-te Bild */
+    mapFrameSkip: 2,
   },
   debug: {
     /** Glättung der FPS-Anzeige (Anteil pro Frame) */
@@ -1279,10 +1476,21 @@ export type EnergyCircle = 'defense' | 'shield' | 'maintenance';
 export type AutoLevel = 'normal' | 'strong' | 'off';
 
 /** Welle der Mission (Spezifikation M3 4.2): Gruppen mit Zeitversatz (s nach Angriffsbeginn), Richtung (Grad) und Inhalt. */
-export interface WaveGroupDef { t: number; dir: number; swarmers: number; bombers: number }
+/** dist (M5 25): Anflug-Entfernung dieser Gruppe (m; Standard waves.spawnDistance) – die Torwache lauert näher an den Torfelsen */
+export interface WaveGroupDef { t: number; dir: number; swarmers: number; bombers: number; dist?: number }
 /** M4: Kniff-IDs (Spezifikation M4 2.2) */
-export type KniffId = 'beltSlot' | 'stack' | 'reserve' | 'regen' | 'windmill' | 'generator';
-export type MissionId = 'm1' | 'm2';
+export type KniffId = 'beltSlot' | 'stack' | 'reserve' | 'regen' | 'windmill' | 'generator' | 'sail';
+export type MissionId = 'm1' | 'm2' | 'm3';
+/** M5: Wegpunkte, Teilstücke, Fahrtstufen, Ereignisarten */
+export type NodeId = 'A' | 'B' | 'C' | 'D' | 'E' | 'F';
+export type LegId = 'A-B' | 'A-C' | 'B-C' | 'B-D' | 'C-D' | 'D-E' | 'E-F';
+export type DriveStage = 'drift' | 'cruise' | 'full';
+export type TravelEventKind = 'wreck' | 'trader' | 'ambush' | 'calm';
+export interface AnchorDef { seed: number; radius: number; plateau: number; depth: number; edgeGap: number; yOffset: number }
+export interface TravelNodeDef { id: NodeId; name: string; kind: 'mission' | 'rest' | 'locked'; mission?: string; map: { x: number; y: number }; anchor: AnchorDef | null }
+export interface TravelLegDef { id: LegId; a: NodeId; b: NodeId; length: number; heading: number; region: string; mission?: string; locked?: boolean; pool?: Partial<Record<TravelEventKind, number>> }
+/** Relikt-Fundort: island 'home' = Heimatinsel, 'neighbor' = Mooszahn (Ankerinsel von A), sonst Ankerinsel des Wegpunkts */
+export interface RelicSpawnDef { id: string; island: 'home' | 'neighbor' | NodeId; r: number; angleDeg: number; building: string; variant: string }
 export interface KniffFindDef {
   id: string; island: 'home' | 'neighbor';
   ledge: { deg: number; below: number; radius: number; inset: number; thickness: number; wallThickness: number; wallMargin: number; wallTopDrop: number; notchHalfDeg: number } | null;
@@ -1294,4 +1502,5 @@ export type WaveReward =
   | { kind: 'reserve'; amount: number }
   | { kind: 'kniff'; id: KniffId };
 /** hpMul (M4 Nachmessung): Trefferpunkte aller Gegner dieser Welle × hpMul (Standard 1) – „Sturm-Härte“ der Sturmkante */
-export interface WaveDef { groups: readonly WaveGroupDef[]; rewards: readonly WaveReward[]; hpMul?: number }
+/** at (M5 9.3): Passagen-Welle beginnt (Angriff) at s nach dem Ablegen */
+export interface WaveDef { groups: readonly WaveGroupDef[]; rewards: readonly WaveReward[]; hpMul?: number; at?: number }

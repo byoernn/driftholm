@@ -127,3 +127,27 @@ export async function visibleRects(page: Page, sels: string[]): Promise<Rect[]> 
     return out;
   }, sels);
 }
+
+/** M5 Etappe 3 (m5-m3*.spec.ts): Mission 1 und 2 gewonnen, Insel liegt an der Sturmkante (D), freies Spiel, Speicher voll */
+export async function m2Won(page: Page) {
+  await call(page, 'startWave', 5, { skipWarning: true });
+  await adv(page, 2);
+  await finishWave(page);
+  await adv(page, 2);
+  expect(await call(page, 'victoryChoice', 'continue')).toBe(true);
+  await call(page, 'teleport', 0, 4, 5);
+  await adv(page, 30);
+  expect(await call(page, 'travelTo', 'B', { instant: true })).toBe('');
+  expect(await call(page, 'travelTo', 'D', { instant: true })).toBe('');
+  await adv(page, 2);
+  expect((await st(page)).mission).toMatchObject({ id: 'm2', phase: 'calm' });
+  await call(page, 'startWave', 6, { skipWarning: true });
+  await adv(page, 2);
+  await finishWave(page);
+  await advQ(page, 60 * 8);
+  expect((await st(page)).mission.phase).toBe('won');
+  expect(await call(page, 'victoryChoice', 'continue')).toBe(true);
+  await call(page, 'teleport', 0, 4, 5);
+  await adv(page, 30);
+  await call(page, 'setEnergy', (await st(page)).energy.capacity);
+}

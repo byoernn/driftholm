@@ -72,6 +72,8 @@ export class BaseView {
   /** M4 Hagelturm: gewünschte Kopf-Richtung je Sockel (Gierwinkel, vom Spiel gesetzt) und Bombenwache-Glimmen */
   readonly hailYaw: number[] = TUNING.build.sockets.map(() => NaN);
   readonly hailWatch: boolean[] = TUNING.build.sockets.map(() => false);
+  /** M5 4.3: Windräder drehen sich in den scheinbaren Wind (nur Darstellung; vom Spiel gesetzt, Grad, AUS dieser Richtung) */
+  windFromDeg: number = TUNING.wind.fromDeg;
   private glimmerCrystal = new THREE.MeshBasicMaterial({ color: '#9fdcff' });
   private glimmerGlut = new THREE.MeshBasicMaterial({ color: '#ffa860' });
   private glimmerGeo = new THREE.OctahedronGeometry(0.07, 0);
@@ -287,7 +289,7 @@ export class BaseView {
     // Windrad: Kopf dreht sich zum Wind, Rotor 2,4·wind rad/s, Banner flattert
     if (b.head && b.rotor) {
       const W = TUNING.build.buildings.windmill;
-      const a = TUNING.wind.fromDeg * Math.PI / 180;
+      const a = this.windFromDeg * Math.PI / 180;
       const want = Math.atan2(-Math.cos(a), -Math.sin(a));
       let d = want - b.headYaw;
       d = Math.atan2(Math.sin(d), Math.cos(d));

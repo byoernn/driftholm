@@ -37,6 +37,14 @@ export class CrownFade {
     }
   }
 
+  /** M5 4.5: Mittelpunkte neu aus den Weltmatrizen (Kronen auf bewegten Ankerinseln). */
+  recenter() {
+    for (const c of this.crowns) {
+      c.mesh.updateWorldMatrix(true, false);
+      c.center.setFromMatrixPosition(c.mesh.matrixWorld);
+    }
+  }
+
   /** Echtzeit-dt; enabled = false (Turm, Bauansicht) blendet alles wieder ein. */
   update(cam: THREE.Vector3, target: THREE.Vector3, dt: number, enabled: boolean) {
     const F = TUNING.camera.crownFade;

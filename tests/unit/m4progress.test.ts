@@ -90,11 +90,11 @@ describe('M4 Kniffe (G1, G9, G12)', () => {
 function buildingStats2(t: 'windmill') { return TUNING.build.buildings[t].output; }
 
 describe('M4 Werkbank (G3–G8)', () => {
-  it('G3: Herzstein-Menü mit Werkbank, mission nur in won', () => {
+  it('G3 (M5 angepasst): Herzstein-Menü mit Werkbank und Himmelskarte statt „Sturmkante beginnen“', () => {
     const sim = mkSim();
     const ids = (r: ReturnType<typeof heartMenuRows>) => r.map((x) => x.id);
-    expect(ids(heartMenuRows({ ...sim, heartRepairCost: () => 0, progress: sim.progress, phase: 'calm', nextMission: 'Sturmkante' }))).toEqual(['repair', 'workbench', 'close']);
-    expect(ids(heartMenuRows({ ...sim, heartRepairCost: () => 0, progress: sim.progress, phase: 'won', nextMission: 'Sturmkante' }))).toEqual(['repair', 'workbench', 'mission', 'close']);
+    expect(ids(heartMenuRows({ ...sim, heartRepairCost: () => 0, progress: sim.progress, phase: 'calm' }))).toEqual(['repair', 'workbench', 'map', 'close']);
+    expect(ids(heartMenuRows({ ...sim, heartRepairCost: () => 0, progress: sim.progress, phase: 'won' }))).toEqual(['repair', 'workbench', 'map', 'close']);
     const combat = heartMenuRows({ ...sim, heartRepairCost: () => 0, progress: sim.progress, inCombat: true });
     expect(combat[1]).toMatchObject({ id: 'workbench', enabled: false, reason: 'Werkbank ruht im Kampf' });
   });
@@ -303,7 +303,7 @@ describe('M4 Speicherstand v4 (G41–G43)', () => {
     expect(b.missionsWon).toEqual(['m1']);
     expect(b.belt.slotCount).toBe(6);
     const v = json(a);
-    expect(v.version).toBe(4);
+    expect(v.version).toBe(TUNING.save.version); // M5: Version 5
     expect(v.beltSlots).toBeUndefined();
   });
   it('missionStart wird gespeichert und geprüft; Verschachtelung verworfen', () => {

@@ -137,7 +137,7 @@ test.describe('M4 Ausbau (Desktop/Gamepad)', () => {
     await tap(page, 'KeyE');
     s = await st(page);
     expect(s.buildingMenu.socket).toBe(-1);
-    expect(s.buildingMenu.rows).toEqual(['repair', 'workbench', 'close']);
+    expect(s.buildingMenu.rows).toEqual(['repair', 'workbench', 'map', 'close']);
     await tap(page, 'KeyS');
     await tap(page, 'Enter');
     s = await st(page);
@@ -458,7 +458,7 @@ test.describe('M4 Ausbau (Desktop/Gamepad)', () => {
     expect(errors).toEqual([]);
   });
 
-  test('T8: Sieg Mission 1 → „Weiter: Sturmkante“, Wellen der Sturmkante, Neubeginn lädt den Missions-Startstand (G36–G40)', async ({ page }) => {
+  test('T8: Sieg Mission 1 → Himmelskarte → Ankunft an der Sturmkante (M5 R41), Wellen der Sturmkante, Neubeginn lädt den Missions-Startstand (G36–G40)', async ({ page }) => {
     test.setTimeout(240_000);
     test.skip(!!(globalThis as { process?: { env: Record<string, string | undefined> } }).process?.env.CI, 'Lange Simulation – läuft lokal vor jedem Merge (CI-Runner zu langsam)');
     const errors = await boot(page);
@@ -469,7 +469,7 @@ test.describe('M4 Ausbau (Desktop/Gamepad)', () => {
     let s = await st(page);
     expect(s.mission.phase).toBe('won');
     expect(s.hud.overlay).toBe('victory');
-    expect(s.hud.panelButtons).toEqual(['Weiter: Sturmkante', 'Weiter bauen', 'Mission neu beginnen']);
+    expect(s.hud.panelButtons).toEqual(['Zur Himmelskarte', 'Weiter bauen', 'Mission neu beginnen']);
     expect(s.hud.panelSel).toBe(0);
     expect(s.mission.missionsWon).toContain('m1');
     await page.screenshot({ path: `${SHOTS}/m4-sieg-m1.png` });
@@ -477,6 +477,13 @@ test.describe('M4 Ausbau (Desktop/Gamepad)', () => {
     await adv(page, 2);
     s = await st(page);
     expect(s.hud.overlay).toBe('none');
+    expect(s.map.open).toBe(true);
+    // M5 R41: Ankunft an D (hier sofort, T8 der M5-Spezifikation) beginnt Mission 2
+    expect(await call(page, 'mapClose')).toBe(true);
+    expect(await call(page, 'travelTo', 'D', { instant: true })).toBe('');
+    await adv(page, 2);
+    s = await st(page);
+    expect(s.voyage.node).toBe('D');
     expect(s.mission).toMatchObject({ id: 'm2', name: 'Sturmkante', phase: 'calm', wavesDone: 0, wavesTotal: 6, missionStart: true });
     expect(Math.abs(s.mission.timer - 150)).toBeLessThan(1);
     expect(s.hud.waveText).toMatch(/^Sturmkante · Welle 1\/6 in 2:(29|30)$/);
@@ -514,8 +521,7 @@ test.describe('M4 Ausbau (Desktop/Gamepad)', () => {
     expect(s.mission.phase).toBe('won');
     expect(s.hud.overlay).toBe('victory');
     await expect(page.locator('#panel .pn-title')).toHaveText('Die Sturmkante hält');
-    expect(s.hud.panelButtons).toEqual(['Weiter bauen', 'Mission neu beginnen']);
-    expect(await call(page, 'victoryChoice', 'next')).toBe(false);
+    expect(s.hud.panelButtons).toEqual(['Zur Himmelskarte', 'Weiter bauen', 'Mission neu beginnen']);
     await page.screenshot({ path: `${SHOTS}/m4-sieg-m2.png` });
     // „Mission neu beginnen“ → Stand beim Start der Sturmkante
     expect(await call(page, 'victoryChoice', 'restart')).toBe(true);
@@ -598,7 +604,7 @@ test.describe('M4 Ausbau (Desktop/Gamepad)', () => {
     };
     await call(page, 'save');
     const fresh = JSON.parse((await raw())!);
-    // v4 schreiben/laden
+    // aktuellen Stand (M5: v5) schreiben/laden
     await call(page, 'build', 5, 'vault', 'crystal', { instant: true, free: true });
     await call(page, 'vaultGive', 'turret:glut', 2);
     await call(page, 'learnKniff', 'stack');
@@ -609,7 +615,7 @@ test.describe('M4 Ausbau (Desktop/Gamepad)', () => {
     await adv(page, 60);
     await call(page, 'save');
     const v4 = JSON.parse((await raw())!);
-    expect(v4.version).toBe(4);
+    expect(v4.version).toBe(5);
     expect(v4.timeReserve).toBeUndefined();
     expect(v4.beltSlots).toBeUndefined();
     await reload(page, Q);

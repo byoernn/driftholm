@@ -1,9 +1,10 @@
 import { TUNING, type KniffId } from '../config/tuning';
-import { BaseSim, freshMission, type CrystalReturn, type MissionData, type SocketSim } from './base';
-import { isMissionId, missionCalm, missionWaves } from './mission';
+import { BaseSim, freshMission, type CrystalReturn, type MissionData, type SideWave, type SocketSim } from './base';
+import { isMissionId, isPassageMission, missionCalm, missionWarning, missionWaves } from './mission';
 import { buildingStats, isBuildingType, isVariant, parseRelicKey, type RelicKey } from './types';
+import { migrateVoyage, type VoyageSave } from './voyage';
 
-/** Spielstand (M2 Spezifikation 9, M3 10, M4 12), Format-Version 4. */
+/** Spielstand (M2 Spezifikation 9, M3 10, M4 12, M5 11), Format-Version 5. */
 export interface SaveSocket {
   id: number;
   state: SocketSim['state'];
@@ -31,7 +32,7 @@ export interface SaveData {
   crystalReturns: CrystalReturn[];
   sockets: SaveSocket[];
   /** M3: Missionsstand (gespeichert nur in calm/won; im Checkpoint warning) */
-  mission?: { id: string; wavesDone: number; phase: string; calmLeft: number; heartHp: number; heartRepairing?: boolean; stats: MissionData['stats'] };
+  mission?: { id: string; wavesDone: number; phase: string; calmLeft: number; heartHp: number; heartRepairing?: boolean; stats: MissionData['stats']; side?: SideWave; passage?: NonNullable<MissionData['passage']> };
   /** M3: Turm-Automatik je Sockel */
   turretAuto?: Record<string, boolean>;
   /** M3: Gleiter (steht nach dem Laden am Steg oder wird nachgebaut) */
@@ -48,6 +49,8 @@ export interface SaveData {
   missionId?: string;
   missionsWon?: string[];
   missionStart?: SaveData | null;
+  /** M5: Reise (Wegpunkt, Plan, Fahrt) */
+  voyage?: VoyageSave;
 }
 
 /** Stand ohne Checkpoint (für den Checkpoint selbst). */
@@ -57,7 +60,7 @@ export function snapshot(sim: BaseSim, savedAt: number): SaveData {
   for (const s of sim.sockets) if (s.type === 'turret' || s.type === 'hailTower') turretAuto[String(s.id)] = s.auto;
   return {
     ...serializeBase(sim, savedAt),
-    mission: { id: m.id, wavesDone: m.wavesDone, phase: m.phase, calmLeft: m.timer, heartHp: sim.heartHp, heartRepairing: sim.heartRepairing, stats: { ...m.stats } },
+    mission: { id: m.id, wavesDone: m.wavesDone, phase: m.phase, calmLeft: m.timer, heartHp: sim.heartHp, heartRepairing: sim.heartRepairing, stats: { ...m.stats }, ...(m.side ? { side: { ...m.side } } : {}), ...(m.passage ? { passage: { time: m.passage.time, lastEnd: m.passage.lastEnd, skipped: [...m.passage.skipped], ...(m.passage.gateT !== undefined ? { gateT: m.passage.gateT } : {}) } } : {}) },
     turretAuto,
     glider: { state: sim.glider.state, hp: sim.glider.hp, rebuildLeft: sim.glider.rebuildLeft, held: !!sim.glider.held },
     priority: sim.priority,
@@ -102,6 +105,7 @@ function serializeBase(sim: BaseSim, savedAt: number): SaveData {
     vault: sim.vault.snapshot(),
     missionId: sim.mission.id,
     missionsWon: [...sim.missionsWon],
+    voyage: sim.voyage.snapshot(),
   };
 }
 
@@ -157,7 +161,7 @@ export function migrateV2(raw: Record<string, unknown>): Record<string, unknown>
  * Sieg → Truhenhaus-Relikt am Herzstein, Mission m1, kein Missions-Startstand. Checkpoint wird mitmigriert.
  */
 export function migrateV3(raw: Record<string, unknown>, groundAt: (x: number, z: number) => number = () => 0, nested = false): Record<string, unknown> {
-  const learned: Record<KniffId, number> = { beltSlot: 0, stack: 0, reserve: 0, regen: 0, windmill: 0, generator: 0 };
+  const learned: Record<KniffId, number> = { beltSlot: 0, stack: 0, reserve: 0, regen: 0, windmill: 0, generator: 0, sail: 0 };
   const done: Record<KniffId, number> = { ...learned };
   const m = (raw.mission && typeof raw.mission === 'object' ? raw.mission : {}) as Record<string, unknown>;
   const won = m.phase === 'won';
@@ -196,6 +200,31 @@ export function migrateV3(raw: Record<string, unknown>, groundAt: (x: number, z:
   };
 }
 
+/** Neuer Reise-Seed (32 Bit) für die Migration (11.4) */
+export const freshVoyageSeed = () => Math.floor(Math.random() * 4294967296) >>> 0;
+
+/**
+ * Migration Version 4 → 5 (M5 11.4): Reise aus der Mission (m1 → A, m2 → D), neuer Seed und Plan, Fahrthebel gesperrt, keine
+ * Fahrt. Checkpoint und Missions-Startstand werden rekursiv mit demselben Seed migriert. Mooszahn-Relikte bleiben an A (collected
+ * unverändert).
+ */
+export function migrateV4(raw: Record<string, unknown>, seed: number = freshVoyageSeed()): Record<string, unknown> {
+  const sub = (v: unknown) => (v && typeof v === 'object' && (v as Record<string, unknown>).version === 4 ? migrateV4(v as Record<string, unknown>, seed) : v);
+  return { ...raw, version: 5, voyage: migrateVoyage(raw.missionId, seed), checkpoint: sub(raw.checkpoint) ?? null, missionStart: sub(raw.missionStart) ?? null };
+}
+
+/** M5 9.5: Passagen-Zustand prüfen (Fahrzeit ≥ 0, entfallene Wellen nur gültige Nummern ohne Doppelte); fehlt er: frisch */
+function parsePassage(raw: unknown): NonNullable<MissionData['passage']> {
+  const p = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+  const n = missionWaves('m3').length;
+  const time = num(p.time) ? Math.max(0, Math.min(TUNING.save.maxStat, p.time)) : 0;
+  const lastEnd = num(p.lastEnd) && p.lastEnd >= 0 ? Math.min(time, p.lastEnd) : -1;
+  const skipped = Array.isArray(p.skipped) ? [...new Set(p.skipped.filter((x): x is number => num(x) && Number.isInteger(x) && x >= 1 && x < n))] : [];
+  // Fahrzeit am Tor (Größe der Torwache): nur 0 … time gültig
+  const gateT = num(p.gateT) && p.gateT >= 0 ? Math.min(time, p.gateT) : undefined;
+  return { time, lastEnd, skipped, ...(gateT !== undefined ? { gateT } : {}) };
+}
+
 /** Missionsdaten prüfen (Härtung M3 10). allowWarning: nur im Checkpoint ist die Phase `warning` erlaubt. */
 function parseMission(raw: unknown, allowWarning: boolean, id: string = TUNING.mission.id): { mission: MissionData; heartHp: number; heartRepairing: boolean } | null {
   const fresh = freshMission();
@@ -207,23 +236,48 @@ function parseMission(raw: unknown, allowWarning: boolean, id: string = TUNING.m
   const m = raw as Record<string, unknown>;
   const total = missionWaves(id).length;
   let waves = num(m.wavesDone) ? Math.max(0, Math.min(total, Math.floor(m.wavesDone))) : 0;
+  // M5 8.3: Checkpoint eines Hinterhalts (Nebenwelle) – Missionsdaten bleiben, wie sie vor der Nebenwelle waren
+  const sd = m.side as Record<string, unknown> | undefined;
+  if (allowWarning && m.phase === 'warning' && sd && typeof sd === 'object' && sd.kind === 'ambush') {
+    const A = TUNING.travel.ambush;
+    const dirOffset = num(sd.dirOffset) && A.dirOffsets.includes(sd.dirOffset) ? sd.dirOffset : A.dirOffsets[0];
+    const reward = typeof sd.reward === 'string' && A.rewardPool.includes(sd.reward) ? sd.reward : A.rewardPool[0];
+    const prev = sd.prev === 'calm' ? 'calm' : 'won';
+    const hpMax = A.hpMul + A.hpPerLeg * A.hpLegs;
+    const hpMul = num(sd.hpMul) ? Math.max(A.hpMul, Math.min(hpMax, sd.hpMul)) : undefined;
+    if (prev === 'won') waves = total;
+    let hp = num(m.heartHp) ? Math.min(H.hp, m.heartHp) : H.hp;
+    if (hp < 1) hp = H.hp;
+    const st0 = (m.stats && typeof m.stats === 'object' ? m.stats : {}) as Record<string, unknown>;
+    const c0 = (v: unknown) => (num(v) ? Math.max(0, Math.min(TUNING.save.maxStat, Math.floor(v))) : 0);
+    return {
+      mission: {
+        id, wavesDone: waves, phase: 'warning', timer: A.warningTime, side: { kind: 'ambush', dirOffset, reward, prev, ...(hpMul !== undefined ? { hpMul } : {}) },
+        stats: { kills: c0(st0.kills), escaped: c0(st0.escaped), lost: c0(st0.lost), time: num(st0.time) ? Math.max(0, st0.time) : 0 },
+      },
+      heartHp: hp, heartRepairing: false,
+    };
+  }
   let phase = m.phase === 'won' ? 'won' : m.phase === 'warning' && allowWarning ? 'warning' : 'calm';
   if (allowWarning && phase !== 'warning') return null;
   if (phase === 'won') waves = total;
-  if (waves >= total) phase = 'won';
+  // M5 9.2: Passage nach der Torwelle (letzte Meter bis E) bleibt Ruhe – der Sieg kommt mit der Ankunft
+  const pass = isPassageMission(id) ? parsePassage(m.passage) : null;
+  if (waves >= total && !(pass && phase === 'calm')) phase = 'won';
   if (phase === 'warning' && waves >= total) return null;
   const calmMax = missionCalm(id, 0);
   let timer = num(m.calmLeft) ? Math.max(0, Math.min(calmMax, m.calmLeft)) : missionCalm(id, waves);
   let heartHp = num(m.heartHp) ? Math.min(H.hp, m.heartHp) : H.hp;
   // zerbrochener Herzstein im Stand → voll und Ruhe (M3 10)
   if (heartHp < 1) { heartHp = H.hp; if (phase !== 'won') phase = 'calm'; }
-  if (phase === 'warning') timer = W.warningTime;
+  if (phase === 'warning') timer = missionWarning(id);
   if (phase === 'won') timer = 0;
   const st = (m.stats && typeof m.stats === 'object' ? m.stats : {}) as Record<string, unknown>;
   const cnt = (v: unknown) => (num(v) ? Math.max(0, Math.min(TUNING.save.maxStat, Math.floor(v))) : 0);
   const mission: MissionData = {
     id, wavesDone: waves, phase: phase as MissionData['phase'], timer,
     stats: { kills: cnt(st.kills), escaped: cnt(st.escaped), lost: cnt(st.lost), time: num(st.time) ? Math.max(0, st.time) : 0 },
+    ...(pass && phase !== 'won' ? { passage: pass } : {}),
   };
   return { mission, heartHp, heartRepairing: !!m.heartRepairing && heartHp < H.hp };
 }
@@ -237,6 +291,7 @@ export function applySave(sim: BaseSim, raw: unknown, inCheckpoint = false, inSt
   let d = raw as Partial<SaveData> | null;
   if (d && typeof d === 'object' && d.version === 2 && !inCheckpoint) d = migrateV2(d as Record<string, unknown>) as Partial<SaveData>;
   if (d && typeof d === 'object' && d.version === 3) d = migrateV3(d as Record<string, unknown>, sim.groundAt, inCheckpoint) as Partial<SaveData>;
+  if (d && typeof d === 'object' && d.version === 4) d = migrateV4(d as Record<string, unknown>) as Partial<SaveData>;
   if (!d || typeof d !== 'object' || d.version !== TUNING.save.version) return false;
   // M4 12: Missions-Startstand – ohne Verschachtelung, rekursiv geprüft, sonst verworfen
   let missionStart: Record<string, unknown> | null = null;
@@ -350,6 +405,11 @@ export function applySave(sim: BaseSim, raw: unknown, inCheckpoint = false, inSt
   }
   // M3.1: Vorrang (ungültig/fehlend → Standard)
   fresh.priority = d.priority === 'defense' || d.priority === 'shield' || d.priority === 'maintenance' ? d.priority : TUNING.energy.priority.default;
+  // M5 11.5: Reise geprüft; eine Fahrt während einer laufenden Mission (Ruhe/Vorwarnung/Angriff) wird verworfen – abgelegt wird
+  // nur nach einem Sieg (Passage mit Fahrt im Kampf ab Etappe 3)
+  // M5 9.5: in der Passage (Mission 3 läuft) bleibt die Fahrt erhalten – mit Strecke, Hebel und Tor-Zustand
+  const passage = !!fresh.mission.passage && fresh.mission.phase !== 'won';
+  fresh.voyage.load(d.voyage, fresh.mission.phase !== 'won' && !fresh.mission.side && !passage, passage, fresh.missionsWon);
   fresh.checkpoint = null;
   // Review R1: ein Checkpoint trägt keinen Missions-Startstand – beim Laden eines Checkpoints bleibt der vorhandene erhalten
   fresh.missionStart = inCheckpoint ? sim.missionStart : missionStart;
@@ -372,6 +432,7 @@ function copyInto(sim: BaseSim, fresh: BaseSim) {
   sim.vault.flights = [];
   sim.missionsWon = fresh.missionsWon;
   sim.missionStart = fresh.missionStart;
+  sim.voyage.copyFrom(fresh.voyage);
   sim.reserveOverride = { max: null, regen: null };
   sim.dropped = fresh.dropped;
   sim.collected = fresh.collected;
@@ -397,7 +458,7 @@ export interface KeyValueStore { getItem(k: string): string | null; setItem(k: s
 export type LoadResult = 'loaded' | 'migrated' | 'none' | 'invalid';
 
 /**
- * Lädt aus dem Speicher. 'migrated' = Version 1, 2 oder 3 übernommen (Aufrufer speichert als Version 4).
+ * Lädt aus dem Speicher. 'migrated' = Version 1–4 übernommen (Aufrufer speichert als Version 5).
  * Unlesbar/andere Version → frischer Start, Warnung.
  */
 export function loadFrom(store: KeyValueStore, sim: BaseSim, warn: (msg: string) => void = () => {}): LoadResult {
@@ -409,7 +470,7 @@ export function loadFrom(store: KeyValueStore, sim: BaseSim, warn: (msg: string)
     if (raw && typeof raw === 'object' && raw.version === 1) {
       const m = migrateV1(raw, sim.groundAt);
       if (m && applySave(sim, m)) return 'migrated';
-    } else if (raw && typeof raw === 'object' && (raw.version === 2 || raw.version === 3)) {
+    } else if (raw && typeof raw === 'object' && (raw.version === 2 || raw.version === 3 || raw.version === 4)) {
       if (applySave(sim, raw)) return 'migrated';
     } else if (applySave(sim, raw)) return 'loaded';
   } catch { /* unten */ }

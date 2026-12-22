@@ -139,19 +139,25 @@ test.describe('QA M4 – Funde K1/K2 mit echter Eingabe', () => {
       expect((await st(page)).player.grounded, name).toBe(true);
       await call(page, 'setCameraYaw', yawTo(out.x, out.z, 0, 0));
       await press(page, 'Space');
-      // senkrecht hoch (nur Space); über Randhöhe zusätzlich W, Space los, sobald man über der Insel ist
-      let maxUp = -1e9, home = false, ceiling = 0, fwd = false, spaceDown = true;
-      for (let i = 0; i < 40 * 15 && !home; i++) {
-        await adv(page, 1);
-        const s = await st(page);
-        const rr = Math.hypot(s.player.x, s.player.z);
-        maxUp = Math.max(maxUp, s.player.y - k1.y);
-        if (s.player.jetpack && Math.abs(s.player.vy) < 0.05 && s.player.y - k1.y < L.below) ceiling++;
-        if (!fwd && s.player.y > k1.y + L.below + 1) { fwd = true; await press(page, 'KeyW'); }
-        if (spaceDown && rr < edge - 0.5) { spaceDown = false; await release(page, 'Space'); }
-        home = s.player.grounded && rr < edge - 1;
-        if (s.player.dead) break;
-      }
+      // senkrecht hoch (nur Space); über Randhöhe zusätzlich W, Space los, sobald man über der Insel ist.
+      // Laufzeit (M5 25): dieselbe Schleife Bild für Bild im Browser ohne Zeichnen (advanceQuiet, gleiche Spiel-Logik) und ohne zwei
+      // Rundreisen je Bild – vorher ≈ 2 min über der 120-s-Grenze, jetzt wenige Sekunden; Messwerte (maxUp, ceiling, home) unverändert
+      const { maxUp, home, ceiling } = await page.evaluate(([k1y, below, edge]) => {
+        const d = (window as any).__driftholm; // eslint-disable-line @typescript-eslint/no-explicit-any
+        let maxUp = -1e9, home = false, ceiling = 0, fwd = false, spaceDown = true;
+        for (let i = 0; i < 40 * 15 && !home; i++) {
+          d.advanceQuiet(1, 1 / 60);
+          const p = d.state().player;
+          const rr = Math.hypot(p.x, p.z);
+          maxUp = Math.max(maxUp, p.y - k1y);
+          if (p.jetpack && Math.abs(p.vy) < 0.05 && p.y - k1y < below) ceiling++;
+          if (!fwd && p.y > k1y + below + 1) { fwd = true; d.press('KeyW'); }
+          if (spaceDown && rr < edge - 0.5) { spaceDown = false; d.release('Space'); }
+          home = p.grounded && rr < edge - 1;
+          if (p.dead) break;
+        }
+        return { maxUp, home, ceiling };
+      }, [k1.y, L.below, edge] as const);
       await release(page, 'Space'); await release(page, 'KeyW');
       await advUntil(page, '!s.player.dead && s.player.grounded', 900);
       res[name] = { maxUp: maxUp.toFixed(1), ceiling, home };
@@ -448,21 +454,21 @@ test.describe('QA M4 – Fortschritts-Sicherheit', () => {
     await advQ(page, 60 * 8);
     s = await st(page);
     expect(s.mission.phase).toBe('won');
-    expect(s.hud.panelButtons[0]).toBe('Weiter: Sturmkante');
+    expect(s.hud.panelButtons[0]).toBe('Zur Himmelskarte');
     const learnedWon = s.progress.learned;
     await playerReload(page);
     s = await st(page);
     log('QA4-5 nach Neuladen gewonnen', { phase: s.mission.phase, overlay: s.hud.overlay, won: s.mission.missionsWon, learned: s.progress.learned, job: s.progress.job, dropped: (await call(page, 'dropped')).map((d: S) => d.key) });
     expect(s.mission.phase).toBe('won');
     expect(s.progress.learned).toEqual(learnedWon);
-    // Weiter zur Sturmkante auch nach dem Neuladen: Herzstein-Zeile „mission“
+    // Weiter zur Sturmkante auch nach dem Neuladen: Herzstein-Zeile „Himmelskarte“ (M5 3.1)
     await call(page, 'teleport', 0, 4, 2.9);
     await adv(page, 90);
     await tap(page, 'KeyE');
     await adv(page, 10);
     s = await st(page);
     log('QA4-5 Herzstein-Menü nach Neuladen in won', s.buildingMenu.rows);
-    expect(s.buildingMenu.rows).toContain('mission');
+    expect(s.buildingMenu.rows).toContain('map');
     (test.info().annotations).push({ type: 'Fund im Kampf nach Neuladen', description: JSON.stringify(foundAfterAttackReload) });
     expect(errors).toEqual([]);
   });
@@ -567,7 +573,7 @@ test.describe('QA M4 – Fortschritts-Sicherheit', () => {
     s = await st(page);
     log('QA4-6 Sieg M2', { phase: s.mission.phase, buttons: s.hud.panelButtons, won: s.mission.missionsWon, learned: s.progress.learned });
     expect(s.mission.phase).toBe('won');
-    expect(s.hud.panelButtons).toEqual(['Weiter bauen', 'Mission neu beginnen']);
+    expect(s.hud.panelButtons).toEqual(['Zur Himmelskarte', 'Weiter bauen', 'Mission neu beginnen']);
     await page.screenshot({ path: `${SHOTS}/m4qa-sieg-sturmkante.png` });
     await playerReload(page);
     s = await st(page);
@@ -575,7 +581,7 @@ test.describe('QA M4 – Fortschritts-Sicherheit', () => {
     expect(s.mission.id).toBe('m2');
     expect(s.mission.phase).toBe('won');
     expect(s.mission.missionsWon).toContain('m2');
-    // Herzstein-Menü in won (letzte Mission): keine Zeile „mission“ mehr (keine weitere Mission)
+    // Herzstein-Menü in won (letzte Mission): Zeile „Himmelskarte“ wie immer (M5 3.1)
     await call(page, 'teleport', 0, 4, 2.9);
     await adv(page, 90);
     await tap(page, 'KeyE');

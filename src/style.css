@@ -212,6 +212,7 @@ body.touch-mode #bmenu { left: auto; right: calc(16px + env(safe-area-inset-righ
 body.touch-mode #bmenu .bm-title { font-size: 15px; margin-bottom: 2px; }
 body.touch-mode #bmenu .bm-rows { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; margin-top: 5px; }
 body.touch-mode #bmenu .bm-row { pointer-events: auto; margin-top: 0; flex-direction: column; align-items: flex-start; justify-content: center; padding: 0 8px; line-height: 1.15; }
+body.touch-mode #bmenu .bm-row > span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
 body.touch-mode #bmenu .bm-row small { margin-left: 0; text-align: left; font-size: 10px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
 body.touch-mode #bmenu .bm-row.armed small { white-space: normal; }
 /* Toast bei offenem Gebäudemenü unten, damit er das Menü nicht verdeckt */
@@ -381,7 +382,9 @@ body.touch-mode #hud[data-mode="glider"] #glider-hud { opacity: .8; }
 #prio { position: relative; }
 #prio .plist { display: none; position: absolute; top: 100%; left: 0; margin-top: 4px; padding: 3px 6px; border-radius: 7px; background: #1d3550d9; border: 1px solid #8fd0ff88; pointer-events: none; z-index: 2; }
 #prio.expanded .plist { display: flex; flex-direction: column; }
-#prio .pl { white-space: nowrap; font-size: 11px; font-weight: bold; color: #fff3dc; text-shadow: 0 1px 2px #000; line-height: 1.35; }
+/* QA F6: Desktop – die aufgeklappte Liste beginnt unter der Wellenzeile (in der Passage lang) und dem kurzen Zeit-Hinweis darunter */
+body:not(.touch-mode) #prio .plist { margin-top: 34px; }
+#prio .pl, #prio .pdrive { white-space: nowrap; font-size: 11px; font-weight: bold; color: #fff3dc; text-shadow: 0 1px 2px #000; line-height: 1.35; }
 #prio .pl.throttled, #prio .pl.warn { color: #ffb347; }
 #prio .pl.idle { opacity: .7; }
 #prio.expanded .pc { border-color: #8fd0ff; }
@@ -391,11 +394,35 @@ body.touch-mode #prio.dim { opacity: var(--prio-dim, .8); }
 body.touch-mode #prio .pc, body.touch-mode #prio .pc.first { width: var(--prio-touch, 40px); height: var(--prio-touch, 40px); }
 body.touch-mode #prio .pc .pi { width: 20px; height: 20px; }
 body.touch-mode #prio .pc.first .pi { width: 24px; height: 24px; }
-body.touch-mode #prio .pl { font-size: 10px; }
+body.touch-mode #prio .pl, body.touch-mode #prio .pdrive { font-size: 10px; }
 #heart-wrench { position: absolute; right: -6px; bottom: -4px; width: 16px; height: 16px; color: #e6c46a; display: none; filter: drop-shadow(0 0 2px #000); animation: blink .6s infinite alternate; }
 #heart-wrench.on { display: block; }
 #heart-wrench svg { width: 100%; height: 100%; }
 body.touch-mode #heart-medal { pointer-events: auto; }
+/* M5 9.4: Fahrthebel – Messing-Hebel mit drei Kerben, Zustandspunkt wie die Weiche (hell = versorgt, bernstein = gedrosselt) */
+#drive { position: relative; width: var(--drive-desk, 28px); height: var(--drive-desk, 28px); padding: 3px; border-radius: 8px; border: 2px solid #6b4a30; background: #2b1d12d9; color: #e6c46a;
+  box-sizing: border-box; display: flex; align-items: center; justify-content: center; pointer-events: auto; touch-action: none; cursor: pointer; transition: opacity .2s; }
+#drive.gone { display: none; }
+#drive svg { width: 100%; height: 100%; display: block; }
+#drive .lv-arm { transition: transform .18s ease-in-out; }
+#drive .dot { position: absolute; right: -3px; bottom: -3px; width: 9px; height: 9px; border-radius: 50%; border: 1px solid #2b1d12; background: #fff3c4; }
+#drive.throttled { color: #ffb347; border-color: #ffb347; }
+#drive.throttled .dot { background: #ffb347; }
+#drive[data-stage="full"] { border-color: #c9a24a; }
+#drive[data-stage="drift"] { color: #cfe3ef; }
+/* Touch: eckig (nicht rund wie die Weiche), Messingrahmen, Stufe als kleine Beschriftung darunter */
+body.touch-mode #drive { position: absolute; left: calc(var(--drive-left, 14px) + env(safe-area-inset-left)); top: calc(var(--drive-top, 64px) + env(safe-area-inset-top));
+  width: var(--drive-touch, 44px); height: var(--drive-touch, 44px); border-radius: 10px; padding: 6px; border: 2px solid #c9a24a; background: #4a3420e6; }
+body.touch-mode #drive.throttled { border-color: #ffb347; }
+#drive .cap { display: none; }
+body.touch-mode #drive .cap { display: block; position: absolute; left: 50%; top: calc(100% + 2px); transform: translateX(-50%); white-space: nowrap;
+  font: 600 10px/1 system-ui, sans-serif; color: #fff3dc; text-shadow: 0 1px 2px #000; pointer-events: none; }
+body.touch-mode #drive.dim { opacity: var(--prio-dim, .8); }
+#prio .pc .sail { display: none; position: absolute; left: -5px; bottom: -5px; width: 12px; height: 12px; color: #fff3dc; filter: drop-shadow(0 1px 1px #000); }
+#prio .pc .sail svg { width: 100%; height: 100%; display: block; }
+#prio[data-sailing="1"] .pc[data-c="maintenance"] .sail { display: block; }
+#prio .pdrive:empty { display: none; }
+#prio .pdrive { color: #e6c46a; }
 #prio .peta { position: absolute; top: 100%; left: 0; margin-top: 4px; white-space: nowrap; font-size: 12px; font-weight: bold; color: #ffb347; text-shadow: 0 0 3px #000, 0 1px 2px #000; pointer-events: none; animation: blink .5s infinite alternate; }
 #prio .peta:empty { display: none; }
 body.touch-mode #prio .peta { font-size: 11px; }
@@ -425,3 +452,70 @@ body.touch-mode #belt .store-tab { width: var(--store-tab, 40px); height: var(--
 @media (max-height: 400px) { #panel.three { padding: 10px 14px 8px; } #panel.three .pn-title { font-size: 20px; margin-bottom: 2px; } #panel.three .pn-stats { font-size: 12px; line-height: 1.35; margin-bottom: 6px; } #panel.three .pn-btn { min-height: 44px; } }
 /* Touch: Knöpfe nebeneinander – die Höhe bleibt beim Tippziel der Tafeln (64 px, M3 17), auch mit drei Knöpfen */
 body.touch-mode #panel.three .pn-btn { min-height: 64px; font-size: 14px; padding: 6px 8px; }
+
+/* ---------- M5 Himmelskarte (3.2/3.5): Holzrahmen, Segeltuch, Tinte, Messingnieten – eigene Gestaltung ---------- */
+#skymap { position: fixed; inset: 0; display: none; z-index: 30; pointer-events: auto; align-items: center; justify-content: center; background: #1a10084d;
+  font-family: inherit; color: #fff3dc; user-select: none; -webkit-user-select: none; touch-action: none; }
+#skymap.open { display: flex; }
+#skymap .sm-frame { position: relative; box-sizing: border-box; display: flex; gap: 8px; padding: 8px; border-radius: 14px;
+  background: linear-gradient(#7b5434, #5a3a24); border: 3px solid #c9a24a; box-shadow: 0 8px 26px #000c, inset 0 1px 0 #9a6d44;
+  position: absolute; left: calc(8px + env(safe-area-inset-left)); right: calc(8px + env(safe-area-inset-right));
+  top: calc(8px + env(safe-area-inset-top)); bottom: calc(8px + env(safe-area-inset-bottom)); }
+#skymap.wide .sm-frame { position: relative; left: auto; right: auto; top: auto; bottom: auto; }
+#skymap .sm-map { position: relative; flex: none; border-radius: 8px; overflow: hidden;
+  background: radial-gradient(ellipse at 40% 40%, #f3e6c8, #e2cfa4 70%, #cdb383); box-shadow: inset 0 0 18px #6b4a2a88; }
+#skymap .sm-lines { position: absolute; left: 0; top: 0; }
+#skymap .sm-hatch { fill: none; stroke: #c48a3c; stroke-width: 2; opacity: .45; stroke-dasharray: 3 3; }
+#skymap .sm-rose { fill: none; stroke: #2f4a6e; stroke-width: 1.2; opacity: .55; }
+#skymap .sm-heart { fill: #b8432e; opacity: .8; }
+#skymap .sm-leg { stroke: #2f4a6e; stroke-width: 2.5; stroke-dasharray: 7 6; stroke-linecap: round; }
+#skymap .sm-leg.done { stroke-dasharray: none; }
+#skymap .sm-leg.closed { opacity: .45; stroke-dasharray: 2 6; }
+#skymap .sm-region circle { fill: #f3e6c8; stroke: #2f4a6e; stroke-width: 1.5; }
+#skymap .sm-region path { fill: none; stroke: #2f4a6e; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+#skymap .sm-node { position: absolute; width: var(--sm-hit, 44px); height: var(--sm-hit, 44px); margin: calc(var(--sm-hit, 44px) / -2) 0 0 calc(var(--sm-hit, 44px) / -2);
+  padding: 0; border: 0; background: none; cursor: pointer; display: flex; align-items: center; justify-content: center; font: inherit; z-index: 2; }
+#skymap .sm-rivet { width: var(--sm-node, 18px); height: var(--sm-node, 18px); border-radius: 50%; box-sizing: border-box; display: flex; align-items: center; justify-content: center;
+  border: 2.5px solid #9a7426; background: #f3e6c8; box-shadow: 0 1px 2px #0006; }
+#skymap .sm-rivet svg { width: 72%; height: 72%; }
+#skymap .sm-rivet path { fill: none; stroke: #5b3f17; stroke-width: 2.6; stroke-linecap: round; stroke-linejoin: round; }
+#skymap .sm-node.visited .sm-rivet { background: radial-gradient(circle at 35% 30%, #f1d27a, #c9a24a 60%, #8e6a22); }
+#skymap .sm-node.here .sm-rivet { box-shadow: 0 0 0 3px #2f4a6e, 0 1px 2px #0006; }
+#skymap .sm-node.won .sm-rivet { box-shadow: 0 0 0 3px #5d8a3a, 0 1px 2px #0006; }
+#skymap .sm-node.reach .sm-rivet { border-color: #2f4a6e; }
+#skymap .sm-node.sel .sm-rivet { transform: scale(1.3); border-color: #b8432e; box-shadow: 0 0 0 3px #fff3c4, 0 0 10px #b8432e; }
+#skymap .sm-node.locked { opacity: .65; }
+#skymap .sm-label { position: absolute; top: calc(50% + var(--sm-node, 18px) / 2 + 1px); left: 50%; transform: translateX(-50%); white-space: nowrap;
+  font-size: 12px; font-weight: bold; color: #2b2015; background: #f3e6c8d9; border-radius: 4px; padding: 0 3px; line-height: 1.25; pointer-events: none; }
+#skymap .sm-count { position: absolute; bottom: calc(50% + var(--sm-node, 18px) / 2 + 1px); left: 50%; transform: translateX(-50%); white-space: nowrap;
+  font-size: 11px; color: #8a3b22; font-weight: bold; background: #f3e6c8d9; border-radius: 4px; padding: 0 3px; line-height: 1.25; pointer-events: none; }
+#skymap .sm-count:empty { display: none; }
+#skymap .sm-trip { z-index: 1; position: absolute; width: 22px; height: 22px; margin: -11px 0 0 -11px; border-radius: 50%; background: #fff3c4; box-shadow: 0 0 0 2px #2f4a6e; display: flex; align-items: center; justify-content: center; pointer-events: none; }
+#skymap .sm-trip path { fill: none; stroke: #2f4a6e; stroke-width: 2; }
+#skymap .sm-info { flex: none; display: flex; flex-direction: column; gap: 4px; min-width: 0; padding: 4px 2px 0; text-align: left; }
+#skymap .sm-title { font-size: 19px; font-weight: bold; text-shadow: 0 2px 4px #000a; padding-right: calc(var(--sm-close, 40px) + 4px); min-height: var(--sm-close, 40px); display: flex; align-items: center;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* L2: Art und Relikte klein unter dem Namen (kein Umbruch des Titels bei 640 px) */
+#skymap .sm-sub { font-size: 12px; margin-top: -6px; opacity: .85; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding-right: calc(var(--sm-close, 40px) + 4px); }
+/* L1: dringender Hinweis bei offener Karte (Hinterhalt, Vorwarnung) – im Infofeld statt Toast über dem Kartenrand */
+#skymap .sm-alert { display: none; font-size: 13px; font-weight: bold; line-height: 1.3; color: #2b1d12; background: #ffcf6b; border-radius: 6px; padding: 4px 6px;
+  margin-right: calc(var(--sm-close, 40px) + 4px); box-shadow: 0 0 0 2px #b8432e; }
+#skymap .sm-alert.on { display: block; }
+#skymap .sm-region.ev circle { fill: #fff3c4; stroke: #8a3b22; }
+#skymap .sm-region.ev path { stroke: #8a3b22; }
+#skymap .sm-text { font-size: 13px; line-height: 1.45; opacity: .95; }
+#skymap .sm-warn { font-size: 12.5px; line-height: 1.35; color: #ffcf6b; }
+#skymap .sm-warn.blocked { color: #ffb0a0; }
+#skymap .sm-keys { margin-top: auto; font-size: 11px; opacity: .7; }
+body.touch-mode #skymap .sm-keys { display: none; }
+body.touch-mode #skymap .sm-warn { margin-bottom: auto; }
+#skymap .sm-go { min-height: var(--sm-go, 48px); width: 100%; font: inherit; font-size: 17px; font-weight: bold; border-radius: 10px; border: 2px solid #fff3c4;
+  background: #c9a24a; color: #2b1d12; cursor: pointer; flex: none; }
+#skymap .sm-go.off { background: #3a2616cc; color: #fff3dc88; border-color: #0000; cursor: default; }
+#skymap .sm-close { position: absolute; top: 8px; right: 8px; width: var(--sm-close, 40px); height: var(--sm-close, 40px); border-radius: 8px; border: 2px solid #c9a24a;
+  background: #3a2616; color: #fff3dc; font-size: 20px; line-height: 1; cursor: pointer; padding: 0; }
+@media (max-height: 400px) { #skymap .sm-title { font-size: 16px; } #skymap .sm-text { font-size: 12px; line-height: 1.35; } }
+/* Karte offen: HUD ausgeblendet; Toasts werden zurückgehalten (L1) – Dringendes zeigt das Hinweisband im Infofeld */
+#hud.map > * { visibility: hidden; }
+#hud.map { z-index: 31; }
+body.map-open #touch { visibility: hidden; }

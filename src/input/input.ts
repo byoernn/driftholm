@@ -9,7 +9,8 @@ export type Action =
   | 'menuUp' | 'menuDown' | 'timeSlow' | 'timeFast' | 'timeSetSlow' | 'timeSetNormal' | 'timeSetFast' | 'buildingMenu'
   | 'glideBoost' | 'glideBrake' | 'glideHome'
   | 'priorityNext' | 'priorityDefense' | 'priorityShield' | 'priorityMaintenance'
-  | 'viewStoreToggle';
+  | 'viewStoreToggle'
+  | 'driveNext';
 
 /** Gürtelplätze 1–8 (Start 5 Plätze; 6–8 erst mit Gürtelerweiterungen ab M4) */
 export const BELT_ACTIONS = ['beltSlot1', 'beltSlot2', 'beltSlot3', 'beltSlot4', 'beltSlot5', 'beltSlot6', 'beltSlot7', 'beltSlot8'] as const;
@@ -65,6 +66,8 @@ export const DEFAULT_KEYS: Record<Action, string[]> = {
   priorityMaintenance: [T.prioMaint],
   // M4 4.3: Bauansicht – Leiste Gürtel ↔ Truhe (nur Kontext Bauansicht; zu Fuß bleibt X = Bauansicht öffnen)
   viewStoreToggle: ['KeyF', 'Pad2', T.storeToggle],
+  // M5 9.4 Fahrthebel: C / R3 (Pad11) / Hebel-Knopf – Treiben → Fahrt → Volle Fahrt → Treiben, in allen Modi (nicht in Pause/Tafeln)
+  driveNext: ['KeyC', 'Pad11', T.drive],
 };
 
 /** Gleiter-Achsen (Spezifikation M3 6.5): Kurve/Nicken −1..1 (oben = Nase hoch), Schub −1..1. */

@@ -1,4 +1,4 @@
-import { TUNING, type EnergyCircle } from '../config/tuning';
+import { TUNING, type DriveStage, type EnergyCircle } from '../config/tuning';
 import type { BeltSlot } from '../systems/belt';
 import type { Mark } from '../systems/buildView';
 import type { MenuHeader, MenuRow } from '../systems/buildingMenu';
@@ -52,6 +52,29 @@ export interface PrioHud {
   flow: EnergyCircle | null;
 }
 
+/** M5 9.4: Fahrthebel – vom Spiel je Bild befüllt (Objekt wiederverwendet). */
+export interface DriveHud {
+  /** freigeschaltet und die Insel fährt bzw. ist fahrbereit */
+  visible: boolean; stage: DriveStage;
+  /** Antrieb gedrosselt (Versorgung < 1 bei Bedarf) – Zustandspunkt bernstein */
+  throttled: boolean;
+  touch: boolean;
+  /** Touch in Turm/Gleiter: gedimmt wie die Weiche */
+  dim: boolean;
+  /** Fahrt läuft: Segel-Zeichen an der Wartung (Antrieb gehört zur Wartung) */
+  sailing: boolean;
+  /** Zeitlupe (Weiche aufgeklappt): „Antrieb: 54 % · 6,2 m/s · Tor in 1:52“ ('' = keine) */
+  line: string;
+}
+/** eigenes Hebel-Symbol: Messingbogen mit drei Kerben, Griff zeigt auf die Stufe (links Treiben, Mitte Fahrt, rechts Volle Fahrt) */
+const LEVER_SVG = '<svg viewBox="0 0 28 28"><path d="M5 20a9 9 0 0 1 18 0" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/>'
+  + '<g stroke="currentColor" stroke-width="1.6"><path d="M4.6 14.8l2 .9M14 9.4v2.2M23.4 14.8l-2 .9"/></g>'
+  + '<g class="lv-arm"><path d="M14 21L14 9" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"/><circle cx="14" cy="8" r="2.6" fill="currentColor"/></g>'
+  + '<rect x="9" y="20.5" width="10" height="3.5" rx="1.2" fill="currentColor"/></svg>';
+/** kleines Segel-Zeichen (Wartung trägt den Antrieb) */
+const SAIL_SVG = '<svg viewBox="0 0 12 12"><path d="M5 1v10M5 1.5c3 1.5 4.5 4 4.5 7H5z" fill="currentColor" stroke="currentColor" stroke-width=".8"/></svg>';
+const LEVER_DEG: Record<DriveStage, number> = { drift: -55, cruise: 0, full: 55 };
+
 /** Gleiter-HUD (M3 8.1): Geschwindigkeit, Boost, MG-Hitze, HP; Fadenkreuz in Konvergenzentfernung, Lenkpunkt der Maus. */
 export interface GliderHud {
   speed: number; speedMax: number; boosting: boolean; boost: number; heat: number; overheated: boolean; hp: number;
@@ -81,6 +104,8 @@ export interface HudState {
    */
   belt: { slots: readonly (BeltSlot | null)[]; selected: number; stackLimit: number; store?: 'belt' | 'vault'; vaultTab?: boolean };
   viewOpen: boolean; menuOpen: boolean;
+  /** M5 R50: Tausch-Tafel offen – Gürtel ausblenden */
+  tradeOpen?: boolean;
 }
 
 /** M4 3.4: Touch-Gürtel ein- oder zweireihig (reine Rechnung, Werte aus tuning.ts). */
@@ -124,7 +149,7 @@ const $ = (id: string) => document.getElementById(id)!;
 
 /** DOM-HUD: Fadenkreuz, Kontext-Tasten, Treibstoff, Hitze, Punkte (M1) + Energie, Wind, Zeit, Gürtel, Bauansicht, Gebäudemenü (M2). */
 export class Hud {
-  private root = $('hud');
+  readonly root = $('hud');
   private hint = $('hint');
   private fuel = $('fuel');
   private fuelFill = $('fuel-fill');
@@ -229,6 +254,16 @@ export class Hud {
   onPrioPress: ((circle: EnergyCircle, down: boolean) => void) | null = null;
   /** Touch tippt auf das Herz-Medaillon */
   onHeartTap: (() => void) | null = null;
+  /** M5 9.4: Touch/Maus tippt auf den Fahrthebel */
+  onDrivePress: ((down: boolean) => void) | null = null;
+  readonly driveEl = document.createElement('button');
+  private driveArm: SVGGElement | null = null;
+  private driveCap: HTMLElement | null = null;
+  private driveKey = -1;
+  private driveStage: DriveStage | null = null;
+  private driveTouch: boolean | null = null;
+  private driveLine = document.createElement('div');
+  private sailMark = document.createElement('i');
   /** Touch/Maus wählt einen Knopf der Sieg-/Niederlage-Tafel */
   onPanelButton: ((index: number) => void) | null = null;
   /** Touch/Maus tippt auf eine Menüzeile */
@@ -346,6 +381,36 @@ export class Hud {
       this.notchEls.push({ el: n, circle: c, f: -1, key: -1 });
     }
     this.prioEl.appendChild(this.prioList);
+    // M5 9.4: Zeitlupe-Zeile des Antriebs (unter den Kreisen) und Segel-Zeichen an der Wartung
+    this.driveLine.className = 'pdrive'; // nicht .pl: die drei Kreis-Zeilen bleiben unter sich (Rang-Sortierung)
+    this.driveLine.style.order = '9';
+    this.prioList.appendChild(this.driveLine);
+    this.sailMark.className = 'sail';
+    this.sailMark.innerHTML = SAIL_SVG;
+    this.prioBtns[2]?.el.appendChild(this.sailMark);
+    // M5 9.4: Fahrthebel (Desktop an der Energieleiste rechts neben der Weiche, Touch links neben der Weiche unter dem Pause-Knopf)
+    const DV = TUNING.travel.drive;
+    document.documentElement.style.setProperty('--drive-touch', `${DV.touchPx}px`);
+    document.documentElement.style.setProperty('--drive-desk', `${DV.deskPx}px`);
+    document.documentElement.style.setProperty('--drive-left', `${DV.touchLeftPx}px`);
+    document.documentElement.style.setProperty('--drive-top', `${DV.touchTopPx}px`);
+    this.driveEl.type = 'button';
+    this.driveEl.id = 'drive';
+    this.driveEl.className = 'gone';
+    this.driveEl.title = 'Fahrthebel';
+    this.driveEl.innerHTML = `${LEVER_SVG}<i class="dot"></i><b class="cap"></b>`;
+    this.driveCap = this.driveEl.querySelector('.cap');
+    this.driveArm = this.driveEl.querySelector('.lv-arm');
+    this.driveEl.addEventListener('pointerdown', (e) => {
+      e.preventDefault(); e.stopPropagation();
+      try { this.driveEl.setPointerCapture(e.pointerId); } catch { /* synthetische Ereignisse */ }
+      this.onDrivePress?.(true);
+    });
+    const dup = (e: PointerEvent) => { e.preventDefault(); e.stopPropagation(); this.onDrivePress?.(false); };
+    this.driveEl.addEventListener('pointerup', dup);
+    this.driveEl.addEventListener('pointercancel', dup);
+    this.driveEl.addEventListener('lostpointercapture', () => this.onDrivePress?.(false));
+    this.driveEl.addEventListener('contextmenu', (e) => e.preventDefault());
     this.prioEta.className = 'peta';
     this.prioEl.appendChild(this.prioEta);
     this.prioEl.addEventListener('pointerdown', (e) => e.stopPropagation());
@@ -423,6 +488,30 @@ export class Hud {
       this.flowEl.innerHTML = p.flow ? CIRCLE_ICONS[p.flow] : '';
     }
   }
+  /** M5 9.4: Fahrthebel, Segel-Zeichen, Zeitlupe-Zeile (schreibt nur bei Änderung). */
+  setDrive(d: DriveHud) {
+    if (d.touch !== this.driveTouch) {
+      this.driveTouch = d.touch;
+      if (d.touch) this.root.appendChild(this.driveEl);
+      else this.energyBox.insertBefore(this.driveEl, this.timeBox);
+    }
+    const key = (d.visible ? 1 : 0) | (d.throttled ? 2 : 0) | (d.dim ? 4 : 0) | (d.sailing ? 8 : 0);
+    if (key !== this.driveKey) {
+      this.driveKey = key;
+      this.driveEl.className = `${d.visible ? '' : 'gone'}${d.throttled ? ' throttled' : ''}${d.dim ? ' dim' : ''}`;
+      this.prioEl.dataset.sailing = d.sailing ? '1' : '';
+    }
+    if (d.stage !== this.driveStage) {
+      this.driveStage = d.stage;
+      this.driveEl.dataset.stage = d.stage;
+      this.driveEl.title = `Fahrthebel: ${TUNING.travel.drive.names[d.stage]}`;
+      this.driveArm?.setAttribute('transform', `rotate(${LEVER_DEG[d.stage]} 14 21)`);
+      if (this.driveCap) this.driveCap.textContent = TUNING.travel.drive.names[d.stage];
+    }
+    if (this.driveLine.textContent !== d.line) this.driveLine.textContent = d.line;
+  }
+  get driveVisible() { return !this.driveEl.classList.contains('gone'); }
+
   /** Bildschirm-x der Kerben (Debug-API) */
   notchPositions(): { circle: EnergyCircle; x: number }[] {
     return this.notchEls.filter((n) => !n.el.classList.contains('gone')).map((n) => {
@@ -563,7 +652,27 @@ export class Hud {
     if (t >= 0) this.holdRing.style.setProperty('--hold', String(Math.min(1, t)));
   }
 
+  /**
+   * M5 L1: Bei offener Himmelskarte werden Toasts zurückgehalten (sie lägen sonst über dem oberen Kartenrand) und nach dem
+   * Schließen nachgeholt; Dringendes zeigt die Karte selbst als Hinweisband (SkyMap.setAlert).
+   */
+  private held: { text: string; time: number }[] = [];
+  private holding = false;
+  get holdToasts() { return this.holding; }
+  set holdToasts(on: boolean) {
+    this.holding = on;
+    if (on && this.toastTimer > 0) { this.held.push({ text: this.toastEl.textContent ?? '', time: Math.max(1.5, this.toastTimer) }); this.hideToast(); }
+  }
+  /** zurückgehaltene Toasts übernehmen (älteste zuerst) */
+  takeHeld(): { text: string; time: number }[] { const h = this.held; this.held = []; return h; }
+  get heldToasts(): readonly string[] { return this.held.map((h) => h.text); }
+
   toast(text: string, time: number = TUNING.ui.toastTime) {
+    if (this.holding) {
+      this.held.push({ text, time });
+      if (this.held.length > TUNING.travel.map.heldToasts) this.held.shift();
+      return;
+    }
     this.toastEl.textContent = text;
     this.toastEl.classList.add('show');
     this.toastTimer = time;
@@ -684,7 +793,7 @@ export class Hud {
     this.pulseTimer = Math.max(0, this.pulseTimer - dt);
     this.slotEls.forEach((el, i) => el.classList.toggle('pulse', this.pulseTimer > 0 && i === this.pulseSlot));
     // M4 3.4: Touch – Gürtel ausgeblendet, solange Gebäudemenü oder Werkbank-Tafel offen sind
-    const beltVisible = (s.mode === 'foot' || s.viewOpen) && !(s.touch && s.menuOpen);
+    const beltVisible = (s.mode === 'foot' || s.viewOpen) && !(s.touch && s.menuOpen) && !s.tradeOpen;
     this.beltTouchTimer = Math.max(0, this.beltTouchTimer - dt);
     // M4 Nachbesserung L1: zweireihig → eingeklappt (Reihe des gewählten Platzes) mit Lasche; im Kampf kompakt und gedämpft
     const cols = TUNING.belt.touchLayout.cols2Row;
@@ -747,7 +856,7 @@ export class Hud {
     const rowsHtml = rows.map((r, i) => {
       const armed = glutArmed && r.glutLoss && i === hovered;
       const cls = ['bm-row', i === hovered ? 'hov' : '', r.enabled ? '' : 'off', armed ? 'armed' : '', shakeRow === r.id ? 'shake' : ''].join(' ');
-      const sub = armed ? (r.id === 'mission' ? 'Wellen kommen – nochmal bestätigen' : 'Glut geht verloren – nochmal bestätigen') : r.enabled ? r.sub : r.id === 'kniff' && r.sub ? `${r.reason} · ${r.sub}` : r.reason;
+      const sub = armed ? 'Glut geht verloren – nochmal bestätigen' : r.enabled ? r.sub : r.id === 'kniff' && r.sub ? `${r.reason} · ${r.sub}` : r.reason;
       return `<div class="${cls}" data-i="${i}" data-id="${r.id}"><span>${r.label}</span><small>${sub}</small></div>`;
     }).join('');
     const sig = html + rowsHtml + touch;

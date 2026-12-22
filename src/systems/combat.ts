@@ -49,7 +49,9 @@ export type CombatEvent =
   // M4 5: Hagelturm
   | { kind: 'hailFired'; socket: number; x: number; y: number; z: number }
   | { kind: 'hailBurst'; socket: number; x: number; y: number; z: number; hits: number; bombs: number }
-  | { kind: 'bombIntercepted'; socket: number; x: number; y: number; z: number };
+  | { kind: 'bombIntercepted'; socket: number; x: number; y: number; z: number }
+  /** M5 QA F1: Bombe/Bolzen der plündernden Räuber verpufft harmlos in der Luft (kleiner Effekt, kein Schaden) */
+  | { kind: 'fizzle'; x: number; y: number; z: number; bomb: boolean };
 
 /** Abstand eines Punkts zur Oberfläche eines senkrechten Zylinders (0 im Inneren). */
 export function distToCylinder(px: number, py: number, pz: number, c: TargetGeo): number {
@@ -252,12 +254,34 @@ export class CombatSim {
 
   /** Alle Gegner, Bolzen, Bomben und Spielergeschosse entfernen (Niederlage, Laden). */
   clearAll() {
+    this.heartFloor = 0; this.heartFloorWave = -1;
     for (const e of this.enemies) e.alive = false;
     for (const b of this.bolts) b.alive = false;
     for (const b of this.bombs) b.alive = false;
     for (const s of this.shots) s.alive = false;
     for (const s of this.hailShells) s.alive = false;
   }
+
+  /** Treffer auf den Herzstein seit Beginn (Schaden nach Schild > 0), auch wenn er unten begrenzt wurde */
+  heartHits = 0;
+
+  /**
+   * M5 QA F1: Untergrenze des Herzsteins (HP) nach einer Plünderung – gilt, solange Räuber der Welle `heartFloorWave` noch fliegen
+   * oder Geschosse von ihnen unterwegs sind (0 = keine). Wird in `step` von selbst aufgehoben.
+   */
+  heartFloor = 0;
+  heartFloorWave = -1;
+
+  /** M5 QA F1: Bomben und Bolzen der Welle verpuffen harmlos (Ereignis 'fizzle' je Geschoss). Gibt die Zahl zurück. */
+  fizzle(wave: number): number {
+    let n = 0;
+    for (const b of this.bombs) if (b.alive && b.wave === wave) { b.alive = false; n++; this.events.push({ kind: 'fizzle', x: b.x, y: b.y, z: b.z, bomb: true }); }
+    for (const b of this.bolts) if (b.alive && b.wave === wave) { b.alive = false; n++; this.events.push({ kind: 'fizzle', x: b.x, y: b.y, z: b.z, bomb: false }); }
+    return n;
+  }
+
+  /** M5 QA F1: Herzstein bis zum Abflug der Welle `wave` nicht unter `hp` (Plünderung). */
+  holdHeart(wave: number, hp: number) { this.heartFloor = hp; this.heartFloorWave = wave; }
 
   /** Nach Timeout: alle Übrigen drehen ab und zählen nicht mehr (M3 4.1). Gibt die Zahl zurück. */
   allLeave(): number {
@@ -442,9 +466,15 @@ export class CombatSim {
     }
     let dmg = amount - absorbed;
     if (target.kind === 'heart') {
+      // Review R2: Treffer auf den Herzstein zählen (auch wenn der Schaden unten begrenzt wird) – Hinterhalt plündert erst nach Treffer
+      if (amount - absorbed > 1e-9) this.heartHits++;
       // außerhalb einer Welle (calm/won) zerbricht der Herzstein nie (Nachbesserung M3): Schaden höchstens bis minHpOutsideWave
       const ph = this.sim.mission.phase;
       if (ph === 'calm' || ph === 'won') dmg = Math.max(0, Math.min(dmg, this.sim.heartHp - TUNING.heart.minHpOutsideWave));
+      // M5 8.2: im Hinterhalt sinkt der Herzstein nie unter plunderAt (dort plündern die Räuber statt zu siegen)
+      else if (this.sim.mission.side) dmg = Math.max(0, Math.min(dmg, this.sim.heartHp - TUNING.travel.ambush.plunderAt * TUNING.heart.hp));
+      // M5 QA F1: nach der Plünderung bis zum Abflug der Räuber nie unter die Plünder-Schwelle
+      if (this.heartFloor > 0) dmg = Math.max(0, Math.min(dmg, this.sim.heartHp - this.heartFloor));
       this.sim.damageHeart(dmg);
     }
     else if (target.kind === 'socket') this.sim.hitSocket(target.id, dmg);
@@ -549,6 +579,8 @@ export class CombatSim {
     this.stepBombs(h);
     this.stepShots(h);
     this.stepHail(h);
+    // M5 QA F1: Untergrenze nach der Plünderung endet, sobald die Räuber fort und ihre Geschosse weg sind
+    if (this.heartFloor > 0 && this.count(this.heartFloorWave) === 0 && this.projectiles(this.heartFloorWave) === 0) { this.heartFloor = 0; this.heartFloorWave = -1; }
   }
 
   private stepBolts(h: number) {
