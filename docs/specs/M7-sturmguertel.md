@@ -1,0 +1,906 @@
+# M7 – Sturmgürtel: durch das Gewitter ins Auge
+
+**Ziel:** Hinter der Stillen Bucht öffnet sich der **Sturmgürtel**, die zweite Region der Himmelskarte. Hier ist das Wetter ein
+Mitspieler: **Böen** versetzen Gleiter, Geschosse und Bomben, **Blitze** schlagen in das Höchste auf der Insel ein, und die Sicht
+wird enger. Was dem Spieler schadet, kann er nutzen: Der **Blitzfänger** (neues Gebäude) zieht Blitze an und macht aus jedem
+Einschlag eine **Ladung**, die dem **Vorrang** folgt – Kettenblitz für die Abwehr, Funkenkuppel für den Schild, Energie für die
+Wartung. **Mission 4 „Gewitterwacht“** fragt, wofür man die Ladungen ausgibt: für die eigene Abwehr oder für die **Sturmlaterne**,
+die den Weg ins Auge zeigt. **Mission 5 „Auge des Sturms“** schließt den ersten Bogen der Kampagne mit dem **Sturmträger** ab,
+einem Luftschiff der Räuber mit Schwachstellen (neuer Feindtyp, zugleich Endgegner). Danach folgt ein kurzer **Epilog**, und
+das freie Spiel geht weiter.
+
+**Auftrag des Leads (verbindlich):**
+- F freischalten, neue Region mit 2–3 Wegpunkten und eigener Umweltmechanik „Sturm“: lesbar, fair, am Handy spielbar.
+- 1–2 neue Missionen mit klarem Ziel und Spannungsbogen; Abschluss der ersten Kampagne oder Begründung für M8.
+- Höchstens **1** neuer Feindtyp und höchstens **1** neues Gebäude bzw. Kniff, jeweils mit einer echten neuen Entscheidung;
+  Wechselwirkung mit Energieverteilung, Schild, Zeitlupe und Gürtel.
+- Neue Relikt-/Belohnungsquelle, die Fortschritt und Gürtel-Limit spannend hält.
+- Klang und Effekte im Rahmen der M6-Systeme (kein großes Download-Budget).
+- Fix: Auf dem Startbildschirm (Pixel 7 quer) schimmert die Gürtelleiste des HUD durch das Overlay und liegt hinter dem
+  Schriftzug „Driftholm“.
+
+Baut auf M1–M6 auf. Alle Werte sind Vorschläge für `src/config/tuning.ts` (neu: `storm`, `build.buildings.lightningRod`,
+`travel.cargo`, `missions.m4`, `missions.m5`, `enemies.carrier`, `campaign`; ergänzt: `travel.nodes/legs/regions/plan/map`,
+`audio`, `music`, `save`, `render`). Einheiten wie bisher: Energie **E**, Zeiten in s **Simulationszeit** (sofern nicht
+„Echtzeit“ steht), Winkel in Grad (Polarwinkel `atan2(z, x)`), Strecken in m. Die aktuelle Speicherversion ist **5**
+(`TUNING.save.version`); M7 hebt auf **6**.
+
+---
+
+## 1. Umfang
+
+### 1.1 Drin
+1. **Kartenblatt „Sturmgürtel“** (Kap. 3): zweites Blatt der Himmelskarte mit den Wegpunkten **F Funkenriff** (Rast),
+   **G Laternenfels** (Mission 4) und **H Sturmauge** (Mission 5) sowie vier Teilstücken; E–F wird freigeschaltet.
+2. **Sturm** (4): drei Sturmstufen, Böen mit Vorwarnung, Blitze mit Blitzmal, engere Sicht. Er wirkt nur im Sturmgürtel;
+   außerhalb bleibt alles bitgleich.
+3. **Blitzfänger** (5): neues Gebäude (Kristall und Glut), zieht Blitze an und speichert **Ladungen**, deren Ziel der Vorrang
+   bestimmt.
+4. **Sturmgut** (6): neue Ereignisart auf Sturm-Teilstücken. Treibende Bündel ziehen **während der Fahrt** vorbei und werden per
+   Gleiter-Fanghaken geborgen; der Fahrthebel bestimmt, wie viel Zeit man dafür hat.
+5. **Mission 4 „Gewitterwacht“** (7): Verteidigung am Laternenfels; die Sturmlaterne braucht 6 Funken, und jede Ladung geht
+   entweder in die Laterne oder in die Abwehr.
+6. **Mission 5 „Auge des Sturms“** (8) mit dem **Sturmträger** (einziger neuer Feindtyp): drei Phasen, Teil-Schwachstellen.
+7. **Abschluss der ersten Kampagne** (9): Epilog-Tafel, Statistik, Ausblick, danach freies Spiel.
+8. **Klang und Effekte** (10) über die M6-Bäckerei und die M6-Busse: Donner, Blitz, Regen, Böen-Pfeifen, Blitzfänger, Glas-Lead
+   der Region, Sturmträger, Epilog.
+9. **Startbildschirm-Fix** (11).
+10. Speicher **Version 6** (13), Debug-API (16), Harness und Messziele V1–V18 (15), Unit-, Balance- und E2E-Tests inkl. Touch (20).
+
+### 1.2 Bewusst nicht drin – mit Begründung
+| Kandidat | Warum nicht jetzt |
+|---|---|
+| Entermannschaft / Figur mit Trefferpunkten | Braucht ein Kampfsystem für die Figur und berührt alle M3–M5-Messungen. Der Sturmträger ist der einzige neue Feind. |
+| Neuer Kniff | Lead-Grenze „1 Gebäude **oder** Kniff“: Der Blitzfänger schafft die neue Entscheidung. Alle Kniffe sind nach M3 voll lernbar (12 Stufen); Fortschritt in M7 kommt über Relikte und Glut-Varianten. |
+| Dritte Region „Glutriff“ und Missionen 6–10 | Der erste Bogen (Mooszahn → Sturmauge) schließt in M7. Die Karte ist datengetrieben, ein drittes Blatt kostet später nur Daten und Inhalte. |
+| Sturm auch im Wolkenmeer | Die Regionen sollen sich unterscheiden (ESSENCE 6.3 „Licht pro Biom“), und M1–M3 bleiben bitgleich (V1). |
+| Gegner von Böen versetzen | Sie würden die Flug-KI aus M3 destabilisieren und wären schwer zu messen. Die Räuber „reiten den Sturm“; versetzt werden nur Geschosse und Bomben – also auch die feindlichen (4.2). |
+| Echter Regen-Shader, volumetrische Wolken | Leistung am Handy. Regen als Streifen aus dem vorhandenen Windlinien-Pool, Sicht über Nebelwerte (4.4). |
+| Schwierigkeitsgrad im Menü, Neues Spiel+ | Eigenes Paket (M6 1.2). Der Epilog bietet nur „Weiter frei spielen“. |
+
+---
+
+## 2. Spielablauf im Überblick
+
+```
+ [E Stille Bucht] (M3 gewonnen; Relikt E1 = Blitzfänger Kristall)
+      │
+      ├── E–F „Sturmfront“ (700 m) ──► [F Funkenriff] Rast, Relikt F1 ──┐
+      │                                     │ F–G „Gewitterzelle“ (640 m)  │
+      └── E–G „Böenschneise“ (1000 m) ──────┴──────────────────────────► [G Laternenfels] Mission 4 „Gewitterwacht“
+                                                                               │  (Laterne voll → Schlusswelle → Sieg)
+                                                                               └── G–H „Augenwand“ (500 m, nach Sieg M4)
+                                                                                     └──► [H Sturmauge] Mission 5 „Auge des Sturms“
+                                                                                              └── Sieg → Epilog → freies Spiel
+```
+- Bis Mission 4 fährt man 1–2 Sturm-Teilstücke (E–G oder E–F–G) und erlebt dort Böen, mindestens ein Sturmgut und auf F–G eine
+  Gewitterzelle. Der erste Blitz kommt erst **nach** dem Fund des Blitzfänger-Relikts (E1). So ist der Gegenspieler nie zuerst da.
+- Spannungsbogen der Region: **Staunen** (Sturmfront, Wetterleuchten) → **Lernen** (erste Zelle, erste Ladung) →
+  **Abwägen** (Mission 4: Laterne oder Abwehr) → **Höhepunkt** (Mission 5, Endgegner) → **Heimkehr** (Epilog, der Himmel klart auf).
+
+---
+
+## 3. Himmelskarte: zweites Blatt (`travel.sheets`, `travel.nodes`, `travel.legs`)
+
+### 3.1 Warum Blätter statt einer größeren Karte
+Bei 640×360 hat die Kartenfläche ≥ 380 × 300 px, und zwei Wegpunkte müssen ≥ 56 px auseinanderliegen (M5 R46). Mit drei weiteren
+Wegpunkten auf demselben Blatt würde der Abstand A–B unter 56 px fallen. Darum bekommt jede Region ein **Kartenblatt** mit eigenem
+0–100 × 0–60-Raster. Die Touch-Prüfungen aus M5 gelten je Blatt unverändert.
+
+### 3.2 Aussehen und Bedienung
+- Beim Öffnen zeigt die Karte das Blatt des aktuellen Wegpunkts. Oben auf der Kartenfläche sitzen zwei Reiter aus Segeltuch,
+  „Wolkenmeer“ und „Sturmgürtel“ (je ≥ 44 × 40 px; der zweite ist gesperrt, bis M3 gewonnen ist).
+- **Randknoten:** Ein Wegpunkt des Nachbarblatts erscheint am Blattrand als halbe Messingniete mit Pfeil (Blatt 1: F bei (96, 12);
+  Blatt 2: E bei (6, 40)). Ein Tipp **wählt** ihn wie einen normalen Wegpunkt (Infofeld, „Ablegen“). Ein zweiter Tipp blättert
+  um. So bleibt „Abfahrt mit 2 Tipps“ (M5 R48) auch über die Blattgrenze erhalten.
+- Blatt 2 ist **eigen gezeichnet**: dieselbe Segeltuch- und Tintenart, aber Sturmbänder als graublaue Schraffur, Blitzzeichen
+  als kleine Zickzack-Feder und das Auge als Spirale in der Mitte rechts.
+
+| | Maus/Tastatur | Gamepad | Touch |
+|---|---|---|---|
+| Blatt wechseln | `tabPrev`/`tabNext` – auf der Karte nur **Q** bzw. **Umschalt+Tab / Tab**, weil `KeyE` dort „Ablegen“ (`confirm`) bleibt; Klick auf den Reiter | LB / RB (`Pad4`/`Pad5`) | Tipp auf den Reiter |
+| Wegpunkt wählen, ablegen, schließen | wie M5 3.3 | wie M5 | wie M5 |
+
+### 3.3 Wegpunkte (Blatt `storm`)
+| ID | Name | Art | Kartenlage | Ankerinsel | Inhalt |
+|---|---|---|---|---|---|
+| `E` | Stille Bucht | Rast | Blatt 1 (82, 30); Randknoten Blatt 2 (6, 40) | unverändert | **neu: Relikt E1** `lightningRod:crystal` (r 4, 60°) |
+| `F` | Funkenriff | Rast | (30, 16) | Seed 91, r 9, Plateau 0,8, Tiefe 16, Kante 12 m, Höhe −3 m; Deko: drei schiefe Glasfelsen, die bei Blitzen nachglimmen | Relikt **F1** `hailTower:crystal` (r 3, 150°) |
+| `G` | Laternenfels | Mission `m4` | (58, 40) | Seed 97, r 10, Plateau 1,0, Tiefe 22, Kante 14 m, Höhe −2 m; **Sturmlaterne** (7.2) am Rand zur Heimatinsel | – |
+| `H` | Sturmauge | Mission `m5` | (88, 24) | Seed 103, r 7, Plateau 0,6, Tiefe 10, Kante 16 m, Höhe −6 m; ruhige Felsnadel im Auge | – |
+
+- Mindestabstand der Mittelpunkte bei 640×360 (Blatt 380 × 300 px): E–F ≈ 103 px, F–G ≈ 117 px, G–H ≈ 125 px, E–G ≈ 198 px. ✓
+- **Sieg M3** schaltet den Reiter „Sturmgürtel“ frei, F wird wählbar. Gespeicherte Stände nach M3 bekommen das durch die
+  Migration (13.3).
+
+### 3.4 Teilstücke
+| ID | von–nach | Länge | Kurs | Gegend (Zeichen, Text) | Sturm | Ereignis-Lose |
+|---|---|---|---|---|---|---|
+| `E-F` | Stille Bucht – Funkenriff | 700 m | 30° | Sturmfront „Böen, Wetterleuchten“ | Stufe 1, Zelle 55–80 % mit `damageMul` 0,5 | Sturmgut 3 · Händler 1 |
+| `F-G` | Funkenriff – Laternenfels | 640 m | 330° | Gewitterzelle „Blitze, Räuber gesichtet“ | Stufe 1, Zelle 30–70 % | Hinterhalt 2 · Sturmgut 1 · Händler 1 |
+| `E-G` | Stille Bucht – Laternenfels | 1000 m | 10° | Böenschneise „starke Böen, viel Treibgut“ | Stufe 1, **Böen ×1,5**, keine Zelle | Sturmgut 2 · Hinterhalt 1 · Händler 1 |
+| `G-H` | Laternenfels – Sturmauge | 500 m | 20° | Augenwand „nur mit Laternenlicht“ | Stufe 2, keine Zelle, kein Ereignis | gesperrt bis Sieg M4; Ankunft beginnt M5 |
+
+- **Plan-Regeln Sturmblatt** (zusätzlich zu M5 5.2, eigener RNG-Strom `mulberry32(seed ^ hash('storm'))`, damit die
+  Wolkenmeer-Pläne bitgleich bleiben): Jeder einfache Weg E→G (`[E-F, F-G]`, `[E-G]`) hat **≥ 1 Sturmgut** und **≤ 1 Hinterhalt**;
+  Sturmgut und Händler kommen je mindestens einmal vor. Rückfall-Plan: E-F Sturmgut, F-G Händler, E-G Sturmgut.
+- Kosten bei „Fahrt“ wie M5 (1,0 E/s, 8 m/s): E–F 88 E, F–G 80 E, E–G 125 E, G–H 63 E; Zugsegel wirkt.
+- **Gewitterzelle:** ein fester Abschnitt eines Teilstücks, in dem Blitze fallen (4.3). Er hat ein Kartenzeichen und steht im
+  Infofeld („Gewitterzelle bei 190–450 m“). Die Zelle liegt fest im Raum, also bedeutet langsamer fahren auch **länger** darin
+  sein – je nach Insel ein Vorteil (Blitzfänger) oder ein Nachteil.
+- Auf E–F gilt `damageMul` 0,5, und die ersten zwei Einschläge treffen freien Boden: Man sieht das Blitzmal, bevor ein Blitz etwas kostet.
+
+---
+
+## 4. Umweltmechanik „Sturm“ (`TUNING.storm`)
+
+### 4.1 Sturmstufen
+| Stufe | Wann | Böen | Blitze | Sicht |
+|---|---|---|---|---|
+| **0 Still** | außerhalb des Sturmgürtels; Ankerplatz E | – | – | wie bisher |
+| **1 Böenzeit** | Sturmgürtel in Ruhe, auf Fahrt, vor Missionen | alle 10–16 s, Stärke 1 | nur in Gewitterzellen | Sturm-Nebel |
+| **2 Gewitter** | Sturmgürtel in **Vorwarnung/Angriff** (Missionen, Hinterhalte), G–H | alle 9–14 s, Stärke 2 | alle 10–16 s | Sturm-Nebel, dunkler |
+| **3 Sturmruf** | Mission 5 Phase 3; Mission 4 Schlusswelle | alle 8–12 s, Stärke 3 | alle 6–10 s | wie 2, Blitze heller |
+
+- **Grundsatz:** Gewitter herrscht in der Region nur, wenn gekämpft wird („die Räuber reiten das Gewitter“). Ruhe bleibt Ruhe:
+  bauen, reparieren und ausbauen ohne Blitzschaden (ESSENCE 6.4, Rhythmus).
+- Übergänge laufen über `storm.blendTime` 4 s (Nebel, Licht, Regen); die Stufe springt mit dem Phasenwechsel.
+- Alle Zufallszeiten kommen aus `stormRng = mulberry32(voyage.seed ^ hash(nodeOrLeg) ^ wave)`, sind also je Spielstand und Welle
+  reproduzierbar (Checkpoint, Harness).
+- **Wind im Sturmgürtel:** `wind(t)` bekommt `storm.windMean` 0,9 statt 0,7 (gleiche Schwankung, Grenzen 0,6–1,2). Windräder
+  erzeugen dort ≈ 25 % mehr.
+
+### 4.2 Böen
+**Ablauf:** Vorwarnung `gust.warn` **2,5 s** → Böe `gust.duration` **3 s** (Anstieg/Abfall je 0,5 s) → Pause bis zur nächsten.
+Richtung = `storm.fromDeg` 250° ± `gust.spreadDeg` 50° (Los).
+
+**Vorwarnung (lesbar ohne Text):**
+- Der Wimpel im HUD (`#wind-pennant`, besteht schon) schwenkt in die Böenrichtung und bekommt einen Messingpfeil; der Rand
+  pulsiert zweimal.
+- In der Welt läuft eine **Schlierenwand** aus 12 Windlinien (vorhandener Pool) quer über die Insel aus der Böenrichtung.
+- Das M6-Böen-Pfeifen (Ambiente) steigt schon in der Vorwarnung an.
+
+**Wirkung (Beschleunigung quer, in Böenrichtung, m/s² bei Stärke 1/2/3):**
+| Was | 1 | 2 | 3 | Bemerkung |
+|---|---|---|---|---|
+| Gleiter | 4 | 6 | 7 | plus Rollimpuls 8° (Auto-Level fängt ab). Über 3 s ≈ 18–30 m Versatz ohne Gegensteuern – sichtbar, aber gut auszusteuern |
+| Figur **in der Luft** (Sprung, Jetpack) | 1,5 | 2 | 2,5 | Luftkontrolle 60 % (GDD 3.1) übersteuert das; **am Boden keine Wirkung** (kein Abrutschen über die Kante) |
+| Eigene und feindliche Geschosse (Turm, Gleiter-MG, Bolzen, Hagel) | 4 | 6 | 7 | Turmschuss 140 m/s auf 75 m ⇒ ≈ 0,9 m Versatz bei Stärke 2; Feindbolzen ≈ 1,5 m |
+| Bomben | × `bombMul` 0,6 | | | Fall aus 28 m ≈ 1,5 s ⇒ ≈ 4 m Versatz bei Stärke 2 |
+| Sturmgut-Bündel | Versatz `cargo.gustShift` 8 m, weich | | | 6.2 |
+| Gegner, Insel, Gebäude | – | – | – | 1.2 |
+
+**Die Entscheidungen, die Böen schaffen:**
+1. **Bemannen lohnt in Böen.** Die Automatik hält mit Vorsteuerung auf das Ziel, rechnet die Böe aber **nicht** ein (sie ist
+   „unsere“ Technik, nicht schlau). Der Spieler sieht den Wimpel und hält vor. Messziel V2: Die Trefferquote der Automatik sinkt
+   in Böen um 20–40 %, die des bemannten Bots (hält vor) um höchstens 10 %. Säule „Spieler bemannt = Bonus“ (GDD 5).
+2. **Bomben treiben nach Lee.** Bomber halten auf den Herzstein und gleichen eine Böe aus, die beim Abwurf schon weht
+   (`bomber.gustLead` 0,7 – sie gleichen 70 % aus). Eine Böe, die erst nach dem Abwurf kommt, versetzt die Bombe auf die
+   **Leeseite**. Gebäude und Kuppeln auf der Leeseite (Hauptrichtung 70°, gegenüber `fromDeg`) bekommen mehr Streutreffer – eine
+   Frage der Aufstellung: Wo steht der Pylon?
+3. **Zeitlupe in Böen:** Wer während einer Böe auf Zeitlupe schaltet, hat für das Vorhalten 3,3-mal so viel Echtzeit. Die
+   Reserve bleibt begrenzt (M4 6).
+4. **Windräder:** Während einer Böe erzeugen sie × `gust.windmillMul` 1,5 (bei Stärke 1; 1,6/1,7 bei 2/3). In Böen gibt es mehr
+   Energie – aber Windräder sind hoch und ziehen Blitze an (4.3).
+
+### 4.3 Blitze
+**Wann:** nur bei Stufe ≥ 2 oder in einer Gewitterzelle. Abstand `strike.interval` je Stufe (gleichverteilt), nie zwei
+Blitzmale zugleich (außer beim Blitzruf des Sturmträgers, 8.4).
+
+**Ablauf eines Einschlags:**
+1. **Ziel wählen:** Mit Wahrscheinlichkeit `strike.groundShare` 0,25 trifft er freien Boden der Heimatinsel (Zufallspunkt
+   ≥ 4 m von Figur, Herzstein und Sockeln entfernt). Sonst trifft er ein **Gebäude** (fertig oder Baustelle), gewichtet mit seiner
+   Höhe (`collider.height`; Windrad 6,5 > Blitzfänger 9 > Pylon 4,2 > Hagelturm 3,4 > Truhe 3,0 > Turm/Generator 2,6). Der
+   **Herzstein ist nie Ziel**: Er leitet Blitze in den Fels (Text im Infofeld des Herzsteins, einmal als Toast).
+2. **Umlenken:** Liegt der Zielpunkt im **Fangradius** eines fertigen Blitzfängers, schlägt der Blitz dort ein; bei mehreren
+   Fängern nimmt er den nächstgelegenen (5).
+3. **Blitzmal** `strike.warn` **2,0 s**: auf dem Ziel ein kaltweißer Zickzack-Ring (eigene Form, nicht Signalrot – Rot bleibt
+   der Bombe), darüber ein Vorleuchten aus der Wolkendecke, steigendes Knistern. Das Blitzmal sitzt **immer** schon am Endziel
+   (nach dem Umlenken): Der Spieler sieht, wohin es geht.
+4. **Einschlag:** Gebäude `strike.damage` **60** (× Härte der Welle; Glut-Gebäude haben ohnehin × 1,5 HP). **Kuppeln dämpfen
+   Blitze wie jeden Schaden** (M3 5.3: `absorb`, Kosten `absorbCost` im Kreis Schild). Freier Boden: kein Schaden. Figur näher als
+   2,5 m: 1,5 m sanfter Schubs vom Einschlag weg, kein Schaden, kein Sturz am Boden.
+5. **Donner:** nach `Abstand / 340` s (in der Nähe sofort), 4.6/10.
+
+**Warum fair:** Der Blitz trifft nur, was vorher 2 s lang markiert war, er trifft nie den Herzstein oder die Figur, und Schaden
+gibt es nur im Kampf oder in angekündigten Zellen. Ein Windrad (150 HP) hält ohne Kuppel 3 Einschläge aus; ein Kristall-Relikt
+kommt nach Zerstörung zurück (M2).
+
+### 4.4 Sicht
+| Wert | Stufe 0 (heute) | Stufe 1 | Stufe 2/3 |
+|---|---|---|---|
+| Nebel (near/far, m) | 180 / 1300 | 120 / 620 | 90 / 460 |
+| Nebelfarbe | Horizont-Ocker | Schiefer-Blaugrau `#6f7f96` | `#56627a` |
+| Sonnenlicht | 1,0 | 0,75, kühler (+600 K) | 0,6 |
+| Regen-Streifen (Pool aus M5 4.3, schräg nach `fromDeg`) | – | 20 (Touch 12) | 36 (Touch 18) |
+
+**Lesbarkeit von Gegnern hat Vorrang vor Stimmung:**
+- Innerhalb der Turmreichweite (75 m) liegt kein Nebel über Gegnern: Feind-Materialien bekommen in Stufe ≥ 1 einen Randglanz
+  (`storm.enemyRim` 0,35, kalt-türkis, M6 12.3). Gegner hinter dem Nebel bekommen die bestehenden Richtungsmarker (M3) ab 120 m
+  statt ab Bildrand.
+- Bomben-Bodenkreis (M6) und Blitzmal sind nebelfrei (`fog: false`).
+- Der Sturmträger ist immer sichtbar (eigenes Material ohne Nebel, Silhouette gegen das Wetterleuchten).
+
+### 4.5 Blitz-Helligkeit und Lichtempfindlichkeit
+- **Wetterleuchten** (Wolken leuchten von innen, Stufe ≥ 1, alle 6–20 s): flächig, höchstens +15 % Helligkeit, 200 ms.
+- **Einschlag:** Licht +35 % für 120 ms, Blitzstrahl als Bänder-Mesh (3 Segmente, 0,15 s).
+- **M6-Einstellung „Blitze dämpfen“** (`settings.dimFlashes`): Einschlag +12 %, Wetterleuchten +5 %, kein Vollbild-Aufhellen.
+  **In jedem Fall** gilt: höchstens 3 Aufhellungen je Sekunde Echtzeit (WCAG 2.3.1); zusätzliche fallen weg (Klang bleibt).
+- „Bewegung reduzieren“ (M6): Schlierenwand ohne Kamerawackeln, Einschlag ohne Wackeln.
+
+### 4.6 Handy
+- Alle Sturm-Hinweise sitzen im Bild (Blitzmal, Schlierenwand) oder am Wimpel. Neue Bedienelemente gibt es nicht.
+- Kosten im Rahmen: Regen und Schlieren nutzen die vorhandene Windlinien-InstancedMesh (+0 Draw Calls), Blitzstrahl 1 Draw Call,
+  Blitzmal 1 (Pool von 3). Nebel und Licht sind nur Parameter.
+
+---
+
+## 5. Blitzfänger – das neue Gebäude (`build.buildings.lightningRod`)
+
+### 5.1 Idee in einem Satz
+Ein hoher Messingmast mit Kupferkrone und Glaskugel **zieht im Fangradius alle Blitze auf sich**: Er schützt die Gebäude darunter
+und macht aus jedem Einschlag eine **Ladung**. Wohin die Ladung geht, entscheidet der **Vorrang** – das Steuerelement, das der
+Spieler schon kennt (M3.1).
+
+### 5.2 Werte
+| | Kristall | Glut |
+|---|---|---|
+| Kosten / Bauzeit / HP | 35 E / 8 s / 200 | 35 E / 8 s / 300 |
+| Fangradius (horizontal, ab Mast) | **18 m** | 23,4 m (× `pylonRadiusMul` 1,3) |
+| Ladungen im Mast (höchstens) | 1 | 2 |
+| Collider | r 0,6, Höhe 9 | gleich |
+| Sockel | alle | alle |
+| Energie im Betrieb | 0 | 0 |
+
+- Ein Sockel liegt 14 m von der Mitte. Ein Mast mit 18 m Fangradius deckt ≈ die Hälfte der Insel (Messziel V5: 45–65 % der
+  Gebäude-Einschläge), zwei gegenüberliegende Masten fast alles (85–100 %). Der zweite Mast bringt also weniger als der erste –
+  und er kostet einen der **8 Sockel**, die auch Turm, Generator oder Pylon wollen. Das ist die Aufstellungs-Entscheidung.
+- Ein Blitzfänger wird selbst nicht beschädigt, wenn er Blitze fängt. Bomben, Bolzen und Blitze, die er nicht fängt (Blitzruf mit
+  Ziel außerhalb), treffen ihn wie jedes Gebäude.
+- Außerhalb des Sturmgürtels ist er ein hoher Mast ohne Aufgabe (bewusst; der Spieler entscheidet, ob er ihn mitnimmt).
+
+### 5.3 Ladung: Ziel folgt dem Vorrang
+Fängt der Mast einen Blitz, bekommt er **+1 Ladung** (Glaskugel glüht; über dem Mast ein kleines Zeichen in der Farbe des
+Vorrang-Kreises). Ist er voll, gehen `rod.overflowE` 10 E direkt in den Speicher.
+
+| Vorrang (im Kampf) | Ladung wird zu … | Auslöser |
+|---|---|---|
+| **Abwehr** | **Kettenblitz**: 150 Schaden am nächsten Gegner im Umkreis `chain.range` 45 m um den Mast, springt bis zu 3-mal auf den jeweils nächsten Gegner im Umkreis von 15 m, je Sprung × 0,7 (150 / 105 / 74 / 51). Teile des Sturmträgers nehmen × 2. | sofort, wenn ein Gegner in Reichweite ist; sonst bleibt sie im Mast |
+| **Schild** | **Funkenkuppel**: alle Kuppeln dämpfen 8 s lang mit `boostAbsorb` 0,9 **ohne** Grundlast und **ohne** Ermüdung (M4 B1) | sofort, wenn mindestens ein Gegner lebt; sonst bleibt sie |
+| **Wartung** | **+30 E** in den Speicher (gedeckelt durch die Kapazität). In Mission 4: **+1 Funke in die Sturmlaterne** (7.2) | sofort |
+| außerhalb des Kampfs (Gewitterzelle auf Fahrt) | +30 E in den Speicher | sofort |
+
+- Wechselt der Vorrang, folgen gespeicherte Ladungen dem neuen Ziel (nach `rod.switchDelay` 0,5 s – kein Fehlauslösen beim
+  Durchschalten).
+- **Weiche (HUD):** Neben dem aktiven Kreis steht ein kleiner Funken-Zähler „⚡2“ (Summe der Ladungen aller Masten), solange
+  mindestens ein Blitzfänger steht. In der Zeitlupe zeigt die aufgeklappte Weiche (M3.1 4.7) zusätzlich „Ladung → Kettenblitz“.
+- **Rechnung (Wartung):** Gewitter alle 13 s im Mittel, mit einem Mast ≈ 55 % gefangen ⇒ ≈ 1,3 E/s; mit zwei Masten ≈ 2,1 E/s.
+  Zum Vergleich: ein Kristall-Generator bringt 1,2 E/s (+0,6 mit Druckkessel) und +100 Kapazität. Im Sturm ist der Blitzfänger also
+  ein **gleichwertiger** Erzeuger, aber nur im Kampf, und er schützt die Gebäude. Ein Generator wirkt immer und überall.
+- **Rechnung (Abwehr):** Ein Kettenblitz ⇒ 2–4 Schwärmer (30 HP × Härte 1,3 = 39) oder ein Drittel eines Bombers (480 × 1,3).
+  Etwa 4 Ladungen je Welle. Das ist stark gegen Schwarmgruppen und gibt beim Abschuss Zeitreserve (M3 Abschuss-Bonus) – eine
+  zweite Quelle für die Zeitlupe.
+
+### 5.4 Aussehen und Klang (eigen)
+Dreibein-Mast aus vernietetem Messing mit Holzstreben, oben eine Krone aus gebogenen Kupferzinken, die eine Glaskugel halten
+(Kristall: blaues Glimmen; Glut: Kugel mit Glutfaden). Bei Ladung kriechen Funken die Zinken hinauf. Klang: tiefes Brummen bei
+Ladung (Ambiente-Schleife), beim Fangen ein kurzer Glasanschlag mit Knistern, Kettenblitz als helles Zischen mit Glas-Teiltönen
+(Familie Kristall + Glut, M6 4.1).
+
+---
+
+## 6. Sturmgut – die neue Belohnungsquelle (`travel.cargo`)
+
+### 6.1 Idee
+Im Sturmgürtel treiben Lasten zerrissener Räuberfrachter durch die Luft: **Bündel unter flatternden Sturmplanen**. Die Insel dreht
+**nicht** bei – das Sturmgut zieht während der Fahrt vorbei, und wer es haben will, startet den Gleiter. So zählen der Gleiter, der
+Fanghaken (M5) **und** der Fahrthebel: Treiben gibt doppelt so viel Zeit wie Fahrt.
+
+### 6.2 Ablauf
+- Bei `eventAt` des Teilstücks erscheint ein Toast „Sturmgut voraus – 3 Bündel“, das Kartenzeichen wird zur Plane. Drei Bündel
+  tauchen `cargo.spawnAhead` 260 m voraus auf: seitlich 40–80 m (abwechselnd links/rechts), Höhe −5…+25 m zur Inselkante, je
+  `cargo.spacing` 60 m hintereinander. Lichtsäule wie Treibgut (sichtbar bis 220 m, nebelfrei).
+- Die Bündel ruhen in der Welt, die Insel fährt an ihnen vorbei: Sie wandern also mit −v am Spieler vorbei und verwehen 260 m
+  hinter der Insel („vom Sturm verweht“).
+  Sichtbare Zeit je Bündel: Volle Fahrt ≈ 43 s, Fahrt ≈ 65 s, Treiben ≈ 130 s (ohne Fahrthebel – vor M3 – immer „Fahrt“).
+- Böen versetzen die Bündel um bis zu `gustShift` 8 m quer (weich, 1,5 s).
+- **Bergen:** Fanghaken wie M5 6.2 (Radius 3,5 m, **höchstens 2 am Haken**, Abliefern bei der Landung am Steg). Bei 3 Bündeln
+  braucht man also zwei Anflüge oder entscheidet sich. Nicht geborgene Bündel sind weg; das ist angekündigt und keine Falle.
+- **Inhalt** (Ereignis-Seed): Das **erste Sturmgut eines Spielstands** enthält `lightningRod:crystal` + 2 Glut-Relikte aus
+  `cargoPool`, jedes weitere 3 Relikte aus `cargoPool`
+  `['lightningRod:glut', 'hailTower:glut', 'vault:glut', 'turret:glut', 'pylon:glut', 'windmill:glut', 'generator:glut']`,
+  jedes Bündel eine andere Art. Gürtel voll ⇒ Truhe ⇒ am Steg abgelegt (M4-Überlauf).
+
+### 6.3 Warum das den Gürtel spannend hält
+- Mit dem Blitzfänger gibt es **7 Gebäude × 2 Varianten = 14 Relikt-Arten**, aber höchstens 8 Gürtelplätze und 8 Truhenfächer;
+  jeder Platz hält eine Art. Messziel V16: Bis zur Ankunft an H werden mindestens 11 verschiedene Arten angeboten.
+- Sturmgut bringt drei **verschiedene** Glut-Arten auf einmal. Man muss wählen: behalten (Sockel-Ersatz), beim Händler verkaufen
+  (35 E, M5 7.2; im Sturmgürtel kauft der Händler zusätzlich `lightningRod:glut`) oder liegen lassen.
+- Kein Farmen: Sturmgut gibt es wie alle Ereignisse nur bei der **ersten** Befahrung (M5 5.2).
+
+### 6.4 Sturmgut und Gewitterzelle
+Auf F–G können Sturmgut und Zelle zusammentreffen: Die Insel fährt durch Blitze, während der Spieler draußen fliegt. Blitze
+treffen nie den Gleiter (Stufe 1 hat keine Luftblitze). Gefährlich wird es, wenn der Spieler die Insel unbeaufsichtigt lässt –
+mit Blitzfänger ist sie geschützt. Eine echte Abwägung, aber keine Falle (Zellen-Schaden ist begrenzt, V4).
+
+---
+
+## 7. Mission 4 „Gewitterwacht“ (`missions.m4`)
+
+### 7.1 Das neue Element und warum
+**Jede Ladung ist entweder Schutz oder Fortschritt.** Die Sturmlaterne auf dem Laternenfels braucht **6 Funken**, um den Weg durch
+die Augenwand zu zeigen. Funken kommen von Ladungen, die man mit Vorrang **Wartung** abgibt – und die dann der Abwehr und dem
+Schild fehlen. Jede überstandene Welle gibt außerdem **1 Funke von selbst**. Ist die Laterne voll, kommt nach der laufenden Welle die
+**Schlusswelle**.
+- Wer mutig lädt, ist nach 2–3 Wellen am Ziel, kämpft aber mit weniger Abwehr. Wer nur verteidigt, braucht 6 Wellen und die
+  Schlusswelle: länger, mehr Beute, mehr Risiko für die Gebäude. Am besten fährt, wer im **Rhythmus** lädt – also wenn die Welle
+  gerade beherrscht ist (Messziele V7–V9).
+- Wie in M3 („Speicher am Tor entscheidet“) ist die Lehre ablesbar: Laterne-Zähler und Funken-Zähler stehen nebeneinander.
+- **Kein Klon:** Ein Signalfeuer verteidigen ist ein allgemeines Muster. Unsere Eigenheit ist die Kopplung *Wetter → Ladung →
+  Vorrang → Missionsfortschritt* über die eine Ressource.
+
+### 7.2 Die Sturmlaterne
+- Steht auf der Ankerinsel G am Rand zur Heimatinsel (Kante 14 m entfernt): ein Turm aus Glasringen in Holzgerüst, 7 m hoch, mit
+  6 Glaskammern, die sich nacheinander füllen. Sie ist kein Gebäude des Spielers, nicht angreifbar und ohne HP – sie ist Ziel,
+  nicht Last.
+- **Funke abliefern:** Gibt ein Mast bei Vorrang Wartung eine Ladung ab, springt ein Lichtbogen vom Mast zur Laterne (0,4 s), eine
+  Kammer leuchtet auf, Glockenton aus dem Heimkehr-Motiv (Ton n von 6, M6 6.5). Kein Laufweg, keine Reichweite.
+- **Selbst-Funke:** Am Ende jeder Welle (außer der Schlusswelle) +1 Funke („Das Gewitter streift die Laterne“). Das ist die
+  Sicherung gegen eine Sackgasse: Auch ohne Blitzfänger ist die Mission nach 6 Wellen lösbar (V8).
+- **HUD:** Wellenzeile „Gewitterwacht · Laterne 3/6 · Welle 3 in 0:40“ (Touch: „Laterne 3/6 · W3 0:40“). Volle Laterne: Toast
+  „Die Laterne brennt – die Räuber kommen, um sie zu löschen!“.
+
+### 7.3 Ablauf
+1. Erste Ankunft an G (M3 gewonnen): Mission 4 beginnt mit **Ruhe 150 s** (Stufe 1, keine Blitze), `missionStart` = Stand bei
+   Ankunft. Einmaliger Hinweis-Toast (5 s Echtzeit): „Ladungen folgen dem Vorrang – Wartung füllt die Laterne“.
+2. Wellen W1… mit Ruhe `calmBetween` **75 s** dazwischen; in Vorwarnung und Angriff herrscht Gewitter (Stufe 2).
+3. Funken 6/6 erreicht ⇒ die laufende Welle läuft zu Ende, dann 20 s Ruhe, dann die **Schlusswelle** (Stufe 3). Ist die Laterne
+   schon in der Ruhe voll, beginnt die Schlusswelle nach dieser Ruhe.
+4. Schlusswelle überstanden ⇒ **Sieg** „Das Licht hält“. G–H wird frei (Kartenzeichen: Lichtstrahl durch die Augenwand).
+5. Herzstein 0 ⇒ Niederlage wie M3 (Welle wiederholen = Checkpoint **mit Funkenstand**, Mission neu = `missionStart`).
+
+### 7.4 Wellen (Härte = `hpMul`, Gegner-Pool 24)
+| Welle | Gruppen (t · Richtung · Inhalt) | gesamt | Härte | Belohnung |
+|---|---|---|---|---|
+| 1 | 0 s · 220° · 8 S; 12 s · 250° · 6 S + 1 B | 14 S, 1 B | 1,3 | +30 E |
+| 2 | 0 s · 40° · 8 S + 2 B; 20 s · 200° · 8 S | 16 S, 2 B | 1,3 | Relikt `lightningRod:glut` |
+| 3 | 0 s · 120° · 10 S + 2 B; 15 s · 300° · 6 S + 2 B | 16 S, 4 B | 1,35 | +40 E |
+| 4 | 0 s · 250° · 8 S + 3 B; 20 s · 70° · 8 S + 2 B; 35 s · 160° · 4 S | 20 S, 5 B | 1,4 | Relikt `pylon:glut` |
+| 5 | 0 s · 0° · 10 S + 3 B; 15 s · 180° · 8 S + 3 B | 18 S, 6 B | 1,45 | +40 E |
+| 6+ | wie 5 (nur wenn die Laterne noch nicht voll ist; danach wiederholt sich W5 mit Härte +0,05) | 18 S, 6 B | 1,5 | +20 E |
+| **Schluss** | 0 s · 135° (von der Laterne her) · 6 S + 3 B aus 160 m; 10 s · 315° · 6 S + 3 B; 25 s · 45° · 6 S | 18 S, 6 B | 1,4 | Relikt `turret:glut` + **Sieg** |
+
+- Höchstens 24 Gegner zugleich; die Schlusswelle hat genau 24.
+- Die Schlusswelle „Lichtlöscher“ zielt mit den Bombern weiter auf den **Herzstein** (nicht auf die Laterne – die Laterne ist
+  unverwundbar, 7.2). Der Name ist Erzählung, keine neue Regel.
+- **Rechnung (1 Kristall-Mast, Wartung bei jeder Ladung):** ≈ 5 Einschläge je Welle, ≈ 55 % gefangen ⇒ ≈ 3 Funken + 1 Selbst-Funke
+  ⇒ voll nach W2 ⇒ 3 Wellen (≈ 6 min mit Ruhe). Rhythmus (≈ 1,5 Funken je Welle aus Ladungen) ⇒ voll nach W3/W4 ⇒ 4–5 Wellen
+  (≈ 8–9 min). Nur Abwehr ⇒ 6 Wellen + Schluss (≈ 13 min). Ziele in V7–V9.
+
+### 7.5 Ankunft
+Kein Händler, kein Ereignis an G. Nach dem Sieg bleibt die Laterne an (Lichtsäule bis in die Wolken, nebelfrei, auch von F aus
+sichtbar) – ein sichtbares Zeichen des eigenen Fortschritts.
+
+---
+
+## 8. Mission 5 „Auge des Sturms“ und der Sturmträger (`missions.m5`, `enemies.carrier`)
+
+### 8.1 Das neue Element und warum
+Ein **Endgegner mit Teil-Schwachstellen**, der die Systeme der Region zusammenführt: Er **ruft Blitze** auf die Insel (Blitzfänger
+schützen), **setzt Schwärmer aus** (Hagelturm und Kettenblitz helfen), **fliegt Bombenteppiche** (Kuppel und Aufstellung helfen)
+und ist am verwundbarsten, wenn man ihn **gezielt** trifft (Bemannen, Zeitlupe). Der GDD sieht das Luftschiff als Boss vor (GDD 2).
+Es ist der einzige neue Feindtyp in M7.
+
+### 8.2 Der Sturmträger (eigene Form)
+Ein langgestreckter Rumpf aus kaltem, schiefergrauem Blech mit kantigen Spanten (Feindseite: kalt und symmetrisch,
+ART-DIRECTION 6), darüber zwei **Segelwerke** – Rotorgondeln mit gespannten, türkis leuchtenden Sturmsegeln, die Blitze rufen –, am
+Bauch eine **Luke** für Schwärmer und vorn ein **Kiel** mit Kernglas. Länge 32 m. Keine Besatzung sichtbar; beim Absturz öffnen
+sich bunte Rettungsschirme (Märchenton, USK-Hinweis M6 14).
+
+| Teil | HP (× Missionshärte) | Trefferkugel | Regel |
+|---|---|---|---|
+| **Segelwerk links / rechts** | je 1100 | r 2,8 | Jedes zerstörte Segelwerk: Tempo −35 %, Blitzruf-Abstand +10 s, +40 E, Zeitreserve +2 s |
+| **Luke** | 300 | r 2,0 | nur **offen** verwundbar (öffnet alle 25 s für 5 s, setzt 4 Schwärmer aus). Zerstört: bleibt 40 s zu, dann neu |
+| **Kiel** | 3000 | r 3,5 | Schaden × 0,3, solange ein Segelwerk steht („Sturmhülle“); beide zerstört ⇒ × 1,0 |
+
+- **Flugbahn:** Kreis um den Herzstein, Radius 55–65 m, Höhe 32 m über der Herzstein-Oberkante (Abstand zu den Türmen 60–75 m, also in
+  Automatik-Reichweite), 7 m/s, Kurvenrate 12°/s. Er zählt als **4 Plätze** des Gegner-Pools (`carrier.poolSlots`), damit bei
+  ihm höchstens 20 weitere Gegner fliegen.
+- **Bombenteppich** alle 45 s: Er schwenkt aus dem Kreis, überfliegt die Insel auf einer Linie über den Herzstein und wirft 8 Bomben
+  (Abstand 0,3 s; Bombenwerte wie M3, `bombMul` der Böen gilt). Bomben-Bodenkreise (M6) zeigen die Linie 1,5 s vorher.
+- **Blitzruf** alle 30 s (solange beide Segelwerke stehen; mit einem 40 s; ohne keiner): **3 Blitzmale zugleich** auf drei
+  verschiedenen Gebäuden (Regeln 4.3, Warnzeit 2,5 s). Die Segelwerke leuchten 2 s vorher auf – wer sie in dieser Zeit trifft, sieht,
+  warum das wichtig ist.
+- **Kettenblitz × 2** auf alle Teile: Der Sturmträger zieht Blitze an – auch die eigenen.
+
+### 8.3 Ablauf und Phasen
+| Phase | Beginn | Inhalt | Sturm |
+|---|---|---|---|
+| Ruhe | Ankunft an H | 120 s, Vorbereitung | Stufe 1 |
+| **1 Vorhut** | Ruhe vorbei | Welle: 0 s · 0° · 10 S + 2 B; 15 s · 180° · 8 S + 2 B (Härte 1,4) | Stufe 2 |
+| **2 Der Sturmträger** | 20 s nach Phase 1 | Sturmträger taucht 300 m voraus aus der Wolkenwand auf (Kamerafahrt 2 s, nur ohne „Bewegung reduzieren“), dazu Begleitgruppe 6 S; Luke/Teppich/Blitzruf | Stufe 2 |
+| **3 Sturmruf** | Kiel < 35 % | Sturmträger sinkt auf 22 m, Teppich alle 30 s, Blitze ohne Mast-Ruf alle 6–10 s (Stufe 3) | Stufe 3 |
+| **Sieg** | Kiel 0 | Absturz in die Wolken (4 s), Schirme, das Auge reißt auf: Sonne, Nebel 0 → Epilog (9) | → 0 |
+
+- **Checkpoints** am Beginn jeder Phase (Sturmträger-Zustand inkl. Teil-HP; Phase 3 beginnt mit dem Stand beim Unterschreiten).
+- **Belohnung:** Kernglas des Sturmträgers = Relikt `lightningRod:glut` + Sieg (der Fortschritt danach ist der Epilog).
+- **Bedrohungs-Anzeige:** Oben Mitte eine Leiste aus drei Abschnitten (Segelwerk L | Kiel | Segelwerk R) mit Luken-Symbol darunter
+  (offen = pulsierend). Desktop 360 × 14 px, Touch 240 × 10 px unter der Wellenzeile, ohne Überlappung mit Gürtel/Weiche
+  (Bounding-Box, 20.2). Bei offener Luke erscheint ein Richtungsmarker an der Luke.
+- **Zeitlupe:** Die Luke ist 5 s offen (≈ 17 s Echtzeit in Zeitlupe); Abschüsse von Teilen geben +2 s Reserve. Messziel V12:
+  Zeitlupe-Anteil je Phase ≤ 15 %.
+
+### 8.4 Rechnung
+- Gesamt-HP 1100 · 2 + 3000 (Kiel ab beiden Segelwerken voll) + Luke ≈ 5200 × Härte 1,0. Bemannter Turm: 10 Schaden je 0,11 s ⇒
+  ≈ 90/s (bezahlt); Automatik ≈ 45/s je Turm bei Versorgung. Mit 1 bemanntem + 2 automatischen Türmen und ≈ 50 % Treffern
+  ≈ 90/s ⇒ ≈ 60 s reine Feuerzeit; mit Schwärmern, Teppichen und Wartung ⇒ Phase 2–3 ≈ 4–6 min (Messziel V10).
+- **Die Entscheidung:** Segelwerke zuerst (weniger Blitze, langsamer, Kiel verwundbar) **oder** Luke (weniger Schwärmer, Abwehr
+  frei) **oder** Kiel unter der Sturmhülle (schnell, wenn die Abwehr steht). V11: Keine Reihenfolge darf dominieren.
+
+---
+
+## 9. Abschluss der ersten Kampagne (`campaign`)
+
+**Entscheidung:** Der erste Bogen endet in M7 und wird **nicht** auf M8 verschoben. Begründung: Das Ziel steht seit M5 auf der
+Karte („Sturmgürtel – folgt“), die Region liefert mit dem Sturmträger einen natürlichen Höhepunkt, und ein Abschluss gibt dem
+Product Owner einen spielbaren Bogen von Anfang bis Ende (≈ 2–3 h). Ein späteres Kapitel 2 (Glutriff) setzt auf dem freien Spiel auf.
+
+- **Epilog-Tafel** (nach 4 s Absturz und Aufklaren): Holztafel wie die Sieg-Tafel, Titel **„Das Auge schließt sich“**. Darunter
+  fünf kurze Zeilen im Märchenton, eigener Text (Entwurf):
+  „Der Sturm, der die Räuber trug, fiel in sich zusammen. / Über Driftholm riss der Himmel auf. / Die Laterne am Laternenfels
+  brennt weiter, für alle, die nach euch kommen. / Die Insel ist euer Zuhause – und sie hat gelernt zu reisen. / Hinter dem
+  Sturmgürtel glimmt der Horizont rot …“
+- **Statistik:** Spielzeit (Simulationszeit, gerundet), Missionen 5/5, Relikte gefunden x/y, Kniff-Stufen 12/12, Abschüsse,
+  Sturmträger-Zeit.
+- **Knöpfe:** „Weiter frei spielen“ (vorausgewählt) · „Zur Himmelskarte“. Kein „Mission neu beginnen“ (Mission 5 lässt sich auf
+  der Karte über H erneut beginnen: Zeile „Auge des Sturms erneut“ im Infofeld, startet ab `missionStart` und ändert den
+  Kampagnenstand nicht).
+- **Klang:** Das Heimkehr-Motiv (M6 6.5) erklingt einmal vollständig mit Zupf, Glocke **und** Glas-Lead; danach 20 s Stille, dann Drift.
+- **Danach:** Im Sturmgürtel herrscht nur noch Böenzeit (Stufe 1), Gewitterzellen bleiben auf F–G (Energie für Masten, nicht
+  farmbar über die Kapazität hinaus). Auf Blatt 2 erscheint am rechten Rand ein gesperrter Randknoten „Glutriff – folgt“
+  (offene Frage 2). `campaign.done = true` mit Zeitpunkt und Statistik im Spielstand.
+
+---
+
+## 10. Klang und Effekte (im Rahmen der M6-Systeme)
+
+Alles entsteht aus Code in der **Klang-Bäckerei** (M6 5.2). Es gibt keine Audiodateien. Neue gebackene Länge ≤ **3,0 s**
+(M6-Grenze 24 s gesamt, Bestand prüfen: `state().audio.bake.seconds` + 3,0 ≤ 24).
+
+| Ereignis | Bus / Klasse | Rezept (Familie) | Varianten |
+|---|---|---|---|
+| Böen-Vorwarnung, Böe | Ambiente / 3 | bestehende Böen-Schicht (M6 6.4) stärker moduliert, Pfeifen-Bandpass 1,4–2,0 kHz | live |
+| Regen | Ambiente / Schleife | Rauschen, Hochpass 3 kHz, langsame Dichte-Modulation | live |
+| Blitzmal (Laden) | Effekte / 2 | Glut-Knistern, Dichte steigt 2 s, Tonhöhe +1 Oktave | 3 |
+| Einschlag nah (< 40 m) | Effekte / 0 (Signal) | heller Rausch-Riss 4–8 kHz + Kristall-Teiltöne, Echo-Send 0,25 | 4 |
+| Donner fern | Ambiente / 3 | Rauschen durch Tiefpass 180→600 Hz, 2,5 s Grollen, Echo; **Verzögerung = Abstand/340 s** | 3 |
+| Wetterleuchten | – | still (nur Licht) | – |
+| Blitzfänger fängt / lädt | Effekte / 1 | Glasanschlag + Knistern; Ladung hält ein leises Brummen (Ambiente-Schleife je Mast, max. 2 hörbar) | 3 |
+| Kettenblitz | Effekte / 1 | Zischen + Glas-Arpeggio je Sprung (Tonhöhe steigt) | 3 |
+| Funkenkuppel | Effekte / 1 | Kuppel-Klang (M6) + Kristall-Schimmer | 2 |
+| Laterne: Funke n | UI / 0 | Ton n des Heimkehr-Motivs als Glas-Glocke | 6 (je Ton) |
+| Sturmträger: Dröhnen | Effekte / Schleife | tiefer Puls mit Ringmodulation (Familie Feind), Pegel nach Abstand | live |
+| Sturmträger: Ankunfts-Ruf | Effekte / 0 | eigenes **zweitöniges** Signal (nicht das Räuber-Horn): Sägezahn durch Formantfilter, fallend | 1 |
+| Luke öffnet / Segelwerk fällt | Effekte / 2 | Messing-Klack + Kettenrasseln / Feind-Explosion schwer + Segelflattern | 2 / 2 |
+| Epilog | Musik | Heimkehr-Motiv voll (6.5), Glas-Lead | – |
+
+- **Musik:** Die Region bekommt den in M6 6.3 vorgesehenen **Glas-Lead** (Glasharmonika-artig: Sinus-Teiltöne 1 : 2 : 3,01 mit
+  langsamem Anschwellen). Im Sturm-Zustand spielt zusätzlich ein tiefer Puls auf Zählzeit 1 und 3 (Rahmentrommel tiefer gestimmt).
+  In Phase 3 von Mission 5 wechselt der Modus wie im Kampf (D-Äolisch), das Ostinato verdoppelt sich auf Sechzehntel im letzten Takt
+  jeder Phrase.
+- **Ducking:** Einschlag nah wie „nahe Explosion“ (M6 7.2: Musik −4 dB). Der Donner duckt nichts.
+- **Effekte (M6 12.3 fortgeschrieben):** Blitzstrahl aus 3 Bändern mit Verzweigung (Zufall je Seed), Einschlagfunken 12 (gekappt
+  durch das Partikel-Budget × Effektdichte; Warnzeichen fallen nie weg), Brandfleck 6 s am Boden (Decal-Pool 6), Glasfelsen auf F
+  glimmen 3 s nach. Vibration: Einschlag < 20 m 20 ms (Touch), Gamepad 0,3/0,1 · 90 ms; Segelwerk zerstört wie Bomber-Abschuss.
+  Kamerawackeln: Einschlag < 30 m 0,15 (unter der M6-Obergrenze).
+- **Download-Budget M7:** JS-Zuwachs ≤ **25 KB gzip** (Code, Rezepte, Texte), keine Audio- oder Texturdateien, neue Modelle
+  prozedural (Mast, Laterne, Sturmträger als zusammengeführte Geometrien, ≤ 6 Draw Calls für den Sturmträger).
+
+---
+
+## 11. Startbildschirm-Fix
+
+**Befund:** `#start` (z-index 20) hat einen halbdurchsichtigen Verlauf (`#f6d6a855` → `#3f7fc4aa`). Das HUD (`#hud`, z-index 11)
+wird dahinter schon aufgebaut. Auf Touch sitzt der Gürtel oben (`top: 50px`) und schimmert auf dem Pixel 7 quer (915 × 412) genau
+hinter dem Schriftzug durch.
+
+**Lösung:** Solange der Startbildschirm sichtbar ist, trägt `body` die Klasse `at-start`. Dazu gilt:
+```css
+body.at-start #hud, body.at-start #touch, body.at-start #toast { visibility: hidden; }
+```
+- Gesetzt beim Laden, entfernt im selben Handler, der `#start` die Klasse `hidden` gibt (Spielstart). Das HUD wird nicht
+  ausgeblendet, sondern nur unsichtbar: Layout-Messungen (Touch-Gürtel, Marker-Blocker) laufen weiter und sind beim Start fertig.
+- Öffnet man die Einstellungen vom Startbildschirm aus (M6), bleibt das HUD verborgen. `?test` überspringt den Startbildschirm,
+  die Klasse wird dann nie gesetzt.
+- Die 3D-Szene bleibt als Hintergrund sichtbar (gewollt: Himmel als Bühne).
+- **Prüfung:** E2E auf 915 × 412, 844 × 390, 640 × 360 (Touch) und 1280 × 720: `getComputedStyle(#belt).visibility === 'hidden'`;
+  `elementFromPoint` an der Mitte der Gürtel-Box und der `h1`-Box liefert ein Element innerhalb von `#start`; Screenshot
+  `m7-start-*`. Nach dem Tipp auf „Tippen zum Spielen“ ist `#belt` sichtbar (A11 in 19).
+
+---
+
+## 12. Steuerung
+
+Es gibt **keine neue Aktion** (bewusst: der Sturm nutzt Vorrang, Gleiter, Fahrthebel, Zeitlupe).
+
+| Neu bedienbar | Maus/Tastatur | Gamepad | Touch |
+|---|---|---|---|
+| Kartenblatt wechseln | Q / Tab (E bleibt „Ablegen“), Klick auf den Reiter | LB / RB | Reiter ≥ 44 × 40 px |
+| Ladungsziel wählen | Vorrang **V** (wie bisher) | wie M3.1 | Weiche (wie bisher) |
+| Blitzfänger bauen | Bauansicht wie jedes Gebäude | wie M2 | wie M2 |
+| Epilog-Knöpfe | Pfeile/Enter, Klick | Steuerkreuz / A | Tipp (≥ 48 px) |
+
+Kontextanzeige unten rechts: Im Sturmgürtel steht bei aktiver Böe kein zusätzlicher Text. Die Information liegt am Wimpel (4.2).
+
+---
+
+## 13. Speicherstand (Version 6)
+
+### 13.1 Format (Version 5 plus)
+```json
+{
+  "version": 6,
+  "missionsWon": ["m1", "m2", "m3", "m4"],
+  "voyage": { "…": "wie v5", "plan": { "E-F": { "kind": "cargo", "at": 0.42, "seed": 311 }, "…": {} }, "cargoSeen": 1,
+              "trip": { "leg": "E-F", "event": { "kind": "cargo", "taken": ["c0"], "hooked": ["c2"], "gone": ["c1"] } } },
+  "buildings": [{ "socket": 2, "type": "lightningRod", "variant": "crystal", "charges": 1 }],
+  "mission": { "id": "m4", "lantern": 3, "finalDue": false },
+  "carrier": null,
+  "campaign": { "done": false, "doneAt": 0, "stats": { "kills": 0, "relics": 0 } }
+}
+```
+- `charges` je Blitzfänger (0 … Höchstzahl); `mission.lantern` (0–6) und `finalDue` nur bei `m4`; `carrier` nur im Checkpoint
+  von `m5`: `{ phase, parts: { podL, podR, hatch, core }, hatchClosedT, angle }`.
+- **Abgeleitet, nicht gespeichert:** Sturmstufe, Böen- und Blitz-Zeitpunkte (aus `stormRng` und Zeit seit Phasenbeginn),
+  Nebel, Licht.
+
+### 13.2 Wann gespeichert wird (zusätzlich zu M5 11.3)
+Jeder abgelieferte Funke (Laterne), jedes geborgene Sturmgut-Bündel, Sieg M4, Ende einer Phase in M5 (Checkpoint), Epilog.
+Ladungen werden mit dem nächsten Autosave (10 s) gesichert; sie sind klein und gehen höchstens 10 s verloren.
+
+### 13.3 Migration v5 → v6
+| v5-Stand | v6 |
+|---|---|
+| immer | Sturm-Plan für `E-F`, `F-G`, `E-G` aus dem **vorhandenen** `voyage.seed` (eigener RNG-Strom, 3.4); alte Teilstücke unverändert; `cargoSeen 0`; `campaign { done: false }` |
+| `missionsWon` enthält `m3` | Blatt 2 frei, `E-F`/`E-G` wählbar; Relikt **E1** liegt an E, falls nicht in `collected` |
+| Insel liegt an E | E1 erscheint sofort (Lichtsäule, Toast „Ein Funke im Fels der Bucht …“ einmal) |
+| `checkpoint`/`missionStart` | rekursiv mit derselben Regel |
+| Gebäude | `charges` = 0 |
+
+### 13.4 Härtung
+Unbekannte Gebäudeart `lightningRod` in einer v5-Datei wird verworfen (kam dort nicht vor); `charges` auf [0, Höchstzahl der
+Variante] geklemmt; `lantern` auf [0, 6]; `mission.id` `m4`/`m5` nur, wenn `missionsWon` die Vorgänger enthält, sonst Rückfall auf
+den letzten gültigen Wegpunkt; `carrier.parts` auf [0, max] geklemmt, `phase` ∈ {1, 2, 3}; Sturm-Plan muss die Regeln 3.4
+erfüllen, sonst neu aus dem Seed; `campaign.done` nur mit `m5` in `missionsWon`.
+
+---
+
+## 14. Werte für `tuning.ts`
+
+| Pfad | Wert | Bezug |
+|---|---|---|
+| `storm` | `{ fromDeg: 250, windMean: 0.9, windMin: 0.6, windMax: 1.2, blendTime: 4, levels: { 1: { gustEvery: [10, 16], gustAccel: 4, airAccel: 1.5, millMul: 1.5, strikeEvery: null }, 2: { gustEvery: [9, 14], gustAccel: 6, airAccel: 2, millMul: 1.6, strikeEvery: [10, 16] }, 3: { gustEvery: [8, 12], gustAccel: 7, airAccel: 2.5, millMul: 1.7, strikeEvery: [6, 10] } }, enemyRim: 0.35, markerFrom: 120 }` | 4.1, 4.2, 4.4 |
+| `storm.gust` | `{ warn: 2.5, duration: 3, ramp: 0.5, spreadDeg: 50, gliderRollDeg: 8, projectileMul: 1, bombMul: 0.6, streakWall: 12 }` | 4.2 |
+| `enemies.bomber.gustLead` | 0.7 | 4.2 |
+| `storm.strike` | `{ warn: 2.0, groundShare: 0.25, groundClear: 4, damage: 60, nudgeRadius: 2.5, nudge: 1.5, firstGroundOnly: 2, heightWeight: true, flashLight: 0.35, flashTime: 0.12, flashDim: 0.12, sheetLight: 0.15, sheetDim: 0.05, sheetEvery: [6, 20], maxFlashesPerSec: 3, scorchTime: 6, scorchPool: 6, sound: 340 }` | 4.3, 4.5 |
+| `storm.fog` | `{ 1: { near: 120, far: 620, color: '#6f7f96', sun: 0.75 }, 2: { near: 90, far: 460, color: '#56627a', sun: 0.6 }, 3: { near: 90, far: 460, color: '#56627a', sun: 0.6 } }` | 4.4 |
+| `storm.rain` | `{ count: [0, 20, 36, 36], countTouch: [0, 12, 18, 18], slantDeg: 20 }` | 4.4 |
+| `build.buildings.lightningRod` | `{ cost: 35, buildTime: 8, hp: 200, radius: 18, charges: 1, glutCharges: 2, collider: { radius: 0.6, height: 9 }, onlySockets: null }`; Glut über `glut.pylonRadiusMul` (Radius) und neu `glut.rodHpMul` 1.5 | 5.2 |
+| `combat.rod` | `{ overflowE: 10, switchDelay: 0.5, maintenanceE: 30, chain: { range: 45, damage: 150, hops: 3, hopRange: 15, falloff: 0.7, carrierMul: 2 }, shieldBurst: { time: 8, absorb: 0.9 } }` | 5.3 |
+| `travel.sheets` | `[{ id: 'cloud', label: 'Wolkenmeer', nodes: ['A','B','C','D','E'], edge: [{ node: 'F', x: 96, y: 12 }] }, { id: 'storm', label: 'Sturmgürtel', nodes: ['F','G','H'], edge: [{ node: 'E', x: 6, y: 40 }], unlock: 'm3' }]`; Reiter `{ px: 44, h: 40 }` | 3 |
+| `travel.nodes` | F/G/H laut 3.3 (`sheet: 'storm'`), E + Relikt E1 | 3.3 |
+| `relics.spawns` | `+ { id: 'E1', island: 'E', r: 4, angleDeg: 60, building: 'lightningRod', variant: 'crystal' }, { id: 'F1', island: 'F', r: 3, angleDeg: 150, building: 'hailTower', variant: 'crystal' }` | 3.3 |
+| `travel.legs` | `E-F` 700/30°/`stormfront`/{cargo 3, trader 1}/cell [0.55, 0.8] dmg 0.5; `F-G` 640/330°/`thundercell`/{ambush 2, cargo 1, trader 1}/cell [0.3, 0.7]; `E-G` 1000/10°/`gustlane`/{cargo 2, ambush 1, trader 1}/gustMul 1.5; `G-H` 500/20°/`eyewall`/mission m5, `unlock: 'm4'`, storm 2 | 3.4 |
+| `travel.regions` | `stormfront`, `thundercell`, `gustlane`, `eyewall`, `eyewallDone`, `stormLocked` (Glutriff) mit Label/Text/Zeichen | 3.4 |
+| `travel.plan.storm` | `{ paths: [['E-F','F-G'], ['E-G']], minCargoPerPath: 1, maxAmbushPerPath: 1, require: ['cargo','trader'], fallback: { 'E-F': 'cargo', 'F-G': 'trader', 'E-G': 'cargo' } }` | 3.4 |
+| `travel.cargo` | `{ count: 3, spawnAhead: 260, spacing: 60, lateral: [40, 80], height: [-5, 25], despawnBehind: 260, gustShift: 8, gustShiftTime: 1.5, beamRange: 220, firstKey: 'lightningRod:crystal', pool: ['lightningRod:glut','hailTower:glut','vault:glut','turret:glut','pylon:glut','windmill:glut','generator:glut'] }` | 6 |
+| `travel.trader.buyPoolStorm` | `['lightningRod:glut', 'turret:glut', 'pylon:glut', 'hailTower:glut']` | 6.3 |
+| `missions.order` | `['m1','m2','m3','m4','m5']` | |
+| `missions.m4` | `{ name: 'Gewitterwacht', victoryTitle: 'Das Licht hält', calmFirst: 150, calmBetween: 75, lanternNeed: 6, autoSpark: 1, finalDelay: 20, repeatHpStep: 0.05, hintTime: 5, list: [W1–W5 laut 7.4], repeat: {W6}, final: {Schluss} }` | 7 |
+| `missions.m5` | `{ name: 'Auge des Sturms', victoryTitle: 'Das Auge schließt sich', calmFirst: 120, vanguard: {…8.3}, escort: { swarmers: 6 }, carrierDelay: 20, phase3At: 0.35, hpMul: 1.0 }` | 8 |
+| `enemies.carrier` | `{ length: 32, poolSlots: 4, radius: [55, 65], altitude: 32, altitudeP3: 22, speed: 7, turnDeg: 12, parts: { podL: { hp: 1100, r: 2.8 }, podR: { hp: 1100, r: 2.8 }, hatch: { hp: 300, r: 2.0 }, core: { hp: 3000, r: 3.5 } }, hullMul: 0.3, podSlow: 0.35, podStrikeDelay: 10, podRewardE: 40, podReserve: 2, hatchEvery: 25, hatchOpen: 5, hatchSwarmers: 4, hatchClosed: 40, carpetEvery: 45, carpetEveryP3: 30, carpetBombs: 8, carpetSpacing: 0.3, callEvery: 30, callStrikes: 3, callWarn: 2.5, callGlow: 2, appearDist: 300, appearCam: 2, crashTime: 4 }` | 8.2 |
+| `campaign` | `{ epilogDelay: 4, lines: [5 Zeilen 9], silenceAfter: 20, teaser: 'Glutriff' }` | 9 |
+| `music.regionLead` | `{ cloud: 'flute', storm: 'glass' }`; `music.stormPulse` `{ beats: [1, 3] }` | 10 |
+| `audio.bakeBudgetM7` | 3.0 s | 10 |
+| `feedback.vibrate.strikeNear` | `{ touch: 20, pad: [0.3, 0.1, 90], range: 20 }`; `feedback.shake.strike` `{ amount: 0.15, range: 30 }` | 10 |
+| `render.storm` | `{ boltSegments: 3, boltTime: 0.15, decalPool: 6, sparkCount: 12 }` | 10 |
+| `save.version` | **6** | 13 |
+
+Typen: `BuildingType` + `'lightningRod'` (inkl. `BUILDING_TYPES`, `BUILDING_NAMES` „Blitzfänger“), `MissionId` + `'m4' | 'm5'`,
+`NodeId` + `'F' | 'G' | 'H'`, `LegId` + `'E-F' | 'F-G' | 'E-G' | 'G-H'`, `TravelEventKind` + `'cargo'`, `StormLevel = 0 | 1 | 2 | 3`,
+`CarrierPart = 'podL' | 'podR' | 'hatch' | 'core'`.
+
+### 14.1 Stellschrauben bei der Messung (in dieser Reihenfolge)
+1. Mission 4: `lanternNeed` (5–7), Fangradius (16–20 m), `strikeEvery` Stufe 2 (± 2 s), Härte W3–W5 (± 0,05), `autoSpark` (fest 1).
+2. Mission 5: Teil-HP (± 20 %), `hullMul` (0,2–0,4), `carpetEvery` (40–55 s), `callEvery` (25–40 s), `hatchEvery`.
+3. Böen: `gustAccel` (± 1), `bombMul` (0,4–0,8), `gustLead` (0,5–0,9).
+4. Blitze: `damage` (40–80), `groundShare` (0,2–0,35).
+5. Sturmgut: `lateral`, `spacing` – nur bei V13-Verfehlung.
+
+---
+
+## 15. Balance-Messplan (`npm run balance`, `tests/sim`)
+
+### 15.1 Harness-Erweiterungen (`tests/sim/harness.ts`)
+- **Sturm-Modul DOM-frei** (`src/systems/storm.ts`): Stufe, Böen-Zeitplan, Blitzziel-Wahl inkl. Umlenken, Böen-Beschleunigung für
+  Geschosse/Bomben – vom Spiel und vom Harness gemeinsam genutzt (wie `voyage.ts`).
+- `Scenario.region: 'storm'`, `Scenario.mission: 'm4' | 'm5'`, `Scenario.cell: LegId` (Gewitterzelle auf Fahrt), `Scenario.cargo`.
+- **Inseln:** „M4-Insel“ = M3-Insel (M5 13.1) + Sockel 2 Kristall-Blitzfänger statt Kristall-Windrad; „M4-Insel ohne Mast“ =
+  M3-Insel; „Zwei Masten“ = Sockel 2 und 5 Blitzfänger (Glut + Kristall) statt Windrad und Kristall-Generator.
+- **Bot-Regeln Ladung** (M4): `lanternFirst` (Vorrang Wartung, sobald eine Ladung im Mast ist, danach zurück auf `active`),
+  `defense` (nie Wartung für Ladungen; Vorrang `active`), `rhythm` (Wartung nur, wenn Speicher > 50 %, Herz > 60 % und keine Bombe
+  in der Luft; sonst `active`).
+- **Bot-Regeln Ziel** (M5): `podsFirst`, `hatchFirst` (Luke, wenn offen, sonst Segelwerke), `coreFirst`; Bemannung Turm 0 mit
+  Vorhalten inkl. Böe (`aimGust: true`); `passive` (nur Automatik).
+- **Bot Gleiter** (Sturmgut): fliegt das nächste Bündel an, landet bei 2 am Haken oder wenn keines mehr erreichbar ist.
+- Ergebnisfelder neu: `storm { gusts, strikes, rodCaught, buildingDmg, destroyed }`, `rod { charges, chainKills, shieldBursts,
+  maintE }`, `lantern { sparks, auto, wavesNeeded, time }`, `carrier { phaseTimes, partsOrder, carpetsHit }`,
+  `cargo { caught, missed, flights }`, `aim { hitRateGust, hitRateCalm }`.
+
+### 15.2 Messziele (Seeds 1–10, sofern nicht anders angegeben)
+| # | Szenario | Ziel |
+|---|---|---|
+| V1 | **Regression:** alle M3.1/M4/M5-Szenarien (Missionen 1–3, Teilstücke A–E, Hinterhalt) | **bitgleich** zu M6-Stand (Sturm wirkt nur im Sturmgürtel) |
+| V2 | Trefferquote in Böen (Stufe 2) gegen ohne, Welle M4/W3 | Automatik −20 … −40 %; bemannter Bot mit `aimGust` ≤ −10 % |
+| V3 | Bomben in Böen | Herz-Treffer je Bombe ≥ 60 % des Werts ohne Böen; Lee-Gebäude bekommen ≥ 1,5 × so viele Streutreffer wie Luv-Gebäude |
+| V4 | Gewitterzelle F–G bei „Fahrt“, M3-Insel **ohne** Mast, keine Kuppel aktiv | Gebäudeschaden Ø 120–260 HP, zerstört ≤ 1 Gebäude in 10/10, Herz unverändert |
+| V5 | Fang-Anteil (1000 Einschläge, Sockel-Varianten) | 1 Mast 45–65 % der Gebäude-Einschläge; 2 gegenüberliegende 85–100 % |
+| V6 | Mast-Energie: M4 mit „Zwei Masten“ gegen M4-Insel | Siege nicht mehr als **+1** von 10, Herz Ø ≤ +8 Pp (lohnend, nicht dominant) |
+| V7 | **M4 `rhythm`** (M4-Insel) | Sieg **10/10**, Herz am Ende Ø **45–75 %**, Wellen bis Schluss 3–5, Dauer Ø 7–10 min |
+| V8 | M4 `defense` und M4 ohne Mast (nur Selbst-Funken) | `defense` Sieg ≥ 8/10, Wellen = 6, Herz ≤ `rhythm` − 10 Pp **oder** ≥ 2 Siege weniger; ohne Mast Sieg ≥ 6/10 (keine Sackgasse) |
+| V9 | M4 `lanternFirst` | Sieg 5–8/10 (Wagnis), Dauer Ø ≤ 6,5 min |
+| V10 | **M5 `podsFirst`**, M4-Insel + Belohnungen aus M4 | Sieg **10/10**, Herz Ø **35–70 %**, Phase 2+3 Ø 4–7 min |
+| V11 | M5 `hatchFirst`, `coreFirst` gegen `podsFirst` | je ≥ 8/10; Herz-Unterschied zur besten Reihenfolge ≤ 15 Pp (keine dominiert) |
+| V12 | Zeitlupe-Anteil (aktiver Bot, Reserve voll ausgebaut) | ≤ **15 %** je Welle bzw. Phase |
+| V13 | Sturmgut, Gleiter-Bot | geborgen Ø: Treiben 3/3 in 10/10; Fahrt ≥ 2/3 in 10/10; Volle Fahrt ≤ 2/3 in ≥ 7/10 |
+| V14 | Sturm-Plan, Seeds 1–1000 | Regeln 3.4 in 100 %; Rückfall ≤ 1 %; Wolkenmeer-Plan bitgleich zum v5-Plan desselben Seeds |
+| V15 | M5 passiv (`passive`) | Sieg 2–6/10 (der Endgegner verlangt Mitspielen, ist aber kein Muss-Bemannen) |
+| V16 | Relikt-Angebot bis H (alle Quellen, Seeds 1–100) | ≥ 11 verschiedene Arten angeboten; > 8 in ≥ 95 % der Seeds |
+| V17 | Lichtsicherheit: M5 Phase 3, 60 s | ≤ 3 Aufhellungen in jedem 1-s-Fenster; mit `dimFlashes` Spitzen-Zuschlag ≤ 0,12 |
+| V18 | Leistung: M5 Phase 3 mit Sturmträger + 20 Gegnern, Stufe 3, `advanceQuiet` | Tick Ø ≤ **1,5 ms**; Draw Calls Sturm + Sturmträger ≤ +10; Pixel 7 ≥ 45 FPS bei 1× (Playtest) |
+
+Regressionen in `tests/unit/m7balance.test.ts`: V1 (Auszug), V5, V7, V10, V14, V17. Ergebnisse trägt der Engineer als
+Abschnitt „Ergebnisse“ ein (vorher/nachher wie M5 13.3).
+
+---
+
+## 16. Debug-API (`window.__driftholm`, Ergänzungen)
+
+| Aufruf | Rückgabe / Wirkung |
+|---|---|
+| `state().storm` | `{ level, region, gust: { phase: 'idle'\|'warn'\|'blow', dir, accel, next }, strike: { phase, next, target: { kind, x, z, socket?, rod? } \| null, last }, fog: { near, far }, flashes: [t…] (letzte 10 s) }` |
+| `state().rods` | `[{ socket, variant, charges, radius, x, z }]`; `state().priority.charges` (Summe, Zähler an der Weiche) |
+| `state().mission.lantern` | `{ sparks, need, auto, finalDue }` (nur `m4`) |
+| `state().carrier` | `{ phase, x, y, z, parts: { podL, podR, hatch, core: { hp, max, open? } }, nextCarpet, nextCall, nextHatch }` \| null |
+| `state().cargo` | `{ parts: [{ id, x, y, z, key, taken, hooked, gone }] }` |
+| `state().map.sheet`, `mapSheet(id)` | aktuelles Blatt; Blatt wechseln wie der Reiter |
+| `state().startScreen` | `{ visible, hudHidden }` |
+| `state().campaign` | `{ done, doneAt, stats }`; `state().epilog` `{ open, rows }` |
+| `setStorm(level)` | Stufe erzwingen (Test; überschreibt Region bis `setStorm(null)`) |
+| `forceGust(dir?, level?)`, `forceStrike({ socket? \| x, z })` | Böe/Blitz jetzt (Warnzeit läuft normal) |
+| `setCharges(socket, n)`, `setLantern(n)` | Ladung / Funken setzen |
+| `carrierPhase(n)`, `damageCarrier(part, hp)`, `openHatch()` | Endgegner steuern |
+| `spawnCargo()`, `hookCargo(i)` | Sturmgut sofort / an den Haken |
+| `campaignEnd()` | Sieg M5 erzwingen → Epilog |
+
+---
+
+## 17. Abgleich mit dem Original
+
+**Grundsatz (wie M4–M6):** Beschrieben werden nur **allgemeine Genre-Mechaniken**. Keine Namen, Figuren, Orte, Levels, Begriffe,
+Grafik, Musik oder UI des Vorbilds. Alle Begriffe hier (Sturmgürtel, Funkenriff, Laternenfels, Sturmauge, Böenzeit, Gewitter,
+Sturmruf, Blitzmal, Blitzfänger, Ladung, Kettenblitz, Funkenkuppel, Sturmgut, Sturmlaterne, Gewitterwacht, Sturmträger,
+Segelwerk, Sturmhülle, Glutriff) sind eigen.
+
+**Quellenlage:** Eine neue Websuche (Dez. 2026) lieferte keine Treffer zum Vorbild (nur fachfremde Ergebnisse); die bekannten
+Seiten waren schon in früheren Runden nicht abrufbar. Es gelten die Befunde aus `docs/ESSENCE.md` mit deren Markierungen.
+**Zu Wetter, Endgegnern und dem Kampagnenende des Vorbilds liegt uns nichts Belastbares vor.**
+
+| Mechanik (allgemein) | Vorbild / Genre | Driftholm übernimmt | Driftholm ändert – warum |
+|---|---|---|---|
+| Wetter als Spielmechanik | Im Vorbild **unbekannt**. Belegt sind Wind als Klangträger (drei Wind-Loops, **[einzelne Quelle]**) und wechselndes Licht je Gebiet **[gesichert]** | Licht und Stimmung je Region | Wetter **wirkt** (Böen, Blitze) und ist angekündigt; Gewitter nur im Kampf, damit die Ruhe Ruhe bleibt (Rhythmus, ESSENCE 6.4) |
+| Biome mit eigener Stimmung | „sattgrüne Wiesen … vulkanische Ruinen … frostige Klippen“ **[einzelne Quelle]** | eine Region je Kartenblatt mit eigener Licht-/Nebel-Signatur | eigene Region „Sturm“ (nicht in der Quelle genannt), eigener Glas-Lead (M6) – gegen die kritisierte Eintönigkeit |
+| Gebäude, die Umweltenergie nutzen | Windräder/Windmühlen als Teil der Architektur **[gesichert für die Gebäudetypen]**; ein Blitz-Gebäude ist **unbekannt** | Erzeuger an Wetter gekoppelt | Blitzfänger als Schutz **und** Quelle, Ziel über den vorhandenen Vorrang statt eigener Bedienung (Säule 3) |
+| Endgegner / großes Luftschiff | Ob das Vorbild Bossgegner hatte, ist **unbekannt**; im Genre allgemein üblich (Boss mit Schwachstellen) | Endgegner mit zerstörbaren Teilen | Teile beeinflussen sein Verhalten (weniger Blitze, langsamer, Hülle fällt) – lesbar über eine dreiteilige Leiste; keine Besatzung sichtbar, Rettungsschirme (Ton, USK) |
+| Missionsvielfalt | Kritik: Missionen **repetitiv** **[gesichert]** | – | M4 hat ein Ziel *neben* dem Überleben (Laterne), M5 einen Endgegner; jede Mission bringt ein neues Element (GDD 2) |
+| Kampagnenende | Kritik: Story bricht ab, „unzusammenhängend“ **[gesichert, dass es Kritik gab]** | – | klarer Abschluss des ersten Bogens mit kurzem Epilog im Märchenton; freies Spiel danach (Lehre: schlanke, gut erzählte Beats, ESSENCE 6.4) |
+| Bergen in der Luft | Ausflüge auf fremde Inseln (u. a. per Jetpack) **[gesichert]**; Bergen im Flug **unbekannt** | Ausflug während der Reise | Bündel ziehen an der fahrenden Insel vorbei; der Fahrthebel bestimmt die Zeit (Kopplung mit M5) |
+
+Übernommen werden nur Mechaniken; Formen (Mast, Laterne, Luftschiff), Symbole, Klänge, Texte und HUD sind eigen (ESSENCE 6.5,
+ART-DIRECTION, M6 4.3).
+
+---
+
+## 18. Auswirkung auf bestehenden Code
+
+| Datei | Änderung |
+|---|---|
+| `src/config/tuning.ts` | Kap. 14; Typen |
+| **neu** `src/systems/storm.ts` | Stufe je Region/Phase, Böen-Zeitplan, Beschleunigung, Blitzziel-Wahl, Umlenken, Zellen auf Fahrt – DOM-frei |
+| **neu** `src/systems/carrier.ts` | Sturmträger: Flugbahn, Teile, Luke, Teppich, Blitzruf, Phasen – DOM-frei |
+| `src/systems/base.ts` | Gebäude `lightningRod`, Ladungen, Ziel nach Vorrang, Funkenkuppel (Kuppel-Regeln), Überlauf in den Speicher |
+| `src/systems/combat.ts`, `enemies.ts` | Böen auf Geschosse/Bomben, Bomber `gustLead`, Kettenblitz, Teil-Trefferkugeln, Pool-Plätze des Sturmträgers |
+| `src/systems/glider.ts` | Böen-Beschleunigung und Rollimpuls; Fanghaken auch für Sturmgut |
+| `src/systems/mission.ts` | `m4` (Laterne, Selbst-Funke, Schlusswelle, Wiederholwelle), `m5` (Phasen, Checkpoints), Missionsfolge bis `m5`, Epilog-Auslöser |
+| `src/systems/voyage.ts`, `travelEvents.ts` | Blätter, neue Knoten/Teilstücke, Sturm-Plan (eigener RNG-Strom), Ereignis `cargo` ohne Beidrehen, Zellen |
+| `src/systems/save.ts` | Version 6, Migration v5, Härtung 13.4 |
+| `src/systems/types.ts` | `BuildingType` + `lightningRod` |
+| `src/world/sky.ts` | Nebel/Licht/Farbe je Sturmstufe mit Überblendung, Wetterleuchten |
+| **neu** `src/world/stormView.ts` | Regen, Schlierenwand, Blitzmal, Blitzstrahl, Brandflecken, Funken |
+| `src/world/buildingModels.ts` | Blitzfänger (Kristall/Glut), Ladungs-Glühen |
+| `src/world/voyageView.ts`, `eventView.ts` | Ankerinseln F/G/H, Sturmlaterne, Glasfelsen, Sturmgut-Bündel, Augenwand |
+| `src/world/combatView.ts` | Sturmträger (Modell, Teile, Luke, Absturz, Schirme), Kettenblitz, Randglanz der Gegner |
+| `src/ui/skyMap.ts` | Blätter, Reiter, Randknoten, Zellen-Zeichen |
+| `src/ui/hud.ts`, `src/style.css` | Wimpel-Böenpfeil, Funkenzähler an der Weiche, Laterne in der Wellenzeile, Sturmträger-Leiste, Epilog-Tafel, **`body.at-start`** (11) |
+| `src/audio/bake.ts`, `audio.ts`, `music.ts` | Rezepte 10, Donner-Verzögerung, Regen-/Mast-Schleifen, Glas-Lead, Sturm-Puls, Epilog |
+| `src/main.ts` | Startbildschirm-Klasse, Debug-API 16, Verdrahtung |
+| `tests/sim/harness.ts` | 15.1 |
+
+---
+
+## 19. Abnahmekriterien
+
+`?test&webgl`, `setVoyageSeed(1)`, `setSeed(1)`, Zeiten Simulationszeit, sofern nicht anders angegeben.
+
+**Startbildschirm**
+| ID | Kriterium | Sollwert |
+|---|---|---|
+| A1 | Ohne `?test`, Touch 915 × 412 / 844 × 390 / 640 × 360 und Desktop 1280 × 720: `#belt`, `#hud`, `#touch` `visibility: hidden`; `elementFromPoint` auf Gürtel-Mitte und `h1`-Mitte liegt in `#start` | ja |
+| A2 | Nach Spielstart: HUD sichtbar, Gürtel-Lage wie M4 3.4 (unverändert gegenüber main) | ja |
+| A3 | Einstellungen vom Startbildschirm geöffnet und geschlossen: HUD bleibt verborgen | ja |
+
+**Karte**
+| ID | Kriterium | Sollwert |
+|---|---|---|
+| A4 | Vor Sieg M3: Reiter „Sturmgürtel“ gesperrt, F-Randknoten mit Schloss. Nach Sieg M3: Reiter frei, F wählbar von E | ja |
+| A5 | Blatt 2 bei 640 × 360: Kartenfläche ≥ 380 × 300 px, Tippfelder ≥ 44 px, Mittelpunkt-Abstände ≥ 56 px, Reiter ≥ 44 × 40 px, keine Überlappung (Bounding-Box); 844 × 390, 863 × 360, 915 × 412 ebenso | ja |
+| A6 | Randknoten: 1. Tipp wählt (Infofeld, „Ablegen“ aktiv), 2. Tipp blättert; Abfahrt E→F mit 2 Tipps | ja |
+| A7 | `voyagePlan(s)` für s = 1…1000: Sturm-Regeln erfüllt, Wolkenmeer-Teil bitgleich zu M5 | ja |
+| A8 | G–H gesperrt bis Sieg M4, danach wählbar; Ankunft an H startet M5 (Ruhe 120 s) | ja |
+
+**Sturm**
+| ID | Kriterium | Sollwert |
+|---|---|---|
+| A9 | Region Wolkenmeer: `storm.level` 0, keine Böen/Blitze; Region Sturmgürtel in Ruhe 1, in Vorwarnung/Angriff 2 | ja |
+| A10 | Böe: Vorwarnung 2,5 s ± 1 Frame (Wimpel-Pfeil, Schlierenwand), Dauer 3 s; Gleiter-Querbeschleunigung 6 ± 0,1 m/s² bei Stufe 2; Figur am Boden 0, in der Luft 2 ± 0,05 | ja |
+| A11 | Geschoss mit 140 m/s über 75 m in Stufe-2-Böe: Querversatz 0,85 ± 0,1 m; Bombe aus 28 m (Fallzeit ≈ 1,53 s, `bombMul` 0,6): 4,2 ± 0,4 m | ja |
+| A12 | Blitz: Blitzmal 2,0 s vor dem Einschlag, sitzt am Endziel; nie am Herzstein; nie ≤ 4 m von der Figur bei Bodenzielen; Gebäudeschaden 60 (Kuppel: × 0,4) | ja |
+| A13 | Blitzfänger fängt alle Gebäude-Einschläge mit Zielpunkt im Radius 18 m (Glut 23,4), nimmt keinen Schaden, `charges` +1; voll ⇒ +10 E | ja |
+| A14 | Ladung bei Vorrang Abwehr: Kettenblitz 150/105/74/51 auf bis zu 4 Ziele im Sprungabstand ≤ 15 m; ohne Gegner in 45 m bleibt die Ladung | ja |
+| A15 | Ladung bei Schild: 8 s Dämpfung 0,9, Kuppel-Grundlast 0, Ermüdung unverändert; bei Wartung: +30 E (gedeckelt) | ja |
+| A16 | Vorrang-Wechsel: gespeicherte Ladung folgt nach 0,5 s dem neuen Ziel; Weiche zeigt Funkenzähler | ja |
+| A17 | Sicht: Nebel und Licht laut 4.4 nach 4 s Überblendung; Gegner < 75 m mit Randglanz; Marker ab 120 m | ja |
+| A18 | Lichtsicherheit V17 (Unit über den Blitz-Zeitplan + E2E-Messung der Licht-Spitzen) | ja |
+
+**Sturmgut, Mission 4, Mission 5, Epilog**
+| ID | Kriterium | Sollwert |
+|---|---|---|
+| A19 | Sturmgut: kein Beidrehen; 3 Bündel 260 m voraus, seitlich 40–80 m, Abstand 60 m; verwehen bei −260 m; Fanghaken ≤ 2; erstes Sturmgut enthält `lightningRod:crystal` | ja |
+| A20 | M4: Ruhe 150 s ohne Blitze; jede Welle +1 Selbst-Funke; Funke über Wartung +1 mit Lichtbogen; bei 6/6 Schlusswelle nach Wellenende + 20 s; Sieg „Das Licht hält“; Checkpoint enthält Funken | ja |
+| A21 | M4 Wiederholwelle: ohne Funken aus Ladungen kommen W6, W7 … bis 6/6, Härte +0,05 je Wiederholung | ja |
+| A22 | M5: Phasen 1→2→3 laut 8.3; Luke nur offen verwundbar; Kiel × 0,3 bis beide Segelwerke fallen; Segelwerk fällt ⇒ Tempo × 0,65, +40 E, +2 s Reserve; Blitzruf 3 Blitzmale; Teppich 8 Bomben | ja |
+| A23 | Sturmträger belegt 4 Pool-Plätze; nie mehr als 24 Gegner-Plätze | ja |
+| A24 | Sieg M5 ⇒ Absturz 4 s ⇒ Epilog-Tafel mit Text, Statistik, zwei Knöpfen; `campaign.done`; Sturmgürtel danach Stufe 1; Randknoten „Glutriff – folgt“ | ja |
+| A25 | Niederlage M4/M5: „Welle wiederholen“ ⇒ Stand der Phase/Welle (Funken, Teil-HP); „Mission neu beginnen“ ⇒ `missionStart` | ja |
+
+**Speicher, Klang, Touch, Regression**
+| ID | Kriterium | Sollwert |
+|---|---|---|
+| A26 | v6 speichern/laden: Ladungen, Funken, Sturmgut-Teile, Sturmträger-Checkpoint, Kampagne | ja |
+| A27 | Migration v5 (an E nach M3; an D; laufende M3; Checkpoints): Blatt 2 frei bzw. gesperrt, E1 erscheint, Wolkenmeer-Plan unverändert, nichts verloren; Härtung 13.4 mit 15 manipulierten Ständen ohne Fehler | ja |
+| A28 | Klang: `lastSounds` enthält je Ereignis aus 10 die `id`; Donner-Verzögerung = Abstand/340 ± 0,05 s; gebackene Länge gesamt ≤ 24 s; JS-Zuwachs ≤ 25 KB gzip | ja |
+| A29 | Touch: Sturmträger-Leiste, Laternen-Zeile und Funkenzähler überlappen Gürtel (ein-/aufgeklappt, kompakt), Weiche, Zeitschalter, Hebel, Pause, Medaillon nicht (640 × 360, 844 × 390, 915 × 412); Epilog-Knöpfe ≥ 48 px | ja |
+| A30 | Regression: M1–M6-Abnahmen und E2E-Suiten unverändert grün (angepasst nur: Missionsfolge-Texte nach M3, Karte mit Reitern) | ja |
+| A31 | Balance V2–V16 erfüllt oder Abweichung begründet; V18 gemessen | Messung |
+| A32 | Spielgefühl: Böen sind spürbar und fair, Blitze lesbar, der Blitzfänger ist eine echte Wahl, die Laterne fühlt sich wie eine Abwägung an, der Endgegner wie ein Höhepunkt, der Epilog wie ein Ende | Playtest |
+
+---
+
+## 20. Testplan
+
+### 20.1 Unit (`tests/unit/`)
+- `storm.test.ts`: Stufen je Region/Phase, Böen-Zeitplan (Seed), Beschleunigungen, Blitzziel-Gewichte, Umlenken (mehrere Masten,
+  nächster), Bodenziele mit Abstand, nie Herzstein, Lichtsicherheit (V17), Bomber-`gustLead`.
+- `rod.test.ts`: Fangen, Überlauf, Ladungsziele je Vorrang, `switchDelay`, Kettenblitz-Sprünge und Abfall, Funkenkuppel ohne
+  Grundlast/Ermüdung.
+- `lantern.test.ts`: Selbst-Funke, Schlusswelle-Fälligkeit (in Welle / in Ruhe), Wiederholwelle mit Härte.
+- `carrier.test.ts`: Teile, Hülle, Luke-Fenster, Tempo, Blitzruf-Abstand je Segelwerk, Phase 3 bei 35 %, Pool-Plätze.
+- `cargo.test.ts`: Lage, Verwehen, Böen-Versatz, Inhalt (erstes Sturmgut), Fahrthebel-Zeiten.
+- `m7save.test.ts`: v6 rund, Migration v5 (Tabelle 13.3), Härtung 13.4.
+- `m7balance.test.ts`: V1-Auszug, V5, V7, V10, V14, V17.
+
+### 20.2 E2E (`tests/e2e/m7.spec.ts`, `tests/e2e/m7-touch.spec.ts`)
+| # | Ablauf | Kriterien |
+|---|---|---|
+| T1 | Startbildschirm ohne `?test` auf vier Größen: Sichtbarkeit, `elementFromPoint`, Screenshot; Start ⇒ HUD sichtbar; Einstellungen vom Start | A1–A3 |
+| T2 | M3 per Debug gewinnen ⇒ Karte ⇒ Reiter ⇒ F (Randknoten 2 Tipps) ⇒ Fahrt E–F mit `event: 'cargo'` ⇒ Bündel, `hookCargo`, Landung ⇒ Relikte | A4, A6, A19 |
+| T3 | Sturmgürtel: `forceGust` (Wimpel, Gleiter-Versatz, Figur am Boden/in der Luft), `forceStrike` auf Windrad ohne/mit Mast und Kuppel | A9–A13, A17 |
+| T4 | Ladungsziele: Vorrang Abwehr mit Schwärmern in 45 m, Schild, Wartung; Wechsel | A14–A16 |
+| T5 | M4: `travelTo('G', { instant: true })`, Ruhe, Wellen mit `setLantern`, Schlusswelle, Sieg; Niederlage ⇒ Checkpoint mit Funken | A20, A21, A25 |
+| T6 | M5: `travelTo('H')`, `carrierPhase`, `damageCarrier`, `openHatch`, Teppich, Blitzruf; Sieg ⇒ Epilog | A22–A24 |
+| T7 | Speicher v6 in M4/M5/Sturmgut, v5-Stände migrieren, manipulierte Stände | A26, A27 |
+| T8 | Klang-Ereignisse (`lastSounds`), Donner-Verzögerung, Bäckerei-Länge, Build-Größe | A28 |
+| T9 | Leistungslauf M5 Phase 3 (nur lokal) | V18 |
+| **Touch** | | |
+| TT1 | 640 × 360, 844 × 390, 863 × 360, 915 × 412: Karte Blatt 2, Reiter, Randknoten, Bounding-Box | A5 |
+| TT2 | M4 und M5 Touch: Laternen-Zeile, Funkenzähler, Sturmträger-Leiste gegen Gürtel (eingeklappt/aufgeklappt/kompakt), Weiche, Hebel, Zeitschalter; Weiche per Tipp wechselt Ladungsziel | A29, A16 |
+| TT3 | Sturmgut per Touch-Gleiter: Start am Steg, Kontextknopf, Landung | A19 |
+| TT4 | Screenshots `m7-*` (Start, Karte Blatt 2, Böe, Blitzmal, Mast mit Ladung, Laterne, Sturmträger, Epilog) je Größe für den Playtest | A32 |
+
+### 20.3 Playtest Product Owner (Pixel 7 quer, Kopfhörer und Lautsprecher)
+Startbildschirm prüfen; E–F mit Sturmgut (Gleiter, einmal mit Treiben); eine Gewitterzelle mit und ohne Mast; Mission 4 einmal
+„nur Abwehr“ und einmal mit Laterne laden; Mission 5 vollständig; Epilog. Einmal mit „Blitze dämpfen“.
+
+---
+
+## 21. Risiken
+
+| Risiko | Wirkung | Gegenmaßnahme |
+|---|---|---|
+| Böen fühlen sich am Handy wie „Steuerung kaputt“ an | Frust im Gleiter | Vorwarnung 2,5 s am Wimpel und in der Welt, nur quer, Auto-Level bleibt; Stellschraube `gustAccel`; Playtest A32 früh in Stufe 1 |
+| Blitze wirken willkürlich | „unfair“ | Blitzmal immer am Endziel, Gewichtung nach Höhe erklärbar, kein Herzstein, keine Figur; Toasts beim ersten Mal („Blitze treffen das Höchste“, „Der Blitzfänger zieht sie an“) |
+| Blitzlicht und Lichtempfindlichkeit | Gesundheit, Freigabe | harte Grenze 3/s, „Blitze dämpfen“, Messziel V17, Hinweis im Inhaltshinweis (M6 14) ergänzen: „Lichtblitze bei Gewitter (dämpfbar)“ |
+| Sicht im Nebel versteckt Gegner | Lesbarkeit | kein Nebel auf Gegnern in Turmreichweite, Randglanz, Marker ab 120 m |
+| Vorrang mit Doppelbedeutung (Energie + Ladung) verwirrt | falsche Entscheidungen | Funkenzähler direkt am aktiven Kreis, Zeitlupen-Zeile „Ladung → …“, einmaliger Hinweis in M4 |
+| Endgegner-Umfang (Modell, KI, Phasen) | Verzug | eigenes DOM-freies Modul, Stufe 4 nur M5; Rückfallplan: Phase 3 als reine Werteänderung (kein Sinkflug) |
+| Pool und Leistung mit Sturmträger + 20 Gegnern + Regen | Ruckler | Pool-Plätze, Regen aus vorhandener Instanz, V18 früh auf dem Pixel 7 |
+| Migration v5 mit laufender M3 | verlorene Stände | rekursiv wie v4→v5; E1 nur bei `m3` gewonnen; Unit-Tabelle 13.3 |
+| Kampagnenende fühlt sich abrupt an | Enttäuschung | Epilog mit Statistik, Musik-Motiv, klarer Himmel; freies Spiel geht weiter, Ausblick Glutriff |
+
+---
+
+## 22. Umsetzungsstufen (für einen Entwickler-Agenten, 4 Runden)
+
+**Stufe 1 – Startbildschirm-Fix, Kartenblatt, Region, Böen**
+- `body.at-start` (11), Tests T1 (A1–A3) – zuerst, eigenständig abnehmbar.
+- `travel.sheets`, Knoten F/G/H, Teilstücke, Sturm-Plan (eigener RNG-Strom), Reiter/Randknoten in `skyMap.ts`; Ankerinseln F/G/H
+  (G ohne Laterne-Funktion, H ohne Mission); E1/F1.
+- `storm.ts` mit Stufen, Böen (Gleiter, Figur, Geschosse, Bomben, Windräder), Sicht/Licht/Regen, Wimpel, Schlierenwand.
+- Speicher v6 (Gerüst, Migration v5, Härtung der Plan-Teile), Debug `state().storm`, `setStorm`, `forceGust`, `mapSheet`.
+- Tests: `storm.test.ts` (Böen), `m7save` (Migration), T2 ohne Sturmgut, TT1; A4–A11, A17, A27 (Teil), V1, V2, V3, V14.
+
+**Stufe 2 – Blitze, Blitzfänger, Sturmgut**
+- Blitze (Ziel, Umlenken, Blitzmal, Schaden, Kuppel-Dämpfung, Donner), Lichtsicherheit, Gewitterzellen auf Fahrt.
+- Gebäude `lightningRod` (Modell, Bauen, Relikte, Gürtel/Truhe), Ladungen, Ziele nach Vorrang, Kettenblitz, Funkenkuppel,
+  Funkenzähler an der Weiche.
+- Ereignis `cargo` (ohne Beidrehen, Bündel, Böen-Versatz, Fanghaken), Händler-Pool im Sturm.
+- Klang Stufe 2: Blitz, Donner, Regen, Mast, Kettenblitz (Bäckerei).
+- Tests: `rod`, `cargo`, `storm` (Blitze); T2–T4, TT3; A12–A16, A18, A19; V4, V5, V6, V13, V16, V17.
+
+**Stufe 3 – Mission 4 „Gewitterwacht“**
+- `missions.m4`, Laterne (Modell, Funken, Lichtbogen, Selbst-Funke), Schlusswelle, Wiederholwelle, Wellenzeile, Hinweis,
+  Checkpoint mit Funken; G–H freischalten.
+- Harness-Regeln `lanternFirst`/`defense`/`rhythm`, Messung V7–V9, V12; Ergebnisse eintragen.
+- Tests: `lantern`; T5, TT2 (M4-Teil); A20, A21, A25.
+
+**Stufe 4 – Mission 5, Sturmträger, Epilog, Klang-Feinschliff**
+- `carrier.ts` + Modell/Effekte, Phasen, Bedrohungs-Leiste, Checkpoints, Kamerafahrt; Epilog-Tafel, Kampagnenstand, Ausblick;
+  Glas-Lead, Sturm-Puls, Sturmträger-Klänge, Epilog-Motiv.
+- Harness `podsFirst`/`hatchFirst`/`coreFirst`/`passive`, Messung V10, V11, V15, V18; Leistungslauf Pixel 7.
+- Tests: `carrier`; T6–T9, TT2 (M5-Teil), TT4; A22–A24, A26, A28–A32.
+
+Jede Stufe endet mit grünem `npm run typecheck`, `npm test`, `npm run test:e2e`, einem spielbaren Stand und einem Preview-Deploy
+für den Playtest (Stufe 1 sofort wegen des Startbildschirm-Fixes).
+
+---
+
+## 23. Offene Fragen an den Product Owner (Standard ist entschieden)
+
+1. **Kampagnenende in M7** – einverstanden, dass der erste Bogen mit dem Sturmträger endet und das Spiel danach frei weiterläuft?
+   Standard: ja, Epilog + freies Spiel.
+2. **Ausblick „Glutriff – folgt“** nach dem Epilog sichtbar – Vorfreude oder lieber erst zeigen, wenn es kommt? Standard: sichtbar
+   (wie damals „Sturmgürtel – folgt“).
+3. **Gewitter nur im Kampf** (Ruhe bleibt blitzfrei) – oder sollen auch Ruhephasen gelegentlich Blitze haben? Standard: nur im
+   Kampf und in angekündigten Zellen auf Fahrt.
+4. **Böen versetzen auch eigene Turmschüsse** (Bemannen wird in Böen wertvoller) – oder nur Gegner-Geschosse und Gleiter?
+   Standard: alle Geschosse gleich (fair, lesbar).
+5. **Ladung folgt dem Vorrang** – ist die Doppelrolle der Weiche verständlich, oder wünschst du einen eigenen Schalter am Mast?
+   Standard: Vorrang (kein neues Bedienelement am Handy).
+6. **Laterne mit 6 Funken** und Selbst-Funke je Welle – passt die Länge (≈ 6–13 min je nach Spielweise)? Standard: 6.
+7. **Endgegner-Dauer** ≈ 4–7 min (Phase 2+3) – für eine Handy-Sitzung passend? Standard: ja; Checkpoint je Phase.
+8. **Rettungsschirme beim Absturz** des Sturmträgers (zeigt: niemand kommt zu Schaden) – gewünscht für Ton und Altersfreigabe?
+   Standard: ja.
+9. **Kamerafahrt beim Auftauchen** des Sturmträgers (2 s, nicht bei „Bewegung reduzieren“) – oder keine Kamerabewegung?
+   Standard: ja, kurz.
+10. **Epilog-Text** (Entwurf in 9) – Ton passend, oder lieber noch kürzer (3 Zeilen)? Standard: 5 Zeilen, später mit Erzählerstimme
+    ersetzbar (M6 1.2).
