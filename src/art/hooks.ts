@@ -14,6 +14,8 @@ export interface ArtHooks {
   turretMats?: (glut: boolean) => any;
   /** Gleiter: Segel, Rahmen, Propeller */
   glider?: () => { canvas: any; frame: any; prop: any };
+  /** Wolken: Puff-Geometrie und -Material (gleiche Instanzen, gleiche Bewegung) */
+  clouds?: () => { geometry: any; material: any };
 }
 
 export const artHooks: ArtHooks = {};

@@ -95,6 +95,15 @@ for (const [device, use] of [['desktop', {}], ['pixel7', strip(devices['Pixel 7 
         log(`M8 ${ART} ${backend} ${device} Start bis Debug-API (ms)`, Date.now() - t0);
         log(`M8 ${ART} ${backend} ${device} Renderer`, await page.evaluate(() => (window as any).__driftholm.backend));
         log(`M8 ${ART} ${backend} ${device} Stil-Info`, await call(page, 'artInfo'));
+        if (ART === 'neu') {
+          // zweiter Start im selben Browser: Texturen aus dem Cache (IndexedDB)
+          await adv(page, 30);
+          const t1 = Date.now();
+          const errors2 = await boot(page, q);
+          log(`M8 ${ART} ${backend} ${device} Start warm (ms)`, Date.now() - t1);
+          log(`M8 ${ART} ${backend} ${device} Stil-Info warm`, await call(page, 'artInfo'));
+          expect(errors2).toEqual([]);
+        }
         await prepare(page);
         if (!ONLY) {
           await call(page, 'photoCam', ...SCENES.total);

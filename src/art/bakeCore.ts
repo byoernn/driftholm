@@ -299,3 +299,12 @@ export function bakeRaw(key: TexKey, size: number): RawTex {
 /** Kantenlänge einer Textur */
 export const texSize = (key: TexKey) => (GENS[key].big ? ART.texBig : ART.texSmall);
 export const TEX_KEYS = Object.keys(GENS) as TexKey[];
+
+/** Fingerabdruck der Generatoren (Quelltext + Größen): ändert sich ein Generator, verfällt der Textur-Cache von selbst */
+export function texVersion(): string {
+  let src = bakeRaw.toString() + ART.texBig + ':' + ART.texSmall;
+  for (const k of TEX_KEYS) src += k + GENS[k].bump + GENS[k].gen.toString();
+  let h = 2166136261;
+  for (let i = 0; i < src.length; i++) { h ^= src.charCodeAt(i); h = Math.imul(h, 16777619); }
+  return (h >>> 0).toString(36) + src.length.toString(36);
+}

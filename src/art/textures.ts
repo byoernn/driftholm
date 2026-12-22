@@ -1,6 +1,6 @@
 import * as THREE from 'three/webgpu';
 import { ART } from './config';
-import { bakeRaw, texSize, TEX_KEYS, type RawTex, type TexKey } from './bakeCore';
+import { bakeRaw, texSize, texVersion, TEX_KEYS, type RawTex, type TexKey } from './bakeCore';
 
 export type { TexKey } from './bakeCore';
 
@@ -16,7 +16,47 @@ const cache: Partial<Record<TexKey, TexSet>> = {};
 export let bakeMs = 0;
 /** Backzeit je Textur (ms, Debug) */
 export const bakeEach: Record<string, number> = {};
-export let bakeMode: 'worker' | 'main' = 'main';
+export let bakeMode: 'worker' | 'main' | 'cache' | 'cache+worker' = 'main';
+/** Texturen aus dem Cache (IndexedDB) beim letzten Start */
+export let cacheHits = 0;
+
+// ---------- Textur-Cache (IndexedDB): der zweite Start backt nichts ----------
+const DB = 'driftholm-art', STORE = 'tex';
+function openDb(): Promise<IDBDatabase | null> {
+  if (typeof indexedDB === 'undefined' || new URLSearchParams(location.search).get('artcache') === '0') return Promise.resolve(null);
+  return new Promise((resolve) => {
+    try {
+      const r = indexedDB.open(DB, 1);
+      r.onupgradeneeded = () => r.result.createObjectStore(STORE);
+      r.onsuccess = () => resolve(r.result);
+      r.onerror = () => resolve(null);
+      r.onblocked = () => resolve(null);
+    } catch { resolve(null); }
+  });
+}
+function req<T>(r: IDBRequest<T>): Promise<T | undefined> {
+  return new Promise((resolve) => { r.onsuccess = () => resolve(r.result); r.onerror = () => resolve(undefined); });
+}
+/** Cache lesen; bei neuem Generator-Fingerabdruck wird er geleert */
+async function cacheLoad(db: IDBDatabase, version: string, keys: TexKey[]): Promise<Map<TexKey, RawTex>> {
+  const out = new Map<TexKey, RawTex>();
+  const st = db.transaction(STORE, 'readwrite').objectStore(STORE);
+  const v = await req(st.get('version'));
+  if (v !== version) {
+    const st2 = db.transaction(STORE, 'readwrite').objectStore(STORE);
+    await req(st2.clear());
+    await req(st2.put(version, 'version'));
+    return out;
+  }
+  const st3 = db.transaction(STORE, 'readonly').objectStore(STORE);
+  const all = await Promise.all(keys.map((k) => req(st3.get(`${k}:${texSize(k)}`) as IDBRequest<RawTex | undefined>)));
+  keys.forEach((k, i) => { const r = all[i]; if (r && r.alb?.length === texSize(k) * texSize(k) * 4) out.set(k, r); });
+  return out;
+}
+function cachePut(db: IDBDatabase, r: RawTex) {
+  try { db.transaction(STORE, 'readwrite').objectStore(STORE).put(r, `${r.key}:${r.size}`); } catch { /* Cache ist optional */ }
+}
+
 
 function wrap(r: RawTex): TexSet {
   const tex = (data: Uint8Array, srgb: boolean) => {
@@ -49,10 +89,20 @@ export function tex(key: TexKey): TexSet {
  * bei Fehlern fällt `tex()` auf das Backen im Hauptthread zurück.
  */
 export async function prebakeTextures(): Promise<void> {
-  if (typeof Worker === 'undefined') return;
   const t0 = performance.now();
-  const n = Math.max(1, Math.min(4, (navigator.hardwareConcurrency || 2) - 1));
-  const keys = [...TEX_KEYS].sort((a, b) => texSize(b) - texSize(a));
+  const db = await openDb();
+  let keys = [...TEX_KEYS].sort((a, b) => texSize(b) - texSize(a));
+  if (db) {
+    try {
+      const hits = await cacheLoad(db, texVersion(), keys);
+      for (const [k, r] of hits) { cache[k] = wrap(r); bakeEach[k] = 0; }
+      cacheHits = hits.size;
+      keys = keys.filter((k) => !hits.has(k));
+    } catch { /* ohne Cache weiter */ }
+  }
+  if (!keys.length) { bakeMode = 'cache'; bakeMs = performance.now() - t0; return; }
+  if (typeof Worker === 'undefined') return;
+  const n = Math.max(1, Math.min(4, (navigator.hardwareConcurrency || 2) - 1, keys.length));
   const lanes: TexKey[][] = Array.from({ length: n }, () => []);
   keys.forEach((k, i) => lanes[i % n].push(k));
   try {
@@ -61,6 +111,7 @@ export async function prebakeTextures(): Promise<void> {
       let left = lane.length;
       w.onmessage = (e: MessageEvent<RawTex & { ms: number }>) => {
         const r = e.data;
+        if (db) cachePut(db, { key: r.key, size: r.size, alb: r.alb, nrm: r.nrm, orm: r.orm });
         cache[r.key] = wrap(r);
         bakeEach[r.key] = Math.round(r.ms);
         if (--left === 0) { w.terminate(); resolve(); }
@@ -68,7 +119,7 @@ export async function prebakeTextures(): Promise<void> {
       w.onerror = (e) => { w.terminate(); reject(e); };
       w.postMessage(lane.map((key) => ({ key, size: texSize(key) })));
     })));
-    bakeMode = 'worker';
+    bakeMode = cacheHits ? 'cache+worker' : 'worker';
   } catch (e) {
     console.warn('M8: Texturen im Worker nicht gebacken, Rückfall auf Hauptthread', e);
   }

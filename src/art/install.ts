@@ -3,8 +3,9 @@ import { artHooks } from './hooks';
 import { artIsland, artDecorate } from './islandArt';
 import { turretArtGeos, turretArtMats } from './turretArt';
 import { gliderArt } from './gliderArt';
+import { cloudArt } from './cloudArt';
 import { ART_STATS } from './config';
-import { bakeEach, bakeMode, bakeMs, prebakeTextures } from './textures';
+import { bakeEach, bakeMode, bakeMs, cacheHits, prebakeTextures } from './textures';
 
 /**
  * M8 `?art=neu`: neuen Stil einhängen (vor dem Bau der Welt aufrufen). Wird per dynamischem Import geladen,
@@ -16,6 +17,7 @@ export function installArt() {
   artHooks.turretGeos = turretArtGeos;
   artHooks.turretMats = turretArtMats;
   artHooks.glider = gliderArt;
+  artHooks.clouds = cloudArt;
 }
 
 /** Licht des neuen Stils: etwas wärmere Sonne, kühlere Himmelsaufhellung, weichere Schattenkante */
@@ -29,7 +31,7 @@ export function tuneArtScene(scene: THREE.Scene, sun: THREE.DirectionalLight) {
   });
 }
 
-export const artInfo = () => ({ bakeMs: Math.round(bakeMs), bakeMode, bakeEach: { ...bakeEach }, tris: { ...ART_STATS } });
+export const artInfo = () => ({ bakeMs: Math.round(bakeMs), bakeMode, cacheHits, bakeEach: { ...bakeEach }, tris: { ...ART_STATS } });
 
 /** Texturen vorab in Workern backen (parallel zum Start von Physik und Renderer) */
 export const prebakeArt = () => prebakeTextures();
