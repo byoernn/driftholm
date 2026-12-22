@@ -1,5 +1,6 @@
 import * as THREE from 'three/webgpu';
-import { mix, normalWorld, smoothstep, texture, uv, vec3, float, positionWorld } from 'three/tsl';
+import { mix, normalWorld, smoothstep, texture, uv, vec2, vec3, float, positionLocal } from 'three/tsl';
+import { ART } from './config';
 import { tex, type TexKey } from './textures';
 import type { MatKey } from './kit';
 
@@ -28,12 +29,28 @@ function rockMaterial() {
   const m = new THREE.MeshStandardNodeMaterial({ vertexColors: true, roughness: 1, metalness: 0 });
   const moss = smoothstep(float(0.5), float(0.82), normalWorld.y);
   const rockC = texture(r.map, uv());
-  const grassC = texture(g.map, positionWorld.xz.mul(1 / 3.2)).rgb.mul(vec3(0.85, 0.95, 0.8));
+  const grassC = texture(g.map, positionLocal.xz.mul(1 / 3.2)).rgb.mul(vec3(0.85, 0.95, 0.8));
   m.colorNode = mix(rockC.rgb, grassC, moss);
   m.normalMap = r.normal;
   m.roughnessMap = r.orm;
   m.aoMap = r.orm;
   m.name = 'art:rock';
+  return m;
+}
+
+/** Oberseite der Insel: Wiese, an steilen Hängen und Rippen tritt der Fels hervor (Steigung aus der Normalen). */
+function terrainMaterial() {
+  const g = tex('grass'), r = tex('rock');
+  const m = new THREE.MeshStandardNodeMaterial({ vertexColors: true, roughness: 1, metalness: 0 });
+  const steep = float(1).sub(smoothstep(float(0.82), float(0.93), normalWorld.y));
+  const grassC = texture(g.map, uv()).rgb;
+  const p = positionLocal;
+  const rockC = texture(r.map, vec2(p.x.add(p.z).mul(1 / ART.tile.rock), p.y.mul(1 / ART.tile.rock))).rgb.mul(vec3(1.05, 0.92, 0.78));
+  m.colorNode = mix(grassC, rockC, steep);
+  m.normalMap = g.normal;
+  m.roughnessMap = g.orm;
+  m.aoMap = g.orm;
+  m.name = 'art:terrain';
   return m;
 }
 
@@ -47,6 +64,7 @@ export function artMaterial(key: MatKey, variant: 'crystal' | 'glut' = 'crystal'
     case 'canvas': m = standard('canvas', { side: THREE.DoubleSide, normalScale: 0.7 }); break;
     case 'leaves': m = standard('leaves', { normalScale: 1.2 }); break;
     case 'rock': m = rockMaterial(); break;
+    case 'terrain': m = terrainMaterial(); break;
     case 'stoneRough': m = standard('rock'); break;
     case 'glow': m = variant === 'glut'
       ? new THREE.MeshStandardMaterial({ color: '#ff8a3c', emissive: '#ff5a1c', emissiveIntensity: 1.2, roughness: 0.4 })

@@ -3787,6 +3787,8 @@ async function boot() {
     neighborIsland: () => ({ x: nbPos.x, y: nbPos.y, z: nbPos.z, edgeGap: edgeGap(nbPos.x, nbPos.z, island.edge, nb.edge), groundY: nbHeightAt(nbPos.x, nbPos.z), homeGroundY: island.heightAt(0, 0) }),
     decor: () => ({ home: homeDecor, neighbor: nbDecor.map((d) => ({ x: d.x + nbPos.x, z: d.z + nbPos.z })) }),
     homeEdge: (a: number) => island.edge(a),
+    /** M8: Bodenhöhe der Heimatinsel (lokal = Welt) */
+    homeGround: (x: number, z: number) => island.heightAt(x, z),
     build: (socket: number, type: string, variant = 'crystal', opts: { instant?: boolean; free?: boolean } = {}) => {
       if (!isBuildingType(type) || !isVariant(variant)) return false;
       const p = player.position;

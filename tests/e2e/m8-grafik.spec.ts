@@ -121,3 +121,46 @@ test('M8 Rauchtest: ?art=neu startet in WebGL2 ohne Fehler', async ({ page }) =>
   await adv(page, 3);
   expect(errors).toEqual([]);
 });
+
+test('M8 Inselform (?art=neu): Figur läuft über das Relief, Bauplätze sind eben', async ({ page }) => {
+  test.setTimeout(180_000);
+  const errors = await boot(page, '?test&webgl&art=neu');
+  // Bauplätze: Höhenspanne über der Sockelscheibe klein (wie im alten Stil, Unit-Test vergleicht genau)
+  const spans = await page.evaluate(() => {
+    const d = (window as any).__driftholm;
+    const T = d.tuning?.build;
+    const socks: { x: number; z: number }[] = T?.sockets ?? [{ x: 11, z: -9 }, { x: -12, z: 6 }, { x: 13.52, z: 3.62 }, { x: 5.92, z: 12.69 }, { x: -4.79, z: 13.16 }, { x: -13.16, z: -4.79 }, { x: -5.92, z: -12.69 }, { x: 3.62, z: -13.52 }];
+    return socks.map((s) => {
+      let lo = Infinity, hi = -Infinity;
+      for (let k = 0; k < 16; k++) for (const r of [0.5, 1, 1.6]) { const h = d.homeGround(s.x + Math.cos(k / 16 * 6.283) * r, s.z + Math.sin(k / 16 * 6.283) * r); lo = Math.min(lo, h); hi = Math.max(hi, h); }
+      return hi - lo;
+    });
+  });
+  log('M8 Sockel-Höhenspanne (m)', spans.map((v: number) => +v.toFixed(2)));
+  for (const v of spans) expect(v).toBeLessThan(0.45);
+  // Laufen: von einem Punkt nahe der Mitte in 6 Richtungen bis über das Relief am Rand
+  const walks: { moved: number; gap: number; grounded: boolean }[] = [];
+  for (let k = 0; k < 6; k++) {
+    const yaw = (k / 6) * Math.PI * 2;
+    const sx = Math.cos(yaw + 1) * 4, sz = Math.sin(yaw + 1) * 4;
+    await page.evaluate(([x, z]) => { const d = (window as any).__driftholm; d.teleport(x, d.homeGround(x, z) + 1.2, z); }, [sx, sz]);
+    await call(page, 'setCameraYaw', yaw);
+    await adv(page, 30);
+    const a = (await call(page, 'state')).player;
+    await page.evaluate(() => (window as any).__driftholm.press('KeyW'));
+    await adv(page, 150);
+    await page.evaluate(() => (window as any).__driftholm.release('KeyW'));
+    await adv(page, 30);
+    const b = (await call(page, 'state')).player;
+    const g = await page.evaluate(([x, z]) => (window as any).__driftholm.homeGround(x, z), [b.x, b.z]);
+    walks.push({ moved: Math.hypot(b.x - a.x, b.z - a.z), gap: b.y - g, grounded: b.grounded });
+  }
+  log('M8 Laufen über das Relief', walks.map((w) => ({ m: +w.moved.toFixed(1), gap: +w.gap.toFixed(2), g: w.grounded })));
+  for (const w of walks) {
+    expect(w.moved).toBeGreaterThan(5);
+    // Füße auf dem Netz (Kapselmitte über dem Boden, nicht durchgefallen, nicht schwebend)
+    expect(w.gap).toBeGreaterThan(0.3);
+    expect(w.gap).toBeLessThan(2.2);
+  }
+  expect(errors).toEqual([]);
+});

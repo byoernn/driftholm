@@ -1,0 +1,228 @@
+import { fbm, makeNoise2D, rng } from '../core/math';
+import { TUNING } from '../config/tuning';
+
+/**
+ * M8 Runde 2 – Inselform als Bruchstück einer Landschaft (nur `?art=neu`). Reine Rechnung ohne Three, damit sie im Unit-Test läuft.
+ *
+ * - Umriss: Bruchkanten (gerade Abbrüche zwischen Eckpunkten), Buchten, gezackte Feinkante. Immer innerhalb des alten Umrisses,
+ *   nie enger als die Schutzzonen (Bauplätze, Herzstein, Steg, Fundorte) es erlauben.
+ * - Oberseite: Hügel, Mulden, weiche Terrassen, Felsrippen, ein Randprofil, das an Abbruchkanten hoch steht.
+ * - Schutzzonen behalten exakt die bisherige Höhe (Bauplätze eben, Herzstein/Steg unverändert); dazwischen weicher Übergang.
+ * - `heightAt` liest das Dreiecksnetz der Oberseite (dieselben Punkte wie der Collider) – Optik, Collider und Platzierung stimmen.
+ */
+
+export interface Protect { x: number; z: number; rIn: number; rOut: number }
+export interface TerrainSpec {
+  protect: Protect[];
+  /** Winkelfenster ohne Buchten und ohne Randanhebung (rad) */
+  quietAng: { a: number; half: number }[];
+  /** Richtungen zu Nachbarinseln: dort ein gerader Abbruch (rad) */
+  facing: number[];
+  /** Reliefstärke 0..1 */
+  relief: number;
+}
+
+const DEG = Math.PI / 180;
+const TAU = Math.PI * 2;
+const smooth = (a: number, b: number, x: number) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
+const mixn = (a: number, b: number, t: number) => a + (b - a) * t;
+const wrapA = (a: number) => ((a % TAU) + TAU) % TAU;
+const angDist = (a: number, b: number) => Math.abs(((a - b) % TAU + TAU * 1.5) % TAU - Math.PI);
+
+/** Schutzzonen und Abbruchrichtungen je Insel aus den Spielwerten (nur gelesen). */
+export function terrainSpec(seed: number, radius: number): TerrainSpec {
+  const relief = seed >= 1000 ? 1 : Math.min(1, Math.max(0.45, radius / 24));
+  const spec: TerrainSpec = { protect: [], quietAng: [], facing: [], relief };
+  if (seed >= 1000) return spec; // Ferninseln: nur Kulisse
+  const dock = TUNING.travel.dock.angleDeg * DEG;
+  const polar = (r: number, deg: number, rIn: number, rOut: number) => spec.protect.push({ x: Math.cos(deg * DEG) * r, z: Math.sin(deg * DEG) * r, rIn, rOut });
+  if (seed === 3) {
+    const B = TUNING.build;
+    for (const s of B.sockets) spec.protect.push({ x: s.x, z: s.z, rIn: B.socketRadius + 0.9, rOut: B.socketRadius + 6.5 });
+    spec.protect.push({ x: 0, z: 0, rIn: TUNING.heart.radius + 1.8, rOut: TUNING.heart.radius + 7 });
+    const P = TUNING.player;
+    spec.protect.push({ x: P.spawnX, z: P.spawnZ, rIn: 1.5, rOut: 5 });
+    const pad = TUNING.glider.padAngleDeg;
+    for (let k = 0; k <= 14; k += 2) polar(radius * 1.1 - k, pad, 2.6, 8);
+    spec.quietAng.push({ a: pad * DEG, half: 16 * DEG });
+    for (const r of TUNING.relics.spawns) if (r.island === 'home') polar(r.r, r.angleDeg, 1.5, 5);
+    for (const f of TUNING.progress.finds) {
+      if (f.island !== 'home') continue;
+      if (f.ledge) spec.quietAng.push({ a: f.ledge.deg * DEG, half: (f.ledge.notchHalfDeg + 16) * DEG });
+      else polar(f.r, f.deg, 1.5, 5);
+    }
+    spec.facing.push(dock);
+    return spec;
+  }
+  // Ankerinseln (Mooszahn = A, B–E), Wrack: Fundorte, Mitte, Abbruch zur Heimatinsel
+  spec.protect.push({ x: 0, z: 0, rIn: 2, rOut: 6 });
+  const id = seed === TUNING.neighborIsland.seed ? 'A' : TUNING.travel.nodes.find((n) => n.anchor?.seed === seed)?.id;
+  if (id) {
+    const isl = id === 'A' ? 'neighbor' : id;
+    for (const r of TUNING.relics.spawns) if (r.island === isl) polar(r.r, r.angleDeg, 1.5, 5);
+    for (const f of TUNING.progress.finds) if (f.island === isl && !f.ledge) polar(f.r, f.deg, 1.5, 5);
+    const WF = TUNING.travel.visual.waterfall;
+    if (WF.node === id) spec.quietAng.push({ a: wrapA(dock + Math.PI + WF.offsetDeg * DEG), half: 14 * DEG });
+  }
+  spec.facing.push(wrapA(dock + Math.PI));
+  return spec;
+}
+
+export interface Terrain {
+  /** neuer Randradius (≤ alter Rand) */
+  edge: (a: number) => number;
+  /** Höhe der Randkante in Richtung a */
+  rimY: (a: number) => number;
+  /** Höhe auf dem Dreiecksnetz (wie der Collider) */
+  heightAt: (x: number, z: number) => number;
+  rings: number;
+  segs: number;
+  /** Höhen des Netzes: Mitte, dann Ring 1..rings je segs Punkte */
+  center: number;
+  H: Float32Array;
+}
+
+const TAB = 720;
+
+/**
+ * Baut Umriss und Relief. `oldEdge`/`oldHeight` sind die bisherigen Funktionen der Insel: In Schutzzonen bleibt die alte Höhe,
+ * der neue Rand liegt nie außerhalb des alten.
+ */
+export function buildTerrain(seed: number, radius: number, oldEdge: (a: number) => number, oldHeight: (x: number, z: number) => number,
+  res: { rings: number; segs: number }, spec = terrainSpec(seed, radius)): Terrain {
+  const r = rng(seed * 7 + 13);
+  const nE = makeNoise2D(seed + 31), nA = makeNoise2D(seed + 47), nB = makeNoise2D(seed + 59), nR = makeNoise2D(seed + 71);
+  const ring = (n: (x: number, y: number) => number, a: number, k: number, o: number) => n(Math.cos(a) * k + o, Math.sin(a) * k + o);
+  const quiet = (a: number, grow = 1) => spec.quietAng.some((q) => angDist(a, q.a) < q.half * grow) || spec.facing.some((f) => angDist(a, f) < 0.5 * grow);
+
+  // ---------- Umriss ----------
+  const N = 7 + Math.floor(r() * 4);
+  let angs: number[] = [];
+  for (let k = 0; k < N; k++) angs.push(wrapA(((k + (r() - 0.5) * 0.6) / N) * TAU));
+  const fw = 0.4;
+  for (const f of spec.facing) {
+    angs = angs.filter((a) => angDist(a, f) > fw * 1.4);
+    angs.push(wrapA(f - fw), wrapA(f + fw));
+  }
+  angs.sort((a, b) => a - b);
+  const verts = angs.map((a) => { const rad = oldEdge(a) * (0.955 + 0.045 * r()); return [Math.cos(a) * rad, Math.sin(a) * rad]; });
+  const nBays = radius > 15 ? 2 : 1;
+  const bays: { a: number; depth: number; w: number }[] = [];
+  for (let i = 0, tries = 0; i < nBays && tries < 40; tries++) {
+    const a = r() * TAU, depth = 0.08 + r() * 0.07, w = 0.14 + r() * 0.12;
+    if (quiet(a, 1.4) || bays.some((b) => angDist(a, b.a) < 1.2)) continue;
+    bays.push({ a, depth, w }); i++;
+  }
+  /** Mindestradius: Schutzzonen bleiben mit 1 m Abstand innerhalb */
+  const need = (a: number) => {
+    let n = 0;
+    for (const p of spec.protect) {
+      const d = Math.hypot(p.x, p.z);
+      if (d < 1e-3) { n = Math.max(n, p.rOut + 1); continue; }
+      const da = angDist(a, Math.atan2(p.z, p.x));
+      const lat = d * Math.sin(da);
+      if (da > Math.PI / 2 || lat > p.rOut) continue;
+      n = Math.max(n, d * Math.cos(da) + Math.sqrt(p.rOut * p.rOut - lat * lat) + 1);
+    }
+    return n;
+  };
+  const E = new Float32Array(TAB);
+  for (let t = 0; t < TAB; t++) {
+    const a = (t / TAB) * TAU, ux = Math.cos(a), uz = Math.sin(a);
+    let k = angs.length - 1;
+    for (let i = 0; i < angs.length; i++) if (angs[i] <= a) k = i;
+    const P1 = verts[k], P2 = verts[(k + 1) % verts.length];
+    const dx = P2[0] - P1[0], dz = P2[1] - P1[1];
+    const den = ux * dz - uz * dx;
+    const old = oldEdge(a);
+    const chord = Math.abs(den) > 1e-6 ? (P1[0] * dz - P1[1] * dx) / den : old;
+    let v = mixn(Math.min(old, Math.max(chord, old * 0.8)), old, 0.22);
+    v *= 1 + (ring(nE, a, 7, 3) - 0.5) * 0.045 + (ring(nE, a, 19, 9) - 0.5) * 0.02;
+    for (const b of bays) v *= 1 - b.depth * smooth(1, 0, angDist(a, b.a) / b.w);
+    v = Math.min(v, old);
+    v = Math.max(v, Math.min(need(a), old));
+    E[t] = v;
+  }
+  const edge = (a: number) => {
+    const f = (wrapA(a) / TAU) * TAB, i = Math.floor(f) % TAB, t = f - Math.floor(f);
+    return mixn(E[i], E[(i + 1) % TAB], t);
+  };
+
+  // ---------- Randprofil: an Abbrüchen steht die Kante hoch ----------
+  const liftAmp = Math.min(2.4, radius * 0.075);
+  const rimY = (a: number) => {
+    let lift = liftAmp * smooth(0.42, 0.72, ring(nR, a, 2.4, 5));
+    for (const q of spec.quietAng) lift *= smooth(q.half, q.half * 1.8, angDist(a, q.a));
+    return 0.1 + lift;
+  };
+
+  // ---------- Relief ----------
+  const A = 2.0 * spec.relief;
+  const step = 0.55 + 0.2 * spec.relief;
+  const mask = (x: number, z: number) => {
+    let m = 1;
+    for (const p of spec.protect) m *= smooth(p.rIn, p.rOut, Math.hypot(x - p.x, z - p.z));
+    return m;
+  };
+  const sc = 30 / Math.max(8, radius) * 0.5 + 0.5; // kleine Inseln: etwas feineres Relief
+  const relief = (x: number, z: number) => {
+    const base = (fbm(nA, x * 0.045 * sc + 11, z * 0.045 * sc - 4, 3) - 0.47) * 2.4 * A;
+    const f = base / step, fi = Math.floor(f);
+    const terr = (fi + smooth(0.16, 0.84, f - fi)) * step;
+    const rn = 1 - Math.abs(fbm(nB, x * 0.07 * sc, z * 0.07 * sc, 2) * 2 - 1);
+    return 0.45 + mixn(base, terr, 0.5) + Math.pow(rn, 5) * 0.75 * spec.relief;
+  };
+  const hA = (x: number, z: number) => {
+    const a = Math.atan2(z, x), d = Math.hypot(x, z) / edge(a);
+    const hn = mixn(relief(x, z), rimY(a), smooth(0.7, 1, d));
+    const m = mask(x, z);
+    return m >= 1 ? hn : mixn(oldHeight(x, z), hn, m);
+  };
+
+  // ---------- Netz ----------
+  const R = res.rings, S = res.segs;
+  const H = new Float32Array(R * S);
+  const center = hA(0, 0);
+  for (let i = 1; i <= R; i++) for (let j = 0; j < S; j++) {
+    const a = (j / S) * TAU, e = edge(a), rr = (i / R) * e;
+    H[(i - 1) * S + j] = i === R ? rimY(a) : hA(Math.cos(a) * rr, Math.sin(a) * rr);
+  }
+  const v = (i: number, j: number) => (i === 0 ? center : H[(i - 1) * S + (j % S)]);
+  /** Höhe im Dreieck des Netzes (gleiche Teilung wie die Indizes a,b,c / b,d,c) */
+  const heightAt = (x: number, z: number) => {
+    const a = wrapA(Math.atan2(z, x));
+    const fi = Math.min(R, (Math.hypot(x, z) / edge(a)) * R), fj = (a / TAU) * S;
+    const j0 = Math.floor(fj) % S, j1 = (j0 + 1) % S, tj = fj - Math.floor(fj);
+    if (fi >= R) return mixn(v(R, j0), v(R, j1), tj);
+    const i0 = Math.floor(fi), ti = fi - i0;
+    if (i0 === 0) return center + (v(1, j0) - center) * ti * (1 - tj) + (v(1, j1) - center) * ti * tj;
+    const a00 = v(i0, j0), b = v(i0, j1), c = v(i0 + 1, j0), d = v(i0 + 1, j1);
+    return ti + tj <= 1 ? a00 + (b - a00) * tj + (c - a00) * ti : d + (c - d) * (1 - tj) + (b - d) * (1 - ti);
+  };
+  return { edge, rimY, heightAt, rings: R, segs: S, center, H };
+}
+
+/** Netzauflösung der Oberseite je Inselgröße (Ferninseln grob) */
+export function terrainRes(seed: number, radius: number) {
+  if (seed >= 1000) return { rings: 12, segs: 56 };
+  return { rings: Math.round(Math.min(34, Math.max(12, radius * 1.15))), segs: Math.round(Math.min(144, Math.max(56, radius * 4.8)) / 4) * 4 };
+}
+
+/** Collider-Netz der Oberseite (Mitte + Ringe, gleiche Indizes wie die Darstellung) */
+export function terrainCollider(t: Terrain): { vertices: Float32Array; indices: Uint32Array } {
+  const R = t.rings, S = t.segs;
+  const vtx = new Float32Array((1 + R * S) * 3);
+  vtx[1] = t.center;
+  for (let i = 1; i <= R; i++) for (let j = 0; j < S; j++) {
+    const a = (j / S) * TAU, rr = (i / R) * t.edge(a), k = (1 + (i - 1) * S + j) * 3;
+    vtx[k] = Math.cos(a) * rr; vtx[k + 1] = t.H[(i - 1) * S + j]; vtx[k + 2] = Math.sin(a) * rr;
+  }
+  const idx: number[] = [];
+  const ringS = (i: number) => 1 + (i - 1) * S;
+  for (let j = 0; j < S; j++) idx.push(0, ringS(1) + ((j + 1) % S), ringS(1) + j);
+  for (let i = 1; i < R; i++) for (let j = 0; j < S; j++) {
+    const a = ringS(i) + j, b = ringS(i) + ((j + 1) % S), c = ringS(i + 1) + j, d = ringS(i + 1) + ((j + 1) % S);
+    idx.push(a, b, c, b, d, c);
+  }
+  return { vertices: vtx, indices: new Uint32Array(idx) };
+}

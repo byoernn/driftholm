@@ -1,154 +1,245 @@
 import * as THREE from 'three/webgpu';
 import { fbm as fbm2, makeNoise2D, rng } from '../core/math';
-import { ISLAND_RIM_Y, type IslandData } from '../world/island';
+import type { IslandData } from '../world/island';
+import { buildTerrain, terrainCollider, terrainRes, terrainSpec } from './terrain';
 import { ART, ART_STATS, tris } from './config';
 import { Kit, chamferBox, taperTube, type MatKey } from './kit';
 import { artMaterial, artMaterials } from './materials';
 import { hash2, mixn, smooth } from './noise';
 
-const hashN = (a: number, b: number, seed: number) => hash2(a, b, seed);
 
 /**
- * M8 Inselstück im neuen Stil: dichte Grasdecke mit Überhang, Erdkante mit Wurzelfäden, darunter ein Felskegel aus
- * überhängenden Schichtstufen mit senkrechten Rissen und Moos auf den Absätzen. Die Form folgt exakt dem Collider-Gerüst
- * der bisherigen Insel (data.rockVertices) – Spielverhalten unverändert, nur die Darstellung ist neu.
+ * M8 Inselstück im neuen Stil (Runde 2): Bruchstück einer Landschaft. Umriss mit Abbrüchen und Buchten, Oberseite mit Relief
+ * (terrain.ts), an der Bruchkante eine senkrechte Wand mit sichtbarer Schichtfolge, darunter ein gebrochener Gesteinskörper mit
+ * Lappen, Stufen, Höhlungen und mehreren Spitzen. Collider (Oberseite für die Figur, Fels für den Gleiter) werden aus denselben
+ * Formen gebaut; `heightAt`/`edge`/`rimReach` der Insel zeigen auf die neue Form.
  */
 
-/** Gerüst der Unterseite aus den Collider-Daten: Randring + Schichten, je 48 Punkte */
-const SEG0 = 48;
+const TAU = Math.PI * 2;
 
-interface Under { skel: Float32Array; layers: number; depth: number }
-const UNDER = new WeakMap<IslandData, Under>();
+/** Tönung je Lage (multipliziert die neutrale Felstextur): warmbraun, grau-ocker, ocker, dunkelgrau, rotbraun, graubeige */
+const BAND = [[0.7, 0.42, 0.27], [0.6, 0.57, 0.5], [0.8, 0.57, 0.3], [0.4, 0.39, 0.39], [0.64, 0.36, 0.26], [0.54, 0.48, 0.41]];
+/** Gemeinsame Schichtfolge aller Inseln (lokale Höhe): Dicke und Farbe je Lage – Nachbarn zeigen dieselben Lagen */
+const STRATA = (() => {
+  const r = rng(4242);
+  const out: { top: number; th: number; c: number }[] = [];
+  let y = 3, last = -1;
+  while (y > -160) {
+    const th = 0.8 + r() * 2.1;
+    let c = Math.floor(r() * BAND.length);
+    if (c === last) c = (c + 1 + Math.floor(r() * (BAND.length - 1))) % BAND.length;
+    out.push({ top: y, th, c }); last = c; y -= th;
+  }
+  return out;
+})();
+function stratum(y: number) {
+  let lo = 0, hi = STRATA.length - 1;
+  if (y >= STRATA[0].top) return { i: 0, fr: 0 };
+  while (lo < hi) { const m = (lo + hi + 1) >> 1; if (STRATA[m].top >= y) lo = m; else hi = m - 1; }
+  const L = STRATA[lo];
+  return { i: lo, fr: Math.min(1, (L.top - y) / L.th) };
+}
+
+interface Body { profile: (a: number, d: number) => number }
+const UNDER = new WeakMap<IslandData, Body>();
 
 export function artIsland(data: IslandData, seed: number) {
-  // Ferninseln des Himmels (createSky: Seeds ab 1000) bekommen die halbe Auflösung (Fern-LOD)
   const far = seed >= 1000;
-  const A = far ? { ...ART.island, rings: 10, segs: 48, underSub: 1, underLayerSub: 2 } : ART.island;
+  const A = ART.island;
   const noise = makeNoise2D(seed + 101);
   const mesh = data.group.children[0] as THREE.Mesh;
+  const oldDepth = -Math.min(...Array.from({ length: data.rockVertices.length / 3 }, (_, i) => data.rockVertices[i * 3 + 1]));
 
-  // ---------- Oberseite ----------
-  const R = A.rings, S = A.segs;
-  const pos: number[] = [], uv: number[] = [], col: number[] = [], idx: number[] = [];
+  // ---------- Form: Umriss + Relief, Collider der Oberseite ----------
+  const T = buildTerrain(seed, data.radius, data.edge, data.heightAt, terrainRes(seed, data.radius));
+  const spec = terrainSpec(seed, data.radius);
+  data.edge = T.edge;
+  data.heightAt = T.heightAt;
+  const col = terrainCollider(T);
+  data.colliderVertices = col.vertices;
+  data.colliderIndices = col.indices;
+  data.rimReach = (a0: number, halfWidth: number) => {
+    const ux = Math.cos(a0), uz = Math.sin(a0);
+    let best = 0;
+    for (let j = 0; j < 360; j++) {
+      const a = (j / 360) * TAU, e = T.edge(a), px = Math.cos(a) * e, pz = Math.sin(a) * e;
+      if (px * ux + pz * uz > 0 && Math.abs(-px * uz + pz * ux) <= halfWidth + 0.5) best = Math.max(best, px * ux + pz * uz);
+    }
+    return best;
+  };
+
+  // ---------- Oberseite (gleiche Punkte wie der Collider) + Grasüberhang ----------
+  const R = T.rings, S = T.segs;
+  const pos: number[] = [], uv: number[] = [], colr: number[] = [];
   const tG = ART.tile.grass;
-  const push = (x: number, y: number, z: number, c: number[]) => { pos.push(x, y, z); uv.push(x / tG, z / tG); col.push(c[0], c[1], c[2]); };
-  const tintAt = (x: number, z: number, rim: number) => {
+  const tint = (x: number, z: number, rim: number, h: number) => {
     const n = fbm2(noise, x * 0.05 + 3, z * 0.05 - 7, 3);
-    const k = 0.9 + n * 0.25;
-    // trockener/üppiger, zur Kante hin erdiger und dunkler
+    const k = (0.9 + n * 0.25) * (0.94 + Math.min(0.12, Math.max(-0.1, (h - 0.6) * 0.05)));
     return [k * mixn(1, 0.92, rim), k * mixn(1.02, 0.86, rim), k * mixn(0.95, 0.75, rim)];
   };
-  push(0, data.heightAt(0, 0), 0, tintAt(0, 0, 0));
-  for (let i = 1; i <= R + 1; i++) {
-    for (let j = 0; j < S; j++) {
-      const a = (j / S) * Math.PI * 2;
-      const e = data.edge(a);
-      if (i === R + 1) {
-        // Grasüberhang über die Kante (nur Darstellung)
-        const x = Math.cos(a) * (e + 0.32), z = Math.sin(a) * (e + 0.32);
-        push(x, ISLAND_RIM_Y - 0.1, z, tintAt(x, z, 1));
-        continue;
-      }
-      const rr = (i / R) * e;
-      const x = Math.cos(a) * rr, z = Math.sin(a) * rr;
-      const y = i === R ? ISLAND_RIM_Y : data.heightAt(x, z);
-      push(x, y, z, tintAt(x, z, smooth(0.86, 1, i / R)));
-    }
+  const V = col.vertices;
+  for (let i = 0; i < V.length; i += 3) {
+    const x = V[i], y = V[i + 1], z = V[i + 2];
+    const d = Math.hypot(x, z) / T.edge(Math.atan2(z, x));
+    pos.push(x, y, z); uv.push(x / tG, z / tG);
+    const c = tint(x, z, smooth(0.9, 1, d), y); colr.push(c[0], c[1], c[2]);
   }
-  const ring = (i: number) => 1 + (i - 1) * S;
-  for (let j = 0; j < S; j++) idx.push(0, ring(1) + ((j + 1) % S), ring(1) + j);
-  for (let i = 1; i <= R; i++) for (let j = 0; j < S; j++) {
-    const a = ring(i) + j, b = ring(i) + ((j + 1) % S), c = ring(i + 1) + j, d = ring(i + 1) + ((j + 1) % S);
+  const lip = pos.length / 3;
+  for (let j = 0; j < S; j++) {
+    const a = (j / S) * TAU, e = T.edge(a) + 0.32, x = Math.cos(a) * e, z = Math.sin(a) * e;
+    pos.push(x, T.rimY(a) - 0.1, z); uv.push(x / tG, z / tG);
+    const c = tint(x, z, 1, 0); colr.push(c[0] * 0.9, c[1] * 0.9, c[2] * 0.9);
+  }
+  const idx = Array.from(col.indices);
+  const rimS = 1 + (R - 1) * S;
+  for (let j = 0; j < S; j++) {
+    const a = rimS + j, b = rimS + ((j + 1) % S), c = lip + j, d = lip + ((j + 1) % S);
     idx.push(a, b, c, b, d, c);
   }
   const top = new THREE.BufferGeometry();
   top.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
   top.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
-  top.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  top.setAttribute('color', new THREE.Float32BufferAttribute(colr, 3));
   top.setIndex(idx);
   top.computeVertexNormals();
   mesh.geometry.dispose();
   mesh.geometry = top;
-  mesh.material = artMaterial('grass');
+  mesh.material = artMaterial('terrain');
 
-  // ---------- Erdkante + Felskegel ----------
-  const skel = data.rockVertices;
-  const layers = skel.length / 3 / SEG0 - 1;
-  const depth = -Math.min(...Array.from({ length: SEG0 }, (_, j) => skel[(layers * SEG0 + j) * 3 + 1]));
-  UNDER.set(data, { skel, layers, depth });
-  const sub = A.underSub, lsub = A.underLayerSub;
-  const cols = SEG0 * sub;
-  const sk = (L: number, j: number, k: number) => skel[(L * SEG0 + (((j % SEG0) + SEG0) % SEG0)) * 3 + k];
-  /** Punkt des Collider-Gerüsts bei Schichtindex f (0 = Rand) und Spalte c (Feinraster), bilinear */
-  const at = (f: number, c: number, out: number[]) => {
-    const L = Math.min(layers - 1, Math.floor(f)), t = f - L;
-    const j = Math.floor(c / sub), s = c / sub - j;
-    for (let k = 0; k < 3; k++) {
-      const a = mixn(sk(L, j, k), sk(L, j + 1, k), s), b = mixn(sk(L + 1, j, k), sk(L + 1, j + 1, k), s);
-      out[k] = mixn(a, b, t);
+  // ---------- Gesteinskörper ----------
+  const size = Math.min(1, Math.max(0.35, data.radius / 30));
+  const D = oldDepth;
+  const ringN = (n: (x: number, y: number) => number, a: number, k: number, o: number) => n(Math.cos(a) * k + o, Math.sin(a) * k + o);
+  const rr = rng(seed + 555);
+  const tipA = rr() * TAU, tipOff = data.radius * (0.12 + rr() * 0.2);
+  const tipX = Math.cos(tipA) * tipOff, tipZ = Math.sin(tipA) * tipOff;
+  const lobe = (a: number) => 0.5 + 1.5 * ringN(noise, a, 1.6, 21);
+  const cliffH = (a: number) => (2.2 + 3.4 * ringN(noise, a, 3.1, 37)) * size + 0.6;
+  const yTop = (a: number) => T.rimY(a) - 0.75;
+  /** Körperpunkt ohne Verschiebung: Bruchwand (u < 0) bzw. Körper (u 0..1) */
+  const bodyAt = (a: number, u: number, out: number[]) => {
+    const e = T.edge(a), ca = Math.cos(a), sa = Math.sin(a);
+    const y0 = yTop(a), y1 = y0 - cliffH(a);
+    if (u < 0) { // Bruchwand: u -1..0
+      const w = u + 1, r = e * (0.988 - 0.035 * w);
+      out[0] = ca * r; out[1] = mixn(y0, y1, w); out[2] = sa * r; return;
+    }
+    const r = e * 0.953 * Math.pow(1 - u, lobe(a));
+    const k = Math.pow(u, 1.6);
+    out[0] = ca * r + tipX * k; out[1] = mixn(y1, -D, u); out[2] = sa * r + tipZ * k;
+  };
+  UNDER.set(data, {
+    profile: (a, d) => {
+      const e = T.edge(a);
+      const y1 = yTop(a) - cliffH(a);
+      const q = Math.min(1, d / (e * 0.953));
+      const u = 1 - Math.pow(q, 1 / lobe(a));
+      return mixn(y1, -D, u);
+    },
+  });
+
+  /** Verschiebung der Felsoberfläche (Schichtstufen, Blöcke, Risse, Höhlungen) und Farbe */
+  const tmp = [0, 0, 0];
+  const rockVert = (x: number, y: number, z: number, cx: number, cz: number, scale: number, out: number[], cout: number[]) => {
+    const dx = x - cx, dz = z - cz, rad = Math.hypot(dx, dz);
+    const a = Math.atan2(dz, dx);
+    const st = stratum(y + (ringN(noise, a, 4, 3) - 0.5) * 0.6);
+    const L0 = st.i;
+    const bc = (a * Math.max(rad, 1)) / 3.1;
+    const bi = Math.floor(bc + (L0 % 2) * 0.5);
+    const bh = hash2(bi, L0, seed), bh2 = hash2(bi, 7, seed);
+    const fr = Math.min(1, Math.max(0, st.fr + (bh2 - 0.5) * 0.25));
+    const ledge = A.ledge * (smooth(0, 0.07, fr) * Math.pow(1 - fr, 1.2) - 0.3);
+    const fb = bc + (L0 % 2) * 0.5 - bi;
+    const joint = smooth(0.1, 0.0, Math.min(fb, 1 - fb)) * 0.3;
+    const block = (bh - 0.5) * 0.55;
+    const cr = Math.abs(fbm2(noise, a * 5, y * 0.04 + 40, 3) * 2 - 1);
+    const crev = A.crevice * smooth(0.12, 0.0, cr);
+    const hol = smooth(0.6, 0.78, fbm2(noise, a * 2.2 + 9, y * 0.09, 3));
+    const det = (fbm2(noise, a * 8, y * 0.3, 2) - 0.5) * 0.2;
+    const k = Math.min(1, rad / 2.5) * scale;
+    const disp = (ledge + block - joint - crev - hol * 1.3 * size + det) * k;
+    const nr = Math.max(0.03, rad + disp);
+    out[0] = cx + (rad > 1e-4 ? dx * nr / rad : 0); out[1] = y; out[2] = cz + (rad > 1e-4 ? dz * nr / rad : 0);
+    const B = BAND[STRATA[L0].c];
+    const shade = (0.76 + 0.24 * smooth(-0.3, 0.4, disp / Math.max(0.2, A.ledge))) * (0.92 + bh * 0.16) * (1 - 0.2 * smooth(0.6, 1, fr)) * (1 - 0.38 * hol);
+    const depthK = mixn(1.06, 0.8, smooth(0, D, -y));
+    const w = (0.94 + noise(a * 7, y * 0.3) * 0.12) * shade * depthK;
+    cout[0] = B[0] * w; cout[1] = B[1] * w; cout[2] = B[2] * w;
+  };
+
+  const up: number[] = [], uuv: number[] = [], ucol: number[] = [], uidx: number[] = [], soilIdx: number[] = [];
+  const tR = ART.tile.rock, tS = ART.tile.soil;
+  const cols = far ? 48 : Math.round(Math.min(192, Math.max(64, data.radius * 6.4)) / 8) * 8;
+  const nU = Math.max(2, Math.round((TAU * data.radius * 0.7) / tR));
+  const soilRows: [number, number][] = [[0.32, -0.1], [0.24, -0.42], [0.06, -0.78]];
+  const cliffRows = far ? 2 : 6, bodyRows = far ? 7 : Math.round(10 + 14 * size);
+  const rows: number[] = [];
+  for (let k = 0; k <= cliffRows; k++) rows.push(-1 + k / cliffRows);
+  for (let k = 1; k <= bodyRows; k++) rows.push(Math.pow(k / bodyRows, 0.9) * 0.999);
+  const cc = [0, 0, 0];
+  const W = cols + 1;
+  const grid = (rowsN: number, fill: (r: number, c: number, a: number) => void, into: number[]) => {
+    const base = up.length / 3;
+    for (let r = 0; r < rowsN; r++) for (let c = 0; c <= cols; c++) fill(r, c, (c / cols) * TAU);
+    for (let r = 0; r < rowsN - 1; r++) for (let c = 0; c < cols; c++) {
+      const a = base + r * W + c, b = a + 1, c2 = a + W, d = c2 + 1;
+      into.push(a, b, c2, b, d, c2);
     }
   };
-  const up: number[] = [], uuv: number[] = [], ucol: number[] = [], uidx: number[] = [];
-  const nU = Math.max(2, Math.round((Math.PI * 2 * data.radius * 0.7) / ART.tile.rock));
-  const tR = ART.tile.rock, tS = ART.tile.soil;
-  // Zeilen: 3 Erdzeilen (Überhang → zurückweichend), dann Felszeilen bis zur Spitze
-  const f0 = Math.min(0.6, 0.9 / Math.max(1, depth / layers));
-  const rowsF: number[] = [];
-  for (let k = 0; k <= layers * lsub; k++) { const f = f0 + (layers - f0) * (k / (layers * lsub)); rowsF.push(f); }
-  const tmp = [0, 0, 0];
-  const soilRows: [number, number][] = [[0.32, ISLAND_RIM_Y - 0.1], [0.26, -0.3], [0.1, -0.62]];
-  const rowCount = soilRows.length + rowsF.length;
-  for (let r = 0; r < rowCount; r++) {
-    for (let c = 0; c <= cols; c++) {
-      const a = (c / cols) * Math.PI * 2;
-      const ca = Math.cos(a), sa = Math.sin(a);
-      let x: number, y: number, z: number, shade = 1;
-      let u: number, v: number;
-      if (r < soilRows.length) {
-        const e = data.edge(a) + soilRows[r][0] + (noise(c * 0.7, r) - 0.5) * 0.1;
-        x = ca * e; z = sa * e; y = soilRows[r][1];
-        u = (a / (Math.PI * 2)) * Math.round((Math.PI * 2 * data.radius) / tS); v = y / tS;
-        shade = 0.9 - r * 0.08;
-      } else {
-        const f = rowsF[r - soilRows.length];
-        at(f, c % cols, tmp);
-        x = tmp[0]; y = tmp[1]; z = tmp[2];
-        const rad = Math.hypot(x, z);
-        const t = smooth(0, 1, -y / depth);
-        // Schichtstufen: oben steht jede Lage vor, nach unten weicht sie zurück (Absatz mit Moos, Unterschnitt im Schatten)
-        // Felsblöcke: Umfang in Blöcke (~3 m) geteilt; jeder Block versetzt die Schichtstufen und steht etwas vor/zurück
-        const bc = (a * data.radius) / 3.1;
-        const L0 = Math.floor(-y / A.strataH);
-        const bi = Math.floor(bc + (L0 % 2) * 0.5);
-        const bh = hashN(bi, L0, seed), bh2 = hashN(bi, 7, seed);
-        const s = -y / A.strataH + (bh2 - 0.5) * 0.7 + (fbm2(noise, a * 1.5, 1.3, 2) - 0.5) * 0.5;
-        const fr = s - Math.floor(s);
-        const ledge = A.ledge * (smooth(0, 0.06, fr) * Math.pow(1 - fr, 1.2) - 0.3);
-        const fb = bc + (L0 % 2) * 0.5 - bi;
-        const joint = smooth(0.1, 0.0, Math.min(fb, 1 - fb)) * 0.3;
-        const block = (bh - 0.5) * 0.5;
-        // tiefe senkrechte Risse (selten, scharf)
-        const cr = Math.abs(fbm2(noise, a * 5, y * 0.04 + 40, 3) * 2 - 1);
-        const crev = A.crevice * smooth(0.12, 0.0, cr);
-        const det = (fbm2(noise, a * 8, y * 0.3, 2) - 0.5) * 0.18;
-        const ledgeAll = ledge + block - joint;
-        const k = Math.min(1, rad / (data.radius * 0.5));
-        const disp = (ledgeAll - crev + det) * k * (1 - t * 0.5);
-        const nr = Math.max(0.03, rad + disp);
-        if (rad > 1e-4) { x *= nr / rad; z *= nr / rad; }
-        u = (a / (Math.PI * 2)) * nU; v = y / tR;
-        shade = (0.74 + 0.26 * smooth(-0.3, 0.4, disp / Math.max(0.2, A.ledge))) * (0.92 + bh * 0.16) * mixn(1.08, 0.78, t) * (1 - 0.18 * smooth(0.6, 1, fr));
-      }
-      up.push(x, y, z); uuv.push(u, v);
-      const w = 0.94 + noise(c * 0.37, r * 0.53) * 0.12;
-      ucol.push(shade * w, shade * w * 0.98, shade * w * 0.95);
+  // Erdkante unter dem Grasüberhang
+  grid(soilRows.length + 1, (r, c, a) => {
+    const e = T.edge(a), ry = T.rimY(a);
+    let x: number, y: number, z: number, shade: number;
+    if (r < soilRows.length) {
+      const rr2 = e + soilRows[r][0] + (noise(c * 0.7, r) - 0.5) * 0.1;
+      x = Math.cos(a) * rr2; z = Math.sin(a) * rr2; y = ry + soilRows[r][1]; shade = 1.05 - r * 0.06;
+    } else { bodyAt(a, -1, tmp); x = tmp[0]; y = tmp[1]; z = tmp[2]; shade = 0.6; }
+    up.push(x, y, z);
+    uuv.push((a / TAU) * Math.round((TAU * data.radius) / tS), y / tS);
+    const w = 0.94 + noise(c * 0.37, r * 0.53) * 0.12;
+    ucol.push(shade * w, shade * w * 0.97, shade * w * 0.93);
+  }, soilIdx);
+  // Bruchwand + Körper
+  grid(rows.length, (r, c, a) => {
+    bodyAt(a, rows[r], tmp);
+    const cxz = rows[r] > 0 ? Math.pow(rows[r], 1.6) : 0;
+    rockVert(tmp[0], tmp[1], tmp[2], tipX * cxz, tipZ * cxz, rows[r] > 0.97 ? 0 : 1, tmp, cc);
+    const e = T.edge(a), rad = Math.hypot(tmp[0], tmp[2]);
+    if (rad > e - 0.06) { tmp[0] *= (e - 0.06) / rad; tmp[2] *= (e - 0.06) / rad; }
+    up.push(tmp[0], tmp[1], tmp[2]);
+    uuv.push((a / TAU) * nU, tmp[1] / tR);
+    ucol.push(cc[0], cc[1], cc[2]);
+  }, uidx);
+  // Nebenspitzen: hängende Felszapfen unter dem Körper
+  const nSpikes = far ? 1 : data.radius > 20 ? 4 : data.radius > 9 ? 2 : 1;
+  const spikeColl: { x: number; y: number; z: number; rb: number; len: number }[] = [];
+  for (let s2 = 0; s2 < nSpikes; s2++) {
+    const b = rr() * TAU, fracR = 0.3 + rr() * 0.32;
+    const e = T.edge(b), d = fracR * e;
+    const sx = Math.cos(b) * d, sz = Math.sin(b) * d;
+    const rb0 = Math.max(0.8, data.radius * 0.14);
+    const sy = UNDER.get(data)!.profile(b, Math.min(e * 0.9, d + rb0 * 1.2)) + 1.2;
+    const rb = Math.max(0.8, data.radius * (0.1 + rr() * 0.08));
+    const len = D * (0.28 + rr() * 0.3);
+    const lx = (rr() - 0.5) * 0.25 * len, lz = (rr() - 0.5) * 0.25 * len;
+    spikeColl.push({ x: sx, y: sy, z: sz, rb, len });
+    const sc = far ? 6 : 12, sr = far ? 4 : 9;
+    const base = up.length / 3;
+    for (let r = 0; r <= sr; r++) for (let c = 0; c <= sc; c++) {
+      const u = r / sr, a = (c / sc) * TAU;
+      const rad = rb * Math.pow(1 - u, 0.85) * (0.85 + 0.3 * noise(c * 0.9 + s2 * 5, r * 0.7));
+      const cx = sx + lx * u * u, cz = sz + lz * u * u, y = sy - len * u;
+      rockVert(cx + Math.cos(a) * rad, y, cz + Math.sin(a) * rad, cx, cz, u > 0.95 ? 0 : 0.7, tmp, cc);
+      up.push(tmp[0], tmp[1], tmp[2]);
+      uuv.push((c / sc) * Math.max(1, Math.round((TAU * rb) / tR)), tmp[1] / tR);
+      ucol.push(cc[0], cc[1], cc[2]);
     }
-  }
-  const W = cols + 1;
-  const soilIdx: number[] = [];
-  for (let r = 0; r < rowCount - 1; r++) for (let c = 0; c < cols; c++) {
-    const a = r * W + c, b = a + 1, cc = a + W, d = cc + 1;
-    (r < soilRows.length - 1 ? soilIdx : uidx).push(a, b, cc, b, d, cc);
+    const Ws = sc + 1;
+    for (let r = 0; r < sr; r++) for (let c = 0; c < sc; c++) {
+      const a = base + r * Ws + c, bb = a + 1, c2 = a + Ws, dd = c2 + 1;
+      uidx.push(a, bb, c2, bb, dd, c2);
+    }
   }
   const under = new THREE.BufferGeometry();
   under.setAttribute('position', new THREE.Float32BufferAttribute(up, 3));
@@ -163,21 +254,93 @@ export function artIsland(data: IslandData, seed: number) {
   underMesh.castShadow = false;
   underMesh.name = 'art:under';
   mesh.add(underMesh);
+
+  // ---------- Fels-Collider für den Gleiter: grober Körper (innerhalb der Darstellung) + Zapfen ----------
+  const rv: number[] = [], ri: number[] = [];
+  const CC = 48, rowsC = [-1, -0.5, 0, 0.15, 0.3, 0.45, 0.6, 0.75, 0.9, 1];
+  for (const u of rowsC) for (let c = 0; c < CC; c++) {
+    const a = (c / CC) * TAU;
+    if (u === -1) { const e = T.edge(a); rv.push(Math.cos(a) * e, T.rimY(a), Math.sin(a) * e); continue; }
+    bodyAt(a, u, tmp); rv.push(tmp[0] * 0.95, tmp[1], tmp[2] * 0.95);
+  }
+  for (let r = 0; r < rowsC.length - 1; r++) for (let c = 0; c < CC; c++) {
+    const a = r * CC + c, b = r * CC + ((c + 1) % CC), c2 = a + CC, d = b + CC;
+    ri.push(a, c2, b, b, c2, d);
+  }
+  for (const s2 of spikeColl) {
+    const base = rv.length / 3;
+    for (const u of [0, 0.5]) for (let c = 0; c < 6; c++) {
+      const a = (c / 6) * TAU, rad = s2.rb * 0.8 * (1 - u);
+      rv.push(s2.x + Math.cos(a) * rad, s2.y - s2.len * u, s2.z + Math.sin(a) * rad);
+    }
+    rv.push(s2.x, s2.y - s2.len * 0.95, s2.z);
+    for (let c = 0; c < 6; c++) {
+      const a = base + c, b = base + ((c + 1) % 6), c2 = a + 6, d = b + 6, tip = base + 12;
+      ri.push(a, c2, b, b, c2, d, c2, tip, d);
+    }
+  }
+  data.rockVertices = new Float32Array(rv);
+  data.rockIndices = new Uint32Array(ri);
+
+  // ---------- Trümmer: schwebende Brocken an den Abbrüchen und unter dem Rand ----------
+  addDebris(data, seed, spec.facing, far);
+
   ART_STATS[`insel ${seed} oben`] = tris(top);
   ART_STATS[`insel ${seed} unten`] = tris(under);
 }
 
-/** Höhe der Unterseite unter dem Punkt im Abstand d (Richtung a) – für Wurzeln; grob aus dem Gerüst */
+let debrisGeo: { geometry: THREE.BufferGeometry; keys: MatKey[] }[] | null = null;
+/** Zwei Brocken-Formen: Erdscholle mit Grasdeckel, nackter Felssplitter */
+function getDebrisGeo() {
+  if (debrisGeo) return debrisGeo;
+  const make = (k: number, grass: boolean) => {
+    const n = makeNoise2D(800 + k);
+    const kit = new Kit(k);
+    const body = new THREE.ConeGeometry(1, 1.6, 7, 3);
+    const p = body.attributes.position;
+    for (let i = 0; i < p.count; i++) {
+      const x = p.getX(i), y = p.getY(i), z = p.getZ(i);
+      const s = 0.75 + n(x * 2.3 + y, z * 2.3 - y) * 0.5;
+      p.setXYZ(i, x * s, y + (n(x * 3, z * 3) - 0.5) * 0.3, z * s);
+    }
+    body.rotateX(Math.PI);
+    body.computeVertexNormals();
+    kit.add(body, 'rock', { uv: 'box', vary: 0.12, pos: [0, -0.8, 0] });
+    if (grass) kit.add(new THREE.CylinderGeometry(1.02, 0.95, 0.22, 7), 'grass', { uv: 'box', pos: [0, 0.02, 0], tint: '#e8ffd0' });
+    return kit.finish({ ground: null });
+  };
+  debrisGeo = [make(1, true), make(2, false)];
+  return debrisGeo;
+}
+
+function addDebris(data: IslandData, seed: number, facing: number[], far: boolean) {
+  const r = rng(seed + 919);
+  const host = data.group.children[0];
+  const G = getDebrisGeo();
+  const m = new THREE.Matrix4(), q = new THREE.Quaternion(), sc = new THREE.Vector3(), p = new THREE.Vector3(), e = new THREE.Euler();
+  const sizeK = Math.min(1, Math.max(0.4, data.radius / 24));
+  for (let g = 0; g < 2; g++) {
+    const n = far ? 2 : Math.round((g === 0 ? 7 : 6) * sizeK) + facing.length * (g === 0 ? 6 : 5);
+    const im = new THREE.InstancedMesh(G[g].geometry, artMaterials(G[g].keys), n);
+    for (let i = 0; i < n; i++) {
+      const toFacing = i < facing.length * (g === 0 ? 6 : 5);
+      const a = toFacing ? facing[i % facing.length] + (r() - 0.5) * 0.9 : r() * TAU;
+      const ed = data.edge(a);
+      const out = toFacing ? 1.5 + r() * 7 : 0.8 + r() * 4;
+      const y = toFacing ? -1 - r() * 8 : -2 - r() * data.radius * 0.5;
+      const s = (g === 0 ? 0.6 + r() * 1.3 : 0.35 + r() * 0.7) * (toFacing ? 1 : 0.8);
+      m.compose(p.set(Math.cos(a) * (ed + out), y, Math.sin(a) * (ed + out)), q.setFromEuler(e.set((r() - 0.5) * 0.5, r() * 6, (r() - 0.5) * 0.5)), sc.set(s, s * (0.8 + r() * 0.4), s));
+      im.setMatrixAt(i, m);
+    }
+    im.name = 'art:debris';
+    host.add(im);
+  }
+}
+
+/** Höhe der Unterseite unter dem Punkt im Abstand d (Richtung a) – für Wurzeln */
 function underY(data: IslandData, a: number, d: number): number {
   const U = UNDER.get(data);
-  if (!U) return -data.radius * 0.35 * (1 - d / data.radius);
-  const j = Math.round((a / (Math.PI * 2)) * SEG0);
-  for (let L = 1; L <= U.layers; L++) {
-    const k = ((L * SEG0 + (((j % SEG0) + SEG0) % SEG0)) * 3);
-    const r = Math.hypot(U.skel[k], U.skel[k + 2]);
-    if (r <= d) return U.skel[k + 1];
-  }
-  return -U.depth;
+  return U ? U.profile(a, d) : -data.radius * 0.35 * (1 - d / data.radius);
 }
 
 // ---------- Bewuchs ----------
@@ -391,7 +554,7 @@ export function artDecorate(data: IslandData, seed: number, avoid: { x: number; 
     const d = rim ? edge - 0.15 - rr() * 1.2 : Math.sqrt(rr()) * edge * 0.92;
     const x = Math.cos(a) * d, z = Math.sin(a) * d;
     if (!free(x, z)) continue;
-    const y = d > edge - 0.05 ? ISLAND_RIM_Y : data.heightAt(x, z);
+    const y = data.heightAt(x, z);
     const s = rim ? 0.9 + rr() * 0.8 : 0.6 + rr() * 0.7;
     m.compose(p.set(x, y - 0.03, z), q.setFromEuler(e.set(0, rr() * 6, 0)), sc.set(s, s * (0.8 + rr() * 0.5), s));
     tufts.setMatrixAt(k++, m);

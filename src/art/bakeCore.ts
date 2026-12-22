@@ -21,7 +21,7 @@ function mul(p: Px, k: number) { p.r *= k; p.g *= k; p.b *= k; }
 const C = {
   grassDeep: hex('#4f7a34'), grassMid: hex('#82b04e'), grassLight: hex('#b8d068'), grassDry: hex('#b3a552'), soil: hex('#6e5134'),
   flowerA: hex('#f3ecd0'), flowerB: hex('#e8c24a'),
-  rockA: hex('#a08470'), rockB: hex('#c29c78'), rockC: hex('#7a6252'), rockD: hex('#b09c8c'), rockE: hex('#8e7260'), rockLight: hex('#e4caa2'), crack: hex('#4a382c'),
+  rockA: hex('#a89c8e'), rockB: hex('#bdb2a2'), rockC: hex('#8a8076'), rockD: hex('#b4aca2'), rockE: hex('#9a8e80'), rockLight: hex('#e8e0d0'), crack: hex('#463a30'),
   soilDark: hex('#4a3524'), soilMid: hex('#7a5a3a'), pebble: hex('#a08a74'),
   woodDark: hex('#5e3d24'), woodMid: hex('#946640'), woodLight: hex('#c29062'),
   stoneA: hex('#b3a28e'), stoneB: hex('#9c8b78'), stoneC: hex('#c6b8a2'), stoneD: hex('#8d7f70'), mortar: hex('#5c5046'), mossDark: hex('#4b5a2c'),
