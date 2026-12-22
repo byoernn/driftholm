@@ -317,7 +317,16 @@ export class CombatSim {
   }
 
   private dropBomb(e: Enemy) {
-    this.dropBombAt(e.x, e.y - TUNING.enemies.bomb.dropOffset, e.z, e.vx, e.vz, e.wave);
+    const y = e.y - TUNING.enemies.bomb.dropOffset;
+    const st = this.sim.storm;
+    if (st.env > 0) {
+      // M7 4.2: Bomber gleichen eine Böe, die beim Abwurf schon weht, zu gustLead aus (Wurf gegen den erwarteten Versatz ½·a·T²)
+      const T = Math.sqrt(Math.max(0, 2 * (y - this.world.heartBase) / TUNING.enemies.bomb.gravity));
+      const k = TUNING.enemies.bomber.gustLead * 0.5 * st.bombAccel * T;
+      this.dropBombAt(e.x, y, e.z, e.vx - st.ux * k, e.vz - st.uz * k, e.wave);
+      return;
+    }
+    this.dropBombAt(e.x, y, e.z, e.vx, e.vz, e.wave);
   }
 
   /** Bombe erzeugen (Bomber-Abwurf; Debug dropBomb für Hagelturm-Tests). false = Grenze maxBombs. */
@@ -372,9 +381,12 @@ export class CombatSim {
   }
 
   private stepHail(h: number) {
+    // M7 4.2: Hagelgeschosse treiben wie alle Geschosse
+    const gs = this.sim.storm.projectileAccel * h;
     for (const sh of this.hailShells) {
       if (!sh.alive) continue;
       const dt = Math.min(h, sh.fuse);
+      if (gs > 0) { sh.vx += this.sim.storm.ux * gs; sh.vz += this.sim.storm.uz * gs; }
       sh.x += sh.vx * dt; sh.y += sh.vy * dt; sh.z += sh.vz * dt;
       sh.fuse -= h;
       if (sh.fuse <= 1e-9) this.hailBurst(sh);
@@ -585,9 +597,12 @@ export class CombatSim {
 
   private stepBolts(h: number) {
     const g = tmpGeo;
+    // M7 4.2: Böe versetzt auch feindliche Geschosse (Geschwindigkeitszuwachs dieses Schritts; 0 außerhalb des Sturms)
+    const gp = this.sim.storm.projectileAccel * h;
     for (const b of this.bolts) {
       if (!b.alive) continue;
       const ax = b.x, ay = b.y, az = b.z;
+      if (gp > 0) { b.vx += this.sim.storm.ux * gp; b.vz += this.sim.storm.uz * gp; }
       b.x += b.vx * h; b.y += b.vy * h; b.z += b.vz * h;
       b.life -= h;
       this.domeCross(ax, ay, az, b.x, b.y, b.z);
@@ -619,9 +634,12 @@ export class CombatSim {
   private stepBombs(h: number) {
     const B = TUNING.enemies.bomb;
     const g = tmpGeo;
+    // M7 4.2: Bomben treiben nach Lee (× bombMul)
+    const gb = this.sim.storm.bombAccel * h;
     for (const b of this.bombs) {
       if (!b.alive) continue;
       b.vy -= B.gravity * h;
+      if (gb > 0) { b.vx += this.sim.storm.ux * gb; b.vz += this.sim.storm.uz * gb; }
       const ax = b.x, ay = b.y, az = b.z;
       b.x += b.vx * h; b.y += b.vy * h; b.z += b.vz * h;
       b.age += h;
@@ -643,10 +661,13 @@ export class CombatSim {
 
   private stepShots(h: number) {
     const B = TUNING.enemies.bomb, S = TUNING.enemies.swarmer;
+    // M7 4.2: eigene Geschosse (Turm, Automatik, Gleiter-MG) werden ebenso versetzt
+    const gs = this.sim.storm.projectileAccel * h;
     for (const s of this.shots) {
       if (!s.alive) continue;
       s.px = s.x; s.py = s.y; s.pz = s.z;
       s.vy -= s.gravity * h;
+      if (gs > 0) { s.vx += this.sim.storm.ux * gs; s.vz += this.sim.storm.uz * gs; }
       s.x += s.vx * h; s.y += s.vy * h; s.z += s.vz * h;
       s.life -= h;
       // nächster Treffer entlang des Segments

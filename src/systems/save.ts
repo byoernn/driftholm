@@ -2,7 +2,7 @@ import { TUNING, type KniffId } from '../config/tuning';
 import { BaseSim, freshMission, type CrystalReturn, type MissionData, type SideWave, type SocketSim } from './base';
 import { isMissionId, isPassageMission, missionCalm, missionWarning, missionWaves } from './mission';
 import { buildingStats, isBuildingType, isVariant, parseRelicKey, type RelicKey } from './types';
-import { migrateVoyage, type VoyageSave } from './voyage';
+import { migrateVoyage, stormPlan, type VoyageSave } from './voyage';
 
 /** Spielstand (M2 Spezifikation 9, M3 10, M4 12, M5 11), Format-Version 5. */
 export interface SaveSocket {
@@ -51,7 +51,11 @@ export interface SaveData {
   missionStart?: SaveData | null;
   /** M5: Reise (Wegpunkt, Plan, Fahrt) */
   voyage?: VoyageSave;
+  /** M7 9/13: Kampagnenstand (Epilog ab Stufe 4) */
+  campaign?: CampaignSave;
 }
+/** M7 13.1 */
+export interface CampaignSave { done: boolean; doneAt: number; stats: { kills: number; relics: number } }
 
 /** Stand ohne Checkpoint (für den Checkpoint selbst). */
 export function snapshot(sim: BaseSim, savedAt: number): SaveData {
@@ -106,6 +110,7 @@ function serializeBase(sim: BaseSim, savedAt: number): SaveData {
     missionId: sim.mission.id,
     missionsWon: [...sim.missionsWon],
     voyage: sim.voyage.snapshot(),
+    campaign: { ...sim.campaign, stats: { ...sim.campaign.stats } },
   };
 }
 
@@ -213,6 +218,32 @@ export function migrateV4(raw: Record<string, unknown>, seed: number = freshVoya
   return { ...raw, version: 5, voyage: migrateVoyage(raw.missionId, seed), checkpoint: sub(raw.checkpoint) ?? null, missionStart: sub(raw.missionStart) ?? null };
 }
 
+/**
+ * M7 13.3: Migration v5 → v6 – Sturm-Plan für E-F, F-G, E-G aus dem vorhandenen Seed (eigener Strom, Wolkenmeer unverändert),
+ * cargoSeen 0, Kampagne offen; Checkpoint und Missions-Startstand rekursiv. Blatt 2 und die Sturm-Teilstücke schalten sich über
+ * missionsWon (m3) frei – das braucht keine eigene Spalte.
+ */
+export function migrateV5(raw: Record<string, unknown>): Record<string, unknown> {
+  const sub = (v: unknown) => (v && typeof v === 'object' && (v as Record<string, unknown>).version === 5 ? migrateV5(v as Record<string, unknown>) : v);
+  const vy = raw.voyage && typeof raw.voyage === 'object' ? raw.voyage as Record<string, unknown> : null;
+  const seed = vy && num(vy.seed) ? Math.floor(Math.abs(vy.seed)) >>> 0 : null;
+  const voyage = vy ? { ...vy, cargoSeen: 0, ...(seed !== null ? { plan: { ...(vy.plan && typeof vy.plan === 'object' ? vy.plan as object : {}), ...stormPlan(seed) } } : {}) } : vy;
+  return { ...raw, version: 6, voyage, campaign: freshCampaign(), checkpoint: sub(raw.checkpoint) ?? null, missionStart: sub(raw.missionStart) ?? null };
+}
+export const freshCampaign = (): CampaignSave => ({ done: false, doneAt: 0, stats: { kills: 0, relics: 0 } });
+/** M7 13.4: Kampagne geprüft – done nur mit m5 in missionsWon; Zahlen ≥ 0 und gedeckelt */
+export function parseCampaign(raw: unknown, won: readonly string[]): CampaignSave {
+  const c = freshCampaign();
+  if (!raw || typeof raw !== 'object') return c;
+  const r = raw as Record<string, unknown>;
+  const st = (r.stats && typeof r.stats === 'object' ? r.stats : {}) as Record<string, unknown>;
+  const cap = (v: unknown) => (num(v) ? Math.max(0, Math.min(TUNING.save.maxStat, Math.floor(v))) : 0);
+  c.done = r.done === true && won.includes('m5');
+  c.doneAt = c.done && num(r.doneAt) ? Math.max(0, r.doneAt) : 0;
+  c.stats = { kills: cap(st.kills), relics: cap(st.relics) };
+  return c;
+}
+
 /** M5 9.5: Passagen-Zustand prüfen (Fahrzeit ≥ 0, entfallene Wellen nur gültige Nummern ohne Doppelte); fehlt er: frisch */
 function parsePassage(raw: unknown): NonNullable<MissionData['passage']> {
   const p = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
@@ -292,6 +323,7 @@ export function applySave(sim: BaseSim, raw: unknown, inCheckpoint = false, inSt
   if (d && typeof d === 'object' && d.version === 2 && !inCheckpoint) d = migrateV2(d as Record<string, unknown>) as Partial<SaveData>;
   if (d && typeof d === 'object' && d.version === 3) d = migrateV3(d as Record<string, unknown>, sim.groundAt, inCheckpoint) as Partial<SaveData>;
   if (d && typeof d === 'object' && d.version === 4) d = migrateV4(d as Record<string, unknown>) as Partial<SaveData>;
+  if (d && typeof d === 'object' && d.version === 5) d = migrateV5(d as Record<string, unknown>) as Partial<SaveData>;
   if (!d || typeof d !== 'object' || d.version !== TUNING.save.version) return false;
   // M4 12: Missions-Startstand – ohne Verschachtelung, rekursiv geprüft, sonst verworfen
   let missionStart: Record<string, unknown> | null = null;
@@ -410,6 +442,7 @@ export function applySave(sim: BaseSim, raw: unknown, inCheckpoint = false, inSt
   // M5 9.5: in der Passage (Mission 3 läuft) bleibt die Fahrt erhalten – mit Strecke, Hebel und Tor-Zustand
   const passage = !!fresh.mission.passage && fresh.mission.phase !== 'won';
   fresh.voyage.load(d.voyage, fresh.mission.phase !== 'won' && !fresh.mission.side && !passage, passage, fresh.missionsWon);
+  fresh.campaign = parseCampaign(d.campaign, fresh.missionsWon);
   fresh.checkpoint = null;
   // Review R1: ein Checkpoint trägt keinen Missions-Startstand – beim Laden eines Checkpoints bleibt der vorhandene erhalten
   fresh.missionStart = inCheckpoint ? sim.missionStart : missionStart;
@@ -432,6 +465,7 @@ function copyInto(sim: BaseSim, fresh: BaseSim) {
   sim.vault.flights = [];
   sim.missionsWon = fresh.missionsWon;
   sim.missionStart = fresh.missionStart;
+  sim.campaign = fresh.campaign;
   sim.voyage.copyFrom(fresh.voyage);
   sim.reserveOverride = { max: null, regen: null };
   sim.dropped = fresh.dropped;
@@ -470,7 +504,7 @@ export function loadFrom(store: KeyValueStore, sim: BaseSim, warn: (msg: string)
     if (raw && typeof raw === 'object' && raw.version === 1) {
       const m = migrateV1(raw, sim.groundAt);
       if (m && applySave(sim, m)) return 'migrated';
-    } else if (raw && typeof raw === 'object' && (raw.version === 2 || raw.version === 3 || raw.version === 4)) {
+    } else if (raw && typeof raw === 'object' && (raw.version === 2 || raw.version === 3 || raw.version === 4 || raw.version === 5)) {
       if (applySave(sim, raw)) return 'migrated';
     } else if (applySave(sim, raw)) return 'loaded';
   } catch { /* unten */ }

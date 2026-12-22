@@ -108,6 +108,11 @@ export interface HudState {
   viewOpen: boolean; menuOpen: boolean;
   /** M5 R50: Tausch-Tafel offen – Gürtel ausblenden */
   tradeOpen?: boolean;
+  /**
+   * M7 4.2: Böe – Phase und Schubrichtung im Bild (Grad, 0 = nach rechts, 90 = nach oben/vorn); Stufe > 0 = im Sturm. Der Wimpel
+   * schwenkt in die Böenrichtung, bekommt einen Messingpfeil, der Rand pulsiert in der Vorwarnung zweimal.
+   */
+  gust?: { level: number; phase: 'idle' | 'warn' | 'blow'; screenDeg: number };
 }
 
 /** M4 3.4: Touch-Gürtel ein- oder zweireihig (reine Rechnung, Werte aus tuning.ts). */
@@ -173,6 +178,9 @@ export class Hud {
   private energyNet = $('energy-net');
   private energyBox = $('energy');
   private pennant = $('wind-pennant');
+  private gustPhase: 'idle' | 'warn' | 'blow' = 'idle';
+  private gustTouch = $('gust-touch');
+  private gustDeg = NaN;
   private timeBox = $('time-display');
   private timeLabel = $('time-label');
   private timeReserve = $('time-reserve');
@@ -729,6 +737,19 @@ export class Hud {
     // Wimpel: flattert schneller und steht steiler bei mehr Wind
     this.pennant.style.setProperty('--flutter', `${(0.9 / (0.4 + e.wind)).toFixed(2)}s`);
     this.pennant.style.setProperty('--droop', `${Math.round((1 - e.wind) * 55)}deg`);
+    // M7: Böen-Pfeil am Wimpel (nur Klassen/Eigenschaft umschreiben, wenn sich etwas ändert)
+    const g = s.gust, gp = g && g.level > 0 ? g.phase : 'idle';
+    if (gp !== this.gustPhase) {
+      this.gustPhase = gp;
+      this.pennant.classList.toggle('gust-warn', gp === 'warn');
+      this.pennant.classList.toggle('gust-blow', gp === 'blow');
+      document.body.classList.toggle('storm-gust', gp !== 'idle');
+      document.body.classList.toggle('gust-warn', gp === 'warn');
+    }
+    if (g && gp !== 'idle') {
+      const d = Math.round(-g.screenDeg);
+      if (d !== this.gustDeg) { this.gustDeg = d; this.pennant.style.setProperty('--gust-rot', `${d}deg`); this.gustTouch.style.setProperty('--gust-rot', `${d}deg`); }
+    }
 
     // Zeit
     const t = s.time;

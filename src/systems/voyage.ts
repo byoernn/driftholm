@@ -1,4 +1,4 @@
-import { TUNING, type DriveStage, type LegId, type NodeId, type TravelEventKind, type TravelLegDef, type TravelNodeDef } from '../config/tuning';
+import { TUNING, type DriveStage, type LegId, type NodeId, type SheetId, type TravelEventKind, type TravelLegDef, type TravelNodeDef } from '../config/tuning';
 
 /**
  * M5 – Reise (docs/specs/M5-reisen.md 3–5, 11): Wegpunkte, Teilstücke, Fahrplan, Fahrt-Zustand und Antrieb. DOM-frei und vom
@@ -10,7 +10,11 @@ import { TUNING, type DriveStage, type LegId, type NodeId, type TravelEventKind,
 export const NODE_IDS: readonly NodeId[] = TUNING.travel.nodes.map((n) => n.id);
 export const LEG_IDS: readonly LegId[] = TUNING.travel.legs.map((l) => l.id);
 export const DRIVE_STAGES: readonly DriveStage[] = ['drift', 'cruise', 'full'];
-export const EVENT_KINDS: readonly TravelEventKind[] = ['wreck', 'trader', 'ambush', 'calm'];
+// M7: 'cargo' hinten angehängt – die Lose der Wolkenmeer-Teilstücke (ohne cargo-Gewicht) bleiben bitgleich
+export const EVENT_KINDS: readonly TravelEventKind[] = ['wreck', 'trader', 'ambush', 'calm', 'cargo'];
+/** Ereignisse mit Beidrehen (5.3). M7: Sturmgut dreht nicht bei; bis Stufe 2 hat es auf der Fahrt noch keine Wirkung */
+export const HEAVE_KINDS: readonly TravelEventKind[] = ['wreck', 'trader', 'ambush'];
+const heaves = (k: TravelEventKind) => k === 'wreck' || k === 'trader' || k === 'ambush';
 
 export const isNodeId = (v: unknown): v is NodeId => typeof v === 'string' && (NODE_IDS as readonly string[]).includes(v);
 export const isLegId = (v: unknown): v is LegId => typeof v === 'string' && (LEG_IDS as readonly string[]).includes(v);
@@ -32,8 +36,25 @@ export function legOpen(l: TravelLegDef): boolean {
   return nodeDef(l.a).kind !== 'locked' && nodeDef(l.b).kind !== 'locked';
 }
 
-/** Teilstück mit Ereignis-Fahrplan (keine Passage, nicht gesperrt). */
-export const legHasEvent = (l: TravelLegDef) => !l.locked && !l.mission && l.length > 0;
+/** Teilstück mit Ereignis-Fahrplan (keine Passage, nicht gesperrt, mit Ereignis-Losen). */
+export const legHasEvent = (l: TravelLegDef) => !l.locked && !l.mission && l.length > 0 && !!l.pool;
+
+/** M7 3.1: Kartenblatt eines Wegpunkts bzw. Teilstücks (Standard Wolkenmeer) */
+export const nodeSheet = (id: NodeId): SheetId => nodeDef(id).sheet ?? 'cloud';
+export const legSheet = (l: TravelLegDef): SheetId => l.sheet ?? 'cloud';
+export const sheetDef = (id: SheetId) => TUNING.travel.sheets.find((s) => s.id === id)!;
+/** M7 3.4: Teilstück freigeschaltet? (unlock = Mission, nach deren Sieg es befahrbar wird) */
+export const legUnlocked = (l: TravelLegDef, won: readonly string[]) => !l.unlock || won.includes(l.unlock);
+/** M7 3.2: Blatt freigeschaltet? */
+export const sheetUnlocked = (id: SheetId, won: readonly string[]) => { const u = sheetDef(id).unlock; return !u || won.includes(u); };
+/**
+ * M7 4.1: Region der Insel – Sturmgürtel, wenn sie an einem Wegpunkt des Sturmblatts liegt oder ein Sturm-Teilstück befährt.
+ * Der Ankerplatz E (Stille Bucht) gehört zum Wolkenmeer (Stufe 0).
+ */
+export function voyageRegion(v: { node: NodeId; trip: { leg: LegId } | null }): SheetId {
+  if (v.trip) return legSheet(legDef(v.trip.leg));
+  return nodeSheet(v.node);
+}
 
 /** Deterministischer 32-Bit-Zufall (mulberry32) – Fahrplan und Ereignis-Inhalte (5.2). */
 export function mulberry32(seed: number): () => number {
@@ -60,6 +81,22 @@ export type VoyagePlan = Partial<Record<LegId, PlanEntry>>;
 /** Arten mit Inhalt (ohne Stille) – Regel 3 (5.2): jede kommt im Plan mindestens einmal vor */
 export const CONTENT_KINDS: readonly TravelEventKind[] = ['wreck', 'trader', 'ambush'];
 
+/** Teilstücke mit Ereignis je Blatt (Reihenfolge wie travel.legs – die Wolkenmeer-Liste ist die aus M5) */
+const cloudLegs = () => TUNING.travel.legs.filter((l) => legHasEvent(l) && legSheet(l) === 'cloud');
+const stormLegs = () => TUNING.travel.legs.filter((l) => legHasEvent(l) && legSheet(l) === 'storm');
+
+/** M7 3.4: Regeln des Sturmblatts (je Weg E→G ≥ 1 Sturmgut, ≤ 1 Hinterhalt; Sturmgut und Händler je ≥ 1×). */
+export function stormKindsValid(kinds: Partial<Record<LegId, TravelEventKind>>): boolean {
+  const P = TUNING.travel.plan.storm;
+  for (const path of P.paths) {
+    let cargo = 0, ambush = 0;
+    for (const id of path) { const k = kinds[id]; if (k === 'cargo') cargo++; else if (k === 'ambush') ambush++; }
+    if (cargo < P.minCargoPerPath || ambush > P.maxAmbushPerPath) return false;
+  }
+  for (const k of P.require) if (!Object.values(kinds).includes(k)) return false;
+  return true;
+}
+
 /** Prüft die Arten eines Plans gegen die Regeln 5.2 (alle einfachen Wege A→D, jede Art ≥ 1×). */
 export function planKindsValid(kinds: Partial<Record<LegId, TravelEventKind>>): boolean {
   const P = TUNING.travel.plan;
@@ -84,7 +121,7 @@ function drawKind(pool: Partial<Record<TravelEventKind, number>> | undefined, x:
 }
 
 /** Herkunft des letzten berechneten Plans (Messung V14: Anteil Rückfall-Pläne) – nur Information, kein Zustand des Spiels */
-export const planStats = { tries: 0, fallback: false };
+export const planStats = { tries: 0, fallback: false, stormTries: 0, stormFallback: false };
 
 /**
  * Fahrplan aus dem Seed (5.2): je Teilstück mit Ereignis Art (gewichtetes Los aus `legs[].pool`), eventAt ∈ [eventAtMin, eventAtMax]
@@ -92,9 +129,16 @@ export const planStats = { tries: 0, fallback: false };
  * eventAt kommt aus einem eigenen Zufall (gleich für alle Züge).
  */
 export function voyagePlan(seed: number): VoyagePlan {
+  const plan = cloudPlan(seed);
+  Object.assign(plan, stormPlan(seed));
+  return plan;
+}
+
+/** Wolkenmeer-Teil (M5 5.2, unverändert – bitgleich zum v5-Plan desselben Seeds) */
+export function cloudPlan(seed: number): VoyagePlan {
   const P = TUNING.travel.plan;
   const r = mulberry32(seed);
-  const legs = TUNING.travel.legs.filter(legHasEvent);
+  const legs = cloudLegs();
   const plan: VoyagePlan = {};
   for (const l of legs) {
     const at = P.eventAtMin + (P.eventAtMax - P.eventAtMin) * r();
@@ -114,21 +158,51 @@ export function voyagePlan(seed: number): VoyagePlan {
   return plan;
 }
 
-/** Plan gültig? (Härtung 11.5: alle Teilstücke mit Ereignis, bekannte Art, eventAt im Bereich, Regeln 5.2) */
+/**
+ * M7 3.4: Sturmblatt-Teil aus einem eigenen Strom mulberry32(seed ^ hash('storm')) – eventAt zuerst, dann die Arten (neu ziehen
+ * höchstens maxTries, danach Rückfall-Plan). Ereignis-Seeds wie im Wolkenmeer (seed ^ hash(Teilstück)).
+ */
+export function stormPlan(seed: number): VoyagePlan {
+  const P = TUNING.travel.plan, S = P.storm;
+  const r = mulberry32((seed ^ hashStr(S.stream)) >>> 0);
+  const legs = stormLegs();
+  const plan: VoyagePlan = {};
+  for (const l of legs) {
+    const at = P.eventAtMin + (P.eventAtMax - P.eventAtMin) * r();
+    plan[l.id] = { kind: 'calm', at, seed: (seed ^ hashStr(l.id)) >>> 0 };
+  }
+  const kinds: Partial<Record<LegId, TravelEventKind>> = {};
+  let ok = false, tries = 0;
+  while (!ok && tries < P.maxTries) {
+    tries++;
+    for (const l of legs) kinds[l.id] = drawKind(l.pool, r());
+    ok = stormKindsValid(kinds);
+  }
+  planStats.stormTries = tries;
+  planStats.stormFallback = !ok;
+  for (const l of legs) plan[l.id]!.kind = ok ? kinds[l.id]! : (S.fallback[l.id] ?? 'calm');
+  return plan;
+}
+
+/** Plan gültig? (Härtung 11.5: alle Teilstücke mit Ereignis, bekannte Art, eventAt im Bereich, Regeln 5.2 bzw. 3.4) */
 export function planValid(plan: unknown): plan is VoyagePlan {
+  return planPartValid(plan, 'cloud') && planPartValid(plan, 'storm');
+}
+
+/** M7 13.4: ein Blatt-Teil des Plans gültig (Wolkenmeer: Regeln 5.2, Sturmblatt: Regeln 3.4; Sturmgut nur auf dem Sturmblatt) */
+export function planPartValid(plan: unknown, sheet: SheetId): boolean {
   if (!plan || typeof plan !== 'object') return false;
   const P = TUNING.travel.plan;
   const kinds: Partial<Record<LegId, TravelEventKind>> = {};
-  for (const l of TUNING.travel.legs) {
-    if (!legHasEvent(l)) continue;
+  for (const l of sheet === 'cloud' ? cloudLegs() : stormLegs()) {
     const e = (plan as Record<string, unknown>)[l.id] as Record<string, unknown> | undefined;
     if (!e || typeof e !== 'object') return false;
-    if (!(EVENT_KINDS as readonly unknown[]).includes(e.kind)) return false;
+    if (!(EVENT_KINDS as readonly unknown[]).includes(e.kind) || (e.kind === 'cargo' && sheet === 'cloud')) return false;
     if (typeof e.at !== 'number' || !(e.at >= P.eventAtMin && e.at <= P.eventAtMax)) return false;
     if (typeof e.seed !== 'number' || !Number.isFinite(e.seed)) return false;
     kinds[l.id] = e.kind as TravelEventKind;
   }
-  return planKindsValid(kinds);
+  return sheet === 'cloud' ? planKindsValid(kinds) : stormKindsValid(kinds);
 }
 
 export type TripStatus = 'undocking' | 'sailing' | 'event' | 'docking';
@@ -255,9 +329,13 @@ export class Voyage {
   visited: NodeId[] = ['A'];
   legsDone: LegId[] = [];
   wrecksSeen = 0;
+  /** M7 6: gesehene Sturmgut-Ereignisse (erstes enthält den Blitzfänger; Stufe 2) */
+  cargoSeen = 0;
   drive: DriveStage = TUNING.travel.drive.default;
   driveUnlocked = false;
   trip: Trip | null = null;
+  /** M7 3.4: gewonnene Missionen (Freischaltung von Teilstücken/Blättern) – BaseSim reicht seine Liste durch */
+  won: () => readonly string[] = () => [];
   /** Antriebs-Bedarf × rateMul (Zugsegel; der Gegenwind der Passage kommt je Fahrt dazu) */
   rateMul = 1;
   /** Insel hält (Niederlage – BaseSim setzt es je Schritt) */
@@ -274,6 +352,7 @@ export class Voyage {
     this.visited = ['A'];
     this.legsDone = [];
     this.wrecksSeen = 0;
+    this.cargoSeen = 0;
     this.drive = TUNING.travel.drive.default;
     this.driveUnlocked = false;
     this.trip = null;
@@ -283,7 +362,7 @@ export class Voyage {
   /** Zustand einer geprüften Reise übernehmen (Laden). */
   copyFrom(o: Voyage) {
     this.seed = o.seed; this.plan = o.plan; this.node = o.node; this.visited = o.visited; this.legsDone = o.legsDone;
-    this.wrecksSeen = o.wrecksSeen; this.drive = o.drive; this.driveUnlocked = o.driveUnlocked; this.trip = o.trip;
+    this.wrecksSeen = o.wrecksSeen; this.cargoSeen = o.cargoSeen; this.drive = o.drive; this.driveUnlocked = o.driveUnlocked; this.trip = o.trip;
     this.events = [];
   }
 
@@ -296,8 +375,9 @@ export class Voyage {
   reachable(): NodeId[] {
     if (this.trip) return [];
     const out: NodeId[] = [];
+    const won = this.won();
     for (const l of TUNING.travel.legs) {
-      if (!legOpen(l)) continue;
+      if (!legOpen(l) || !legUnlocked(l, won)) continue;
       if (l.a === this.node) out.push(l.b);
       else if (l.b === this.node) out.push(l.a);
     }
@@ -311,7 +391,7 @@ export class Voyage {
   depart(to: NodeId, forceEvent?: TravelEventKind, passage = false): boolean {
     if (this.trip) return false;
     const l = legBetween(this.node, to);
-    if (!l || !legOpen(l)) return false;
+    if (!l || !legOpen(l) || !legUnlocked(l, this.won())) return false;
     const first = !this.legDone(l.id);
     const pe = this.plan[l.id];
     const at = pe?.at ?? TUNING.travel.plan.eventAtMin;
@@ -402,7 +482,7 @@ export class Voyage {
       tr.dist += tr.speed * h;
       tr.away += tr.speed * h;
       if (ev && ev.phase === 'done') ev.t += h;
-      if (ev && ev.phase === 'pending' && ev.kind !== 'calm' && tr.dist >= ev.at * tr.length - 1e-9 && tr.dist < tr.length - 1e-6) this.heave();
+      if (ev && ev.phase === 'pending' && heaves(ev.kind) && tr.dist >= ev.at * tr.length - 1e-9 && tr.dist < tr.length - 1e-6) this.heave();
       else if (tr.passage && tr.gate === 0 && tr.dist >= TUNING.missions.m3.gateAt - tr.speed * TUNING.missions.m3.gateBrake / 2 - 1e-9) {
         // M5 9.2: Tor – die Insel bremst linear in gateBrake s und hält genau bei gateAt, bis die Torwelle vorbei ist
         tr.gate = 1; tr.status = 'event'; tr.t = 0; tr.v0 = tr.speed;
@@ -451,7 +531,7 @@ export class Voyage {
   /** Debug forceEvent(kind): Ereignis auf dem laufenden Teilstück jetzt (nicht beim Anlegen, nicht während eines Ereignisses). */
   forceEvent(kind: TravelEventKind): boolean {
     const tr = this.trip;
-    if (!tr || kind === 'calm' || tr.status === 'docking' || tr.status === 'event') return false;
+    if (!tr || !heaves(kind) || tr.status === 'docking' || tr.status === 'event') return false;
     if (tr.status === 'undocking') { tr.status = 'sailing'; tr.t = 0; tr.ramp = 1; tr.speed = this.target(tr); }
     const pe = this.plan[tr.leg];
     tr.event = newTripEvent(kind, Math.max(0, Math.min(1, tr.dist / tr.length)), pe?.seed ?? ((this.seed ^ hashStr(tr.leg)) >>> 0));
@@ -519,7 +599,7 @@ export class Voyage {
     if (tr.status !== 'sailing') return;
     let end = tr.length - 1e-3;
     const ev = tr.event;
-    if (ev && ev.phase === 'pending' && ev.kind !== 'calm') end = Math.min(end, ev.at * tr.length - 0.5);
+    if (ev && ev.phase === 'pending' && heaves(ev.kind)) end = Math.min(end, ev.at * tr.length - 0.5);
     if (tr.passage && tr.gate === 0) end = Math.min(end, TUNING.missions.m3.gateAt - 0.5);
     const d = Math.max(0, Math.min(m, end - tr.dist));
     tr.dist += d;
@@ -537,7 +617,7 @@ export class Voyage {
     const tr = this.trip;
     return {
       seed: this.seed, plan: JSON.parse(JSON.stringify(this.plan)) as VoyagePlan, node: this.node, visited: [...this.visited], legsDone: [...this.legsDone],
-      wrecksSeen: this.wrecksSeen, drive: this.drive, driveUnlocked: this.driveUnlocked,
+      wrecksSeen: this.wrecksSeen, cargoSeen: this.cargoSeen, drive: this.drive, driveUnlocked: this.driveUnlocked,
       trip: tr ? { leg: tr.leg, dir: tr.dir, dist: tr.dist, drawn: tr.drawn, status: tr.status, event: tr.event ? saveEvent(tr.event) : null, ...(tr.passage ? { passage: true, gate: tr.gate } : {}) } : null,
     };
   }
@@ -553,22 +633,26 @@ export class Voyage {
     const v = raw as Record<string, unknown>;
     const num = (x: unknown): x is number => typeof x === 'number' && Number.isFinite(x);
     if (num(v.seed)) this.setSeed(Math.floor(Math.abs(v.seed)));
-    if (planValid(v.plan)) {
-      const p: VoyagePlan = {};
+    // M7 13.3/13.4: jedes Blatt für sich – ein gültiger Teil bleibt, ein fehlender/ungültiger kommt neu aus dem Seed (v5-Stände
+    // haben noch keinen Sturm-Teil; das Wolkenmeer bleibt dabei bitgleich)
+    for (const sheet of ['cloud', 'storm'] as const) {
+      if (!planPartValid(v.plan, sheet)) continue;
       for (const l of TUNING.travel.legs) {
         const e = (v.plan as VoyagePlan)[l.id];
-        if (legHasEvent(l) && e) p[l.id] = { kind: e.kind, at: e.at, seed: e.seed >>> 0 };
+        if (legHasEvent(l) && legSheet(l) === sheet && e) this.plan[l.id] = { kind: e.kind, at: e.at, seed: e.seed >>> 0 };
       }
-      this.plan = p;
     }
-    const visited = Array.isArray(v.visited) ? [...new Set(v.visited.filter(isNodeId))] : [];
-    const node = isNodeId(v.node) && nodeDef(v.node).kind !== 'locked' ? v.node : 'A';
+    // M7 13.4: Wegpunkte eines gesperrten Blatts gelten nicht (Rückfall auf die Stille Bucht, falls besucht, sonst A)
+    const okNode = (n: NodeId) => nodeDef(n).kind !== 'locked' && sheetUnlocked(nodeSheet(n), won);
+    const visited = Array.isArray(v.visited) ? [...new Set(v.visited.filter(isNodeId))].filter(okNode) : [];
+    const node = isNodeId(v.node) && okNode(v.node) ? v.node : visited.includes('E') && isNodeId(v.node) && nodeSheet(v.node) === 'storm' ? 'E' : 'A';
     if (!visited.includes('A')) visited.unshift('A');
     if (!visited.includes(node)) visited.push(node);
     this.node = node;
     this.visited = visited.filter((n) => nodeDef(n).kind !== 'locked');
     this.legsDone = Array.isArray(v.legsDone) ? [...new Set(v.legsDone.filter(isLegId))] : [];
     this.wrecksSeen = num(v.wrecksSeen) ? Math.max(0, Math.min(LEG_IDS.length, Math.floor(v.wrecksSeen))) : 0;
+    this.cargoSeen = num(v.cargoSeen) ? Math.max(0, Math.min(LEG_IDS.length, Math.floor(v.cargoSeen))) : 0;
     this.drive = isDriveStage(v.drive) ? v.drive : TUNING.travel.drive.default;
     this.driveUnlocked = v.driveUnlocked === true;
     // Fahrthebel erst ab Mission 3 (Etappe 3): vorher immer „Fahrt“
@@ -576,7 +660,7 @@ export class Voyage {
     const t = v.trip as Record<string, unknown> | null | undefined;
     if (dropTrip || !t || typeof t !== 'object' || !isLegId(t.leg)) return;
     const l = legDef(t.leg);
-    if (!legOpen(l) || (l.a !== node && l.b !== node)) return;
+    if (!legOpen(l) || !legUnlocked(l, won) || (l.a !== node && l.b !== node)) return;
     // Passage-Teilstück ohne laufende Passage ist nur nach dem Sieg seiner Mission eine gewöhnliche Fahrt (Härtung, Etappe 3)
     if (l.mission && !passage && !won.includes(l.mission)) return;
     const to = l.a === node ? l.b : l.a;
@@ -665,6 +749,8 @@ export interface VoyageSave {
   visited: NodeId[];
   legsDone: LegId[];
   wrecksSeen: number;
+  /** M7 (v6) */
+  cargoSeen?: number;
   drive: DriveStage;
   driveUnlocked: boolean;
   trip: { leg: LegId; dir: 1 | -1; dist: number; drawn: number; status: TripStatus; event: TripEventSave | null; passage?: boolean; gate?: 0 | 1 | 2 } | null;

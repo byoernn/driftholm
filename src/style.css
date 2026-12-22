@@ -665,3 +665,40 @@ body.left-handed.touch-mode #belt .belt-tab span { border-radius: 10px 0 0 10px;
 
 /* Vorschau „Layout ansehen“: Pause-Tafel ausblenden, nur Szene + Knöpfe */
 body.touch-previewing #start { visibility: hidden; }
+
+/* ---------- M7 11: Startbildschirm – HUD, Touch-Bedienung und Toasts bleiben unsichtbar (Layout läuft weiter) ---------- */
+body.at-start #hud, body.at-start #touch, body.at-start #toast { visibility: hidden; }
+
+/* ---------- M7 3.2: Kartenblätter – Reiter aus Segeltuch, Randknoten (halbe Messingniete mit Pfeil), Blatt 2 ---------- */
+#skymap .sm-tabs { position: absolute; left: var(--sm-tab-inset, 6px); top: var(--sm-tab-inset, 6px); display: flex; gap: 6px; z-index: 2; }
+#skymap .sm-tab { min-width: var(--sm-tab-w, 44px); min-height: var(--sm-tab-h, 40px); padding: 0 10px; box-sizing: border-box; font: inherit; font-size: 13px;
+  font-weight: bold; color: #4a3418; background: #e6d3a8; border: 2px solid #b48f4c; border-radius: 8px 8px 3px 3px; cursor: pointer; opacity: .8; }
+#skymap .sm-tab.on { background: #f6e9c8; border-color: #5b3f17; opacity: 1; box-shadow: 0 2px 0 #5b3f17; }
+#skymap .sm-tab.locked { color: #4a341888; background: #d6c49a; border-style: dashed; }
+#skymap .sm-edge .sm-rivet { border-radius: 50% 0 0 50%; }
+#skymap .sm-edge[data-sheet="storm"] .sm-rivet { border-radius: 0 50% 50% 0; }
+#skymap .sm-edge .sm-label { font-style: italic; }
+#skymap .sm-map.storm { background: linear-gradient(160deg, #e3dccb, #c9cbc8 60%, #b9bec4); }
+#skymap .sm-hatch.storm { stroke: #5d6a80; opacity: .5; stroke-dasharray: none; stroke-width: 1.6; }
+#skymap .sm-bolt { fill: #f3e6c8; stroke: #5d6a80; stroke-width: 1.4; stroke-linejoin: round; }
+#skymap .sm-eye { fill: none; stroke: #4c5870; stroke-width: 1.6; opacity: .7; }
+
+/* M7 4.2: Böen-Vorwarnung am Wimpel – Messingpfeil in Schubrichtung (gedreht im Bild), Rand pulsiert zweimal in der Vorwarnung */
+#wind-pennant { position: relative; border-radius: 8px; }
+#gust-arrow { position: absolute; left: 50%; top: 50%; width: 22px; height: 22px; margin: -11px 0 0 -11px; opacity: 0; transform: rotate(var(--gust-rot, 0deg)) translateX(18px); transition: opacity .25s; pointer-events: none; filter: drop-shadow(0 1px 2px #000a); }
+#gust-arrow svg { display: block; }
+#wind-pennant.gust-warn #gust-arrow, #wind-pennant.gust-blow #gust-arrow { opacity: 1; }
+#wind-pennant.gust-warn { animation: gust-pulse 1.25s ease-in-out 2; }
+#wind-pennant.gust-blow .flag { animation-duration: .18s; }
+@keyframes gust-pulse { 0%, 100% { box-shadow: 0 0 0 0 #e6c46a00; } 40% { box-shadow: 0 0 0 3px #e6c46acc, 0 0 12px #e6c46a99; } }
+/* Touch: der Wimpel sitzt nicht in der Energiezeile (Platz) – während Vorwarnung und Böe erscheint er rechts unter dem Zähler */
+#gust-touch { display: none; position: absolute; right: calc(18px + env(safe-area-inset-right)); top: calc(40px + env(safe-area-inset-top)); width: 64px; height: 40px; border-radius: 10px; background: #2b1d12aa; border: 1px solid #c9a24a88; pointer-events: none; }
+#gust-touch > svg { position: absolute; left: 4px; top: 10px; }
+#gust-touch .ga { position: absolute; right: 4px; top: 9px; width: 22px; height: 22px; transform: rotate(var(--gust-rot, 0deg)); }
+#gust-touch .ga svg { display: block; }
+body.touch-mode.storm-gust #gust-touch { display: block; }
+body.touch-mode.storm-gust.gust-warn #gust-touch { animation: gust-pulse 1.25s ease-in-out 2; }
+body.left-handed.touch-mode #gust-touch { right: auto; left: calc(18px + env(safe-area-inset-left)); }
+@media (orientation: portrait) and (max-width: 520px) {
+  body.touch-mode #gust-touch { top: calc(64px + env(safe-area-inset-top)); }
+}

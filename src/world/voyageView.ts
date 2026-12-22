@@ -151,32 +151,61 @@ export class AnchorPlace {
   }
 }
 
-/** Fahrtwind-Linien (4.3): eine InstancedMesh aus schmalen Streifen um die Heimatinsel, nur bei v > minSpeed. */
+/** M7 4.2/4.4: Sturm-Anteil der Windlinien – vom Spiel je Bild gesetzt (ein Objekt, keine Allokation) */
+export interface StreakStorm {
+  /** Regen-Streifen (Anzahl, 0 = aus) und Richtung, AUS der es weht (Grad) */
+  rain: number; fromDeg: number;
+  /** Schlierenwand: Fortschritt 0..1 über die Vorwarnung (< 0 = aus) und Schubrichtung (Einheitsvektor xz, nach Lee) */
+  wall: number; ux: number; uz: number;
+}
+
+/**
+ * Fahrtwind-Linien (4.3): eine InstancedMesh aus schmalen Streifen um die Heimatinsel, nur bei v > minSpeed. M7: derselbe Pool trägt
+ * die Regen-Streifen (schräg, nach storm.rain) und die Schlierenwand der Böen-Vorwarnung (storm.gust.streakWall Linien) – +0 Draw Calls.
+ * Helligkeit je Instanz über die Instanzfarbe (additiv: Farbe = Deckkraft).
+ */
 export class TravelStreaks {
   private mesh: THREE.InstancedMesh;
   private mat: THREE.MeshBasicMaterial;
   private p: Float32Array;
   private readonly m = new THREE.Matrix4();
   private readonly q = new THREE.Quaternion();
+  private readonly qRain = new THREE.Quaternion();
+  private readonly qWall = new THREE.Quaternion();
+  private readonly qTilt = new THREE.Quaternion();
   private readonly s = new THREE.Vector3();
   private readonly v = new THREE.Vector3();
+  private readonly c = new THREE.Color();
   private readonly up = new THREE.Vector3(0, 1, 0);
+  private readonly fwd = new THREE.Vector3(0, 0, 1);
   private n: number;
+  /** Instanzen: Fahrtwind [0, n), Regen [n, n + nRain), Wand [n + nRain, n + nRain + nWall) */
+  private nRain: number;
+  private nWall: number;
   private alpha = 0;
+  private rainAlpha = 0;
+  private rainFrom = NaN;
   /** M6 Bewegung reduzieren: Windlinien schwächer (Faktor auf die Deckkraft) */
   opacityMul = 1;
   /** M6 Effektdichte: Anteil der gezeichneten Windlinien */
   density = 1;
+  /** Debug: zuletzt gezeichnete Regen-/Wand-Linien */
+  rainShown = 0;
+  wallShown = 0;
 
   constructor(scene: THREE.Scene, touch: boolean) {
-    const S = TUNING.travel.visual.streaks;
+    const S = TUNING.travel.visual.streaks, R = TUNING.storm.rain;
     this.n = touch ? S.countTouch : S.count;
+    this.nRain = Math.max(...(touch ? R.countTouch : R.count));
+    this.nWall = TUNING.storm.gust.streakWall;
+    const total = this.n + this.nRain + this.nWall;
     const geo = new THREE.PlaneGeometry(1, 0.06);
-    this.mat = new THREE.MeshBasicMaterial({ color: '#fffaf0', transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, fog: false });
-    this.mesh = new THREE.InstancedMesh(geo, this.mat, this.n);
+    this.mat = new THREE.MeshBasicMaterial({ color: '#fffaf0', transparent: true, opacity: 1, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, fog: false });
+    this.mesh = new THREE.InstancedMesh(geo, this.mat, total);
     this.mesh.frustumCulled = false;
     this.mesh.visible = false;
-    this.p = new Float32Array(this.n * 3);
+    for (let i = 0; i < total; i++) this.mesh.setColorAt(i, this.c.setScalar(0));
+    this.p = new Float32Array(total * 3);
     let seed = 7;
     const r = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
     for (let i = 0; i < this.n; i++) {
@@ -184,25 +213,42 @@ export class TravelStreaks {
       this.p[i * 3 + 1] = S.height[0] + r() * (S.height[1] - S.height[0]);
       this.p[i * 3 + 2] = (r() - 0.5) * S.area * 2;
     }
+    // Regen: Lage im selben Kasten; Wand: Querlage (−0,5..0,5) und Höhe je Linie
+    const W = TUNING.storm.gust;
+    for (let i = this.n; i < total; i++) {
+      this.p[i * 3] = (r() - 0.5) * S.area * 2;
+      this.p[i * 3 + 1] = i < this.n + this.nRain ? S.height[0] + r() * (S.height[1] - S.height[0]) : W.wallHeight[0] + r() * (W.wallHeight[1] - W.wallHeight[0]);
+      this.p[i * 3 + 2] = i < this.n + this.nRain ? (r() - 0.5) * S.area * 2 : r() - 0.5;
+    }
     scene.add(this.mesh);
   }
 
   /** Windlinien sichtbar (Debug-API) */
   get visible(): boolean { return this.mesh.visible; }
 
-  /** speed m/s, heading Grad (Kurs; Linien ziehen entgegen), dt Simulationszeit */
-  update(speed: number, headingDeg: number, dt: number, realDt: number) {
+  private colorsDirty = false;
+  private setC(i: number, k: number) { this.mesh.setColorAt(i, this.c.setScalar(k)); this.colorsDirty = true; }
+
+  /** speed m/s, heading Grad (Kurs; Linien ziehen entgegen), dt Simulationszeit; storm: Regen und Schlierenwand (M7) */
+  update(speed: number, headingDeg: number, dt: number, realDt: number, storm?: StreakStorm) {
     const S = TUNING.travel.visual.streaks;
     const want = speed > S.minSpeed ? Math.min(1, (speed - S.minSpeed) / 4 + 0.4) : 0;
     this.alpha += (want - this.alpha) * Math.min(1, realDt * 2);
-    if (this.alpha < 0.01) { if (this.mesh.visible) this.mesh.visible = false; return; }
+    const rainWant = storm && storm.rain > 0 ? 1 : 0;
+    this.rainAlpha += (rainWant - this.rainAlpha) * Math.min(1, realDt / TUNING.storm.blendTime * 3);
+    const wallOn = !!storm && storm.wall >= 0;
+    const travelOn = this.alpha >= 0.01, rainOn = this.rainAlpha >= 0.01;
+    if (!travelOn && !rainOn && !wallOn) { if (this.mesh.visible) this.mesh.visible = false; this.rainShown = 0; this.wallShown = 0; return; }
     this.mesh.visible = true;
-    this.mat.opacity = 0.35 * this.alpha * this.opacityMul;
+    this.colorsDirty = false;
+    // Fahrtwind
+    const nT = Math.max(1, Math.round(this.n * this.density));
+    const kT = travelOn ? 0.35 * this.alpha * this.opacityMul : 0;
     const h = headingDeg * DEG, dx = -Math.cos(h), dz = -Math.sin(h);
     const A = S.area;
     this.q.setFromAxisAngle(this.up, -h);
-    const n = this.mesh.count = Math.max(1, Math.round(this.n * this.density));
-    for (let i = 0; i < n; i++) {
+    for (let i = 0; i < this.n; i++) {
+      if (i >= nT || !travelOn) { this.setC(i, 0); continue; }
       let x = this.p[i * 3] + dx * speed * 3 * dt, z = this.p[i * 3 + 2] + dz * speed * 3 * dt;
       if (x < -A) x += 2 * A; else if (x > A) x -= 2 * A;
       if (z < -A) z += 2 * A; else if (z > A) z -= 2 * A;
@@ -211,8 +257,57 @@ export class TravelStreaks {
       this.s.set(S.length, 1, 1);
       this.m.compose(this.v, this.q, this.s);
       this.mesh.setMatrixAt(i, this.m);
+      this.setC(i, kT);
     }
+    // Regen: schräg aus fromDeg, fällt mit fallSpeed (Effektdichte wirkt)
+    const R = TUNING.storm.rain;
+    const nR = storm ? Math.min(this.nRain, Math.round(storm.rain * this.density)) : 0;
+    if (storm && storm.fromDeg !== this.rainFrom) {
+      this.rainFrom = storm.fromDeg;
+      // Streifen senkrecht (um z gedreht 90°), um slantDeg zur Lee-Seite geneigt, dann zur Windrichtung gedreht
+      this.qTilt.setFromAxisAngle(this.fwd, Math.PI / 2 - R.slantDeg * DEG);
+      this.qRain.setFromAxisAngle(this.up, -storm.fromDeg * DEG).multiply(this.qTilt);
+    }
+    const kR = 0.45 * this.rainAlpha * this.opacityMul;
+    const H = S.height, fall = R.fallSpeed * dt, a = (storm?.fromDeg ?? 0) * DEG;
+    const sx = -Math.cos(a) * Math.tan(R.slantDeg * DEG) * fall, sz = -Math.sin(a) * Math.tan(R.slantDeg * DEG) * fall;
+    for (let j = 0; j < this.nRain; j++) {
+      const i = this.n + j;
+      if (j >= nR || !rainOn) { this.setC(i, 0); continue; }
+      let x = this.p[i * 3] + sx, y = this.p[i * 3 + 1] - fall, z = this.p[i * 3 + 2] + sz;
+      if (y < H[0]) y += H[1] - H[0];
+      if (x < -A) x += 2 * A; else if (x > A) x -= 2 * A;
+      if (z < -A) z += 2 * A; else if (z > A) z -= 2 * A;
+      this.p[i * 3] = x; this.p[i * 3 + 1] = y; this.p[i * 3 + 2] = z;
+      this.v.set(x, y, z);
+      this.s.set(R.length, 1, 1);
+      this.m.compose(this.v, this.qRain, this.s);
+      this.mesh.setMatrixAt(i, this.m);
+      this.setC(i, kR);
+    }
+    this.rainShown = rainOn ? nR : 0;
+    // Schlierenwand: läuft quer über die Insel aus der Böenrichtung (Luv → Lee) während der Vorwarnung
+    const G = TUNING.storm.gust;
+    let shownW = 0;
+    if (wallOn) this.qWall.setFromAxisAngle(this.up, -Math.atan2(storm!.uz, storm!.ux));
+    for (let j = 0; j < this.nWall; j++) {
+      const i = this.n + this.nRain + j;
+      if (!wallOn) { this.setC(i, 0); continue; }
+      const st = storm!, t = Math.max(0, Math.min(1, st.wall));
+      const along = -G.wallStart + (G.wallStart - G.wallEnd) * t + (j % 3) * 2.5;
+      const lat = this.p[i * 3 + 2] * G.wallSpan;
+      this.v.set(st.ux * along - st.uz * lat, this.p[i * 3 + 1], st.uz * along + st.ux * lat);
+      this.s.set(S.length * 1.6, 1.6, 1);
+      this.m.compose(this.v, this.qWall, this.s);
+      this.mesh.setMatrixAt(i, this.m);
+      // ein- und ausblenden über die Vorwarnung
+      this.setC(i, 0.6 * Math.min(1, t * 5, (1 - t) * 4 + 0.15) * Math.max(0.5, this.opacityMul));
+      shownW++;
+    }
+    this.wallShown = shownW;
+    this.mesh.count = this.n + this.nRain + this.nWall;
     this.mesh.instanceMatrix.needsUpdate = true;
+    if (this.colorsDirty && this.mesh.instanceColor) this.mesh.instanceColor.needsUpdate = true;
   }
 }
 

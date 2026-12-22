@@ -124,6 +124,16 @@ export interface Scenario {
   passageMaxTime?: number;
   /** Rhythmus-Regel (Messreihe 13.6, Standard RHYTHM): Volle Fahrt in Ruhe ab Speicher ≥ fullMin, sonst calmLow; in Wellen waveDrive, unter lowMin Treiben */
   rhythm?: { fullMin: number; calmLow: 'cruise' | 'drift'; waveDrive: 'cruise' | 'drift'; lowMin: number };
+  // ----- M7 15.1 (Stufe 1) -----
+  /** Sturmstufe erzwingen (wie Debug setStorm; Böen-Zeitplan aus storm.ts) – fehlt: Region aus der Reise (Wolkenmeer = 0, bitgleich) */
+  storm?: 1 | 2 | 3;
+  /**
+   * V2/V3-Messung „in Böen“: Dauerböe der Stärke gustAlways – Böe an Böe (je gust.duration s, volle Hüllkurve), Richtung je Böe
+   * fromDeg ± spreadDeg aus dem Seed. Wirkung über dieselben storm.ts-Zugriffe wie im Spiel (combat, Bomber-gustLead).
+   */
+  gustAlways?: 1 | 2 | 3;
+  /** Bemannter Bot hält die Böe vor (Zielpunkt um −½·a·t² in Schubrichtung) */
+  aimGust?: boolean;
 }
 
 export interface CircleStats {
@@ -209,6 +219,8 @@ export interface Result {
    * Beute-Energie (Abschüsse + Energie-Belohnungen, E), Relikt-/Kniff-Belohnungen, mittlere Antriebs-Versorgung je Abschnitt
    * (Ruhe / Kampf), Speicher am Tor, Herz am Ende (HP)
    */
+  /** M7: Böen und Bombentreffer an Gebäuden nach Lage (Lee = Seite in Schubrichtung der Hauptrichtung fromDeg + 180°) */
+  storm: { gusts: number; leeHits: number; luvHits: number; heartBombHits: number };
   passage: { arriveTime: number; gateTime: number; wavesFaced: number; wavesSkipped: number; lootE: number; rewardsTaken: number; supplyCalm: number; supplyCombat: number; storedAtGate: number; heartEnd: number; heartGate: number; heartMin: number; won: boolean; /** Stufe und Räuber der Torwache (gateGrow) */ gateGrown: number; gateSize: number; /** QA-Nachbesserung: Fahrzeit bei Vorwarnung/Ende je Welle (Torwelle zuletzt) */ waveTimes: { wave: number; warn: number; end: number }[] } | null;
 }
 
@@ -249,6 +261,23 @@ export async function runScenario(sc: Scenario): Promise<Result> {
   // Ruhebetrieb der Kuppeln nur in der Kampagne (Einzelwellen starten ohne Vorwarnung, Kuppeln wie hochgefahren)
   sim.calmRules = sc.calmRules ?? !!sc.campaign;
   if (sc.priority) sim.setPriority(sc.priority);
+  // M7: Sturm erzwingen bzw. Dauerböe (Messung); ohne beides bleibt alles wie vorher (Wolkenmeer, Stufe 0)
+  if (sc.storm || sc.gustAlways) sim.storm.forced = sc.storm ?? sc.gustAlways!;
+  const gustRng = new Rng(sc.seed + 4049);
+  let gustLeft = 0;
+  const holdGust = () => {
+    const st = sim.storm, G = TUNING.storm.gust;
+    gustLeft -= TUNING.physics.fixedStep;
+    if (gustLeft <= 0) {
+      gustLeft = G.duration;
+      st.dir = TUNING.storm.fromDeg + gustRng.range(-G.spreadDeg, G.spreadDeg);
+      const a = (st.dir + 180) * DEG;
+      st.ux = Math.cos(a); st.uz = Math.sin(a);
+      res.storm.gusts++;
+    }
+    st.phase = 'blow'; st.t = G.duration / 2; st.env = 1; st.gustLevel = sc.gustAlways!; st.mul = 1;
+  };
+  const leeX = Math.cos((TUNING.storm.fromDeg + 180) * DEG), leeZ = Math.sin((TUNING.storm.fromDeg + 180) * DEG);
   const insideEdge = (x: number, z: number, edge: (a: number) => number) => Math.hypot(x, z) <= edge(Math.atan2(z, x));
   const bottoms = TUNING.build.sockets.map((s) => new THREE.Vector3(s.x, island!.heightAt(s.x, s.z) - 0.15, s.z));
   const combat = new CombatSim(sim, {
@@ -298,6 +327,7 @@ export async function runScenario(sc: Scenario): Promise<Result> {
     gliderHeldAtEnd: false, gliderRebuildStart: -1, switches: 0, shieldTime: 0, combats: 0, heartBy: { bomb: 0, bolt: 0, absorbed: 0 },
     hail: { bursts: 0, swarmerHits: 0, bomberHits: 0, bombsDowned: 0, energy: 0, byKind: {}, watchTime: 0, idleTime: 0, busyTime: 0 }, bombsDropped: 0, waveStats: [], kniffeDone: [], kniffLog: [],
     heartRepairDeferred: 0, calmIncome: 0, kniffSpent: 0, energyUsed: 0, rebuilt: 0, ambush: null, passage: null,
+    storm: { gusts: 0, leeHits: 0, luvHits: 0, heartBombHits: 0 },
   };
   // Energieverbrauch messen: jede Abbuchung läuft über draw (Kreise der Weiche)
   {
@@ -358,6 +388,8 @@ export async function runScenario(sc: Scenario): Promise<Result> {
     if (e) {
       const o = t.getPivot(pivot);
       leadPoint(o.x, o.y, o.z, e.x, e.y, e.z, e.vx, e.vy, e.vz, T.projectileSpeed, lead);
+      // M7 V2: der bemannte Bot sieht den Wimpel und hält die Böe vor (die Automatik nicht)
+      if (sc.aimGust && sim.storm.env > 0) { const k = 0.5 * sim.storm.projectileAccel * lead.t * lead.t; lead.x -= sim.storm.ux * k; lead.z -= sim.storm.uz * k; }
       const dx = lead.x - o.x, dy = lead.y - o.y + 0.5 * T.projectileGravity * lead.t * lead.t, dz = lead.z - o.z;
       const ang = anglesFromDir(dx, dy, dz);
       // Bot: führt wie ein Mensch mit (Vorsteuerung), aber mit wanderndem Zielfehler
@@ -495,6 +527,7 @@ export async function runScenario(sc: Scenario): Promise<Result> {
       }
     }
     if (mission.phase === 'calm') res.calmIncome += sim.productionRate() * h;
+    if (sc.gustAlways) holdGust();
     combat.step(h);
     if (sc.holdHeart && sim.heartHp < 1) sim.heartHp = 1;
     mission.step(h);
@@ -532,9 +565,14 @@ export async function runScenario(sc: Scenario): Promise<Result> {
         const en = combat.enemies.find((q) => q.id === ev.id);
         if (ev.source === 'auto' && ev.type === 'swarmer' && en) res.bySt[en.state === 'approach' ? 'approach' : 'circle'].hits++;
       }
-      else if (ev.kind === 'damage' && ev.target.kind === 'socket') res.buildingDmg += ev.amount;
+      else if (ev.kind === 'damage' && ev.target.kind === 'socket') {
+        res.buildingDmg += ev.amount;
+        if (ev.amount + ev.absorbed > TUNING.enemies.swarmer.boltDamage + 0.5) { if (ev.x * leeX + ev.z * leeZ > 0) res.storm.leeHits++; else res.storm.luvHits++; }
+      }
       else if (ev.kind === 'damage' && ev.target.kind === 'heart') {
-        res.heartBy[ev.amount + ev.absorbed > TUNING.enemies.swarmer.boltDamage + 0.5 ? 'bomb' : 'bolt'] += ev.amount;
+        const bomb = ev.amount + ev.absorbed > TUNING.enemies.swarmer.boltDamage + 0.5;
+        if (bomb) res.storm.heartBombHits++;
+        res.heartBy[bomb ? 'bomb' : 'bolt'] += ev.amount;
         res.heartBy.absorbed += ev.absorbed;
       }
     }

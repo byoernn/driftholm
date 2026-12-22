@@ -736,7 +736,7 @@ export const TUNING = {
      * +gustDb und heller (gustBright Hz); steigt wind(t) um gustRise je s, kommt die nächste Böe sofort.
      */
     wind: { edgeDist: 6, edgeBand: [1100, 1600] as readonly number[], edgeQ: 8, edgeGain: 0.07, heightFull: 25, heightGain: 0.1, fallFull: 30,
-      gustEvery: [6, 14] as readonly number[], gustLen: [1.5, 3] as readonly number[], gustDb: 3, gustBright: 300, gustRise: 0.02, flightShare: 0.5,
+      gustEvery: [6, 14] as readonly number[], gustLen: [1.5, 3] as readonly number[], gustDb: 3, /** M7 4.2: Sturm-Böe (Vorwarnung + Böe) lauter */ stormGustDb: 7, gustBright: 300, gustRise: 0.02, flightShare: 0.5,
       /** Lee-Schicht: Startpegel, Bandpass-Mitte (Hz) = leeHz + leeHzWind · Wind + leeHzFlight · Fahrtwind; Höhen-Schicht Hochpass (Hz) */
       leeStart: 0.16, leeHz: 360, leeHzWind: 200, leeHzFlight: 700, heightHp: 1800 },
     /** Streuklänge (Taue, Segel, Vogel, Windspiel): je every s einer, nie derselbe zweimal; im Kampf aus */
@@ -869,6 +869,8 @@ export const TUNING = {
       // M5 10: Rast-Relikte auf den Ankerinseln von Lichtbank (B) und Gratwacht (C) – relativ zur jeweiligen Inselmitte
       { id: 'B1', island: 'B', r: 3, angleDeg: 40, building: 'windmill', variant: 'crystal' },
       { id: 'C1', island: 'C', r: 4, angleDeg: 200, building: 'generator', variant: 'crystal' },
+      // M7 3.3: Rast-Relikt F1 auf dem Funkenriff. E1 (Blitzfänger Kristall, Stille Bucht nach Sieg M3) folgt mit dem Gebäude in Stufe 2
+      { id: 'F1', island: 'F', r: 3, angleDeg: 150, building: 'hailTower', variant: 'crystal' },
     ],
   },
   /** Mooszahn (M2 4.1) – seit M5 die Ankerinsel von Wegpunkt A (travel.nodes[0].anchor, dieselben Werte) */
@@ -895,7 +897,17 @@ export const TUNING = {
       portraitAspect: 1.2, portraitInfoMinPx: 240,
       /** Beschriftungen der Wegpunkte: Mindestabstand zum Kartenrand und zueinander (px) */
       labelEdgePx: 3, labelGapPx: 2,
+      /** M7 3.2: Reiter der Kartenblätter (Tippfeld mindestens tabPx × tabH px, Abstand zum Kartenrand tabInsetPx); Randknoten-Niete */
+      tabPx: 44, tabH: 40, tabInsetPx: 6,
     },
+    /**
+     * M7 3.1/3.2: Kartenblätter – je Region ein eigenes 0..spanX × 0..spanY-Raster. edge: Wegpunkt des Nachbarblatts als Randknoten
+     * (1. Tipp wählt, 2. Tipp blättert). unlock: Blatt erst nach dem Sieg in dieser Mission (vorher Reiter gesperrt).
+     */
+    sheets: [
+      { id: 'cloud', label: 'Wolkenmeer', nodes: ['A', 'B', 'C', 'D', 'E'], edge: [{ node: 'F', x: 96, y: 12 }] },
+      { id: 'storm', label: 'Sturmgürtel', nodes: ['F', 'G', 'H'], edge: [{ node: 'E', x: 6, y: 40 }], unlock: 'm3' },
+    ] as readonly TravelSheetDef[],
     /** Wegpunkte (Tabelle 10). anchor: Ankerinsel (Seed, Radius, Plateau, Tiefe, Kantenabstand, Höhe); A = bisherige Nachbarinsel */
     nodes: [
       { id: 'A', name: 'Mooszahn', kind: 'mission', mission: 'm1', map: { x: 10, y: 30 }, anchor: MOOSZAHN },
@@ -903,7 +915,10 @@ export const TUNING = {
       { id: 'C', name: 'Gratwacht', kind: 'rest', map: { x: 32, y: 46 }, anchor: { seed: 63, radius: 9, plateau: 1.0, depth: 12, edgeGap: 12, yOffset: -5 } },
       { id: 'D', name: 'Sturmkante', kind: 'mission', mission: 'm2', map: { x: 56, y: 30 }, anchor: { seed: 71, radius: 10, plateau: 1.2, depth: 24, edgeGap: 14, yOffset: -2 } },
       { id: 'E', name: 'Stille Bucht', kind: 'rest', map: { x: 82, y: 30 }, anchor: { seed: 83, radius: 11, plateau: 0.8, depth: 14, edgeGap: 12, yOffset: -4 } },
-      { id: 'F', name: 'Sturmgürtel', kind: 'locked', map: { x: 96, y: 12 }, anchor: null },
+      // M7 3.3: Sturmgürtel (Blatt 'storm'). Stufe 1: G ohne Laterne/Mission 4, H ohne Mission 5 (teaser im Infofeld)
+      { id: 'F', name: 'Funkenriff', kind: 'rest', sheet: 'storm', map: { x: 30, y: 16 }, anchor: { seed: 91, radius: 9, plateau: 0.8, depth: 16, edgeGap: 12, yOffset: -3 } },
+      { id: 'G', name: 'Laternenfels', kind: 'rest', sheet: 'storm', map: { x: 58, y: 40 }, anchor: { seed: 97, radius: 10, plateau: 1.0, depth: 22, edgeGap: 14, yOffset: -2 }, teaser: 'Mission 4 „Gewitterwacht“ – folgt' },
+      { id: 'H', name: 'Sturmauge', kind: 'rest', sheet: 'storm', map: { x: 88, y: 24 }, anchor: { seed: 103, radius: 7, plateau: 0.6, depth: 10, edgeGap: 16, yOffset: -6 }, teaser: 'Mission 5 „Auge des Sturms“ – folgt' },
     ] as readonly TravelNodeDef[],
     /** Teilstücke (5.1): Länge m, Kurs (nur Darstellung), Gegend; mission = Passage (ohne umgesetzte Mission: „folgt“) */
     legs: [
@@ -913,7 +928,11 @@ export const TUNING = {
       { id: 'B-D', a: 'B', b: 'D', length: 800, heading: 350, region: 'ridgeRaiders', pool: { ambush: 2, trader: 1, wreck: 1 } },
       { id: 'C-D', a: 'C', b: 'D', length: 600, heading: 30, region: 'cloudbankDrift', pool: { wreck: 2, trader: 1 } },
       { id: 'D-E', a: 'D', b: 'E', length: 1100, heading: 0, region: 'passage', mission: 'm3' },
-      { id: 'E-F', a: 'E', b: 'F', length: 0, heading: 0, region: 'locked', locked: true },
+      // M7 3.4: Sturm-Teilstücke (eigener Plan-Strom, 3.4). storm: Sturmstufe auf der Fahrt, gustMul, Gewitterzelle (Anteil der Strecke)
+      { id: 'E-F', a: 'E', b: 'F', length: 700, heading: 30, region: 'stormfront', sheet: 'storm', unlock: 'm3', pool: { cargo: 3, trader: 1 }, storm: { level: 1, cell: [0.55, 0.8], cellDamageMul: 0.5 } },
+      { id: 'F-G', a: 'F', b: 'G', length: 640, heading: 330, region: 'thundercell', sheet: 'storm', unlock: 'm3', pool: { ambush: 2, cargo: 1, trader: 1 }, storm: { level: 1, cell: [0.3, 0.7] } },
+      { id: 'E-G', a: 'E', b: 'G', length: 1000, heading: 10, region: 'gustlane', sheet: 'storm', unlock: 'm3', pool: { cargo: 2, ambush: 1, trader: 1 }, storm: { level: 1, gustMul: 1.5 } },
+      { id: 'G-H', a: 'G', b: 'H', length: 500, heading: 20, region: 'eyewall', sheet: 'storm', unlock: 'm4', storm: { level: 2 } },
     ] as readonly TravelLegDef[],
     /** Gegend-Texte (Kartenzeichen: feather = Treibgut-Feder, lantern = Laterne + Bolzen, wind, arch, lock) */
     regions: {
@@ -926,6 +945,13 @@ export const TUNING = {
       /** QA F9: Gegend `<region>Done` gilt nach dem Sieg in der Mission des Teilstücks */
       passageDone: { label: 'Passage', hint: 'befahren · ruhige Fahrt', icon: 'arch' },
       locked: { label: 'Gesperrt', hint: 'folgt', icon: 'lock' },
+      // M7 3.4: Gegenden des Sturmgürtels (Zeichen: wind = Böen, bolt = Blitzfeder, eye = Spirale)
+      stormfront: { label: 'Sturmfront', hint: 'Böen, Wetterleuchten', icon: 'wind' },
+      thundercell: { label: 'Gewitterzelle', hint: 'Blitze, Räuber gesichtet', icon: 'bolt' },
+      gustlane: { label: 'Böenschneise', hint: 'starke Böen, viel Treibgut', icon: 'wind' },
+      eyewall: { label: 'Augenwand', hint: 'nur mit Laternenlicht', icon: 'eye' },
+      eyewallDone: { label: 'Augenwand', hint: 'befahren', icon: 'eye' },
+      stormLocked: { label: 'Glutriff', hint: 'folgt', icon: 'lock' },
     } as Record<string, { label: string; hint: string; icon: string }>,
     /**
      * Fahrplan (5.2): je Teilstück Los nach `legs[].pool`, eventAt gleichverteilt, Seed im Testmodus testSeed. Regeln je einfachem
@@ -936,6 +962,15 @@ export const TUNING = {
       eventAtMin: 0.35, eventAtMax: 0.65, testSeed: 1, maxTries: 128, maxAmbushPerPath: 1, minWreckPerPath: 1,
       fallback: { 'A-B': 'wreck', 'A-C': 'trader', 'B-C': 'ambush', 'B-D': 'wreck', 'C-D': 'wreck' } as Partial<Record<LegId, TravelEventKind>>,
       paths: [['A-B', 'B-D'], ['A-C', 'C-D'], ['A-B', 'B-C', 'C-D'], ['A-C', 'B-C', 'B-D']] as readonly (readonly LegId[])[],
+      /**
+       * M7 3.4: Plan des Sturmblatts – eigener Zufallsstrom mulberry32(seed ^ hash(stream)), damit das Wolkenmeer bitgleich bleibt.
+       * Je einfachem Weg E→G ≥ minCargoPerPath Sturmgut, ≤ maxAmbushPerPath Hinterhalte; Arten in require je ≥ 1×.
+       */
+      storm: {
+        stream: 'storm', paths: [['E-F', 'F-G'], ['E-G']] as readonly (readonly LegId[])[], minCargoPerPath: 1, maxAmbushPerPath: 1,
+        require: ['cargo', 'trader'] as readonly TravelEventKind[],
+        fallback: { 'E-F': 'cargo', 'F-G': 'trader', 'E-G': 'cargo' } as Partial<Record<LegId, TravelEventKind>>,
+      },
       /**
        * Beidrehen (5.3): Bremsen s; Toast-Texte je Art. Darstellung: Besucher (Wrack/Floß) fährt aus approach m heran (in dockTime),
        * zweiter Glockenschlag nach bellGap s; Plünderungs-Funkenstrom plunderFx s mit plunderFxRate Durchläufen je s
@@ -1033,14 +1068,50 @@ export const TUNING = {
       waterfall: { node: 'E' as NodeId, offsetDeg: 25, width: 3.2, drop: 30, color: '#cfeaf6' },
     },
   },
+  /**
+   * M7 4 – Sturm (docs/specs/M7-sturmguertel.md). Wirkt nur im Sturmgürtel (Wegpunkte/Teilstücke des Blatts 'storm'; Ankerplatz E
+   * bleibt Stufe 0). Beschleunigungen m/s², Zeiten s Simulationszeit, Winkel Grad (atan2(z, x)). fromDeg: Richtung, AUS der es weht.
+   */
+  storm: {
+    fromDeg: 250, windMean: 0.9, windMin: 0.6, windMax: 1.2, blendTime: 4,
+    /** je Stufe: Böen-Abstand (Beginn zu Beginn, gleichverteilt), Querbeschleunigung Gleiter/Geschosse, Figur in der Luft, Windräder */
+    levels: {
+      1: { gustEvery: [10, 16], gustAccel: 4, airAccel: 1.5, millMul: 1.5, strikeEvery: null },
+      2: { gustEvery: [9, 14], gustAccel: 6, airAccel: 2, millMul: 1.6, strikeEvery: [10, 16] },
+      3: { gustEvery: [8, 12], gustAccel: 7, airAccel: 2.5, millMul: 1.7, strikeEvery: [6, 10] },
+    } as Record<1 | 2 | 3, StormLevelDef>,
+    /** Randglanz der Gegner ab Stufe 1 (Stufe 2 der Umsetzung), Richtungsmarker ab dieser Entfernung (m) */
+    enemyRim: 0.35, markerFrom: 120,
+    /**
+     * Böe (4.2): Vorwarnung warn s → Böe duration s (Anstieg/Abfall je ramp s). Richtung fromDeg ± spreadDeg. Gleiter-Rollimpuls
+     * (Grad), Faktor Geschosse, Bomben; Schlierenwand aus streakWall Windlinien (sichtbar während der Vorwarnung, läuft quer über die
+     * Insel: Start wallStart m in Luv, Ende wallEnd m in Lee, Breite wallSpan m). Wimpel-Puls: pulses × in der Vorwarnung.
+     */
+    gust: {
+      warn: 2.5, duration: 3, ramp: 0.5, spreadDeg: 50, gliderRollDeg: 8, projectileMul: 1, bombMul: 0.6, streakWall: 12,
+      wallStart: 60, wallEnd: -40, wallSpan: 70, wallHeight: [-2, 14] as readonly number[], pulses: 2,
+      /** erste Böe nach Betreten der Region frühestens nach firstMin s (gleichverteilt bis zum ersten gustEvery-Wert) */
+      firstMin: 4,
+      /** Gleiter: Böen-Versatz klingt nach der Böe mit dieser Zeitkonstante ab (s) */
+      gliderDriftTau: 1.2,
+    },
+    /** Sicht (4.4): Nebel near/far (m), Farbe, Sonnenlicht-Faktor und Farbtemperatur-Verschiebung (kälter, 0..1 Richtung Blau) */
+    fog: {
+      1: { near: 120, far: 620, color: '#6f7f96', sun: 0.75, cool: 0.35 },
+      2: { near: 90, far: 460, color: '#56627a', sun: 0.6, cool: 0.45 },
+      3: { near: 90, far: 460, color: '#56627a', sun: 0.6, cool: 0.45 },
+    } as Record<1 | 2 | 3, { near: number; far: number; color: string; sun: number; cool: number }>,
+    /** Regen-Streifen je Stufe 0..3 (Windlinien-Pool), schräg nach fromDeg; Fallgeschwindigkeit m/s, Länge m */
+    rain: { count: [0, 20, 36, 36] as readonly number[], countTouch: [0, 12, 18, 18] as readonly number[], slantDeg: 20, fallSpeed: 22, length: 3.2 },
+  },
   save: {
     /**
      * Schlüssel bleibt. Format-Version 3 (M3: Mission, Herzstein, Turm-Automatik, Gleiter, Wellen-Checkpoint);
      * Version 2 (Gürtel, abgelegte Relikte, Reparatur) und 1 werden migriert.
      */
     key: 'driftholm.save.v1',
-    /** M5 11: Version 5 = Version 4 + Reise (voyage); v4 wird migriert */
-    version: 5,
+    /** M5 11: Version 5 = Version 4 + Reise (voyage); v4 wird migriert. M7 13: Version 6 = v5 + Sturmblatt, Kampagne; v5 migriert */
+    version: 6,
     /** Migration v1: überzählige Relikt-Arten werden im Kreis mit diesem Radius um den Spawnpunkt abgelegt (m) */
     migrateDropRadius: 3,
     /**
@@ -1119,6 +1190,8 @@ export const TUNING = {
       length: 2.2,
     },
     bomber: {
+      /** M7 4.2: Bomber gleichen eine beim Abwurf schon wehende Böe zu diesem Anteil aus */
+      gustLead: 0.7,
       /** HP 480 und Bombe 50 aus der Balance-Messung (Spezifikation 9.5): passiv mit 2 Türmen ≈ ein Überflug je Bomber */
       hp: 480, speed: 6, turnDeg: 25, hitRadius: 2.5,
       /** Flughöhe über Herzstein-Oberkante (m) */
@@ -1695,13 +1768,23 @@ export interface WaveGroupDef { t: number; dir: number; swarmers: number; bomber
 export type KniffId = 'beltSlot' | 'stack' | 'reserve' | 'regen' | 'windmill' | 'generator' | 'sail';
 export type MissionId = 'm1' | 'm2' | 'm3';
 /** M5: Wegpunkte, Teilstücke, Fahrtstufen, Ereignisarten */
-export type NodeId = 'A' | 'B' | 'C' | 'D' | 'E' | 'F';
-export type LegId = 'A-B' | 'A-C' | 'B-C' | 'B-D' | 'C-D' | 'D-E' | 'E-F';
+export type NodeId = 'A' | 'B' | 'C' | 'D' | 'E' | 'F' | 'G' | 'H';
+export type LegId = 'A-B' | 'A-C' | 'B-C' | 'B-D' | 'C-D' | 'D-E' | 'E-F' | 'F-G' | 'E-G' | 'G-H';
 export type DriveStage = 'drift' | 'cruise' | 'full';
-export type TravelEventKind = 'wreck' | 'trader' | 'ambush' | 'calm';
+/** M7: 'cargo' = Sturmgut (Ereignis folgt in Stufe 2; bis dahin ohne Wirkung auf der Fahrt) */
+export type TravelEventKind = 'wreck' | 'trader' | 'ambush' | 'calm' | 'cargo';
+/** M7: Kartenblätter und Sturmstufen */
+export type SheetId = 'cloud' | 'storm';
+export type StormLevel = 0 | 1 | 2 | 3;
+export interface StormLevelDef { gustEvery: readonly number[]; gustAccel: number; airAccel: number; millMul: number; strikeEvery: readonly number[] | null }
+export interface TravelSheetDef { id: SheetId; label: string; nodes: readonly NodeId[]; edge: readonly { node: NodeId; x: number; y: number }[]; unlock?: string }
 export interface AnchorDef { seed: number; radius: number; plateau: number; depth: number; edgeGap: number; yOffset: number }
-export interface TravelNodeDef { id: NodeId; name: string; kind: 'mission' | 'rest' | 'locked'; mission?: string; map: { x: number; y: number }; anchor: AnchorDef | null }
-export interface TravelLegDef { id: LegId; a: NodeId; b: NodeId; length: number; heading: number; region: string; mission?: string; locked?: boolean; pool?: Partial<Record<TravelEventKind, number>> }
+export interface TravelNodeDef { id: NodeId; name: string; kind: 'mission' | 'rest' | 'locked'; mission?: string; map: { x: number; y: number }; anchor: AnchorDef | null; sheet?: SheetId; teaser?: string }
+/** M7: sheet (Standard 'cloud'), unlock = Mission, nach deren Sieg das Teilstück befahrbar ist; storm = Sturm auf der Fahrt (3.4) */
+export interface TravelLegDef {
+  id: LegId; a: NodeId; b: NodeId; length: number; heading: number; region: string; mission?: string; locked?: boolean; pool?: Partial<Record<TravelEventKind, number>>;
+  sheet?: SheetId; unlock?: string; storm?: { level: 1 | 2 | 3; gustMul?: number; cell?: readonly number[]; cellDamageMul?: number };
+}
 /** Relikt-Fundort: island 'home' = Heimatinsel, 'neighbor' = Mooszahn (Ankerinsel von A), sonst Ankerinsel des Wegpunkts */
 export interface RelicSpawnDef { id: string; island: 'home' | 'neighbor' | NodeId; r: number; angleDeg: number; building: string; variant: string }
 export interface KniffFindDef {

@@ -1,6 +1,6 @@
 import * as THREE from 'three/webgpu';
 import RAPIER from '@dimforge/rapier3d-compat';
-import { TUNING, type EnergyCircle, type MissionId, type LegId, type NodeId, type WaveReward } from './config/tuning';
+import { TUNING, type EnergyCircle, type MissionId, type LegId, type NodeId, type SheetId, type WaveReward } from './config/tuning';
 import { isTouchDevice, TOUCH_CODES, type TouchContext } from './input/touch';
 import { BELT_ACTIONS, Input, requestPointerLockSafe, type Action } from './input/input';
 import { FOOT_QUERY_GROUPS, ROCK_GROUPS } from './core/physicsGroups';
@@ -32,7 +32,7 @@ import { BaseView } from './world/baseView';
 import { RelicsView } from './world/relicsView';
 import { CrownFade } from './world/crownFade';
 import { KniffFindsView } from './world/kniffFinds';
-import { AnchorPlace, PassageScenery, TravelStreaks, apparentWindDeg, clampDir, tripHeading } from './world/voyageView';
+import { AnchorPlace, PassageScenery, TravelStreaks, type StreakStorm, apparentWindDeg, clampDir, tripHeading } from './world/voyageView';
 import { EventView } from './world/eventView';
 import { ambushSetup, plunderText, relicLabel, sellPay, sellPrice, traderOffer, traderRows, cheapestPart, WreckState, type TraderRow } from './systems/travelEvents';
 import { SkyMap, type MapInfo, type MapModel } from './ui/skyMap';
@@ -42,7 +42,7 @@ import { SettingsStore, resolvePreset, type SettingsEnv } from './systems/settin
 import { Haptics, ShakeLimiter, type HapticEvent } from './systems/feedback';
 import { KeyLabels } from './ui/keyLabels';
 import { padFamilyFromId, setKeyboardLayout, setKeyboardLocale } from './input/glyphs';
-import { BIND_GROUPS, bindGroupsFor, type Device } from './input/bindings';
+import { BIND_GROUPS, bindGroupsFor, mapSheetStep, type Device } from './input/bindings';
 import { AutoScaler, FrameCap } from './systems/graphics';
 import { TimeControl, fixedSteps, type TimeStep } from './systems/time';
 import {
@@ -55,7 +55,7 @@ import {
 import { InteractHold, interactKind } from './systems/interact';
 import { edgeGap, neighborPlacement, onHomeIsland, pushOut, socketReach } from './systems/geometry';
 import { applySave, freshVoyageSeed, loadFrom, saveTo, snapshot } from './systems/save';
-import { DRIVE_STAGES, EVENT_KINDS, departBlock, legBetween, legOpen, nodeDef, nodeName, NODE_IDS, voyagePlan as computePlan } from './systems/voyage';
+import { DRIVE_STAGES, EVENT_KINDS, departBlock, legBetween, legOpen, legSheet, legUnlocked, nodeDef, nodeName, nodeSheet, NODE_IDS, sheetUnlocked, voyagePlan as computePlan } from './systems/voyage';
 import {
   allowedOnSocket, BUILDING_NAMES, buildingStats, fmt, isBuildingType, isVariant, parseRelicKey, relicKey,
   VARIANT_NAMES, type BuildingType, type Variant,
@@ -74,6 +74,8 @@ type Panel = 'none' | 'victory' | 'defeat';
 async function boot() {
   const params = new URLSearchParams(location.search);
   const testMode = params.has('test');
+  // M7 11: Startbildschirm sofort kennzeichnen (vor dem Aufbau des HUD); ?test überspringt ihn – die Klasse bleibt dann nie stehen
+  document.body.classList.toggle('at-start', !testMode);
   const saveEnabled = !testMode || params.has('save');
   await RAPIER.init();
 
@@ -520,6 +522,8 @@ async function boot() {
     mouseStartPending = false;
     input.lockOnClick = !input.usingTouch && panel === 'none';
     overlay.classList.add('hidden');
+    // M7 11: der erste Spielstart beendet den Startbildschirm (die Pause zeigt das HUD wieder dahinter)
+    document.body.classList.remove('at-start');
     sfx.start();
     if (pendingToast) { hud.toast(pendingToast); pendingToast = ''; }
   };
@@ -1836,7 +1840,7 @@ async function boot() {
     return 'Rast';
   };
   const regionIcon = (l: (typeof TUNING.travel.legs)[number]) => TUNING.travel.regions[l.region]?.icon ?? 'calm';
-  const mapLegs = TUNING.travel.legs.map((l) => ({ id: l.id, a: l.a, b: l.b, done: false, open: legOpen(l), icon: regionIcon(l), ev: false }));
+  const mapLegs = TUNING.travel.legs.map((l) => ({ id: l.id, a: l.a, b: l.b, done: false, open: legOpen(l) && legUnlocked(l, sim.missionsWon), icon: regionIcon(l), ev: false }));
   /**
    * Passage noch zu (Nachlauf M5): Ein Teilstück mit Mission öffnet erst, wenn die Mission davor gewonnen ist – vorher zeigt die Karte
    * es gesperrt mit Grund (z. B. an der Sturmkante während Mission 2). '' = offen.
@@ -1850,7 +1854,7 @@ async function boot() {
   };
   /** Erreichbare Nachbarn für Karte und Auswahl: offene Teilstücke ohne gesperrte Passage */
   const mapReachable = (): NodeId[] => voyage.reachable().filter((id) => !passageGate(id));
-  const mapModel: MapModel = { node: 'A', visited: [], reachable: [], legs: mapLegs, relics: {}, won: {}, trip: null };
+  const mapModel: MapModel = { node: 'A', visited: [], reachable: [], legs: mapLegs, relics: {}, won: {}, trip: null, sheetsOpen: {} };
   const buildMapModel = (): MapModel => {
     const m = mapModel;
     m.node = voyage.node; m.visited = voyage.visited; m.reachable = mapReachable();
@@ -1861,7 +1865,7 @@ async function boot() {
       const def = TUNING.travel.legs.find((q) => q.id === l.id)!;
       const here = voyage.node === def.a ? def.b : voyage.node === def.b ? def.a : null;
       const gated = !!def.mission && !missionWon(def.mission) && !(here && passageMission(here));
-      l.open = legOpen(def) && !gated;
+      l.open = legOpen(def) && legUnlocked(def, sim.missionsWon) && !gated;
       const pe = voyage.plan[l.id as LegId];
       l.ev = l.done && !!pe;
       l.icon = l.ev ? pe!.kind : regionIcon(TUNING.travel.legs.find((q) => q.id === l.id)!);
@@ -1870,6 +1874,8 @@ async function boot() {
     for (const id of NODE_IDS) { const n = openRelics(id); if (n) m.relics[id] = n; if (missionWon(nodeDef(id).mission)) m.won[id] = true; }
     const tr = voyage.trip;
     m.trip = tr ? { from: tr.from, to: tr.to, frac: Math.round(tripFrac() * 50) / 50 } : null;
+    m.sheetsOpen = {};
+    for (const sh of TUNING.travel.sheets) m.sheetsOpen[sh.id] = sheetUnlocked(sh.id, sim.missionsWon);
     return m;
   };
   const mapInfo = (sel: NodeId | null): MapInfo | null => {
@@ -1889,7 +1895,14 @@ async function boot() {
     if (sel === voyage.node) return { title, sub, lines: ['Hier liegt die Insel'], warn: '', button: '', blocked: '', canGo: false };
     const l = legBetween(voyage.node, sel);
     if (d.kind === 'locked') return { title, sub, lines: ['Sturmgürtel – folgt'], warn: '', button: '', blocked: '', canGo: false };
-    if (!l) return { title, sub, lines: ['Nicht direkt erreichbar'], warn: '', button: '', blocked: '', canGo: false };
+    // M7 3.2: Wegpunkt eines gesperrten Blatts bzw. gesperrtes Teilstück (Sturmgürtel erst nach dem Sieg in Mission 3)
+    const sheetLock = TUNING.travel.sheets.find((q) => q.id === nodeSheet(sel) && !sheetUnlocked(q.id, sim.missionsWon));
+    if (sheetLock) return { title, sub, lines: [`${sheetLock.label} – öffnet nach dem Sieg in Mission ${TUNING.missions.order.indexOf(sheetLock.unlock as MissionId) + 1}`], warn: '', button: '', blocked: '', canGo: false };
+    if (!l) return { title, sub, lines: ['Nicht direkt erreichbar', ...(d.teaser ? [d.teaser] : [])], warn: '', button: '', blocked: '', canGo: false };
+    if (l.unlock && !legUnlocked(l, sim.missionsWon)) {
+      const reg0 = TUNING.travel.regions[l.region];
+      return { title, sub, lines: [`${l.length} m`, `${reg0?.label ?? ''}: ${reg0?.hint ?? ''}`, ...(d.teaser ? [d.teaser] : [])], warn: '', button: 'Ablegen', blocked: 'Gesperrt – folgt', canGo: false };
+    }
     // QA F9: nach dem Sieg ist die Passage eine gewöhnliche Fahrt („Passage: befahren · ruhige Fahrt“, ohne „Mission 3“)
     const reg = TUNING.travel.regions[l.mission && missionWon(l.mission) && TUNING.travel.regions[`${l.region}Done`] ? `${l.region}Done` : l.region];
     if (!legOpen(l)) return { title, sub, lines: [`${reg?.label ?? ''}: ${reg?.hint ?? ''}`, 'Passage folgt'], warn: '', button: '', blocked: '', canGo: false };
@@ -1909,6 +1922,12 @@ async function boot() {
     const est = voyage.estimateTo(sel, sim.storedNet, Math.max(0, sim.income - sim.drain))!;
     const lines = [`${l.length} m · ≈ ${mss(round5(est.time))} · ≈ ${round5(est.cost)} E`, `Speicher ${Math.floor(sim.storedNet)} E`];
     if (reg) lines.push(`${reg.label}: ${reg.hint}`);
+    // M7 3.4: Sturm auf der Fahrt (Böen; Gewitterzelle mit Lage auf der Strecke)
+    if (l.storm) {
+      const c = l.storm.cell;
+      lines.push(`Sturm: Böen${l.storm.gustMul ? ` ×${String(l.storm.gustMul).replace('.', ',')}` : ''}${c ? ` · Gewitterzelle bei ${Math.round(c[0] * l.length)}–${Math.round(c[1] * l.length)} m` : ''}`);
+    }
+    if (d.teaser) lines.push(d.teaser);
     if (d.kind === 'mission' && !missionWon(d.mission) && d.mission === nextMission(mission.id)) {
       const mc = TUNING.missions[d.mission as MissionId] as { waves?: readonly unknown[] } | undefined;
       const waves = mc?.waves?.length;
@@ -1924,12 +1943,42 @@ async function boot() {
   const mapAlert = (text: string) => { if (!skyMap.isOpen) return; skyMap.setAlert(text); mapAlertT = TUNING.travel.map.alertTime; };
   /** Wählbare Wegpunkte (Tastatur/Gamepad): erreichbare Nachbarn; unterwegs nur das Ziel */
   const mapCycle = (): NodeId[] => voyage.trip ? [voyage.trip.to] : mapReachable();
-  const mapSelect = (id: NodeId) => { if (skyMap.selected !== id) { skyMap.selected = id; sfx.tick(); } mapUiTimer = 0; };
+  const mapSelect = (id: NodeId) => {
+    if (skyMap.selected !== id) { skyMap.selected = id; sfx.tick(); }
+    // M7 3.2: Wegpunkt auf einem anderen Blatt (Tastatur/Gamepad) – dorthin blättern
+    if (skyMap.isOpen && !skyMap.shows(id)) mapSetSheet(nodeSheet(id), false);
+    mapUiTimer = 0;
+  };
+  /** M7 3.2: Blatt wechseln; gesperrt → Absage mit Hinweisband. sound: Papier-Geräusch beim Umblättern */
+  const mapSetSheet = (id: SheetId, sound = true): boolean => {
+    if (!sheetUnlocked(id, sim.missionsWon)) {
+      const sh = TUNING.travel.sheets.find((q) => q.id === id)!;
+      sfx.deny();
+      skyMap.setAlert(`${sh.label} – öffnet nach dem Sieg in Mission ${TUNING.missions.order.indexOf(sh.unlock as MissionId) + 1}`); mapAlertT = TUNING.travel.map.alertTime;
+      return false;
+    }
+    if (skyMap.sheet !== id) {
+      skyMap.setSheet(id);
+      if (sound) sfx.paper();
+      // Auswahl folgt dem Blatt: steht der gewählte Wegpunkt nicht darauf, der erste erreichbare des Blatts (sonst keiner)
+      if (skyMap.selected && !skyMap.shows(skyMap.selected)) skyMap.selected = mapCycle().find((n) => skyMap.shows(n)) ?? null;
+    }
+    mapUiTimer = 0;
+    return true;
+  };
+  /** M7 3.2: Randknoten – 1. Tipp wählt (Infofeld, „Ablegen“), 2. Tipp blättert zum Blatt des Wegpunkts */
+  const mapEdge = (id: NodeId) => {
+    if (skyMap.selected !== id) { mapSelect(id); return; }
+    mapSetSheet(nodeSheet(id));
+  };
   const openMap = () => {
     if (menu.open) closeMenu();
     if (view.open) closeBuildView();
     const c = mapCycle();
     skyMap.selected = c[0] ?? null;
+    // M7 3.2: Blatt des aktuellen Wegpunkts (unterwegs: Blatt des Teilstücks)
+    skyMap.sheet = voyage.trip ? legSheet(legBetween(voyage.trip.from, voyage.trip.to)!) : nodeSheet(voyage.node);
+    if (skyMap.selected && !skyMap.shows(skyMap.selected)) skyMap.sheet = nodeSheet(skyMap.selected);
     skyMap.open();
     hud.root.classList.add('map');
     document.body.classList.add('map-open');
@@ -1996,6 +2045,8 @@ async function boot() {
   };
   const mapGo = () => { const s = skyMap.selected; if (s) departTo(s); else sfx.deny(); };
   skyMap.onSelect = (id) => mapSelect(id);
+  skyMap.onEdge = (id) => mapEdge(id);
+  skyMap.onTab = (id) => mapSetSheet(id);
   skyMap.onGo = () => mapGo();
   skyMap.onClose = () => closeMap();
   const handleMap = () => {
@@ -2007,6 +2058,12 @@ async function boot() {
     };
     if (input.pressed('viewNext') || input.pressed('menuDown')) step(1);
     else if (input.pressed('viewPrev') || input.pressed('menuUp')) step(-1);
+    // M7 3.2: Blatt wechseln – tabPrev/tabNext ohne die Codes, die auf der Karte „Ablegen“ (confirm) gehören (E bleibt Ablegen)
+    const sheetStep = mapSheetStep(input.keys, (c) => input.pressedCode(c));
+    if (sheetStep !== 0) {
+      const sh = TUNING.travel.sheets, i = sh.findIndex((q) => q.id === skyMap.sheet);
+      mapSetSheet(sh[(i + sheetStep + sh.length) % sh.length].id);
+    }
     const st = menu.stick(input.stick.y);
     if (st !== 0) step(st);
     input.touch.takeTaps();
@@ -2425,7 +2482,8 @@ async function boot() {
       const front = camSpace.z < 0;
       if (front) {
         tmpV.set(c.x, c.y, c.z).project(camera);
-        if (Math.abs(tmpV.x) <= 1 && Math.abs(tmpV.y) <= 1 && c.kind !== 'group') continue; // im Bild
+        // im Bild – M7 4.4: im Sturm bekommen Gegner hinter dem Nebel (ab storm.markerFrom m) trotzdem einen Marker
+        if (Math.abs(tmpV.x) <= 1 && Math.abs(tmpV.y) <= 1 && c.kind !== 'group' && !(sim.storm.level > 0 && c.d >= TUNING.storm.markerFrom)) continue;
       }
       // Bildschirmrichtung (y nach unten); hinter der Kamera: Seite bleibt, Mitte unten
       let sx = camSpace.x, sy = -camSpace.y;
@@ -2839,6 +2897,8 @@ async function boot() {
       timeCtl.report(dt, simDt, fs.discarded > 0);
       gameTime += simDt;
       for (let i = 0; i < fs.steps; i++) {
+        // M7 4.2: Böe des letzten Schritts auf Figur (nur in der Luft) und Gleiter
+        { const st = sim.storm, a = st.airAccel; player.gustX = a > 0 ? st.ux * a : 0; player.gustZ = a > 0 ? st.uz * a : 0; glider.followStorm(st); }
         if (mode === 'foot') {
           if (footControl) player.fixedStep(h, input.move, rig.yaw, input.held('sprint'), jumpEdge, input.held('jump'));
           else player.fixedStep(h, ZERO, rig.yaw, false, false, false);
@@ -2943,7 +3003,8 @@ async function boot() {
       const tr = voyage.trip;
       const spd = tr ? tr.speed : 0, hd = tr ? tripHeading(voyage) : 0;
       sky.setTravelOffset(travelOx, travelOz);
-      streaks.update(spd, hd, simDt, paused ? 0 : dt);
+      stormVisuals(simDt);
+      streaks.update(spd, hd, simDt, paused ? 0 : dt, streakStorm);
       passageScenery.update(voyage, simDt);
       // M5 6: Kisten, Treibgut (Lichtsäulen) und Haken-Seile
       if (wreck.active) eventView.syncParts(wreck, !!eventView.wreck, gameTime, glider.x, glider.y, glider.z);
@@ -3142,6 +3203,36 @@ async function boot() {
     time: { step: 'normal', display: 1, sinceChange: 0, reserve: 0, reserveMax: 0, denied: false },
     belt: { slots: [], selected: 0, stackLimit: 0 },
     viewOpen: false, menuOpen: false, tradeOpen: false,
+    gust: { level: 0, phase: 'idle', screenDeg: 0 },
+  };
+  /** M7 4.2: Sturm-Anteil der Windlinien (Regen, Schlierenwand) – ein Objekt, je Bild gefüllt */
+  const streakStorm: StreakStorm = { rain: 0, fromDeg: TUNING.storm.fromDeg, wall: -1, ux: 0, uz: 0 };
+  let stormWarnsSeen = 0;
+  const camDir = new THREE.Vector3();
+  /** M7 4.2/4.4: Sturm-Darstellung je Bild – Sicht, Regen, Schlierenwand, Wimpel, Ton (nur lesen, keine Allokation) */
+  const stormVisuals = (simDt: number) => {
+    const st = sim.storm;
+    sky.setStorm(st.level, simDt);
+    combatView.setStormRim(st.level > 0);
+    const R = TUNING.storm.rain;
+    streakStorm.rain = (input.usingTouch ? R.countTouch : R.count)[st.level];
+    streakStorm.fromDeg = TUNING.storm.fromDeg;
+    streakStorm.wall = st.phase === 'warn' ? st.t / TUNING.storm.gust.warn : -1;
+    streakStorm.ux = st.ux; streakStorm.uz = st.uz;
+    if (st.warns !== stormWarnsSeen) {
+      stormWarnsSeen = st.warns;
+      if (st.level > 0 || st.phase !== 'idle') sfx.stormGust(TUNING.storm.gust.warn + TUNING.storm.gust.duration);
+    }
+    const g = hudCtx.gust!;
+    g.level = st.level > 0 || st.phase !== 'idle' ? Math.max(1, st.level) : 0;
+    g.phase = st.phase;
+    if (st.phase !== 'idle') {
+      // Schubrichtung im Bild: rechts = x, vorn (Blickrichtung) = oben
+      camera.getWorldDirection(camDir);
+      const fl = Math.hypot(camDir.x, camDir.z) || 1, fx = camDir.x / fl, fz = camDir.z / fl;
+      const sx = st.ux * -fz + st.uz * fx, sy = st.ux * fx + st.uz * fz;
+      g.screenDeg = Math.atan2(sy, sx) / DEG;
+    }
   };
   /** Gleiter-HUD: Werte, Fadenkreuz in Konvergenzentfernung (warm über Gegnern im Zielhilfe-Kegel), Lenkpunkt der Maus */
   const ghState = { speed: 0, speedMax: GL.speedBoost, boosting: false, boost: 1, heat: 0, overheated: false, hp: 1, reticle: null as { x: number; y: number } | null, warm: false, steer: null as { x: number; y: number } | null };
@@ -3576,11 +3667,21 @@ async function boot() {
           gap: eventView.raftGap, plank: { x: eventView.plankEnd.x, y: eventView.plankEnd.y, z: eventView.plankEnd.z }, raft: { x: eventView.raftPos.x, y: eventView.raftPos.y, z: eventView.raftPos.z, visible: eventView.raft.visible },
         } : null,
         map: {
-          open: skyMap.isOpen, selected: skyMap.selected, reachable: voyage.reachable(),
+          open: skyMap.isOpen, selected: skyMap.selected, reachable: voyage.reachable(), sheet: skyMap.sheet,
+          sheets: TUNING.travel.sheets.map((q) => ({ id: q.id, open: sheetUnlocked(q.id, sim.missionsWon) })),
           nodes: rc ? Object.entries(rc.nodes).map(([id, r]) => ({ id, ...r })) : [],
           confirm: rc && info ? { ...rc.go, enabled: info.canGo, reason: info.blocked, label: info.button } : null,
           estimate: est ? { length: est.length, time: est.time, cost: est.cost, coverage: est.coverage } : null,
           info,
+        },
+        storm: {
+          level: sim.storm.level, region: sim.storm.region, forced: sim.storm.forced,
+          gust: { phase: sim.storm.phase, t: sim.storm.t, dir: sim.storm.dir, ux: sim.storm.ux, uz: sim.storm.uz, accel: sim.storm.gliderAccel, air: sim.storm.airAccel, env: sim.storm.env, next: sim.storm.phase === 'idle' ? sim.storm.next : 0, level: sim.storm.gustLevel, count: sim.storm.gusts },
+          fog: { near: sky.fogState.near, far: sky.fogState.far, sun: sky.fogState.sun },
+          rain: streaks.rainShown, wall: streaks.wallShown, wind: sim.wind, millMul: sim.storm.millMul,
+          pennant: { phase: hudCtx.gust!.phase, screenDeg: hudCtx.gust!.screenDeg },
+          glider: { driftX: glider.driftX, driftZ: glider.driftZ, gustAx: glider.gustAx, gustAz: glider.gustAz },
+          player: { gust: player.state.gustAccel },
         },
         player: { x: p.x, y: p.y, z: p.z, vx: player.state.vx, vy: player.state.vy, vz: player.state.vz, grounded: player.state.grounded, fuel: player.state.fuel, jetpack: player.state.jetpackActive, dead: player.dead, facing: player.facingYaw },
         turret: t
@@ -3707,6 +3808,8 @@ async function boot() {
           heat: document.querySelector('#heat span')?.textContent ?? '',
         },
         hold: hold.active ? hold.t : -1,
+        // M7 16: Startbildschirm (11)
+        startScreen: { visible: document.body.classList.contains('at-start'), hudHidden: getComputedStyle(hud.root).visibility === 'hidden' },
       };
     },
     press: (code: string) => input.simulate(code, true),
@@ -3930,6 +4033,10 @@ async function boot() {
       info: mapInfo(skyMap.selected), reachable: mapReachable(), block: blockReason(), hudHidden: hud.root.classList.contains('map'),
     }),
     mapTap: (id: string) => { if (!skyMap.isOpen || !NODE_IDS.includes(id as NodeId)) return false; mapSelect(id as NodeId); return true; },
+    /** M7 16: Blatt wechseln wie der Reiter (false = gesperrt/unbekannt/Karte zu) */
+    mapSheet: (id: string) => { if (!skyMap.isOpen || !TUNING.travel.sheets.some((q) => q.id === id)) return false; return mapSetSheet(id as SheetId); },
+    /** M7: Tipp auf einen Randknoten (1. wählt, 2. blättert) */
+    mapEdgeTap: (id: string) => { if (!skyMap.isOpen || !skyMap.isEdge(id as NodeId)) return false; mapEdge(id as NodeId); return true; },
     mapNodeCenter: (id: string) => skyMap.nodeCenter(id as NodeId),
     /** „Ablegen“ wie der Knopf; Rückgabe: Sperrgrund ('' = abgelegt) */
     mapConfirm: () => { const s = skyMap.selected; return s ? departTo(s) : 'nichts gewählt'; },
@@ -3976,6 +4083,19 @@ async function boot() {
     setVoyageSeed: (seed: number) => { voyage.setSeed(seed); return voyage.seed; },
     /** Plan des Spielstands bzw. (mit Seed) Plan berechnen ohne Wirkung (M5 14) */
     voyagePlan: (seed?: number) => JSON.parse(JSON.stringify(seed === undefined ? voyage.plan : computePlan(seed >>> 0))),
+    /** M7 16: Sturmstufe erzwingen (0–3) bzw. null = wieder aus der Region */
+    setStorm: (level: number | null) => {
+      if (level === null) { sim.storm.forced = null; return true; }
+      if (![0, 1, 2, 3].includes(level)) return false;
+      sim.storm.forced = level as 0 | 1 | 2 | 3;
+      return true;
+    },
+    /** M7 16: Böe jetzt (Vorwarnung läuft normal); dir = Grad, AUS der sie weht; level = Stärke */
+    forceGust: (dir?: number, level?: number) => {
+      const lv = level === 1 || level === 2 || level === 3 ? level : undefined;
+      sim.storm.force(dir, lv);
+      return true;
+    },
     /** M5 14: Ereignis auf dem laufenden Teilstück jetzt */
     forceEvent: (kind: string) => {
       const k = EVENT_KINDS.find((q) => q === kind);
@@ -4032,6 +4152,28 @@ async function boot() {
     findKniff: (id: string) => { const f = PF.finds.find((q) => q.id === id || q.kniff === id); return f ? sim.collectFind(f.id) : false; },
     finds: () => findPoints.map((f) => ({ ...f, found: sim.progress.found.includes(f.id) })),
     startMission: (id: string) => { if (!isMissionId(id)) return false; startMission(id); return true; },
+    /**
+     * M7 (Tests T2/TT1): Mission per Debug gewonnen – alle Missionen bis id in missionsWon, Mission id im Zustand „gewonnen“, Insel liegt am
+     * Ziel-Wegpunkt der Mission (m3: Stille Bucht), besucht; Fahrthebel ab Mission 3. Keine Fahrt.
+     */
+    winMission: (id: string) => {
+      if (!isMissionId(id)) return false;
+      const order = TUNING.missions.order, k = order.indexOf(id);
+      if (voyage.trip) voyage.arrive();
+      voyage.events.length = 0;
+      mission.begin(id);
+      mission.setPhase('won');
+      for (const m of order.slice(0, k + 1)) if (!sim.missionsWon.includes(m)) sim.missionsWon.push(m);
+      const leg = TUNING.travel.legs.find((q) => q.mission === id);
+      const node = (leg ? leg.b : TUNING.travel.nodes.find((n) => n.mission === id)!.id) as NodeId;
+      const path: NodeId[] = id === 'm1' ? ['A'] : id === 'm2' ? ['A', 'B', 'D'] : ['A', 'B', 'D', 'E'];
+      for (const n of path) if (!voyage.visited.includes(n)) voyage.visited.push(n);
+      voyage.node = node;
+      if (k >= order.indexOf('m3')) voyage.driveUnlocked = true;
+      anchors.update(voyage, null, carry);
+      saveDirty = true;
+      return true;
+    },
     /** M5 Etappe 3: Hebel-Stufe und Passage-Zustand (Tor, Fahrzeit, entfallene Wellen) */
     passageState: () => {
       const tr = voyage.trip, p = sim.mission.passage;

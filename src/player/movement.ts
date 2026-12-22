@@ -14,6 +14,8 @@ export interface MoveState {
   /** Jetpack eingerastet: bleibt aktiv, solange Sprung gehalten wird und Treibstoff da ist */
   jetLatched: boolean;
   jumpedThisAirtime: boolean;
+  /** M7 4.2: in diesem Schritt wirkende Böen-Beschleunigung (m/s², Betrag; am Boden 0) */
+  gustAccel: number;
 }
 
 export interface MoveInput {
@@ -22,13 +24,15 @@ export interface MoveInput {
   sprint: boolean;
   jumpPressed: boolean;
   jumpHeld: boolean;
+  /** M7 4.2: Böen-Beschleunigung (m/s², Welt xz) – wirkt nur in der Luft; fehlt = 0 */
+  gustX?: number; gustZ?: number;
 }
 
 export function createMoveState(): MoveState {
   return {
     vx: 0, vy: 0, vz: 0, grounded: false, timeSinceGrounded: 0,
     jumpBufferTimer: 0, jumpHeldTime: 0, fuel: TUNING.jetpack.fuelMax,
-    timeSinceJetpack: 99, jetpackActive: false, jetLatched: false, jumpedThisAirtime: false,
+    timeSinceJetpack: 99, jetpackActive: false, jetLatched: false, jumpedThisAirtime: false, gustAccel: 0,
   };
 }
 
@@ -65,6 +69,10 @@ export function stepMovement(s: MoveState, inp: MoveInput, dt: number, grounded:
   const step = rate * dt;
   if (dlen <= step || dlen === 0) { s.vx = tx; s.vz = tz; }
   else { s.vx += (ddx / dlen) * step; s.vz += (ddz / dlen) * step; }
+  // M7 4.2: Böe schiebt die Figur nur in der Luft (Sprung, Jetpack) – die Luftkontrolle steuert dagegen; am Boden keine Wirkung
+  const gx = inp.gustX ?? 0, gz = inp.gustZ ?? 0;
+  if (!grounded && (gx !== 0 || gz !== 0)) { s.vx += gx * dt; s.vz += gz * dt; s.gustAccel = Math.hypot(gx, gz); }
+  else s.gustAccel = 0;
 
   // Sprung mit Puffer und Coyote Time
   if (inp.jumpPressed) s.jumpBufferTimer = P.jumpBuffer;

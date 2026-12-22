@@ -609,6 +609,24 @@ export class Sfx {
 
   // ---------- M3: Kampf, Musik ----------
 
+  /**
+   * M7 4.2: Sturm-Böe – die Böen-Schicht (6.4) steigt schon in der Vorwarnung an und hält bis zum Ende der Böe (len s), stärker als
+   * die Ambiente-Böe (stormGustDb). Die zufällige Ambiente-Böe wartet so lange.
+   */
+  stormGust(len: number) {
+    this.record('stormGust', -1, 3);
+    const ctx = this.ctx;
+    if (!ctx) return;
+    const W = TUNING.audio.wind, now = ctx.currentTime;
+    this.gustT = Math.max(this.gustT, len + W.gustEvery[0]);
+    this.gustOn = len;
+    const g = this.gust.gain;
+    g.cancelScheduledValues(now);
+    g.setTargetAtTime(dbToGain(W.stormGustDb), now, len * 0.3);
+    g.setTargetAtTime(1, now + len, 0.6);
+    this.windApplied = -1; this.setWind(this.windLevel);
+  }
+
   /** Echtzeit fortschreiben: Trommel-Ausklang, Musik-Planung, Ducking, Böen, Streuklänge, stille Schleifen abtrennen. */
   update(realDt: number) {
     this.clock += realDt;

@@ -107,6 +107,9 @@ export class Player {
     this.setPosition(this.spawn);
   }
 
+  /** M7 4.2: Böen-Beschleunigung (m/s², Welt xz) – vom Spiel je Schritt aus dem Sturm gesetzt; wirkt nur in der Luft */
+  gustX = 0; gustZ = 0;
+
   /** Ein fester Physikschritt. camYaw bestimmt, was "vorne" ist. */
   fixedStep(dt: number, move: { x: number; y: number }, camYaw: number, sprint: boolean, jumpPressed: boolean, jumpHeld: boolean) {
     if (this.dead) {
@@ -120,6 +123,7 @@ export class Player {
     inp.dirX = rx * move.x + fx * move.y;
     inp.dirZ = rz * move.x + fz * move.y;
     inp.sprint = sprint; inp.jumpPressed = jumpPressed; inp.jumpHeld = jumpHeld;
+    inp.gustX = this.gustX; inp.gustZ = this.gustZ;
     const res = stepMovement(this.state, inp, dt, this.controller.computedGrounded());
     this.controller.computeColliderMovement(this.collider, { x: res.dx, y: res.dy, z: res.dz }, undefined, FOOT_QUERY_GROUPS);
     const m = this.controller.computedMovement();

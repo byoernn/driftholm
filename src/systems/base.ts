@@ -4,7 +4,8 @@ import { Belt } from './belt';
 import { socketBlocked } from './geometry';
 import { Progress, kniffCost, kniffTime, recordFindIn } from './progress';
 import { Vault } from './vault';
-import { Voyage } from './voyage';
+import { Voyage, legDef, voyageRegion } from './voyage';
+import { Storm, stormWind } from './storm';
 import { allowedOnSocket, atMaxCount, buildingStats, relicKey, typeCount, type BuildingType, type RelicKey, type Variant } from './types';
 
 /**
@@ -250,9 +251,15 @@ export class BaseSim {
   readonly vault = new Vault();
   /** M5: Reise – Wegpunkt, Fahrplan, Fahrt; der Antrieb ist ein Verbraucher im Kreis Wartung (endStep) */
   readonly voyage = new Voyage();
+  /** M7 4: Sturm (Stufe, Böen) – abgeleitet, nicht gespeichert; Schritt in endStep */
+  readonly storm = new Storm();
+  /** Debug setStorm: wiederverwendeter Kontext (keine Allokation je Schritt) */
+  private readonly stormCtx = { region: 'cloud' as 'cloud' | 'storm', fighting: false, legLevel: 0 as 0 | 1 | 2 | 3, gustMul: 1, place: '', wave: 0, seed: 0 };
   /** M4 8.3: gewonnene Missionen und Missions-Startstand (vollständiger Stand ohne missionStart/checkpoint) */
   missionsWon: string[] = [];
   missionStart: Record<string, unknown> | null = null;
+  /** M7 9: Kampagnenstand (gespeichert; der Epilog folgt in Stufe 4) */
+  campaign: { done: boolean; doneAt: number; stats: { kills: number; relics: number } } = { done: false, doneAt: 0, stats: { kills: 0, relics: 0 } };
   /** Debug setReserve({ max, regenPerSec }): überschreibt die abgeleiteten Werte (nicht gespeichert) */
   reserveOverride: { max: number | null; regen: number | null } = { max: null, regen: null };
   /** Zeitreserve (M4 6): Kapazität (s) und Aufladerate (s/s) – abgeleitet aus den Kniffen */
@@ -332,7 +339,11 @@ export class BaseSim {
   /** M4 Nachbesserung B1: Last der Überladung (s Dauerbetrieb, gewichtet mit boost; 0..fatigueHold + fatigueFade) */
   boostStrain = 0;
 
-  constructor() { this.reset(); }
+  constructor() {
+    // M7 3.4: Freischaltung der Sturm-Teilstücke folgt den gewonnenen Missionen (auch nach dem Laden: Referenz wird getauscht)
+    this.voyage.won = () => this.missionsWon;
+    this.reset();
+  }
 
   /** Frischer Spielstand (Spezifikation 2.2/3.1). */
   reset() {
@@ -348,6 +359,8 @@ export class BaseSim {
     this.progress.reset();
     this.vault.reset();
     this.voyage.reset();
+    this.campaign = { done: false, doneAt: 0, stats: { kills: 0, relics: 0 } };
+    this.storm.reset();
     this.missionsWon = [];
     this.missionStart = null;
     this.reserveOverride = { max: null, regen: null };
@@ -607,7 +620,8 @@ export class BaseSim {
     return paid;
   }
 
-  get wind(): number { return this.windOverride ?? windAt(this.time); }
+  /** M7 4.1: im Sturmgürtel weht es stärker (storm.windMean); sonst unverändert */
+  get wind(): number { return this.windOverride ?? (this.storm.region === 'storm' ? stormWind(this.time) : windAt(this.time)); }
 
   get capacity(): number {
     let c: number = TUNING.energy.baseCapacity;
@@ -872,13 +886,30 @@ export class BaseSim {
     this.dropped.push(d);
   }
 
+  /**
+   * M7 4.1: Sturm-Schritt – Region aus der Reise, Kampf = Vorwarnung/Angriff (Mission oder Hinterhalt), Stufe/Böen-Faktor des
+   * befahrenen Teilstücks; Zufallsstrom je Ort und Welle aus dem Reise-Seed.
+   */
+  stepStorm(h: number) {
+    const c = this.stormCtx, v = this.voyage, m = this.mission;
+    c.region = voyageRegion(v);
+    c.fighting = m.phase === 'warning' || m.phase === 'attack';
+    const l = v.trip ? legDef(v.trip.leg) : null;
+    c.legLevel = l?.storm?.level ?? 0;
+    c.gustMul = l?.storm?.gustMul ?? 1;
+    c.place = l ? l.id : v.node;
+    c.wave = c.fighting ? (m.side ? TUNING.travel.ambush.wave : m.wavesDone + 1) : 0;
+    c.seed = v.seed;
+    this.storm.step(h, c);
+  }
+
   /** Momentane Erzeugung in E/s (ohne Kappung). */
   productionRate(): number {
     let inc: number = TUNING.energy.baseIncome;
     const w = this.wind;
     for (const s of this.sockets) {
       if (s.state !== 'ready') continue;
-      if (s.type === 'windmill') inc += buildingStats('windmill', s.variant!).output * w * this.progress.windmillMul;
+      if (s.type === 'windmill') inc += buildingStats('windmill', s.variant!).output * w * this.progress.windmillMul * this.storm.millMul;
       else if (s.type === 'generator') inc += buildingStats('generator', s.variant!).output + this.progress.generatorIncome;
     }
     return inc;
@@ -1061,6 +1092,7 @@ export class BaseSim {
 
   /** Schritt 4 + 5: Bau und Reparatur (Kreis Wartung, automatische Aufträge im Kampf wartend), Abriss, Relikt-Rückkehr, Zeit, Bilanz, Kreise. */
   endStep(h: number) {
+    this.stepStorm(h);
     // M5 5.4: Zugsegel senkt den Antriebs-Bedarf (exakt 1 ohne Ausbau)
     this.voyage.rateMul = this.progress.sailMul;
     // M5 9.2: nach einer Niederlage hält die Insel (Stand für „Welle wiederholen“ kommt aus dem Checkpoint)

@@ -170,10 +170,25 @@ export class CombatView {
       ringAt: this.ringPool.filter((r) => r.life > 0).map((r) => ({ x: r.x, y: r.y, z: r.z })) };
   }
 
+  private enemyMat!: THREE.MeshStandardMaterial;
+  private rimOn = -1;
+  /**
+   * M7 4.4: Lesbarkeit im Sturm – Feind-Rümpfe bekommen ab Stufe 1 einen kalt-türkisen Glanz (storm.enemyRim), damit sie sich
+   * gegen den Schiefer-Nebel abheben. Nur Materialparameter (keine Allokation, kein zusätzlicher Draw Call).
+   */
+  setStormRim(on: boolean) {
+    const v = on ? 1 : 0;
+    if (v === this.rimOn) return;
+    this.rimOn = v;
+    this.enemyMat.emissive.set(on ? '#5fd8d2' : '#000000');
+    this.enemyMat.emissiveIntensity = on ? TUNING.storm.enemyRim : 1;
+  }
+
   constructor(scene: THREE.Scene, touch: boolean) {
     const C = TUNING.combat;
     this.maxParticles = touch ? C.maxParticlesTouch : C.maxParticles;
     const std = new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 0.5, metalness: 0.45 });
+    this.enemyMat = std;
     const glow = new THREE.MeshBasicMaterial({ vertexColors: true });
     const glowFlat = new THREE.MeshBasicMaterial({ vertexColors: true });
     const mk = (geo: THREE.BufferGeometry, mat: THREE.Material, n: number) => {

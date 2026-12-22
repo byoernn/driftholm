@@ -1,4 +1,4 @@
-import { TUNING, type NodeId } from '../config/tuning';
+import { TUNING, type NodeId, type SheetId } from '../config/tuning';
 import { NODE_IDS, nodeDef } from '../systems/voyage';
 
 /**
@@ -22,7 +22,12 @@ export interface MapModel {
   won: Partial<Record<NodeId, boolean>>;
   /** unterwegs: Teilstück und Anteil 0..1 (Inselsymbol auf der Linie) */
   trip: { from: NodeId; to: NodeId; frac: number } | null;
+  /** M7 3.2: freigeschaltete Blätter (gesperrter Reiter/Randknoten mit Schloss) */
+  sheetsOpen: Partial<Record<SheetId, boolean>>;
 }
+
+/** M7 3.2: ein Punkt der Karte – Wegpunkt des Blatts oder Randknoten (Wegpunkt des Nachbarblatts am Rand) */
+interface MapSpot { key: string; node: NodeId; edge: boolean; sheet: SheetId; x: number; y: number; btn: HTMLButtonElement }
 
 const SVGNS = 'http://www.w3.org/2000/svg';
 
@@ -40,6 +45,11 @@ const ICONS: Record<string, string> = {
   calm: 'M6 12h12',
   /** M5: Ereignis-Symbole befahrener Teilstücke – Wrack (gebrochene Planken), Händler (Ballon mit Korb), Hinterhalt (gekreuzte Bolzen) */
   wreck: 'M4 15l7-2 2 4M13 13l7-3M6 19h12M9 8l2 5M15 6l-2 7',
+  /** M7: Blitzfeder (Gewitterzelle), Spirale (Augenwand), Plane (Sturmgut), Randknoten-Pfeil */
+  bolt: 'M13 3L7 13h5l-2 8 7-11h-5z',
+  eye: 'M12 12a2 2 0 1 1 2-2c0 3-3 5-6 4s-4-5-1-8 9-2 10 3-2 9-7 9',
+  cargo: 'M5 10l7-5 7 5M6 10h12v8H6zM9 10v8M15 10v8',
+  arrow: 'M5 12h12M13 7l5 5-5 5',
   trader: 'M12 3a5 5 0 0 1 5 5c0 3-3 5-5 6-2-1-5-3-5-6a5 5 0 0 1 5-5zM10 14l-1 3h6l-1-3M9 17h6v3H9z',
   ambush: 'M5 5l14 14M19 5L5 19M5 5h4M5 5v4M19 5h-4M19 5v4',
 };
@@ -59,7 +69,8 @@ export class SkyMap {
   private frame: HTMLDivElement;
   private mapEl: HTMLDivElement;
   private svg: SVGSVGElement;
-  private nodeEls = new Map<NodeId, HTMLButtonElement>();
+  private spots: MapSpot[] = [];
+  private tabEls = new Map<SheetId, HTMLButtonElement>();
   private infoTitle: HTMLDivElement;
   private infoSub: HTMLDivElement;
   private alertEl: HTMLDivElement;
@@ -73,12 +84,17 @@ export class SkyMap {
   private pos = new Map<NodeId, { x: number; y: number }>();
   isOpen = false;
   selected: NodeId | null = null;
+  /** M7 3.2: angezeigtes Kartenblatt */
+  sheet: SheetId = 'cloud';
   /** Rückrufe (vom Spiel gesetzt) */
   onSelect: (id: NodeId) => void = () => {};
+  /** M7: Tipp auf einen Randknoten (1. Tipp wählt, 2. Tipp blättert – entscheidet das Spiel) bzw. auf einen Reiter */
+  onEdge: (id: NodeId) => void = () => {};
+  onTab: (id: SheetId) => void = () => {};
   onGo: () => void = () => {};
   onClose: () => void = () => {};
   /** Layout-Messwerte (Debug-API, Tests) */
-  layout = { frameW: 0, frameH: 0, mapW: 0, mapH: 0, infoW: 0, minGap: 0, nodeHit: 0, goH: 0, closeW: 0, closeH: 0, portrait: false };
+  layout = { frameW: 0, frameH: 0, mapW: 0, mapH: 0, infoW: 0, minGap: 0, nodeHit: 0, goH: 0, closeW: 0, closeH: 0, portrait: false, sheet: 'cloud' as SheetId };
 
   constructor(parent: HTMLElement) {
     const el = (tag: string, cls: string, p?: HTMLElement) => { const e = document.createElement(tag); e.className = cls; p?.appendChild(e); return e; };
@@ -89,16 +105,34 @@ export class SkyMap {
     this.svg = document.createElementNS(SVGNS, 'svg');
     this.svg.classList.add('sm-lines');
     this.mapEl.appendChild(this.svg);
-    for (const id of NODE_IDS) {
-      const b = el('button', 'sm-node', this.mapEl) as HTMLButtonElement;
-      b.dataset.node = id;
+    const spot = (node: NodeId, edge: boolean, sheet: SheetId, x: number, y: number) => {
+      const b = el('button', edge ? 'sm-node sm-edge' : 'sm-node', this.mapEl) as HTMLButtonElement;
+      // Randknoten tragen data-edge (Ziel-Wegpunkt) statt data-node – `.sm-node[data-node=X]` bleibt eindeutig (M5/M6-Tests, Selektoren)
+      if (edge) b.dataset.edge = node; else b.dataset.node = node;
+      b.dataset.sheet = sheet;
       const rivet = el('span', 'sm-rivet', b);
-      rivet.appendChild(svgIcon('rest', 14));
-      el('span', 'sm-label', b).textContent = nodeDef(id).name;
+      rivet.appendChild(svgIcon(edge ? 'arrow' : 'rest', 14));
+      el('span', 'sm-label', b).textContent = edge ? `${nodeDef(node).name} ›` : nodeDef(node).name;
       el('span', 'sm-count', b);
-      b.addEventListener('pointerdown', (e) => { e.stopPropagation(); e.preventDefault(); this.onSelect(id); });
+      b.addEventListener('pointerdown', (e) => { e.stopPropagation(); e.preventDefault(); if (edge) this.onEdge(node); else this.onSelect(node); });
       b.addEventListener('click', (e) => e.preventDefault());
-      this.nodeEls.set(id, b);
+      this.spots.push({ key: edge ? `${sheet}:${node}` : node, node, edge, sheet, x, y, btn: b });
+    };
+    for (const sh of TUNING.travel.sheets) {
+      for (const id of sh.nodes) { const m = nodeDef(id).map; spot(id, false, sh.id, m.x, m.y); }
+      for (const e of sh.edge) spot(e.node, true, sh.id, e.x, e.y);
+    }
+    // Knoten ohne Blatt-Eintrag (Sicherheitsnetz) liegen auf dem Wolkenmeer
+    for (const id of NODE_IDS) if (!this.spots.some((q) => q.node === id && !q.edge)) { const m = nodeDef(id).map; spot(id, false, 'cloud', m.x, m.y); }
+    // M7 3.2: Reiter aus Segeltuch oben auf der Kartenfläche
+    const tabs = el('div', 'sm-tabs', this.mapEl);
+    for (const sh of TUNING.travel.sheets) {
+      const t = el('button', 'sm-tab', tabs) as HTMLButtonElement;
+      t.dataset.sheet = sh.id;
+      t.textContent = sh.label;
+      t.addEventListener('pointerdown', (e) => { e.stopPropagation(); e.preventDefault(); this.onTab(sh.id); });
+      t.addEventListener('click', (e) => e.preventDefault());
+      this.tabEls.set(sh.id, t);
     }
     this.tripMark = el('div', 'sm-trip', this.mapEl) as HTMLDivElement;
     this.tripMark.appendChild(svgIcon('island', 20));
@@ -108,7 +142,7 @@ export class SkyMap {
     this.infoSub = el('div', 'sm-sub', info) as HTMLDivElement;
     this.infoLines = el('div', 'sm-text', info) as HTMLDivElement;
     this.infoWarn = el('div', 'sm-warn', info) as HTMLDivElement;
-    el('div', 'sm-keys', info).textContent = 'A/D wählen · E ablegen · Esc schließen';
+    el('div', 'sm-keys', info).textContent = 'A/D wählen · E ablegen · Q/Tab Blatt · Esc schließen';
     this.go = el('button', 'sm-go', info) as HTMLButtonElement;
     this.go.addEventListener('pointerdown', (e) => { e.stopPropagation(); e.preventDefault(); if (!this.go.classList.contains('off')) this.onGo(); });
     this.closeBtn = el('button', 'sm-close', this.frame) as HTMLButtonElement;
@@ -188,20 +222,27 @@ export class SkyMap {
     this.svg.setAttribute('width', String(mapW)); this.svg.setAttribute('height', String(mapH));
     this.svg.setAttribute('viewBox', `0 0 ${mapW} ${mapH}`);
     let minGap = Infinity;
-    for (const id of NODE_IDS) {
-      const m = nodeDef(id).map;
-      const x = M.padPx + (m.x / M.spanX) * (mapW - 2 * M.padPx), y = M.padPx + (m.y / M.spanY) * (mapH - 2 * M.padPx);
-      this.pos.set(id, { x, y });
-      const b = this.nodeEls.get(id)!;
-      b.style.left = `${x}px`; b.style.top = `${y}px`;
+    // M7 3.2: nur die Punkte des angezeigten Blatts (Wegpunkte + Randknoten); pos = Lage je Wegpunkt auf diesem Blatt
+    this.pos.clear();
+    const vis = this.visibleSpots();
+    for (const q of this.spots) {
+      const on = vis.includes(q);
+      q.btn.style.display = on ? '' : 'none';
+      if (!on) continue;
+      const x = M.padPx + (q.x / M.spanX) * (mapW - 2 * M.padPx), y = M.padPx + (q.y / M.spanY) * (mapH - 2 * M.padPx);
+      this.pos.set(q.node, { x, y });
+      q.btn.style.left = `${x}px`; q.btn.style.top = `${y}px`;
     }
-    for (const a of NODE_IDS) for (const b of NODE_IDS) {
-      if (a >= b) continue;
-      const p = this.pos.get(a)!, q = this.pos.get(b)!;
+    for (let i = 0; i < vis.length; i++) for (let j = i + 1; j < vis.length; j++) {
+      const p = this.pos.get(vis[i].node)!, q = this.pos.get(vis[j].node)!;
       minGap = Math.min(minGap, Math.hypot(p.x - q.x, p.y - q.y));
     }
+    for (const [id, t] of this.tabEls) t.classList.toggle('on', id === this.sheet);
+    this.root.style.setProperty('--sm-tab-w', `${M.tabPx}px`);
+    this.root.style.setProperty('--sm-tab-h', `${M.tabH}px`);
+    this.root.style.setProperty('--sm-tab-inset', `${M.tabInsetPx}px`);
     this.placeLabels(mapW, mapH, nodePx);
-    this.layout = { frameW: fr.width, frameH: fr.height, mapW, mapH, infoW, minGap, nodeHit: M.nodeHitPx, goH: M.confirmHeightPx, closeW: M.closePx, closeH: M.closePx, portrait };
+    this.layout = { frameW: fr.width, frameH: fr.height, mapW, mapH, infoW, minGap, nodeHit: M.nodeHitPx, goH: M.confirmHeightPx, closeW: M.closePx, closeH: M.closePx, portrait, sheet: this.sheet };
     this.lastKey = '';
   }
 
@@ -214,12 +255,15 @@ export class SkyMap {
     const E = M.labelEdgePx, G = M.labelGapPx;
     type Box = { x: number; y: number; w: number; h: number };
     const hit = (a: Box, b: Box) => a.x < b.x + b.w + G && b.x < a.x + a.w + G && a.y < b.y + b.h + G && b.y < a.y + a.h + G;
-    const rivets: Box[] = NODE_IDS.map((id) => { const p = this.pos.get(id)!; return { x: p.x - nodePx / 2, y: p.y - nodePx / 2, w: nodePx, h: nodePx }; });
-    const placed: Box[] = [];
-    for (const id of NODE_IDS) {
-      const b = this.nodeEls.get(id)!;
+    const vis = this.visibleSpots();
+    const rivets: Box[] = vis.map((q) => { const p = this.pos.get(q.node)!; return { x: p.x - nodePx / 2, y: p.y - nodePx / 2, w: nodePx, h: nodePx }; });
+    // M7: die Reiter sind Hindernisse für die Beschriftungen
+    const mr = this.mapEl.getBoundingClientRect();
+    const placed: Box[] = [...this.tabEls.values()].map((t) => { const r = t.getBoundingClientRect(); return { x: r.left - mr.left, y: r.top - mr.top, w: r.width, h: r.height }; });
+    for (const q of vis) {
+      const b = q.btn;
       const lab = b.querySelector('.sm-label') as HTMLElement;
-      const p = this.pos.get(id)!;
+      const p = this.pos.get(q.node)!;
       const w = lab.offsetWidth, h = lab.offsetHeight;
       const x = Math.max(E, Math.min(mapW - E - w, p.x - w / 2));
       const below: Box = { x, y: p.y + nodePx / 2 + 1, w, h };
@@ -261,6 +305,15 @@ export class SkyMap {
       return e;
     };
     const W = this.layout.mapW, H = this.layout.mapH;
+    const storm = this.sheet === 'storm';
+    this.mapEl.classList.toggle('storm', storm);
+    if (storm) {
+      // M7 3.2: Blatt 2 eigen gezeichnet – Sturmbänder (graublaue Schraffur), Blitzfedern, das Auge als Spirale rechts der Mitte
+      for (let i = 0; i < 6; i++) mk('path', { class: 'sm-hatch storm', d: `M${W * (0.04 + i * 0.16)} ${H * (0.9 - (i % 3) * 0.3)} l ${W * 0.12} ${-H * 0.12} m ${-W * 0.09} ${H * 0.05} l ${W * 0.12} ${-H * 0.12}` });
+      for (const [fx, fy] of [[0.18, 0.7], [0.44, 0.18], [0.72, 0.72]]) mk('path', { class: 'sm-bolt', d: `M${W * fx} ${H * fy} l -5 9 h 5 l -4 9 l 10 -12 h -5 l 4 -6 z` });
+      const ex = W * 0.86, ey = H * 0.4;
+      mk('path', { class: 'sm-eye', d: `M${ex} ${ey} m 3 0 a 3 3 0 1 0 -6 0 a 7 7 0 1 0 14 0 a 12 12 0 1 0 -24 0 a 17 17 0 1 0 34 0` });
+    } else
     // Wolkenbänke als Schraffur, Windrose mit Herz
     for (let i = 0; i < 5; i++) mk('path', { class: 'sm-hatch', d: `M${W * (0.08 + i * 0.2)} ${H * (0.82 - (i % 2) * 0.62)} q ${W * 0.05} -10 ${W * 0.1} 0 t ${W * 0.1} 0` });
     const rx = W - 34, ry = H - 34;
@@ -268,7 +321,8 @@ export class SkyMap {
     mk('path', { class: 'sm-rose', d: `M${rx} ${ry - 26}L${rx + 4} ${ry}L${rx} ${ry + 26}L${rx - 4} ${ry}Z M${rx - 26} ${ry}L${rx} ${ry - 4}L${rx + 26} ${ry}L${rx} ${ry + 4}Z` });
     mk('path', { class: 'sm-heart', d: `M${rx} ${ry + 4}l-4 -4a2.3 2.3 0 0 1 4 -3a2.3 2.3 0 0 1 4 3z` });
     for (const l of m.legs) {
-      const p = this.pos.get(l.a)!, q = this.pos.get(l.b)!;
+      const p = this.pos.get(l.a), q = this.pos.get(l.b);
+      if (!p || !q) continue;
       mk('line', { class: `sm-leg${l.done ? ' done' : ''}${l.open ? '' : ' closed'}`, x1: p.x, y1: p.y, x2: q.x, y2: q.y });
       const mx = (p.x + q.x) / 2, my = (p.y + q.y) / 2;
       const g = mk('g', { class: `sm-region${l.ev ? ' ev' : ''}`, transform: `translate(${mx - 8} ${my - 8}) scale(0.66)` });
@@ -279,11 +333,18 @@ export class SkyMap {
       path.setAttribute('d', ICONS[l.icon] ?? ICONS.calm);
       g.appendChild(path);
     }
-    for (const id of NODE_IDS) {
-      const b = this.nodeEls.get(id)!;
+    for (const t of this.tabEls.values()) {
+      const id = t.dataset.sheet as SheetId;
+      t.classList.toggle('on', id === this.sheet);
+      t.classList.toggle('locked', !m.sheetsOpen[id]);
+    }
+    for (const sp of this.visibleSpots()) {
+      const b = sp.btn, id = sp.node;
       const d = nodeDef(id);
       const here = !m.trip && m.node === id;
-      const icon = here ? 'anchor' : d.kind === 'locked' ? 'lock' : d.kind === 'mission' ? 'mission' : 'rest';
+      // Randknoten: Pfeil zum Nachbarblatt, Schloss solange das Blatt des Wegpunkts gesperrt ist
+      const edgeLocked = sp.edge && !m.sheetsOpen[d.sheet ?? 'cloud'];
+      const icon = here ? 'anchor' : d.kind === 'locked' || edgeLocked ? 'lock' : sp.edge ? 'arrow' : d.kind === 'mission' ? 'mission' : 'rest';
       const rivet = b.querySelector('.sm-rivet')!;
       rivet.replaceChildren(svgIcon(icon, 14));
       b.classList.toggle('visited', m.visited.includes(id));
@@ -291,12 +352,13 @@ export class SkyMap {
       b.classList.toggle('reach', m.reachable.includes(id));
       b.classList.toggle('sel', this.selected === id);
       b.classList.toggle('won', !!m.won[id]);
-      b.classList.toggle('locked', d.kind === 'locked');
+      b.classList.toggle('locked', d.kind === 'locked' || edgeLocked);
       const n = m.relics[id] ?? 0;
       (b.querySelector('.sm-count') as HTMLElement).textContent = n > 0 ? (n === 1 ? '1 Relikt' : `${n} Relikte`) : '';
     }
-    if (m.trip) {
-      const p = this.pos.get(m.trip.from)!, q = this.pos.get(m.trip.to)!;
+    const tp = m.trip ? this.pos.get(m.trip.from) : undefined, tq = m.trip ? this.pos.get(m.trip.to) : undefined;
+    if (m.trip && tp && tq) {
+      const p = tp, q = tq;
       this.tripMark.style.display = '';
       this.tripMark.style.left = `${p.x + (q.x - p.x) * m.trip.frac}px`;
       this.tripMark.style.top = `${p.y + (q.y - p.y) * m.trip.frac}px`;
@@ -305,7 +367,7 @@ export class SkyMap {
 
   /** Mittelpunkt eines Wegpunkts in Seitenkoordinaten (Tests: echter Tipp) */
   nodeCenter(id: NodeId): { x: number; y: number } | null {
-    const b = this.nodeEls.get(id);
+    const b = this.visibleSpots().find((q) => q.node === id)?.btn;
     if (!b || !this.isOpen) return null;
     const r = b.querySelector('.sm-rivet')!.getBoundingClientRect();
     return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
@@ -316,7 +378,25 @@ export class SkyMap {
     const r = (e: Element) => { const b = e.getBoundingClientRect(); return { x: b.left, y: b.top, w: b.width, h: b.height }; };
     const nodes: Record<string, { x: number; y: number; w: number; h: number }> = {};
     const labels: Record<string, { x: number; y: number; w: number; h: number }> = {};
-    for (const [id, b] of this.nodeEls) { nodes[id] = r(b); labels[id] = r(b.querySelector('.sm-label')!); }
-    return { frame: r(this.frame), map: r(this.mapEl), info: r(this.frame.querySelector('.sm-info')!), go: r(this.go), close: r(this.closeBtn), nodes, labels, vw: window.innerWidth, vh: window.innerHeight };
+    for (const q of this.visibleSpots()) { nodes[q.node] = r(q.btn); labels[q.node] = r(q.btn.querySelector('.sm-label')!); }
+    const tabs: Record<string, { x: number; y: number; w: number; h: number }> = {};
+    for (const [id, t] of this.tabEls) tabs[id] = r(t);
+    const edges = this.visibleSpots().filter((q) => q.edge).map((q) => q.node);
+    return { frame: r(this.frame), map: r(this.mapEl), info: r(this.frame.querySelector('.sm-info')!), go: r(this.go), close: r(this.closeBtn), nodes, labels, tabs, edges, sheet: this.sheet, vw: window.innerWidth, vh: window.innerHeight };
   }
+
+  /** M7 3.2: Blatt wechseln (Lage neu, Zeichnung im nächsten update) */
+  setSheet(id: SheetId) {
+    if (this.sheet === id) return;
+    this.sheet = id;
+    if (this.isOpen) this.relayout();
+  }
+
+  /** Punkte des angezeigten Blatts */
+  private visibleSpots(): MapSpot[] { return this.spots.filter((q) => q.sheet === this.sheet); }
+
+  /** Wegpunkt auf dem angezeigten Blatt sichtbar (als Wegpunkt oder Randknoten)? */
+  shows(id: NodeId): boolean { return this.spots.some((q) => q.sheet === this.sheet && q.node === id); }
+  /** Randknoten auf dem angezeigten Blatt? */
+  isEdge(id: NodeId): boolean { return this.spots.some((q) => q.sheet === this.sheet && q.node === id && q.edge); }
 }
