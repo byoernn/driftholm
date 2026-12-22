@@ -26,6 +26,7 @@ import { isKniffId, KNIFF_IDS, kniffCost, kniffName, kniffTime } from './systems
 import { crackStage, heartPercent, mss } from './systems/heart';
 import { CIRCLE_NAMES, Hud, newWorldLabel, type DriveHud, type EdgeMarker, type EnemyBar, type HudState, type PrioHud, type WorldLabel } from './ui/hud';
 import { Sfx } from './audio/audio';
+import { render as renderAudio } from './audio/debug';
 import { BaseSim, CIRCLES, type SimEvent, type SpawnPoint } from './systems/base';
 import { BaseView } from './world/baseView';
 import { RelicsView } from './world/relicsView';
@@ -600,7 +601,8 @@ async function boot() {
     activeTurret = id;
     activeTurretObj = t;
     player.mesh.visible = false;
-    sfx.click();
+    turretHot = t.isOverheated;
+    sfx.mount();
   };
   const exitTurret = () => {
     const t = activeTurretObj;
@@ -612,7 +614,7 @@ async function boot() {
     }
     rig.pitch = TUNING.camera.exitPitch;
     player.mesh.visible = true;
-    sfx.click();
+    sfx.mount();
   };
 
   // ---------- Gleiter ----------
@@ -724,8 +726,9 @@ async function boot() {
           if (mode === 'glider') { sfx.gliderBump(); shake(GL.shakePerHit * 2); haptic('gliderBump'); }
           burstAt('wood', e.x, e.y, e.z, GL.fx.bump.n, GL.fx.bump.speed);
           break;
+        case 'launched': sfx.launch(); break;
         case 'landed':
-          if (e.pilot && mode === 'glider') { leaveGlider(null, null); sfx.thunk(); }
+          if (e.pilot && mode === 'glider') { leaveGlider(null, null); sfx.gliderLand(); }
           deliverHooked();
           saveDirty = true;
           break;
@@ -1217,6 +1220,7 @@ async function boot() {
     baseView.onEvent(e);
     relicsView.onEvent(e, player.renderPosition, socketPos);
     switch (e.kind) {
+      case 'buildStart': { const b = socketPos(e.socket); const s = spatial(b.x, b.y, b.z); sfx.buildStart(s.dist, s.pan); break; }
       case 'buildDone': {
         sfx.bell();
         haptic('built');
@@ -1272,14 +1276,14 @@ async function boot() {
         hint(`${e.reason === 'stack' ? 'Stapel voll' : 'Gürtel voll'}${e.vaultFull ? ' und Truhe voll' : ''} – Relikt verbauen oder ablegen`, TUNING.belt.fullToastCooldown);
         break;
       case 'dropped': sfx.plop(); saveDirty = true; break;
-      case 'pylonAutoOff': sfx.deny(); hint('Schild abgeschaltet – keine Energie', 0); saveDirty = true; break;
+      case 'pylonAutoOff': sfx.domeFall(); hint('Schild abgeschaltet – keine Energie', 0); saveDirty = true; break;
       case 'gliderRebuilt': sfx.bell(); hud.toast('Gleiter nachgebaut – bereit am Steg'); saveDirty = true; break;
       case 'circleWarn': break;
       // ----- M4 -----
       case 'kniffLearned':
         // Fund: eigener Toast; der Werkbank-Hinweis dieser Ruhe entfällt (wie nach „Kniff gelernt“)
         if (e.source === 'find') { sfx.kniffFound(); toastNow({ text: `Kniff gefunden: ${kniffName(e.id)}`, time: TUNING.progress.learnToastTime, calm: true }); if (!benchToasted) benchSkipCalm = true; }
-        else if (e.source === 'wave') benchSkipCalm = true; // Toast kommt mit dem Wellenende
+        else if (e.source === 'wave') { benchSkipCalm = true; sfx.kniffLearned(); } // Toast kommt mit dem Wellenende
         else if (e.source === 'debug') queueToast(`Kniff gelernt: ${kniffName(e.id)} – an der Werkbank ausbauen`, TUNING.progress.learnToastTime, true);
         saveDirty = true;
         // QA F6 / 12 „Speichern bei Kniff gefunden“: im Kampf schreibt doSave nicht – der Fund steht schon im Checkpoint
@@ -1451,7 +1455,7 @@ async function boot() {
         break;
       }
       case 'damage': {
-        if (e.target.kind === 'heart') { heartFlash = TUNING.heart.medalFlash; heartView.hit(); sfx.heartHit(); haptic('heartHit'); }
+        if (e.target.kind === 'heart') { heartFlash = TUNING.heart.medalFlash; heartView.hit(); sfx.heartHit(spatial(0, heartBase, 0).pan); haptic('heartHit'); }
         else if (e.target.kind === 'glider' && mode === 'glider') haptic('gliderBump');
         else if (e.target.kind === 'socket') hpShow[e.target.id] = C.hpBarAfterHit;
         if (e.absorbed > 0) { const sp = spatial(e.x, e.y, e.z); sfx.shieldPlop(sp.dist, sp.pan); baseView.domeFlash = 1; }
@@ -1535,6 +1539,7 @@ async function boot() {
           for (const en of combat.enemies) if (en.alive) burstAt('spark', en.x, en.y, en.z, 6, 4);
           burstAt('spark', 0, heartBase + HT.height, 0, 24, 9);
           plunderStream = TUNING.travel.plan.plunderFx;
+          sfx.plunder();
         } else hud.toast('Die Räuber drehen ab');
         voyage.ambushEnded(e.outcome);
         sfx.hornBlast(1, true);
@@ -1573,10 +1578,11 @@ async function boot() {
       }
       case 'gateGrow': {
         // M5 25: Torwache wächst mit der Fahrzeit – beim ersten Mal erklärt, danach kurz
+        sfx.gateHorn();
         queueToast(e.grown === 1 ? `Die Verfolger holen auf – Torwache wächst auf ${e.size} Räuber` : `Torwache wächst: ${e.size} Räuber`, TUNING.ui.toastTime);
         break;
       }
-      case 'won': openPanel('victory'); saveDirty = true; break;
+      case 'won': openPanel('victory'); sfx.victory(); saveDirty = true; break;
       case 'lost': startDefeat(); break;
       default: break;
     }
@@ -1606,7 +1612,7 @@ async function boot() {
     forceDockGlider();
     timeCtl.set('normal', { instant: true });
     sfx.setTimeStep('normal');
-    sfx.stopDrums();
+    sfx.defeat();
     rig.startTransition(TUNING.mission.defeatCamTime);
     shake(TUNING.mission.defeatShake);
   };
@@ -2277,7 +2283,8 @@ async function boot() {
         // Treibgut, das noch am Haken hängt, wird spätestens jetzt abgeliefert
         deliverHooked();
         wreck.clear(); eventView.hideWreck(); eventView.showRaft(false);
-        sfx.bell();
+        // M6 6.5: Ankunft spielt das Heimkehr-Motiv (mit Glocke)
+        sfx.homecoming();
         saveDirty = true;
         const d = nodeDef(e.node);
         if (d.kind === 'mission' && d.mission && sim.mission.phase === 'won' && nextMission(mission.id) === d.mission) {
@@ -2420,18 +2427,55 @@ async function boot() {
   };
   let nearHeartNow = false;
 
-  /** Gegner-Geräusche: Pegel nach Nähe des nächsten Schwärmers/Bombers. */
+  /** Gegner-Geräusche: je Typ die zwei nächsten (Pegel nach Nähe, Stereo-Lage), weitere als Schwarm-Teppich; „Angriff läuft“ fürs Ducking. */
   const enemyAudio = () => {
-    let ds = Infinity, db = Infinity, ps = 0, pb = 0;
+    let ds = Infinity, ds2 = Infinity, db = Infinity, db2 = Infinity, ps = 0, ps2 = 0, pb = 0, pb2 = 0, n = 0;
     for (const e of combat.enemies) {
       if (!e.alive) continue;
+      n++;
       const sp = spatial(e.x, e.y, e.z);
       const d = Math.hypot(sp.dist, e.y - player.position.y);
-      if (e.type === 'swarmer' && d < ds) { ds = d; ps = sp.pan; }
-      if (e.type === 'bomber' && d < db) { db = d; pb = sp.pan; }
+      if (e.type === 'swarmer') {
+        if (d < ds) { ds2 = ds; ps2 = ps; ds = d; ps = sp.pan; } else if (d < ds2) { ds2 = d; ps2 = sp.pan; }
+      } else if (d < db) { db2 = db; pb2 = pb; db = d; pb = sp.pan; } else if (d < db2) { db2 = d; pb2 = sp.pan; }
     }
-    const A = TUNING.audio;
-    sfx.setEnemyLoops(Math.max(0, 1 - ds / A.swarmerRange), ps, Math.max(0, 1 - db / A.bomberRange), pb);
+    const A = TUNING.audio, k = (d: number, r: number) => Math.max(0, 1 - d / r);
+    sfx.setEnemyLoops(k(ds, A.swarmerRange), ps, k(db, A.bomberRange), pb, k(ds2, A.swarmerRange), ps2, k(db2, A.bomberRange), pb2, Math.max(0, n - 4));
+    sfx.setAttack(n > 0 && sim.mission.phase !== 'lost');
+    sfx.setHeartLow(sim.heartHp / TUNING.heart.hp < TUNING.heart.lowWarn);
+  };
+
+  // M6 3: Körperklänge der Figur (Schritte nach Untergrund, Sprung, Landung, Absturz, Wiedereinstieg), Wind-Schichten nach Lage
+  let stepAcc = 0, wasGrounded = true, wasDead = false, fallVy = 0, fallen = false, turretHot = false, wasEmpty = true, wasLull = true, domeWeak = false;
+  const bodyAudio = (dt: number) => {
+    const FS = TUNING.audio.footsteps, s = player.state, p = player.position;
+    const home = insideEdge(p.x, p.z, island.edge);
+    const ground = home ? island.heightAt(p.x, p.z) : ISLAND_RIM_Y;
+    const feetY = p.y - footOffset;
+    const edgeDist = home ? island.edge(Math.atan2(p.z, p.x)) - Math.hypot(p.x, p.z) : 99;
+    sfx.setWindPos(edgeDist, feetY - ground, mode === 'foot' && !s.grounded ? -s.vy : 0);
+    if (player.dead !== wasDead) { if (!player.dead) { sfx.reentry(); fallen = false; } wasDead = player.dead; }
+    if (mode === 'turret' && activeTurretObj) {
+      const hot = activeTurretObj.isOverheated;
+      if (hot !== turretHot) { if (hot) sfx.overheat(); else sfx.turretReady(); turretHot = hot; }
+    }
+    if (mode !== 'foot' || player.dead) { wasGrounded = true; stepAcc = 0; return; }
+    if (!fallen && p.y < TUNING.audio.fallBelowY && !s.grounded) { fallen = true; sfx.fall(); }
+    if (s.grounded && !wasGrounded) {
+      if (fallVy >= FS.landMinSpeed) sfx.land(fallVy >= FS.landHardSpeed);
+      stepAcc = 0;
+    } else if (!s.grounded && wasGrounded && s.vy > 0.5) sfx.jump();
+    if (!s.grounded) fallVy = Math.max(0, -s.vy);
+    wasGrounded = s.grounded;
+    if (s.grounded) {
+      stepAcc += Math.hypot(s.vx, s.vz) * dt;
+      if (stepAcc >= FS.stepLen) {
+        stepAcc -= FS.stepLen;
+        sfx.step(feetY - ground > FS.woodAbove || !home ? 1 : edgeDist < FS.rockEdge ? 2 : 0);
+      }
+    }
+    // Jetpack leer: Sprung gehalten in der Luft
+    if (!s.grounded && s.fuel <= 0 && input.held('jump')) sfx.jetEmpty();
   };
 
   // ---------- Schleife ----------
@@ -2477,7 +2521,7 @@ async function boot() {
         if (stepAutoTurret(autoRuns[s.id], t, s.variant!, s.auto, h, autoCtx, autoShot).fired) {
           shotsFired++;
           const sp = spatial(autoShot.x, autoShot.y, autoShot.z);
-          if (sp.dist <= TUNING.audio.hammerRange) sfx.shot();
+          sfx.autoShot(sp.dist, sp.pan);
         }
         continue;
       }
@@ -2486,6 +2530,8 @@ async function boot() {
       // M3.1 4.3: darf der Kreis Abwehr nicht zahlen → Notbetrieb (kostenlos, langsamer); gemeinsamer Schritt mit dem Harness
       const { shot, starved } = stepMannedTurret(t, s.variant!, h, firing, sim);
       sim.turretStarved = starved;
+      // M6 3: ohne Energie trockenes Klicken zwischen den (langsameren) Notbetrieb-Schüssen
+      if (starved && firing && !shot) sfx.starved();
       if (shot) {
         shotsFired++;
         autoRuns[s.id].shotsFired++;
@@ -2555,7 +2601,8 @@ async function boot() {
             rig.startTransition();
             activeTurret = next;
             activeTurretObj = baseView.turret(next);
-            sfx.click();
+            turretHot = !!activeTurretObj?.isOverheated;
+            sfx.mount();
           }
         }
       } else if (mode === 'glider') {
@@ -2836,9 +2883,11 @@ async function boot() {
     launchPad.lamp.visible = glider.state !== 'launching' || Math.floor(realClock * GL.padLampToggles) % 2 === 0;
     launchPad.sock.rotation.y = launchPad.angle - (baseView.windFromDeg + 180) * DEG + Math.sin(realClock * GL.sockSwayRate) * GL.sockSwayAmp * sim.wind;
     if (!paused) sfx.setGlider(mode === 'glider' && glider.state !== 'docked', glider.f.speed / GL.speedBoost);
-    if (!paused) { sfx.update(dt); enemyAudio(); }
+    sfx.setPaused(paused, settingsMenu.isOpen || panel !== 'none');
+    sfx.update(dt);
+    if (!paused) { enemyAudio(); bodyAudio(dt); }
     for (let i = 0; i < hpShow.length; i++) hpShow[i] = Math.max(0, hpShow[i] - dt);
-    sfx.setJetpack(!paused && mode === 'foot' && !player.dead && player.state.jetpackActive);
+    sfx.setJetpack(!paused && mode === 'foot' && !player.dead && player.state.jetpackActive, player.state.fuel / TUNING.jetpack.fuelMax);
     // M5 4.3: vorbeiziehende Welt, Fahrtwind, scheinbarer Wind (nur Darstellung)
     {
       const tr = voyage.trip;
@@ -2850,6 +2899,7 @@ async function boot() {
       if (wreck.active) eventView.syncParts(wreck, !!eventView.wreck, gameTime, glider.x, glider.y, glider.z);
       baseView.windFromDeg = apparentWindDeg(spd, hd);
       if (!paused) sfx.setTravelWind(spd);
+      sfx.setTravel(!!tr);
       if (anchorsDirty) { anchorsDirty = false; crownFade.recenter(); }
       if (skyMap.isOpen) {
         if (mapAlertT > 0) { mapAlertT -= dt; if (mapAlertT <= 0) skyMap.setAlert(''); }
@@ -2957,6 +3007,19 @@ async function boot() {
   const benchHammerOn = () => !sim.inCombat && sim.mission.phase !== 'lost' && !sim.progress.job && sim.progress.ready > 0;
   /** Herz-Erinnerung (Toast einmal je Ruhephase) und Ticken der Vorwarnung (Echtzeit) */
   const energyCues = (dt: number) => {
+    // M6 3: Speicher leer / Flaute – absinkender Messington, einmal je Ereignis
+    const A = TUNING.audio;
+    const emptyNow = sim.stored <= TUNING.energy.emptyEpsilon;
+    if (emptyNow && !wasEmpty) sfx.energyEmpty(false);
+    wasEmpty = emptyNow;
+    const lullNow = sim.wind <= A.lullWind || (wasLull && sim.wind < A.lullWind + A.lullHyst);
+    if (lullNow && !wasLull) sfx.energyEmpty(true);
+    wasLull = lullNow;
+    // Kuppel fällt: eine eingeschaltete Kuppel verliert ihre Versorgung (Hysterese domeDown/domeUp)
+    let domeMin = 1;
+    for (const k of sim.sockets) if (k.state === 'ready' && k.type === 'pylon' && k.on && k.spin > 0) domeMin = Math.min(domeMin, k.supply);
+    if (!domeWeak && domeMin < A.domeDown) { domeWeak = true; sfx.domeFall(); }
+    else if (domeWeak && domeMin >= A.domeUp) domeWeak = false;
     // M4 Nachbesserung B1: erste Ermüdung der Überladung je Mission erklären (Kuppel-Leuchten sinkt gleichzeitig)
     if (!fatigueToasted && sim.inCombat && sim.boostStamina < 1 && sim.hasActiveDome()) {
       fatigueToasted = true;
@@ -3619,6 +3682,11 @@ async function boot() {
     simulateFps: (v: number | null) => { simFps = v; },
     graphicsAdapt: (on: boolean) => { adaptEnabled = on; },
     audioStart: () => sfx.start(),
+    /** M6 17 (Stufe 3): einzelnen Klang auslösen; Hörproben/Messung als WAV (Base64): Rezept roh bzw. ganze Mischung offline */
+    playSound: (id: string, variant = -1, gain = 1, pan = 0) => sfx.play(id, gain, pan, 0, 1, -1, variant),
+    renderSound: async (id: string, variant = 0, rate = 1) => renderAudio('sound', sfx, id, variant, rate),
+    renderMix: async (seconds: number, dt: number, script?: (t: number, o: Sfx) => void) => renderAudio('mix', sfx, seconds, dt, script),
+    audioSfx: () => sfx,
     stopLoop: () => renderer.setAnimationLoop(null),
     startLoop: () => { last = performance.now(); renderer.setAnimationLoop(frame); },
     teleport: (x: number, y: number, z: number) => player.setPosition(new THREE.Vector3(x, y, z)),

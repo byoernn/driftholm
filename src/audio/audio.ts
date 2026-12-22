@@ -1,176 +1,271 @@
 import { TUNING } from '../config/tuning';
+import { Baker, R, makeNoise, type Baked, type Bus, type Kit } from './bake';
+import { DROP, MERGE, VoicePool, dbToGain, duckTargets, pickVariant, type DuckIn, type DuckOut } from './mix';
+import { BELL, BLOCK, CHIME, DRUM, FLUTE, HEART, PAD, PLUCK, SHAKER, STEP, Sequencer, type MusicState } from './music';
 
 /**
- * Prozeduraler Sound mit WebAudio (keine Audiodateien): Wind, Schüsse, Treffer, Jetpack (M1) und
- * Bau-/UI-Klänge (M2, hölzern und warm). Effekt-Bus mit Tiefpass und Tonhöhenfaktor für die Zeitlupe (Spezifikation 6.5),
- * UI-Bus unverändert. Wind-Ambiente separat (Zeitlupe −3 dB, keine Tonhöhenänderung).
+ * Prozeduraler Klang mit WebAudio (keine Audiodateien). M1–M5: Wind, Kampf, Bau, UI. M6 Stufe 1: Busse und Lautstärken.
+ * M6 Stufe 3 (docs/specs/M6-klang-einstellungen.md 4–8): gebackene Varianten (bake.ts) über einen festen Stimmen-Pool mit
+ * Prioritätsklassen (mix.ts), Echo in der Weite, Wind in drei Schichten mit Böen und Streuklängen, prozedurale Musik
+ * (music.ts) mit Teppich, Ducking, Pause und Zeitlupe.
+ *
+ *   Quellen → fx ─ fxFilter (Zeitlupe) ─┐          ┌─ fxEcho → Echo → fx
+ *            ui ────────────────────────┴ fxDuck ─ fxOut (Regler Effekte) ─┐
+ *            musIn ─ musFilter ─ musDuck ─ music (Regler Musik) ──────────┼─ master ─ Limiter ─ Ausgang
+ *            ambIn ─ ambDuck ─ ambience (Regler Ambiente) ─────────────────┘
  */
+interface Loop { g: GainNode; out: AudioNode; on: boolean; quiet: number; v: number; n: number }
+type Vol = { master: number; fx: number; music: number; ambience: number };
+const LP_OPEN = 22050;
+/** Musik-Pegel je Instrument (Sequenzer-Index) */
+const MG = TUNING.music.gain;
+const NOTE_GAIN = [MG.pluck, MG.flute, MG.drum, MG.block, MG.shaker, MG.chime, MG.bell, 0, MG.drum];
+const NOTE_ID = ['pluck', 'flute', 'drum', 'block', 'shaker', 'chime', 'bell', '', 'drum'];
+const SCATTER = ['rope', 'flap', 'chirp', 'chime'];
+
 export class Sfx {
-  private ctx: AudioContext | null = null;
+  private ctx: BaseAudioContext | null = null;
+  /** echter AudioContext (nicht beim Offline-Rendern) */
+  private actx: AudioContext | null = null;
   private master!: GainNode;
   private fx!: GainNode;
   private fxFilter!: BiquadFilterNode;
   private ui!: GainNode;
-  // ---- M6 Stufe 1: Busse (Spezifikation M6 5.1) ----
-  /** Effekte nach dem Zeitlupen-Filter: hier greift der Regler „Effekte“ (auch für UI und Horn) */
   private fxOut!: GainNode;
+  private fxDuck!: GainNode;
+  private fxEcho!: GainNode;
+  private echoIn!: GainNode;
   private music!: GainNode;
+  private musIn!: GainNode;
+  private musFilter!: BiquadFilterNode;
+  private musDuck!: GainNode;
   private ambience!: GainNode;
+  private ambIn!: GainNode;
+  private ambDuck!: GainNode;
   private limiter!: DynamicsCompressorNode;
   /** Regler 0–100 % je Kanal (Einstellungen) */
-  private vol = { master: 100, fx: 100, music: 100, ambience: 100 };
+  vol: Vol = { master: 100, fx: 100, music: 100, ambience: 100 };
   /** Ton im Hintergrund (Einstellungen): sonst beim Verstecken der Seite anhalten */
   bgAudio = false;
   private lastResume = -Infinity;
   private lastProbe = -Infinity;
-  private noise!: AudioBuffer;
-  private jetGain: GainNode | null = null;
+  noise!: AudioBuffer;
+  // ---- Schleifen ----
+  private loops: Loop[] = [];
+  private jet!: Loop;
+  private hum!: Loop;
+  private edge!: Loop;
+  private height!: Loop;
+  private pad!: Loop;
+  private sw: { l: Loop; pan: StereoPannerNode }[] = [];
+  private bo: { l: Loop; pan: StereoPannerNode }[] = [];
+  private prop!: Loop;
   private windGain: GainNode | null = null;
   private windFilter: BiquadFilterNode | null = null;
-  private humGain: GainNode | null = null;
+  private gust!: GainNode;
+  private padLp!: BiquadFilterNode;
+  private padOsc: OscillatorNode[] = [];
+  private propOsc: OscillatorNode | null = null;
+  private propOsc2: OscillatorNode | null = null;
+  private propFilter: BiquadFilterNode | null = null;
   /** Tonhöhenfaktor neu ausgelöster Effekt-Sounds (Zeitlupe 0,8) */
   private pitch = 1;
   private slow = false;
   private fast = false;
   private windLevel = 0.7;
+  private windApplied = -1;
+  private edgeDist = 99;
+  private heightAbove = 0;
+  private fallSpeed = 0;
   /** Zielwert des Effekt-Tiefpasses (Hz) – auch ohne AudioContext abfragbar (Tests) */
-  fxLowpass = 22050;
+  fxLowpass = LP_OPEN;
   private lastBySource = new Map<string, number>();
+  // ---- Stimmen ----
+  readonly pool = new VoicePool();
+  private sg: GainNode[] = [];
+  private sp: StereoPannerNode[] = [];
+  private ssrc: (AudioBufferSourceNode | null)[] = [];
+  private sbus: (AudioNode | null)[] = [];
+  private sLive: number[] = [];
+  private lastV = new Map<string, number>();
+  private kit: Kit = { c: null as unknown as BaseAudioContext, o: null as unknown as AudioNode, t: 0, z: null as unknown as AudioBuffer, r: Math.random, p: 1 };
+  /** Klang-Bäckerei und gebackene Puffer (beim Offline-Rendern geteilt) */
+  baker: Baker | null = null;
+  bank = new Map<string, Baked>();
+  /** letzte Auslösungen (Debug, K1): Ringpuffer */
+  private log = Array.from({ length: TUNING.audio.voices.log }, () => ({ id: '', variant: -1, cls: 0, t: 0 }));
+  private logN = 0;
+  private fixed = 0;
+  // ---- Musik ----
+  readonly seq = new Sequencer(TUNING.audio.bake.seed);
+  private mg: GainNode[] = [];
+  private msrc: (AudioBufferSourceNode | null)[] = [];
+  private mEnd: number[] = [];
+  private padOn = false;
+  // ---- Mischpult ----
+  private dk: DuckIn = { attack: false, horn: false, impact: false, panel: false, pause: false, slow: false };
+  private dOut = {} as DuckOut;
+  private dLast = [0, 0, 0];
+  private dRet = [1, 1, 0.3];
+  private impactUntil = 0;
+  private paused = false;
+  private pauseT = 0;
+  private gustT = 8;
+  private gustOn = 0;
+  private windPrev = 0.7;
+  private scatT = 12;
+  private scatLast = -1;
+  // ---- Figur, Turm ----
+  private jetOn = false;
+  private jetLowAt = -Infinity;
+  private jetEmptyAt = -Infinity;
+  private starvedAt = -Infinity;
   // ---- M3: Kampf ----
-  /** Effekt-Stimmen (Kampfklänge): Ende (AudioContext-Zeit) und Quellen; Grenze audio.maxVoices */
-  private voices: { end: number; nodes: AudioScheduledSourceNode[] }[] = [];
-  private collect: AudioScheduledSourceNode[] | null = null;
-  /** logischer Zustand (auch ohne AudioContext abfragbar): Trommel aktiv, Horn klingt (Echtzeit-Ende) */
+  /** logischer Zustand (auch ohne AudioContext abfragbar): Trommel aktiv (Sturm), Horn klingt (Echtzeit-Ende) */
   drums = false;
   private drumFade = 0;
-  private drumNext = 0;
-  private drumBeat = 0;
   private hornUntil = 0;
   private clock = 0;
-  private swarmGain: GainNode | null = null;
-  private swarmPan: StereoPannerNode | null = null;
-  private bomberGain: GainNode | null = null;
-  private bomberPan: StereoPannerNode | null = null;
   // ---- M3: Gleiter ----
-  private propOsc: OscillatorNode | null = null;
-  private propOsc2: OscillatorNode | null = null;
-  private propGain: GainNode | null = null;
-  private propFilter: BiquadFilterNode | null = null;
   /** Fahrtwind-Anteil 0..1 (lauter Wind mit Gleiter-Tempo) */
   private flightWind = 0;
   /** M5 4.3: Fahrtwind-Zuschlag (Pegel, 0 = steht) */
   private travelWind = 0;
-  private gunVariant = 0;
   /** Gleiter-Propeller hörbar (Tests) */
   propeller = false;
+  /** M4: Kniff-Rolle in der Nähe (logisch zählbar, auch ohne AudioContext) */
+  chimes = 0;
 
   /** Muss nach einer Nutzerinteraktion aufgerufen werden. */
   start() {
-    if (this.ctx) { void this.ctx.resume(); return; }
+    if (this.actx) { void this.actx.resume(); return; }
     const touch = typeof matchMedia !== 'undefined' && matchMedia('(pointer: coarse)').matches;
     const ctx = new AudioContext({ latencyHint: touch ? 'balanced' : 'interactive' });
+    this.actx = ctx;
+    this.build(ctx);
+    // erster Start einer Sitzung: Heimkehr-Motiv
+    this.seq.motif();
+    // M6 5.2/8.1: Bäckerei erst, wenn der Kontext läuft; Häppchen über requestIdleCallback (Ersatz setTimeout)
+    const ric = (globalThis as { requestIdleCallback?: (f: () => void, o: { timeout: number }) => number }).requestIdleCallback;
+    this.baker = new Baker((frames, rate) => new OfflineAudioContext(1, frames, rate), (f) => { if (ric) ric(f, { timeout: 40 }); else setTimeout(f, 0); });
+    this.bank = this.baker.bank;
+    const go = () => { if (ctx.state === 'running') this.baker!.start(); };
+    ctx.addEventListener('statechange', go);
+    go();
+  }
+
+  /** Graph auf einem (Offline-)Kontext aufbauen */
+  build(ctx: BaseAudioContext) {
     this.ctx = ctx;
-    const B = TUNING.audio.buses, L = TUNING.audio.limiter;
-    // M6 5.1: Quellen → fx (Zeitlupen-Filter) / ui / music / ambience → master → Limiter → Ausgang
+    const A = TUNING.audio, B = A.buses, L = A.limiter, E = A.echo;
+    const G = (v: number, to?: AudioNode | AudioParam) => { const g = ctx.createGain(); g.gain.value = v; if (to) g.connect(to as AudioNode); this.fixed++; return g; };
+    const F = (type: BiquadFilterType, f: number, q: number, to?: AudioNode) => { const n = ctx.createBiquadFilter(); n.type = type; n.frequency.value = f; n.Q.value = q; if (to) n.connect(to); this.fixed++; return n; };
+    const O = (type: OscillatorType, f: number, to?: AudioNode) => { const o = ctx.createOscillator(); o.type = type; o.frequency.value = f; if (to) o.connect(to); o.start(); this.fixed++; return o; };
     this.limiter = ctx.createDynamicsCompressor();
     this.limiter.threshold.value = L.thresholdDb; this.limiter.ratio.value = L.ratio; this.limiter.knee.value = L.knee;
     this.limiter.attack.value = L.attack; this.limiter.release.value = L.release;
     this.limiter.connect(ctx.destination);
-    this.master = ctx.createGain();
-    this.master.gain.value = this.busTarget('master');
-    this.master.connect(this.limiter);
-    this.fxOut = ctx.createGain();
-    this.fxOut.gain.value = this.busTarget('fx');
-    this.fxOut.connect(this.master);
-    this.fxFilter = ctx.createBiquadFilter();
-    this.fxFilter.type = 'lowpass';
-    this.fxFilter.frequency.value = this.fxLowpass;
-    this.fxFilter.Q.value = 0.5;
-    this.fx = ctx.createGain();
-    this.fx.connect(this.fxFilter).connect(this.fxOut);
-    this.ui = ctx.createGain();
-    this.ui.gain.value = B.ui;
-    this.ui.connect(this.fxOut);
-    this.music = ctx.createGain();
-    this.music.gain.value = this.busTarget('music');
-    this.music.connect(this.master);
-    this.ambience = ctx.createGain();
-    this.ambience.gain.value = this.busTarget('ambience');
-    this.ambience.connect(this.master);
-    const len = ctx.sampleRate * 2;
-    this.noise = ctx.createBuffer(1, len, ctx.sampleRate);
-    const d = this.noise.getChannelData(0);
-    for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
+    // Gleichanteil und Tiefstbass (unter dem, was Lautsprecher wiedergeben) vor dem Limiter entfernen
+    this.master = G(this.busTarget('master'), F('highpass', A.dcCut, 0.7, this.limiter));
+    this.fxOut = G(this.busTarget('fx'), this.master);
+    this.fxDuck = G(1, this.fxOut);
+    this.fxFilter = F('lowpass', this.fxLowpass, 0.5, this.fxDuck);
+    this.fx = G(1, this.fxFilter);
+    this.ui = G(B.ui, this.fxDuck);
+    // Echo in der Weite (4.2): Verzögerung mit gefilterter Rückkopplung, zurück in den Effekt-Weg
+    this.echoIn = G(E.send);
+    const dl = ctx.createDelay(1); dl.delayTime.value = E.delay; this.fixed++;
+    const elp = F('lowpass', E.lowpass, 0.5, this.fx);
+    this.echoIn.connect(dl); dl.connect(elp); elp.connect(G(E.feedback, dl));
+    this.fxEcho = G(1, this.fx); this.fxEcho.connect(this.echoIn);
+    this.music = G(this.busTarget('music'), this.master);
+    this.musDuck = G(1, this.music);
+    this.musFilter = F('lowpass', LP_OPEN, 0.5, this.musDuck);
+    this.musIn = G(1, this.musFilter);
+    this.ambience = G(this.busTarget('ambience'), this.master);
+    this.ambDuck = G(1, this.ambience);
+    this.ambIn = G(1, this.ambDuck);
+    this.noise = makeNoise(ctx, (Math.random() * 1e9) | 0);
+    this.kit.c = ctx; this.kit.z = this.noise;
+    const loop = (g: GainNode, out: AudioNode, n: number): Loop => { const l = { g, out, on: true, quiet: 0, v: g.gain.value, n }; g.connect(out); this.loops.push(l); return l; };
+    const src = () => { const s = ctx.createBufferSource(); s.buffer = this.noise; s.loop = true; s.start(); this.fixed++; return s; };
 
-    // Wind: gefiltertes Rauschen, langsam modulierter Filter (lebt, statt zu loopen)
-    const src = this.loopNoise();
-    const bp = ctx.createBiquadFilter(); bp.type = 'bandpass'; bp.frequency.value = 420; bp.Q.value = 0.6;
-    const lfo = ctx.createOscillator(); lfo.frequency.value = 0.07;
-    const lfoGain = ctx.createGain(); lfoGain.gain.value = 260;
-    lfo.connect(lfoGain).connect(bp.frequency); lfo.start();
+    // Wind (6.4): eine Rauschquelle, drei Schichten Lee / Kante / Höhe, gemeinsame Böen-Verstärkung
+    const wn = src();
+    this.gust = G(1, this.ambIn);
+    const bp = F('bandpass', 420, 0.6);
+    const lfo = O('sine', 0.07); lfo.connect(G(260, bp.frequency));
     this.windFilter = bp;
-    this.windGain = ctx.createGain(); this.windGain.gain.value = 0.16;
-    src.connect(bp).connect(this.windGain).connect(this.ambience);
+    this.windGain = G(0.16);
+    wn.connect(bp).connect(this.windGain).connect(this.gust);
+    const W = A.wind;
+    const ebp = F('bandpass', (W.edgeBand[0] + W.edgeBand[1]) / 2, W.edgeQ);
+    O('sine', 0.05).connect(G((W.edgeBand[1] - W.edgeBand[0]) / 2, ebp.frequency));
+    this.edge = loop(G(0), this.gust, 4);
+    wn.connect(ebp).connect(this.edge.g);
+    const hp = F('highpass', 1800, 0.5);
+    this.height = loop(G(0), this.gust, 2);
+    wn.connect(hp).connect(this.height.g);
 
-    // Jetpack: tiefes Rauschen, per Gain an/aus
-    const jsrc = this.loopNoise();
-    const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 700;
-    this.jetGain = ctx.createGain(); this.jetGain.gain.value = 0;
-    jsrc.connect(lp).connect(this.jetGain).connect(this.fx);
+    // Jetpack: Düse (tiefes Rauschen) + Blasebalg-Puls
+    const J = A.jetpack;
+    const pulse = G(1 - J.pulseDepth);
+    O('sine', J.pulseHz).connect(G(J.pulseDepth, pulse.gain));
+    src().connect(F('lowpass', 700, 0.7)).connect(pulse);
+    this.jet = loop(G(0), this.fx, 6);
+    pulse.connect(this.jet.g);
 
-    // Generator-Summen: tiefer Sinus + Oberton, Lautstärke nach Nähe
-    const hum = ctx.createOscillator(); hum.type = 'sine'; hum.frequency.value = 58;
-    const hum2 = ctx.createOscillator(); hum2.type = 'triangle'; hum2.frequency.value = 116.5;
-    const h2g = ctx.createGain(); h2g.gain.value = 0.25;
-    this.humGain = ctx.createGain(); this.humGain.gain.value = 0;
-    hum.connect(this.humGain); hum2.connect(h2g).connect(this.humGain);
-    this.humGain.connect(this.ambience);
-    hum.start(); hum2.start();
+    // Generator-Summen
+    this.hum = loop(G(0), this.ambIn, 4);
+    O('sine', 58, this.hum.g); O('triangle', 116.5).connect(G(0.25, this.hum.g));
 
-    // M3: Schwärmer-Sirren (zwei Sinus 620/655 Hz, Vibrato 9 Hz) und Bomber-Pulsieren (48 Hz, AM 1,5 Hz) – je eine Schleife,
-    // Lautstärke/Stereo nach dem nächsten Gegner des Typs
-    const mkLoop = (freqs: number[], type: OscillatorType, mod: { hz: number; depth: number; target: 'freq' | 'amp' }, lp: number) => {
-      const g = ctx.createGain(); g.gain.value = 0;
-      const pan = ctx.createStereoPanner();
-      const amp = ctx.createGain(); amp.gain.value = mod.target === 'amp' ? 0.6 : 1;
-      const f = ctx.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = lp;
-      const lfo = ctx.createOscillator(); lfo.frequency.value = mod.hz;
-      const lg = ctx.createGain(); lg.gain.value = mod.depth;
-      lfo.connect(lg);
-      if (mod.target === 'amp') lg.connect(amp.gain);
-      for (const fr of freqs) {
-        const o = ctx.createOscillator(); o.type = type; o.frequency.value = fr;
-        if (mod.target === 'freq') lg.connect(o.frequency);
-        o.connect(amp); o.start();
-      }
-      lfo.start();
-      amp.connect(f).connect(g).connect(pan).connect(this.fx);
-      return { g, pan };
+    // Gegner (Feind = kalt): je Typ zwei Schleifen für die zwei nächsten, zweite leicht verstimmt
+    const mk = (freqs: number[], type: OscillatorType, hz: number, depth: number, amp: boolean, lp: number) => {
+      const a = G(amp ? 0.6 : 1), lg = G(depth), pan = ctx.createStereoPanner(), g = G(0);
+      this.fixed++;
+      O('sine', hz).connect(lg);
+      if (amp) lg.connect(a.gain);
+      for (const fr of freqs) { const o = O(type, fr, a); if (!amp) lg.connect(o.frequency); }
+      a.connect(F('lowpass', lp, 0.7)).connect(g);
+      pan.connect(this.fx);
+      return { l: loop(g, pan, 7), pan };
     };
-    const sw = mkLoop([620, 655], 'sine', { hz: 9, depth: 14, target: 'freq' }, 4000);
-    this.swarmGain = sw.g; this.swarmPan = sw.pan;
-    const bo = mkLoop([48, 96.5], 'triangle', { hz: 1.5, depth: 0.4, target: 'amp' }, 400);
-    this.bomberGain = bo.g; this.bomberPan = bo.pan;
+    this.sw = [mk([620, 655], 'sine', 9, 14, false, 4000), mk([603, 641], 'sine', 7.5, 12, false, 3600)];
+    this.bo = [mk([48, 96.5], 'triangle', 1.5, 0.4, true, 400), mk([51, 102], 'triangle', 1.2, 0.4, true, 380)];
 
-    // M3: Gleiter-Propeller – zwei leicht verstimmte Sägezähne durch Tiefpass, Tonhöhe ∝ Geschwindigkeit
-    this.propOsc = ctx.createOscillator(); this.propOsc.type = 'sawtooth'; this.propOsc.frequency.value = 70;
-    this.propOsc2 = ctx.createOscillator(); this.propOsc2.type = 'triangle'; this.propOsc2.frequency.value = 141;
-    this.propFilter = ctx.createBiquadFilter(); this.propFilter.type = 'lowpass'; this.propFilter.frequency.value = 500; this.propFilter.Q.value = 2;
-    const pam = ctx.createGain(); pam.gain.value = 0.7;
-    const plfo = ctx.createOscillator(); plfo.frequency.value = 14;
-    const plg = ctx.createGain(); plg.gain.value = 0.3;
-    plfo.connect(plg).connect(pam.gain); plfo.start();
-    this.propGain = ctx.createGain(); this.propGain.gain.value = 0;
-    this.propOsc.connect(pam); this.propOsc2.connect(pam);
-    pam.connect(this.propFilter).connect(this.propGain).connect(this.fx);
-    this.propOsc.start(); this.propOsc2.start();
+    // Gleiter-Propeller
+    this.propFilter = F('lowpass', 500, 2);
+    const pam = G(0.7);
+    O('sine', 14).connect(G(0.3, pam.gain));
+    this.propOsc = O('sawtooth', 70, pam); this.propOsc2 = O('triangle', 141, pam);
+    this.prop = loop(G(0), this.fx, 6);
+    pam.connect(this.propFilter).connect(this.prop.g);
+
+    // Musik-Teppich (live, langlebig): drei Töne × zwei verstimmte Dreiecke, Tiefpass
+    const P = TUNING.music.pad;
+    this.padLp = F('lowpass', P.calmLp, 0.7);
+    this.pad = loop(G(0), this.musIn, 8);
+    this.padLp.connect(this.pad.g);
+    this.padOsc = [];
+    for (let i = 0; i < 6; i++) { const o = O('triangle', 146.8, this.padLp); o.detune.value = i & 1 ? P.detune : -P.detune; this.padOsc.push(o); }
+
+    // Stimmen-Pool: je Platz Gain → Panorama → Bus (fest, keine Knoten je Auslösung außer der Quelle)
+    for (let i = 0; i < this.pool.slots.length; i++) {
+      const g = ctx.createGain(), p = ctx.createStereoPanner();
+      g.connect(p); p.connect(this.fx);
+      this.sg.push(g); this.sp.push(p); this.ssrc.push(null); this.sbus.push(this.fx); this.sLive.push(0);
+    }
+    for (let i = 0; i < TUNING.music.maxVoices; i++) { this.mg.push(G(0, this.musIn)); this.msrc.push(null); this.mEnd.push(0); }
+    this.fixed -= TUNING.music.maxVoices;
+    this.seq.resync();
+    this.windApplied = -1;
     this.applyTime(0);
   }
 
-  // ---------- M6 Stufe 1: Lautstärken, Busse, Hintergrund ----------
+  // ---------- Lautstärken, Busse, Hintergrund ----------
 
   /** Ziel-Gain eines Busses: Grundpegel × (Regler/100)² (wahrgenommen linear; 0 % = stumm) */
-  private busTarget(bus: 'master' | 'fx' | 'music' | 'ambience'): number {
+  private busTarget(bus: keyof Vol): number {
     const p = this.vol[bus] / 100;
     return TUNING.audio.buses[bus] * p * p;
   }
@@ -196,26 +291,50 @@ export class Sfx {
   busState() {
     const ctx = this.ctx;
     const live = (g: GainNode | undefined, target: number) => (ctx && g ? g.gain.value : target);
+    const db = (g: GainNode | undefined) => (ctx && g ? Math.round(200 * Math.log10(Math.max(1e-6, g.gain.value))) / 10 : 0);
+    const now = ctx ? ctx.currentTime : this.clock;
+    let mv = this.padOn ? 3 : 0;
+    for (const e of this.mEnd) if (e > now) mv++;
+    let nodes = this.fixed;
+    for (const l of this.loops) if (!l.on) nodes -= l.n;
+    for (let i = 0; i < this.pool.slots.length; i++) if (this.pool.slots[i].end > now) nodes += this.ssrc[i] ? 3 : 8;
+    for (const e of this.mEnd) if (e > now) nodes += 2;
     return {
-      ctxState: ctx ? ctx.state : 'none',
+      ctxState: this.actx ? this.actx.state : ctx ? 'offline' : 'none',
       buses: {
         master: live(this.master, this.busTarget('master')), fx: live(this.fxOut, this.busTarget('fx')), ui: live(this.ui, TUNING.audio.buses.ui),
         music: live(this.music, this.busTarget('music')), ambience: live(this.ambience, this.busTarget('ambience')),
       },
       targets: { master: this.busTarget('master'), fx: this.busTarget('fx'), music: this.busTarget('music'), ambience: this.busTarget('ambience') },
+      duck: { music: db(this.musDuck), ambience: db(this.ambDuck), fx: db(this.fxDuck) },
+      filters: { fx: this.fxLowpass, music: this.slow ? TUNING.audio.slowMusic.lowpass : LP_OPEN },
+      music: { state: this.seq.state as MusicState, voices: mv, bar: this.seq.bar, mode: this.seq.mode },
+      nodes,
+      voicesByClass: this.pool.byClass(now, [0, 0, 0, 0]),
+      bake: this.baker ? { done: this.baker.done, seconds: this.baker.seconds, ms: this.baker.ms, maxMs: this.baker.maxMs, wall: this.baker.wall, n: this.baker.bank.size } : { done: false, seconds: 0, ms: 0, maxMs: 0, wall: 0, n: 0 },
+      lastSounds: this.lastSounds(),
+      loops: this.loops.filter((l) => l.on).length,
     };
+  }
+
+  /** letzte Auslösungen, älteste zuerst */
+  lastSounds() {
+    const n = Math.min(this.logN, this.log.length), out = [];
+    for (let i = this.logN - n; i < this.logN; i++) out.push({ ...this.log[i % this.log.length] });
+    return out;
   }
 
   /** M6 8.2: Seite versteckt → anhalten (außer „Ton im Hintergrund“); sichtbar und Spiel läuft → fortsetzen */
   setHidden(hidden: boolean, running: boolean) {
-    const ctx = this.ctx; if (!ctx) return;
+    const ctx = this.actx; if (!ctx) return;
     if (hidden) { if (!this.bgAudio && ctx.state === 'running') void ctx.suspend(); }
     else if (running && ctx.state !== 'running') void ctx.resume();
   }
 
   /** M6 8.1: nach einer Geste – gesperrter/unterbrochener Context versucht resume() (höchstens alle resumeRetry s) */
   unlock() {
-    const ctx = this.ctx; if (!ctx || ctx.state === 'running') return;
+    this.pauseT = 0;
+    const ctx = this.actx; if (!ctx || ctx.state === 'running') return;
     if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
     const now = performance.now() / 1000;
     if (now - this.lastResume < TUNING.audio.resumeRetry) return;
@@ -224,46 +343,43 @@ export class Sfx {
   }
 
   /** M6 7.3: Probe-Klang auf genau diesem Bus beim Verschieben eines Reglers (höchstens alle previewInterval s) */
-  probe(bus: 'master' | 'fx' | 'music' | 'ambience') {
-    const ctx = this.ctx; if (!ctx) return;
+  probe(bus: keyof Vol) {
+    if (!this.ctx) return;
     const now = performance.now() / 1000;
     if (now - this.lastProbe < TUNING.audio.previewInterval) return;
     this.lastProbe = now;
-    const t = ctx.currentTime;
-    if (bus === 'music') {
-      // kurzer Zupfton (D)
-      this.tone(this.music, t, 'triangle', 293.7, 293.7, 0.45, 0.25, 0.003);
-      this.tone(this.music, t, 'sine', 587.3, 587.3, 0.25, 0.08, 0.003);
-    } else if (bus === 'ambience') {
-      this.noiseBurst(this.ambience, t, 0.6, 'bandpass', 380, 760, 0.8, 0.5);
-    } else {
-      // Holzklick
-      this.noiseBurst(this.ui, t, 0.04, 'bandpass', 1800, 1200, 4, 0.35);
-      this.tone(this.ui, t, 'triangle', 420, 380, 0.05, 0.12);
-    }
+    if (bus === 'music') this.play('probe');
+    else if (bus === 'ambience') this.play('gust');
+    else this.play('click', 1, 0, 0, 1, -1, 0);
   }
 
-  private loopNoise() {
-    const s = this.ctx!.createBufferSource();
-    s.buffer = this.noise; s.loop = true; s.start();
-    return s;
+  /** Pause (7.3: Musik/Ambiente −6 dB, nach 30 s Ton anhalten) und Tafeln/Einstellungen (Effekte −10 dB) */
+  setPaused(paused: boolean, panel: boolean) {
+    if (!paused && this.paused) this.pauseT = 0;
+    this.paused = paused; this.dk.pause = paused; this.dk.panel = panel;
   }
 
-  /** Zeitstufe für den Klang: Zeitlupe → Tiefpass 2200 Hz (Rampe 0,12 s), Tonhöhe 0,8, Wind −3 dB. */
+  // ---------- Zeit ----------
+
+  /** Zeitstufe für den Klang: Zeitlupe → Tiefpass 2200 Hz (Rampe 0,12 s), Tonhöhe 0,8, Wind −3 dB, Musik 1400 Hz −3 dB. */
   setTimeStep(step: 'slow' | 'normal' | 'fast') {
     const slow = step === 'slow', fast = step === 'fast';
     if (slow === this.slow && fast === this.fast) return;
     this.slow = slow; this.fast = fast;
     this.pitch = slow ? TUNING.time.slowPitch : 1;
-    this.fxLowpass = slow ? TUNING.time.slowLowpassHz : 22050;
+    this.fxLowpass = slow ? TUNING.time.slowLowpassHz : LP_OPEN;
+    this.dk.slow = slow; this.seq.slow = slow;
     this.applyTime(TUNING.time.rampTime);
   }
 
   private applyTime(ramp: number) {
     const ctx = this.ctx; if (!ctx) return;
-    const t = ctx.currentTime;
+    const t = ctx.currentTime, tc = Math.max(0.001, ramp / 3);
     this.fxFilter.frequency.cancelScheduledValues(t);
-    this.fxFilter.frequency.setTargetAtTime(this.fxLowpass, t, Math.max(0.001, ramp / 3));
+    this.fxFilter.frequency.setTargetAtTime(this.fxLowpass, t, tc);
+    this.musFilter.frequency.cancelScheduledValues(t);
+    this.musFilter.frequency.setTargetAtTime(this.slow ? TUNING.audio.slowMusic.lowpass : LP_OPEN, t, tc);
+    this.windApplied = -1;
     this.setWind(this.windLevel);
   }
 
@@ -277,275 +393,191 @@ export class Sfx {
     return true;
   }
 
-  setJetpack(on: boolean) {
-    if (!this.ctx || !this.jetGain) return;
-    this.jetGain.gain.setTargetAtTime(on ? 0.35 : 0, this.ctx.currentTime, 0.06);
+  // ---------- Stimmen ----------
+
+  private record(id: string, variant: number, cls: number) {
+    const e = this.log[this.logN++ % this.log.length];
+    e.id = id; e.variant = variant; e.cls = cls; e.t = Math.round(this.clock * 1000) / 1000;
   }
 
-  /** Wind-Ambiente folgt wind(t) (0,4 … 1,0): lauter und heller. */
-  setWind(wind: number) {
-    this.windLevel = wind;
-    if (!this.ctx || !this.windGain) return;
-    const A = TUNING.audio, W = TUNING.wind;
-    const k = Math.max(0, Math.min(1, (wind - W.min) / (W.max - W.min)));
-    let g = A.windGainMin + (A.windGainMax - A.windGainMin) * k;
-    // Gleiter: Fahrtwind wird mit dem Tempo lauter und heller
-    g += this.flightWind * A.gliderWindGain;
-    g += this.travelWind;
-    if (this.slow) g *= Math.pow(10, A.slowWindDb / 20);
-    this.windGain.gain.setTargetAtTime(g, this.ctx.currentTime, 0.5);
-    this.windFilter?.frequency.setTargetAtTime(360 + 200 * k + 700 * this.flightWind, this.ctx.currentTime, 0.8);
+  private busNode(b: Bus, echo: boolean): AudioNode {
+    return b === 'fx' ? (echo ? this.fxEcho : this.fx) : b === 'ui' ? this.ui : b === 'amb' ? this.ambIn : b === 'mus' ? this.musIn : this.fxOut;
   }
 
-  /** Generator-Summen 0..1 (Nähe). */
-  setHum(level: number) {
-    if (!this.ctx || !this.humGain) return;
-    this.humGain.gain.setTargetAtTime(0.05 * level, this.ctx.currentTime, 0.3);
-  }
-
-  // ---------- Bausteine ----------
-
-  private noiseBurst(bus: AudioNode, t: number, dur: number, type: BiquadFilterType, f0: number, f1: number, q: number, gain: number) {
-    const ctx = this.ctx!;
-    const n = ctx.createBufferSource(); n.buffer = this.noise;
-    const f = ctx.createBiquadFilter(); f.type = type; f.Q.value = q;
-    f.frequency.setValueAtTime(f0, t); f.frequency.exponentialRampToValueAtTime(Math.max(20, f1), t + dur);
-    const g = ctx.createGain(); g.gain.setValueAtTime(gain, t); g.gain.exponentialRampToValueAtTime(0.0008, t + dur);
-    n.connect(f).connect(g).connect(bus); n.start(t, Math.random()); n.stop(t + dur + 0.02);
-    this.collect?.push(n);
-  }
-
-  private tone(bus: AudioNode, t: number, type: OscillatorType, f0: number, f1: number, dur: number, gain: number, attack = 0.002) {
-    const ctx = this.ctx!;
-    const o = ctx.createOscillator(); o.type = type;
-    o.frequency.setValueAtTime(f0, t); if (f1 !== f0) o.frequency.exponentialRampToValueAtTime(Math.max(20, f1), t + dur);
-    const g = ctx.createGain(); g.gain.setValueAtTime(0.0001, t); g.gain.linearRampToValueAtTime(gain, t + attack); g.gain.exponentialRampToValueAtTime(0.0008, t + dur);
-    o.connect(g).connect(bus); o.start(t); o.stop(t + dur + 0.02);
-    this.collect?.push(o);
-  }
-
-  /** Räumliche Lautstärke (linear bis 0 bei range) und Stereo-Position → Ziel-Knoten. */
-  private spatial(dist: number, pan: number, range: number, out: AudioNode = this.fx): AudioNode | null {
-    if (dist > range) return null;
-    const ctx = this.ctx!;
-    const g = ctx.createGain();
-    const k = 1 - dist / range;
-    g.gain.value = 0.15 + 0.85 * k * k;
-    const p = ctx.createStereoPanner(); p.pan.value = Math.max(-1, Math.min(1, pan));
-    g.connect(p).connect(out);
-    setTimeout(() => { g.disconnect(); p.disconnect(); }, 1500);
-    return g;
-  }
-
-  // ---------- M1 ----------
-
-  shot() {
-    const ctx = this.ctx; if (!ctx || !this.gate('shot')) return;
-    const t = ctx.currentTime;
-    const pitch = (0.85 + Math.random() * 0.3) * this.pitch; // Variation gegen Monotonie
-    const n = ctx.createBufferSource(); n.buffer = this.noise; n.playbackRate.value = pitch;
-    const f = ctx.createBiquadFilter(); f.type = 'lowpass'; f.frequency.setValueAtTime(3200 * pitch, t); f.frequency.exponentialRampToValueAtTime(300, t + 0.15);
-    const g = ctx.createGain(); g.gain.setValueAtTime(0.5, t); g.gain.exponentialRampToValueAtTime(0.001, t + 0.18);
-    n.connect(f).connect(g).connect(this.fx); n.start(t, Math.random()); n.stop(t + 0.2);
-    this.tone(this.fx, t, 'sine', 140 * pitch, 45, 0.14, 0.6);
-  }
-
-  hit() {
-    const ctx = this.ctx; if (!ctx) return;
-    const t = ctx.currentTime, p = this.pitch;
-    this.tone(this.fx, t, 'triangle', 520 * p, 880 * p, 0.35, 0.25);
-    this.noiseBurst(this.fx, t, 0.5, 'lowpass', 900 * p, 400, 0.7, 0.5);
-  }
-
-  click() {
-    const ctx = this.ctx; if (!ctx) return;
-    this.tone(this.ui, ctx.currentTime, 'square', 220, 220, 0.06, 0.08);
-  }
-
-  // ---------- M2: Bau ----------
-
-  /** Hammerschlag: Rausch-Burst Bandpass 900–1400 Hz + Sinus-„Tock“ 180 Hz, 60 ms, Tonhöhe ± 12 %. Räumlich. */
-  hammer(source: number, dist: number, pan: number) {
-    const ctx = this.ctx; if (!ctx || !this.gate('hammer' + source)) return;
-    const bus = this.spatial(dist, pan, TUNING.audio.hammerRange); if (!bus) return;
-    const t = ctx.currentTime;
-    const v = (1 + (Math.random() * 2 - 1) * 0.12) * this.pitch;
-    const bp = 900 + Math.random() * 500;
-    this.noiseBurst(bus, t, 0.06, 'bandpass', bp * v, bp * v * 0.8, 3, 0.55);
-    this.tone(bus, t, 'sine', 180 * v, 150 * v, 0.07, 0.5);
-  }
-
-  /** Bau fertig: kleine Glocke, 3 Sinus 1 : 2,76 : 5,4, leise, 1,2 s. */
-  bell() {
-    const ctx = this.ctx; if (!ctx || !this.gate('bell')) return;
-    const t = ctx.currentTime, f = TUNING.audio.bellHz * this.pitch, d = TUNING.audio.bellDecay;
-    this.tone(this.fx, t, 'sine', f, f, d, 0.16, 0.004);
-    this.tone(this.fx, t, 'sine', f * 2.76, f * 2.76, d * 0.6, 0.06, 0.004);
-    this.tone(this.fx, t, 'sine', f * 5.4, f * 5.4, d * 0.35, 0.03, 0.004);
-  }
-
-  /** Abriss: Holzknacken + 3–5 fallende Bretter-Tocks. */
-  demolish(dist: number, pan: number) {
-    const ctx = this.ctx; if (!ctx || !this.gate('demolish')) return;
-    const bus = this.spatial(dist, pan, TUNING.audio.hammerRange * 1.5); if (!bus) return;
-    const t = ctx.currentTime, p = this.pitch;
-    this.noiseBurst(bus, t, 0.25, 'highpass', 4000 * p, 300, 0.9, 0.5);
-    const n = 3 + Math.floor(Math.random() * 3);
-    for (let i = 0; i < n; i++) {
-      const tt = t + 0.18 + i * (0.12 + Math.random() * 0.1);
-      this.tone(bus, tt, 'sine', (240 - i * 25) * p * (0.9 + Math.random() * 0.2), 120 * p, 0.09, 0.35);
-      this.noiseBurst(bus, tt, 0.05, 'bandpass', 1100 * p, 800, 2, 0.25);
+  /**
+   * Klang auslösen (5.3): gebacken (Variante ohne Wiederholung, Zufall auf Tonhöhe/Pegel) oder live (Rezept). Stimme aus dem
+   * Pool nach Klasse; gleiche Art innerhalb mergeWindow wird zusammengefasst. v ≥ 0 erzwingt die Variante bzw. ist der
+   * Parameter eines Live-Rezepts. Rückgabe: Platz oder −1.
+   */
+  play(id: string, gain = 1, pan = 0, delay = 0, rate = 1, cls = -1, v = -1, bus?: Bus): number {
+    const rc = R[id]; if (!rc) return -1;
+    const c = cls < 0 ? rc.c : cls, b = bus ?? rc.b, bk = this.bank.get(id);
+    if (bk && v < 0) { v = pickVariant(bk.n, this.lastV.get(id) ?? -1, Math.random()); this.lastV.set(id, v); }
+    else if (bk) v = Math.min(v, bk.n - 1);
+    this.record(id, v, c);
+    const ctx = this.ctx; if (!ctx) return -1;
+    const now = ctx.currentTime, V = TUNING.audio.variation;
+    let p = (b === 'fx' ? this.pitch : 1) * rate;
+    if (bk && bk.n > 1 && b !== 'mus') { p *= 1 + (Math.random() * 2 - 1) * V.pitch; gain *= dbToGain((Math.random() * 2 - 1) * V.gainDb); }
+    const dur = (bk ? bk.len : rc.l) / p + delay;
+    const k = this.pool.alloc(now, c, id, gain, dur, this.clock);
+    if (k === MERGE) {
+      const m = this.pool.merged, s = this.pool.slots[m];
+      s.boost += TUNING.audio.voices.mergeDbStep;
+      this.sg[m].gain.setValueAtTime(s.level * dbToGain(s.boost), now);
+      return m;
     }
-  }
-
-  /** Zerstörung: wie Abriss, lauter. */
-  destroyed(dist: number, pan: number) { this.demolish(dist * 0.6, pan); }
-
-  /** Reparatur läuft: leises Feilen. */
-  file(source: number, dist: number, pan: number) {
-    const ctx = this.ctx; if (!ctx || !this.gate('file' + source)) return;
-    const bus = this.spatial(dist, pan, TUNING.audio.hammerRange); if (!bus) return;
-    this.noiseBurst(bus, ctx.currentTime, 0.18, 'bandpass', 3500 * this.pitch, 2500 * this.pitch, 4, 0.18);
-  }
-
-  /** Windrad knarzt (Holz). */
-  creak(dist: number, pan: number) {
-    const ctx = this.ctx; if (!ctx || !this.gate('creak')) return;
-    const bus = this.spatial(dist, pan, TUNING.audio.creakRange, this.ambience); if (!bus) return;
-    const t = ctx.currentTime, p = this.pitch * (0.9 + Math.random() * 0.2);
-    const o = ctx.createOscillator(); o.type = 'sawtooth';
-    o.frequency.setValueAtTime(95 * p, t); o.frequency.linearRampToValueAtTime(70 * p, t + 0.35);
-    const f = ctx.createBiquadFilter(); f.type = 'bandpass'; f.frequency.value = 600 * p; f.Q.value = 6;
-    const g = ctx.createGain(); g.gain.setValueAtTime(0.0001, t); g.gain.linearRampToValueAtTime(0.07, t + 0.08); g.gain.exponentialRampToValueAtTime(0.0008, t + 0.4);
-    o.connect(f).connect(g).connect(bus); o.start(t); o.stop(t + 0.42);
-  }
-
-  /** Relikt gefunden: Kristall = Glasglöckchen (zwei hohe, leicht verstimmte Sinus); Glut = Knistern + warmer Ton. */
-  relic(glut: boolean) {
-    const ctx = this.ctx; if (!ctx) return;
-    const t = ctx.currentTime, p = this.pitch;
-    if (!glut) {
-      this.tone(this.fx, t, 'sine', 2093 * p, 2093 * p, 0.9, 0.12, 0.003);
-      this.tone(this.fx, t + 0.01, 'sine', 2107 * p, 2107 * p, 0.8, 0.1, 0.003);
-      this.tone(this.fx, t + 0.12, 'sine', 3136 * p, 3136 * p, 0.6, 0.06, 0.003);
+    if (k === DROP) return -1;
+    if (this.pool.victim >= 0) this.cull(this.pool.victim, now);
+    const g = this.sg[k], out = this.busNode(b, !!rc.e);
+    g.gain.cancelScheduledValues(now);
+    g.gain.setValueAtTime(gain, now);
+    this.sp[k].pan.setValueAtTime(Math.max(-1, Math.min(1, pan)), now);
+    if (this.sbus[k] !== out) { this.sp[k].disconnect(); this.sp[k].connect(out); this.sbus[k] = out; }
+    const t = now + delay;
+    if (bk) {
+      const s = ctx.createBufferSource();
+      s.buffer = bk.buf; s.playbackRate.value = p; s.connect(g); s.start(t, v * bk.len, bk.len);
+      this.ssrc[k] = s;
     } else {
-      for (let i = 0; i < 9; i++) this.noiseBurst(this.fx, t + Math.random() * 0.5, 0.015, 'highpass', 2500 * p, 2000, 1, 0.3);
-      this.tone(this.fx, t, 'triangle', 196 * p, 180 * p, 0.8, 0.18, 0.05);
+      const kit = this.kit;
+      kit.o = g; kit.t = t; kit.p = p;
+      rc.f(kit, v < 0 ? 0 : v);
+      this.ssrc[k] = null; this.sLive[k] = now + dur;
     }
+    return k;
   }
 
-  // ---------- M2: UI (hölzern, warm, kurz; unverändert in Zeitlupe) ----------
-
-  /** Bauansicht öffnen: Papierrascheln + leiser Aufwärts-Sweep. */
-  paper() {
-    const ctx = this.ctx; if (!ctx) return;
-    const t = ctx.currentTime;
-    this.noiseBurst(this.ui, t, 0.3, 'bandpass', 2600, 5200, 1.2, 0.18);
-    this.tone(this.ui, t, 'sine', 330, 660, 0.3, 0.05, 0.05);
+  /** verdrängte Stimme in cullFade ausblenden (Live-Stimmen bleiben bis zu ihrem Ende belegt) */
+  private cull(i: number, now: number) {
+    const f = TUNING.audio.voices.cullFade, g = this.sg[i].gain, s = this.ssrc[i];
+    g.cancelScheduledValues(now); g.setValueAtTime(g.value, now); g.linearRampToValueAtTime(0, now + f - 0.002);
+    if (s) { try { s.stop(now + f); } catch { /* schon beendet */ } this.ssrc[i] = null; }
+    else this.pool.slots[i].end = Math.max(this.pool.slots[i].end, this.sLive[i]);
   }
 
-  /** Sockel-/Zeilenwechsel: sehr kurzer Tick (2 kHz, 10 ms). */
-  tick() {
-    const ctx = this.ctx; if (!ctx) return;
-    this.tone(this.ui, ctx.currentTime, 'sine', 2000, 2000, 0.012, 0.08, 0.001);
-  }
-
-  /** M3.1: Vorrang umgeschaltet – Schalthebel-Klack (Holz + Metallzunge). */
-  leverClack() {
-    const ctx = this.ctx; if (!ctx) return;
-    const t = ctx.currentTime;
-    this.noiseBurst(this.ui, t, 0.05, 'bandpass', 2600, 1800, 3, 0.35);
-    this.tone(this.ui, t + 0.035, 'triangle', 420, 300, 0.08, 0.22);
-  }
-
-  /** M3.1: Vorwarnung – leises Holzklöppel-Ticken (ein Schlag). */
-  warnTick() {
-    const ctx = this.ctx; if (!ctx) return;
-    const t = ctx.currentTime;
-    this.tone(this.ui, t, 'sine', 1150, 900, 0.035, 0.07, 0.001);
-    this.noiseBurst(this.ui, t, 0.02, 'bandpass', 1800, 1500, 4, 0.06);
-  }
-
-  /** M3.1: Kreis gedrosselt (fallend) bzw. erholt (steigend) – zwei Messingtöne, Tonhöhe je Kreis (0, 1, 2). */
-  throttle(circle: number, down: boolean) {
-    const ctx = this.ctx; if (!ctx) return;
-    const t = ctx.currentTime, base = TUNING.audio.throttleHz[circle] ?? 440;
-    const a = down ? base : base * 0.75, b = down ? base * 0.75 : base;
-    for (const [i, f] of [[0, a], [1, b]] as const) {
-      const ti = t + i * 0.16;
-      this.tone(this.ui, ti, 'triangle', f, f, 0.22, 0.13, 0.004);
-      this.tone(this.ui, ti, 'sine', f * 2.01, f * 2.01, 0.14, 0.04, 0.004);
-    }
-  }
-
-  /** Bestätigen: satter „Thunk“. */
-  thunk() {
-    const ctx = this.ctx; if (!ctx) return;
-    const t = ctx.currentTime;
-    this.tone(this.ui, t, 'sine', 150, 70, 0.18, 0.5);
-    this.noiseBurst(this.ui, t, 0.07, 'lowpass', 1400, 300, 0.7, 0.3);
-  }
-
-  /** Verweigert: dumpfes Doppelklopfen. */
-  deny() {
-    const ctx = this.ctx; if (!ctx) return;
-    const t = ctx.currentTime;
-    for (const dt of [0, 0.11]) {
-      this.tone(this.ui, t + dt, 'sine', 120, 95, 0.08, 0.35);
-      this.noiseBurst(this.ui, t + dt, 0.04, 'lowpass', 700, 300, 0.7, 0.2);
-    }
-  }
-
-  /** Relikt ablegen: weiches „Plopp“. */
-  plop() {
-    const ctx = this.ctx; if (!ctx) return;
-    this.tone(this.ui, ctx.currentTime, 'sine', 520, 180, 0.12, 0.25);
-  }
-
-  /** Gebäudemenü öffnen: weicher Holzklick. */
-  woodClick() {
-    const ctx = this.ctx; if (!ctx) return;
-    const t = ctx.currentTime;
-    this.noiseBurst(this.ui, t, 0.04, 'bandpass', 1800, 1200, 4, 0.35);
-    this.tone(this.ui, t, 'triangle', 420, 380, 0.05, 0.12);
-  }
-
-  /** Zeit: Zeitlupe = Ausatmen (abwärts gleitender Rauschfilter), Schnell = Aufziehen (Uhrwerk-Ticks), Normal = leiser Tick. */
-  timeChange(step: 'slow' | 'normal' | 'fast') {
-    const ctx = this.ctx; if (!ctx) return;
-    const t = ctx.currentTime;
-    if (step === 'slow') this.noiseBurst(this.ui, t, 0.5, 'lowpass', 3200, 260, 1.5, 0.25);
-    else if (step === 'fast') for (let i = 0; i < 5; i++) this.tone(this.ui, t + i * 0.055, 'square', 1800 + i * 160, 1800 + i * 160, 0.015, 0.05, 0.001);
-    else this.tick();
-  }
-
-  // ---------- M3: Kampf (Spezifikation 8.2) ----------
-
-  /** Kampfklang als Effekt-Stimme: höchstens audio.maxVoices gleichzeitig, die älteste wird verworfen. */
-  private voice(dur: number, play: () => void) {
-    const ctx = this.ctx; if (!ctx) return;
-    this.pruneVoices();
-    while (this.voices.length >= TUNING.audio.maxVoices) {
-      const v = this.voices.shift()!;
-      for (const n of v.nodes) { try { n.stop(); } catch { /* schon gestoppt */ } }
-    }
-    this.collect = [];
-    play();
-    this.voices.push({ end: ctx.currentTime + dur, nodes: this.collect });
-    this.collect = null;
-  }
-  private pruneVoices() {
-    const t = this.ctx ? this.ctx.currentTime : 0;
-    let w = 0;
-    for (const v of this.voices) if (v.end > t) this.voices[w++] = v;
-    this.voices.length = w;
-  }
-  /** aktive Effekt-Stimmen (Kampf) */
-  get voiceCount() { this.pruneVoices(); return this.voices.length; }
+  /** aktive Effekt-Stimmen */
+  get voiceCount() { return this.ctx ? this.pool.count(this.ctx.currentTime) : 0; }
   /** Signalhorn klingt gerade (Echtzeit) */
   get horn() { return this.clock < this.hornUntil; }
 
-  /** Echtzeit fortschreiben: Trommel-Planung (Vorlauf 0,2 s) und Ausklang. */
+  /** Lautstärke nach Entfernung (linear-quadratisch bis 0 bei range); −1 = außer Hörweite */
+  private att(dist: number, range: number): number {
+    if (dist > range) return -1;
+    const k = 1 - dist / range;
+    return 0.15 + 0.85 * k * k;
+  }
+  private at(id: string, dist: number, pan: number, range: number, gain = 1, cls = -1) {
+    const a = this.att(dist, range);
+    if (a >= 0) this.play(id, a * gain, pan, 0, 1, cls);
+  }
+
+  // ---------- Schleifen ----------
+
+  private lv(l: Loop, v: number, tc: number) {
+    const ctx = this.ctx; if (!ctx) return;
+    if (Math.abs(v - l.v) < 1e-4) return;
+    l.v = v;
+    if (v > 1e-4 && !l.on) { l.g.connect(l.out); l.on = true; }
+    l.g.gain.setTargetAtTime(v, ctx.currentTime, tc);
+  }
+
+  setJetpack(on: boolean, fuel = 1) {
+    if (on !== this.jetOn) { this.jetOn = on; this.play(on ? 'jetOn' : 'jetOff'); }
+    const J = TUNING.audio.jetpack;
+    if (on && fuel < J.lowFuel && this.clock - this.jetLowAt >= J.lowEvery) { this.jetLowAt = this.clock; this.play('jetLow'); }
+    if (this.jet) this.lv(this.jet, on ? 0.35 : 0, 0.06);
+  }
+  /** Sprung gehalten, aber leer: Stottern */
+  jetEmpty() {
+    if (this.clock - this.jetEmptyAt < TUNING.audio.jetpack.emptyEvery) return;
+    this.jetEmptyAt = this.clock;
+    this.play('jetEmpty');
+  }
+
+  /** Wind-Ambiente folgt wind(t) (0,4 … 1,0): lauter und heller; Fahrtwind teils in die Höhen-Schicht. */
+  setWind(wind: number) {
+    this.windLevel = wind;
+    const ctx = this.ctx; if (!ctx || !this.windGain) return;
+    const A = TUNING.audio, W = TUNING.wind, H = A.wind;
+    const k = Math.max(0, Math.min(1, (wind - W.min) / (W.max - W.min)));
+    const fw = this.flightWind * A.gliderWindGain + this.travelWind;
+    const sl = this.slow ? dbToGain(A.slowWindDb) : 1;
+    const lee = (A.windGainMin + (A.windGainMax - A.windGainMin) * k + fw * (1 - H.flightShare)) * sl;
+    const key = lee + this.edgeDist * 1e-3 + this.heightAbove * 1e-4 + this.fallSpeed * 1e-5 + this.gustOn;
+    if (Math.abs(key - this.windApplied) < 2e-4) return;
+    this.windApplied = key;
+    const t = ctx.currentTime;
+    this.windGain.gain.setTargetAtTime(lee, t, 0.5);
+    this.windFilter!.frequency.setTargetAtTime(360 + 200 * k + 700 * this.flightWind + (this.gustOn ? H.gustBright : 0), t, 0.8);
+    const e = Math.max(0, Math.min(1, 1 - this.edgeDist / H.edgeDist)) * (0.4 + 0.6 * k) * H.edgeGain * sl;
+    const h = Math.max(0, Math.min(1, Math.max(this.heightAbove / H.heightFull, this.fallSpeed / H.fallFull))) * H.heightGain;
+    this.lv(this.edge, e, 0.6);
+    this.lv(this.height, (h + fw * H.flightShare) * sl, 0.5);
+  }
+
+  /** Lage der Hörposition: Abstand zum Inselrand (m), Höhe über dem Boden (m), Fallgeschwindigkeit (m/s, ≥ 0) */
+  setWindPos(edgeDist: number, height: number, fall: number) {
+    const q = (x: number, s: number) => Math.round(x * s) / s;
+    this.edgeDist = q(Math.max(0, edgeDist), 4); this.heightAbove = q(Math.max(0, height), 2); this.fallSpeed = q(Math.max(0, fall), 1);
+    this.setWind(this.windLevel);
+  }
+
+  /** Generator-Summen 0..1 (Nähe). */
+  setHum(level: number) { if (this.hum) this.lv(this.hum, 0.05 * level, 0.3); }
+
+  // ---------- M1/M2 ----------
+
+  shot() { if (this.gate('shot')) this.play('shot'); }
+  /** Automatik-Schuss: eigene, leisere Stimme (Klasse 3) */
+  autoShot(dist: number, pan: number) { if (this.gate('autoShot')) this.at('autoShot', dist, pan, TUNING.audio.hammerRange * 2); }
+  hit() { this.play('hit'); }
+  click() { this.play('click', 0.8); }
+  woodClick() { this.play('click'); }
+  hammer(source: number, dist: number, pan: number) { if (this.gate('hammer' + source)) this.at('hammer', dist, pan, TUNING.audio.hammerRange); }
+  bell() { if (this.gate('bell')) this.play('bell'); }
+  demolish(dist: number, pan: number) { if (this.gate('demolish')) this.at('demolish', dist, pan, TUNING.audio.hammerRange * 1.5); }
+  /** Zerstörung: wie Abriss, lauter. */
+  destroyed(dist: number, pan: number) { this.demolish(dist * 0.6, pan); }
+  file(source: number, dist: number, pan: number) { if (this.gate('file' + source)) this.at('file', dist, pan, TUNING.audio.hammerRange); }
+  creak(dist: number, pan: number) { if (this.gate('creak')) this.at('creak', dist, pan, TUNING.audio.creakRange); }
+  relic(glut: boolean) { this.play('relic', 1, 0, 0, 1, -1, glut ? 1 : 0); }
+  paper() { this.play('paper'); }
+  tick() { this.play('tick'); }
+  leverClack() { this.play('lever'); }
+  warnTick() { this.play('warnTick'); }
+  throttle(circle: number, down: boolean) { this.play('throttle', 1, 0, 0, 1, -1, circle * 2 + (down ? 1 : 0)); }
+  thunk() { this.play('thunk'); }
+  deny() { this.play('deny'); }
+  plop() { this.play('plop'); }
+  timeChange(step: 'slow' | 'normal' | 'fast') { this.play('time', 1, 0, 0, 1, -1, step === 'slow' ? 0 : step === 'fast' ? 2 : 1); }
+  /** Baubeginn: Holz setzt auf */
+  buildStart(dist: number, pan: number) { this.at('buildStart', dist, pan, TUNING.audio.hammerRange); }
+
+  // ---------- Figur ----------
+  /** Schritt: 0 Gras, 1 Holz, 2 Fels */
+  step(mat: number) { if (this.gate('step')) this.play(mat === 1 ? 'stepW' : mat === 2 ? 'stepR' : 'stepG', TUNING.audio.footsteps.gain); }
+  land(hard: boolean) { this.play('land', hard ? 1 : 0.5, 0, 0, hard ? 0.85 : 1.1); }
+  jump() { this.play('jump'); }
+  fall() { this.play('fall'); }
+  reentry() { this.play('reentry'); }
+
+  // ---------- Energie, Turm ----------
+  /** Speicher leer (lull = false) bzw. Flaute (true) */
+  energyEmpty(lull: boolean) { this.play('empty', 1, 0, 0, 1, -1, lull ? 1 : 0); }
+  domeFall() { this.play('domeFall'); }
+  starved() {
+    if (this.clock - this.starvedAt < 1 / TUNING.audio.starvedClickRate) return;
+    this.starvedAt = this.clock;
+    this.play('starved');
+  }
+  overheat() { this.play('overheat'); }
+  turretReady() { this.play('ready'); }
+  mount() { this.play('mount'); }
+
+  // ---------- M3: Kampf, Musik ----------
+
+  /** Echtzeit fortschreiben: Trommel-Ausklang, Musik-Planung, Ducking, Böen, Streuklänge, stille Schleifen abtrennen. */
   update(realDt: number) {
     this.clock += realDt;
     const A = TUNING.audio;
@@ -553,119 +585,252 @@ export class Sfx {
       this.drumFade -= realDt;
       if (this.drumFade <= 0) { this.drumFade = 0; this.drums = false; }
     }
-    const ctx = this.ctx;
-    if (!ctx || !this.drums) return;
-    const beat = 60 / A.drumBpm;
-    if (this.drumNext < ctx.currentTime) this.drumNext = ctx.currentTime + 0.05;
-    while (this.drumNext < ctx.currentTime + 0.2) {
-      const accent = this.drumBeat % A.drumAccentEvery === 0;
-      const fade = this.drumFade > 0 ? this.drumFade / A.drumFadeOut : 1;
-      this.drumHit(this.drumNext, A.drumGain * fade * (accent ? 1.4 : 1));
-      this.drumNext += beat;
-      this.drumBeat++;
+    const ctx = this.ctx, act = this.actx;
+    // Pause: nach suspendAfterPause s ohne Eingabe Ton anhalten (Akku); Fortsetzen über start()/unlock()
+    if (this.paused) {
+      this.pauseT += realDt;
+      if (act && this.pauseT > A.suspendAfterPause && act.state === 'running') void act.suspend();
+    }
+    if (!ctx) { this.seq.advance(this.clock, TUNING.music.lookahead, NOOP); return; }
+    const now = ctx.currentTime;
+    if (act && act.state !== 'running') return;
+    this.seq.advance(now, TUNING.music.lookahead, this.onNote);
+    this.ducks(now);
+    // Böen (6.4): alle 6–14 s; steigt wind(t) spürbar, kommt die nächste sofort
+    const W = A.wind;
+    if (realDt > 0 && (this.windLevel - this.windPrev) / realDt > W.gustRise && this.gustT > 0.5 && !this.gustOn) this.gustT = 0.5;
+    this.windPrev = this.windLevel;
+    this.gustT -= realDt;
+    if (this.gustT <= 0 && !this.paused) {
+      const len = W.gustLen[0] + Math.random() * (W.gustLen[1] - W.gustLen[0]);
+      this.gustT = len + W.gustEvery[0] + Math.random() * (W.gustEvery[1] - W.gustEvery[0]);
+      this.gustOn = len;
+      const g = this.gust.gain;
+      g.setTargetAtTime(dbToGain(W.gustDb), now, len * 0.25);
+      g.setTargetAtTime(1, now + len, 0.6);
+      this.record('gust', -1, 3);
+      this.windApplied = -1; this.setWind(this.windLevel);
+    }
+    if (this.gustOn > 0) { this.gustOn -= realDt; if (this.gustOn <= 0) { this.gustOn = 0; this.windApplied = -1; this.setWind(this.windLevel); } }
+    // Streuklänge (nie zweimal derselbe, im Kampf und in der Pause aus)
+    this.scatT -= realDt;
+    if (this.scatT <= 0) {
+      const S = A.scatter;
+      this.scatT = S.every[0] + Math.random() * (S.every[1] - S.every[0]);
+      if (!this.drums && !this.paused) {
+        const i = pickVariant(SCATTER.length, this.scatLast, Math.random());
+        this.scatLast = i;
+        this.play(SCATTER[i], S.gain, Math.random() * 1.6 - 0.8, 0, i === 3 ? 1.5 : 1, 3, -1, 'amb');
+      }
+    }
+    // M6 8.3: Schleifen unter quietDb nach quietAfter s abtrennen
+    const q = dbToGain(A.quietDb);
+    for (const l of this.loops) {
+      if (l.on && l.v < q) { l.quiet += realDt; if (l.quiet > A.quietAfter) { l.g.disconnect(); l.on = false; l.quiet = 0; } }
+      else l.quiet = 0;
     }
   }
 
-  /** Kampftrommel ab Vorwarnung; aus = klingt in drumFadeOut s aus. */
+  private duck(i: number, node: GainNode, db: number, tin: number, tout: number, now: number) {
+    const last = this.dLast[i];
+    if (Math.abs(db - last) < 0.05) return;
+    const down = db < last;
+    if (db < 0) this.dRet[i] = tout;
+    node.gain.setTargetAtTime(dbToGain(db), now, (down ? tin : this.dRet[i]) / 3);
+    this.dLast[i] = db;
+  }
+
+  /** Musik-Ereignis aus dem Sequenzer (ohne Allokation außer der Pufferquelle) */
+  private onNote = (t: number, inst: number, a: number, b: number, c: number) => {
+    const M = TUNING.music, ctx = this.ctx!;
+    if (inst === PAD) {
+      const P = M.pad, l = this.pad;
+      if (b > 0) {
+        for (let i = 0; i < 3; i++) {
+          const s = this.seq.semis(a + 2 * i), w = ((s % 12) + 12) % 12 - 14, f = M.rootHz * Math.pow(2, w / 12);
+          this.padOsc[2 * i].frequency.setTargetAtTime(f, t, 0.04);
+          this.padOsc[2 * i + 1].frequency.setTargetAtTime(f, t, 0.04);
+        }
+        this.padLp.frequency.setTargetAtTime(c ? P.stormLp : P.calmLp, t, 0.6);
+        if (!l.on) { l.g.connect(l.out); l.on = true; }
+        l.v = MG.pad;
+        l.g.gain.setTargetAtTime(MG.pad, t, P.swell / 3);
+        this.padOn = true;
+      } else {
+        l.v = 0;
+        l.g.gain.setTargetAtTime(0, t, P.release / 3);
+        this.padOn = false;
+      }
+      return;
+    }
+    if (inst === BELL) { this.play('bell', b, 0, Math.max(0, t - ctx.currentTime), M.rootHz * Math.pow(2, a / 12) / TUNING.audio.bellHz, 0, 0); return; }
+    const id = NOTE_ID[inst];
+    let v = 0, rate = 1;
+    if (inst === PLUCK) { v = a > 1 ? 1 : 0; rate = Math.pow(2, (a - (v ? 7 : -5)) / 12); }
+    else if (inst === FLUTE) rate = Math.pow(2, (a - 7) / 12);
+    else if (inst === CHIME) rate = Math.pow(2, (a - 31) / 12);
+    else if (inst === HEART) rate = 0.6;
+    else if (inst === DRUM || inst === BLOCK || inst === SHAKER) v = a;
+    this.note(id, v, t, rate, b * NOTE_GAIN[inst], c * STEP);
+  };
+
+  /** Musikstimme: höchstens maxVoices − (Teppich ? 3 : 0) gleichzeitig; sonst verworfen */
+  private note(id: string, v: number, t: number, rate: number, gain: number, len: number) {
+    const ctx = this.ctx!, bk = this.bank.get(id), rc = R[id];
+    let k = -1, act = this.padOn ? 3 : 0;
+    for (let i = 0; i < this.mEnd.length; i++) { if (this.mEnd[i] > t) act++; else if (k < 0) k = i; }
+    if (k < 0 || act >= TUNING.music.maxVoices) return;
+    const g = this.mg[k].gain;
+    g.cancelScheduledValues(t);
+    g.setValueAtTime(gain, t);
+    let end: number;
+    if (bk) {
+      const s = ctx.createBufferSource();
+      s.buffer = bk.buf; s.playbackRate.value = rate; s.connect(this.mg[k]);
+      s.start(t, v * bk.len, bk.len);
+      end = t + bk.len / rate;
+      if (len > 0) { g.setTargetAtTime(0, t + len, 0.06); end = Math.min(end, t + len + 0.35); s.stop(end); }
+      this.msrc[k] = s;
+    } else {
+      const kit = this.kit;
+      kit.o = this.mg[k]; kit.t = t; kit.p = rate;
+      rc.f(kit, v);
+      end = t + rc.l / rate;
+      if (len > 0) { g.setTargetAtTime(0, t + len, 0.06); end = Math.min(end, t + len + 0.35); }
+      this.msrc[k] = null;
+    }
+    this.mEnd[k] = end;
+  }
+
+  /** Kampftrommel/Sturm ab Vorwarnung; aus = klingt in drumFadeOut s aus. */
   setDrums(on: boolean) {
-    if (on) { if (!this.drums) this.drumBeat = 0; this.drums = true; this.drumFade = 0; }
+    if (on) { this.drums = true; this.drumFade = 0; }
     else if (this.drums && this.drumFade <= 0) this.drumFade = TUNING.audio.drumFadeOut;
+    this.seq.storm(on, this.ctx ? this.ctx.currentTime : this.clock);
   }
-  /** Sofort aus (Niederlage, Laden). */
-  stopDrums() { this.drums = false; this.drumFade = 0; }
+  /** Sofort aus (Laden, Neubeginn): Musik beginnt wieder mit Drift. */
+  stopDrums() { this.drums = false; this.drumFade = 0; this.seq.reset(); }
+  /** Angriff läuft (Gegner unterwegs): Ambiente −4 dB, Musik −3 dB */
+  setAttack(on: boolean) { this.dk.attack = on; }
+  /** Herzstein schwach: Herzschlag im Sturm */
+  setHeartLow(on: boolean) { this.seq.heartLow = on; }
+  /** Fahrt (M5): längere Drift-Phrasen */
+  setTravel(on: boolean) { this.seq.travel = on; }
 
-  /** tiefe Rahmentrommel: Sinus-Sweep 120→55 Hz + Rauschen (M6: Musik-Bus) */
-  private drumHit(t: number, gain: number) {
-    const ctx = this.ctx!;
-    const o = ctx.createOscillator(); o.type = 'sine';
-    o.frequency.setValueAtTime(120, t); o.frequency.exponentialRampToValueAtTime(55, t + 0.22);
-    const g = ctx.createGain(); g.gain.setValueAtTime(0.0001, t); g.gain.linearRampToValueAtTime(gain * 3, t + 0.006); g.gain.exponentialRampToValueAtTime(0.0008, t + 0.4);
-    o.connect(g).connect(this.music); o.start(t); o.stop(t + 0.45);
-    this.noiseBurst(this.music, t, 0.12, 'lowpass', 900, 200, 0.7, gain * 1.5);
+  /** Sieg: Kernmotiv als Zupf + Glocke, danach Drift */
+  victory() { this.drums = false; this.drumFade = 0; this.seq.victory(); this.record('victory', -1, 0); }
+  /** Niederlage: Musik bricht nach einer Viertel ab, tiefer Glockenschlag, Wind bleibt; Stille bis zum Neubeginn */
+  defeat() {
+    this.drums = false; this.drumFade = 0;
+    this.seq.defeat();
+    this.record('defeat', -1, 0);
+    const ctx = this.ctx; if (!ctx) return;
+    const cut = ctx.currentTime + 2 * STEP;
+    for (let i = 0; i < this.mEnd.length; i++) {
+      if (this.mEnd[i] <= cut) continue;
+      const g = this.mg[i].gain;
+      g.cancelScheduledValues(cut); g.setTargetAtTime(0, cut, 0.015);
+      const s = this.msrc[i]; if (s) { try { s.stop(cut + 0.1); } catch { /* schon beendet */ } }
+      this.mEnd[i] = cut + 0.1;
+    }
+    this.pad.g.gain.cancelScheduledValues(cut); this.pad.g.gain.setTargetAtTime(0, cut, 0.05); this.pad.v = 0; this.padOn = false;
+    this.play('bell', 1.4, 0, 2 * STEP, TUNING.music.defeatBellHz / TUNING.audio.bellHz, 0, 0, 'raw');
+  }
+  /** Heimkehr-Motiv (Ankunft an einem Wegpunkt) mit Glocke */
+  homecoming() { this.seq.motif(); this.bell(); this.record('motif', -1, 1); }
+  /** Kniff gelernt: zwei Töne über dem Heimkehr-Motiv */
+  kniffLearned() {
+    const M = TUNING.music, top = M.motif[M.motif.length - 1] + 7;
+    for (let i = 0; i < 2; i++) {
+      const s = this.seq.semis(top + 1 + 2 * i);
+      this.play('pluck', 0.7, 0, i * 0.18, Math.pow(2, (s - 7) / 12), 1, 1, 'ui');
+    }
   }
 
-  /** Signalhorn: n Stöße à hornBlastTime (zwei leicht verstimmte Sägezähne, Tiefpass, Anschwellen). soft = 1 weicher Stoß. */
-  hornBlast(n: number = TUNING.audio.hornBlasts, soft = false) {
+  /** Ducking (7.2–7.4): Ziele aus dem Zustand; das Horn ruft es sofort auf (nicht erst im nächsten Bild) */
+  private ducks(now: number) {
+    const dk = this.dk;
+    dk.horn = this.horn; dk.impact = this.clock < this.impactUntil;
+    const d = duckTargets(dk, this.dOut);
+    this.duck(0, this.musDuck, d.music, d.musicIn, d.musicOut, now);
+    this.duck(1, this.ambDuck, d.amb, d.ambIn, d.ambOut, now);
+    this.duck(2, this.fxDuck, d.fx, d.fxIn, d.fxOut, now);
+  }
+
+  /** Signalhorn: n Stöße à hornBlastTime (zwei leicht verstimmte Sägezähne, Tiefpass, Anschwellen). soft = 1 weicher Stoß, pitch = Tonhöhe. */
+  hornBlast(n: number = TUNING.audio.hornBlasts, soft = false, pitch = 1) {
     const A = TUNING.audio;
     this.hornUntil = this.clock + n * (A.hornBlastTime + A.hornGap);
+    this.record(pitch < 1 ? 'gateHorn' : 'horn', -1, 0);
     const ctx = this.ctx; if (!ctx) return;
     const t0 = ctx.currentTime;
+    this.ducks(t0);
     const peak = soft ? 0.09 : 0.16;
     for (let i = 0; i < n; i++) {
       const t = t0 + i * (A.hornBlastTime + A.hornGap);
-      const f = ctx.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = A.hornLowpass * (soft ? 0.7 : 1);
+      const f = ctx.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = A.hornLowpass * (soft ? 0.7 : 1) * pitch;
       const g = ctx.createGain();
       g.gain.setValueAtTime(0.0001, t); g.gain.linearRampToValueAtTime(peak, t + A.hornAttack);
       g.gain.setValueAtTime(peak, t + A.hornBlastTime - 0.25); g.gain.exponentialRampToValueAtTime(0.0008, t + A.hornBlastTime);
-      // M6 5.1: Horn ist Spielinformation – unter „Effekte“, aber ohne Zeitlupen-Filter (wie bisher) und unabhängig von „Musik“
-      f.connect(g).connect(this.fxOut);
+      // Horn ist Spielinformation – unter „Effekte“, ohne Zeitlupen-Filter, unabhängig von „Musik“; etwas Echo in die Weite
+      f.connect(g); g.connect(this.fxOut); g.connect(this.echoIn);
       for (const hz of A.hornHz) {
-        const o = ctx.createOscillator(); o.type = 'sawtooth'; o.frequency.value = hz;
+        const o = ctx.createOscillator(); o.type = 'sawtooth'; o.frequency.value = hz * pitch;
         o.connect(f); o.start(t); o.stop(t + A.hornBlastTime + 0.05);
       }
     }
   }
+  /** M5: Torwache wächst – ein tiefer Horn-Stoß */
+  gateHorn() { this.hornBlast(1, false, 0.75); }
 
-  /** Schwärmer-/Bomber-Schleifen: Pegel 0..1 nach Nähe des nächsten Gegners, Stereo-Lage. */
-  setEnemyLoops(swarm: number, swarmPan: number, bomber: number, bomberPan: number) {
-    const ctx = this.ctx; if (!ctx || !this.swarmGain || !this.bomberGain) return;
-    const t = ctx.currentTime;
-    this.swarmGain.gain.setTargetAtTime(0.05 * swarm * swarm, t, 0.1);
-    this.swarmPan!.pan.setTargetAtTime(swarmPan, t, 0.1);
-    this.bomberGain.gain.setTargetAtTime(0.16 * bomber * bomber, t, 0.2);
-    this.bomberPan!.pan.setTargetAtTime(bomberPan, t, 0.2);
+  /**
+   * Gegner-Schleifen: je Typ die zwei nächsten (Pegel 0..1 nach Nähe, Stereo-Lage); weitere Gegner heben die zweite Schleife als
+   * Schwarm-Teppich an. Setzt außerdem „Angriff läuft“ (Ducking), sobald Gegner unterwegs sind.
+   */
+  setEnemyLoops(swarm: number, swarmPan: number, bomber: number, bomberPan: number, swarm2 = 0, swarm2Pan = 0, bomber2 = 0, bomber2Pan = 0, extra = 0) {
+    const ctx = this.ctx; if (!ctx || !this.sw.length) return;
+    const t = ctx.currentTime, E = TUNING.audio.enemyLoops;
+    const carpet = Math.min(E.carpetMax, extra * E.carpetPer);
+    this.lv(this.sw[0].l, 0.05 * swarm * swarm, 0.1);
+    this.lv(this.sw[1].l, 0.05 * Math.max(E.second * swarm2 * swarm2, carpet * swarm), 0.15);
+    this.lv(this.bo[0].l, 0.16 * bomber * bomber, 0.2);
+    this.lv(this.bo[1].l, 0.16 * E.second * bomber2 * bomber2, 0.25);
+    this.sw[0].pan.pan.setTargetAtTime(swarmPan, t, 0.1);
+    this.sw[1].pan.pan.setTargetAtTime(swarm2Pan, t, 0.15);
+    this.bo[0].pan.pan.setTargetAtTime(bomberPan, t, 0.2);
+    this.bo[1].pan.pan.setTargetAtTime(bomber2Pan, t, 0.2);
   }
 
-  /** Bolzen: kurzes Zischen um 2 kHz. */
-  bolt(dist: number, pan: number) {
-    if (!this.ctx || !this.gate('bolt')) return;
-    this.voice(0.15, () => {
-      const bus = this.spatial(dist, pan, TUNING.audio.boltRange); if (!bus) return;
-      this.noiseBurst(bus, this.ctx!.currentTime, 0.12, 'bandpass', 2000 * this.pitch, 1600 * this.pitch, 3, 0.3);
-    });
-  }
-
-  /** Bombe: fallender Pfeifton 1200→400 Hz über die Fallzeit. */
+  bolt(dist: number, pan: number) { if (this.gate('bolt')) this.at('bolt', dist, pan, TUNING.audio.boltRange); }
   bombWhistle(fall: number, dist: number, pan: number) {
-    if (!this.ctx || !this.gate('bomb')) return;
-    this.voice(fall, () => {
-      const bus = this.spatial(dist, pan, TUNING.audio.bomberRange); if (!bus) return;
-      this.tone(bus, this.ctx!.currentTime, 'sine', 1200 * this.pitch, 400 * this.pitch, Math.max(0.2, fall), 0.07, 0.05);
-    });
+    if (!this.gate('bomb')) return;
+    const a = this.att(dist, TUNING.audio.bomberRange);
+    if (a >= 0) this.play('whistle', a, pan, 0, 1, -1, Math.round(fall * 10));
   }
 
-  /** Explosion: Rausch-Burst Tiefpass 600 Hz, 0,5 s; big (Bomber) zusätzlich Metallklang aus 3 unharmonischen Sinus; Tonhöhe ± 12 %. */
+  /**
+   * Explosion: nah (< nearDist, Klasse 2) mit Druck; fern (Klasse 3) verzögert nach Schallgeschwindigkeit (höchstens maxDelay s),
+   * dumpfer und leiser. big (Bomber) mit Metallklang. Nahe Explosionen (< duck.impact.dist) ducken die Musik kurz.
+   */
   explosion(dist: number, pan: number, big = false) {
-    if (!this.ctx || !this.gate(big ? 'boom-big' : 'boom')) return;
-    this.voice(big ? 1.4 : 0.6, () => {
-      const bus = this.spatial(dist, pan, TUNING.audio.explosionRange); if (!bus) return;
-      const t = this.ctx!.currentTime, v = (1 + (Math.random() * 2 - 1) * 0.12) * this.pitch;
-      this.noiseBurst(bus, t, 0.5, 'lowpass', 600 * v, 120, 0.8, big ? 1.0 : 0.7);
-      this.tone(bus, t, 'sine', 90 * v, 40, 0.35, big ? 0.7 : 0.45);
-      if (big) for (const k of [1, 2.71, 4.13]) this.tone(bus, t + 0.02, 'sine', 330 * k * v, 300 * k * v, 1.2, 0.05, 0.003);
-    });
+    if (!this.gate(big ? 'boom-big' : 'boom')) return;
+    const A = TUNING.audio, a = this.att(dist, A.explosionRange);
+    if (a < 0) return;
+    const far = dist >= A.voices.nearDist, F = A.farExplosion;
+    const delay = far ? Math.min(F.maxDelay, dist / F.soundSpeed) : 0;
+    const g = a * (big ? 1.25 : 1) * (far ? dbToGain(F.db) : 1);
+    this.play('boom', g, pan, delay, (far ? F.rate : 1) * (big ? 0.85 : 1), far ? 3 : 2);
+    if (big) this.play('boomRing', a, pan, delay, 1, far ? 3 : 2);
+    if (dist < A.duck.impact.dist) this.impactUntil = this.clock + A.duck.impact.hold;
   }
 
-  /** Herzstein-Treffer: tiefer Gong 70 Hz + kurzes Knacken. */
-  heartHit() {
-    if (!this.ctx || !this.gate('heart')) return;
-    this.voice(1.6, () => {
-      const t = this.ctx!.currentTime, p = this.pitch;
-      this.tone(this.fx, t, 'sine', 70 * p, 66 * p, 1.5, 0.45, 0.004);
-      this.tone(this.fx, t, 'sine', 70 * 2.4 * p, 70 * 2.3 * p, 0.8, 0.12, 0.004);
-      this.noiseBurst(this.fx, t, 0.06, 'highpass', 3000 * p, 1500, 0.8, 0.35);
-    });
+  /** Herzstein-Treffer mit Richtung (Panorama): tiefer Gong, duckt die Musik */
+  heartHit(pan = 0) {
+    if (!this.gate('heart')) return;
+    this.play('heartHit', 1, pan);
+    this.impactUntil = this.clock + TUNING.audio.duck.impact.hold;
   }
-
-  /** Herz < 25 %: dumpfer Doppelschlag (leise). */
-  heartLow() {
-    if (!this.ctx) return;
-    this.voice(0.5, () => {
-      const t = this.ctx!.currentTime;
-      this.tone(this.fx, t, 'sine', 60, 45, 0.16, 0.22);
-      this.tone(this.fx, t + 0.22, 'sine', 55, 42, 0.18, 0.16);
-    });
-  }
+  heartLow() { this.play('heartLow'); }
 
   /** M5 4.3: Windrauschen steigt mit der Fahrt (speed m/s). Nur bei spürbarer Änderung neu setzen. */
   setTravelWind(speed: number) {
@@ -674,171 +839,46 @@ export class Sfx {
     if (Math.abs(g - this.travelWind) > 0.01 || (g === 0 && this.travelWind !== 0)) { this.travelWind = g; this.setWind(this.windLevel); }
   }
 
-  /** M5 4.3: Taue knarzen beim Ab-/Anlegen (eigener Klang: zwei gezogene, gefilterte Sägezahn-Töne). */
-  ropeCreak() {
-    if (!this.ctx || !this.gate('rope')) return;
-    this.voice(0.6, () => {
-      const ctx = this.ctx!, t = ctx.currentTime, p = this.pitch;
-      for (const [d, f0, f1] of [[0, 140, 110], [0.35, 120, 95]] as const) {
-        const o = ctx.createOscillator(); o.type = 'sawtooth';
-        o.frequency.setValueAtTime(f0 * p, t + d); o.frequency.linearRampToValueAtTime(f1 * p, t + d + 0.4);
-        const f = ctx.createBiquadFilter(); f.type = 'bandpass'; f.frequency.value = 700 * p; f.Q.value = 6;
-        const g = ctx.createGain(); g.gain.setValueAtTime(0.0001, t + d); g.gain.linearRampToValueAtTime(0.07, t + d + 0.08); g.gain.exponentialRampToValueAtTime(0.0008, t + d + 0.45);
-        o.connect(f).connect(g).connect(this.fx); o.start(t + d); o.stop(t + d + 0.5);
-        this.collect?.push(o);
-      }
-    });
-  }
+  ropeCreak() { if (this.gate('rope')) this.play('rope'); }
+  snagClack() { this.play('snag'); }
+  tradeClink() { this.play('trade'); }
+  islandCreak() { if (this.gate('icreak')) this.play('islandCreak'); }
+  kill() { this.play('kill'); }
+  shieldPlop(dist = 0, pan = 0) { if (this.gate('shield')) this.at('shield', dist, pan, TUNING.audio.explosionRange); }
+  /** M5 8.2: Plünderung – Funkenstrom */
+  plunder() { this.play('plunder'); }
 
-  /** M5 6.2 Fanghaken: Seil-Klack (kurzer Holz-Tock + gespannter, hochgleitender Ton). */
-  snagClack() {
-    const ctx = this.ctx; if (!ctx) return;
-    const t = ctx.currentTime, p = this.pitch;
-    this.noiseBurst(this.fx, t, 0.05, 'bandpass', 2400 * p, 1600 * p, 5, 0.4);
-    this.tone(this.fx, t + 0.02, 'triangle', 330 * p, 520 * p, 0.12, 0.12, 0.003);
-  }
-
-  /** M5 7.2 Handel: zwei helle Messing-Klicks (Münzwaage). */
-  tradeClink() {
-    const ctx = this.ctx; if (!ctx) return;
-    const t = ctx.currentTime, p = this.pitch;
-    for (const [d, f] of [[0, 1480], [0.07, 1980]] as const) this.tone(this.ui, t + d, 'sine', f * p, f * p, 0.16, 0.07, 0.002);
-  }
-
-  /** Knarzen der ganzen Insel (Herz unter lowWarn). */
-  islandCreak() {
-    if (!this.ctx || !this.gate('icreak')) return;
-    this.voice(0.9, () => {
-      const ctx = this.ctx!, t = ctx.currentTime, p = this.pitch;
-      const o = ctx.createOscillator(); o.type = 'sawtooth';
-      o.frequency.setValueAtTime(52 * p, t); o.frequency.linearRampToValueAtTime(38 * p, t + 0.8);
-      const f = ctx.createBiquadFilter(); f.type = 'bandpass'; f.frequency.value = 300 * p; f.Q.value = 4;
-      const g = ctx.createGain(); g.gain.setValueAtTime(0.0001, t); g.gain.linearRampToValueAtTime(0.12, t + 0.15); g.gain.exponentialRampToValueAtTime(0.0008, t + 0.85);
-      o.connect(f).connect(g).connect(this.fx); o.start(t); o.stop(t + 0.9);
-      this.collect?.push(o);
-    });
-  }
-
-  /** Abschuss: hellerer Doppelton. */
-  kill() {
-    if (!this.ctx) return;
-    this.voice(0.4, () => {
-      const t = this.ctx!.currentTime, p = this.pitch;
-      this.tone(this.fx, t, 'triangle', 880 * p, 880 * p, 0.12, 0.18);
-      this.tone(this.fx, t + 0.09, 'triangle', 1320 * p, 1320 * p, 0.22, 0.16);
-    });
-  }
-
-  /** Schild-Absorption / Durchtritt: weiches Stoff-Plopp. */
-  shieldPlop(dist = 0, pan = 0) {
-    if (!this.ctx || !this.gate('shield')) return;
-    this.voice(0.25, () => {
-      const bus = this.spatial(dist, pan, TUNING.audio.explosionRange); if (!bus) return;
-      const t = this.ctx!.currentTime, p = this.pitch;
-      this.tone(bus, t, 'sine', 300 * p, 140 * p, 0.14, 0.2);
-      this.noiseBurst(bus, t, 0.08, 'lowpass', 1200 * p, 400, 0.7, 0.12);
-    });
-  }
-
-  // ---------- M3: Gleiter (Spezifikation 8.2) ----------
+  // ---------- M3: Gleiter ----------
 
   /** Propeller-Surren (Tonhöhe ∝ Geschwindigkeit) und Fahrtwind; on = false blendet aus. speed01 = v / Boost-Geschwindigkeit. */
   setGlider(on: boolean, speed01: number) {
     this.propeller = on;
     const fw = on ? Math.max(0, Math.min(1, speed01)) : 0;
     if (Math.abs(fw - this.flightWind) > 0.02 || (!on && this.flightWind > 0)) { this.flightWind = fw; this.setWind(this.windLevel); }
-    const ctx = this.ctx; if (!ctx || !this.propOsc || !this.propGain) return;
+    const ctx = this.ctx; if (!ctx || !this.propOsc) return;
     const t = ctx.currentTime, A = TUNING.audio;
     const f = (A.propHzMin + (A.propHzMax - A.propHzMin) * fw) * this.pitch;
-    this.propOsc.frequency.setTargetAtTime(f, t, 0.12);
-    this.propOsc2!.frequency.setTargetAtTime(f * 2.02, t, 0.12);
-    this.propFilter!.frequency.setTargetAtTime(400 + 900 * fw, t, 0.2);
-    this.propGain.gain.setTargetAtTime(on ? A.propGain * (0.6 + 0.4 * fw) : 0, t, 0.15);
+    if (on) {
+      this.propOsc.frequency.setTargetAtTime(f, t, 0.12);
+      this.propOsc2!.frequency.setTargetAtTime(f * 2.02, t, 0.12);
+      this.propFilter!.frequency.setTargetAtTime(400 + 900 * fw, t, 0.2);
+    }
+    this.lv(this.prop, on ? A.propGain * (0.6 + 0.4 * fw) : 0, 0.15);
   }
 
-  /** Bord-MG: hölzernes Rattern, 4 Varianten (Tonhöhe/Filter). */
-  gliderGun() {
-    if (!this.ctx || !this.gate('gmg')) return;
-    const v = this.gunVariant = (this.gunVariant + 1) % 4;
-    this.voice(0.12, () => {
-      const t = this.ctx!.currentTime, p = this.pitch * (0.9 + v * 0.07);
-      this.noiseBurst(this.fx, t, 0.07, 'bandpass', (1100 + v * 160) * p, 500 * p, 2.5, 0.32);
-      this.tone(this.fx, t, 'square', (180 + v * 14) * p, 90 * p, 0.05, 0.08);
-    });
-  }
-
-  /** Aufprall des Gleiters: dumpfes Holz-Krachen. */
-  gliderBump() {
-    if (!this.ctx) return;
-    this.voice(0.5, () => {
-      const t = this.ctx!.currentTime, p = this.pitch;
-      this.noiseBurst(this.fx, t, 0.35, 'lowpass', 900 * p, 150, 0.9, 0.8);
-      this.tone(this.fx, t, 'triangle', 110 * p, 55 * p, 0.3, 0.5);
-    });
-  }
-
-  /** Boost-Zünden: kurzes Fauchen. */
-  gliderBoost() {
-    if (!this.ctx || !this.gate('gboost')) return;
-    this.voice(0.6, () => {
-      const t = this.ctx!.currentTime, p = this.pitch;
-      this.noiseBurst(this.fx, t, 0.55, 'bandpass', 500 * p, 1800 * p, 1.2, 0.35);
-    });
-  }
+  gliderGun() { if (this.gate('gmg')) this.play('gmg'); }
+  gliderBump() { this.play('gliderBump'); }
+  gliderBoost() { if (this.gate('gboost')) this.play('gliderBoost'); }
+  launch() { this.play('launch'); }
+  gliderLand() { this.play('gliderLand'); }
 
   // ---------- M4 ----------
-  /** Kniff-Rolle in der Nähe: zwei hohe Holzklangstäbe (logisch zählbar, auch ohne AudioContext) */
-  chimes = 0;
-  scrollChime(dist: number, pan: number) {
-    this.chimes++;
-    const ctx = this.ctx; if (!ctx) return;
-    const bus = this.spatial(dist, pan, TUNING.progress.scroll.chimeRange); if (!bus) return;
-    const t = ctx.currentTime;
-    this.tone(bus, t, 'triangle', 1568, 1560, 0.35, 0.12, 0.002);
-    this.tone(bus, t + 0.16, 'triangle', 2093, 2085, 0.4, 0.1, 0.002);
-  }
+  scrollChime(dist: number, pan: number) { this.chimes++; this.at('scrollChime', dist, pan, TUNING.progress.scroll.chimeRange); }
+  kniffFound() { this.play('kniff'); }
+  hailFire(dist: number, pan: number) { if (this.gate('hail')) this.at('hailFire', dist, pan, TUNING.audio.explosionRange); }
+  hailBurst(dist: number, pan: number) { if (this.gate('hailBurst')) this.at('hailBurst', dist, pan, TUNING.audio.explosionRange); }
+  bombIntercept(dist: number, pan: number) { if (this.gate('intercept')) this.at('intercept', dist, pan, TUNING.audio.explosionRange); }
 
-  /** Kniff gefunden: Papierrascheln + kleine Glocke */
-  kniffFound() {
-    const ctx = this.ctx; if (!ctx) return;
-    const t = ctx.currentTime;
-    this.noiseBurst(this.ui, t, 0.3, 'bandpass', 2600, 5200, 1.2, 0.18);
-    this.tone(this.ui, t + 0.1, 'sine', 1320, 1320, 0.9, 0.1, 0.003);
-    this.tone(this.ui, t + 0.1, 'sine', 1320 * 2.76, 1320 * 2.76, 0.5, 0.03, 0.003);
-  }
-
-  /** Hagelturm-Salve: dumpfes „Plopp-Wumm“ (Rauschen Tiefpass 300 Hz + Sinus 70 Hz). Räumlich. */
-  hailFire(dist: number, pan: number) {
-    if (!this.ctx || !this.gate('hail')) return;
-    this.voice(0.5, () => {
-      const bus = this.spatial(dist, pan, TUNING.audio.explosionRange); if (!bus) return;
-      const t = this.ctx!.currentTime, p = this.pitch;
-      this.noiseBurst(bus, t, 0.3, 'lowpass', 300 * p, 120, 0.8, 0.6);
-      this.tone(bus, t, 'sine', 70 * p, 45 * p, 0.35, 0.55);
-      this.tone(bus, t, 'triangle', 240 * p, 120 * p, 0.06, 0.2);
-    });
-  }
-
-  /** Zerplatzen der Salve: hölzernes Prasseln wie Hagel auf Dach (Varianten über Zufall). */
-  hailBurst(dist: number, pan: number) {
-    if (!this.ctx || !this.gate('hailBurst')) return;
-    this.voice(0.6, () => {
-      const bus = this.spatial(dist, pan, TUNING.audio.explosionRange); if (!bus) return;
-      const t = this.ctx!.currentTime, p = this.pitch;
-      const n = 7 + Math.floor(Math.random() * 5);
-      for (let i = 0; i < n; i++) this.noiseBurst(bus, t + Math.random() * 0.45, 0.03, 'bandpass', (1400 + Math.random() * 900) * p, 900, 3, 0.25);
-      this.noiseBurst(bus, t, 0.18, 'lowpass', 500 * p, 200, 0.7, 0.35);
-    });
-  }
-
-  /** Bombe abgefangen: kurzer heller Metallklang. */
-  bombIntercept(dist: number, pan: number) {
-    if (!this.ctx || !this.gate('intercept')) return;
-    this.voice(0.8, () => {
-      const bus = this.spatial(dist, pan, TUNING.audio.explosionRange); if (!bus) return;
-      const t = this.ctx!.currentTime, p = this.pitch;
-      for (const k of [1, 2.32, 3.71]) this.tone(bus, t, 'sine', 1180 * k * p, 1150 * k * p, 0.5, 0.06, 0.002);
-      this.noiseBurst(bus, t, 0.12, 'highpass', 3000 * p, 2000, 0.8, 0.3);
-    });
-  }
 }
+
+const NOOP = () => {};

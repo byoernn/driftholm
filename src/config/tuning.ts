@@ -679,8 +679,6 @@ export const TUNING = {
     creakMinSpeed: 0.1,
     /** Generator-Brummen: volle Lautstärke am Gebäude, linear leiser bis zu dieser Entfernung (m) */
     humRange: 30,
-    /** M3 (Spezifikation 8.2): gleichzeitig höchstens so viele Effekt-Stimmen; älteste wird verworfen */
-    maxVoices: 24,
     /** Signalhorn: Stöße, Dauer je Stoß (s), Abstand (s), Frequenzen (Hz), Tiefpass (Hz), Anschwellen (s) */
     hornBlasts: 3,
     hornBlastTime: 1.2,
@@ -712,10 +710,85 @@ export const TUNING = {
     volumeRamp: 0.05,
     /** Limiter vor dem Ausgang (DynamicsCompressor) */
     limiter: { thresholdDb: -6, ratio: 12, attack: 0.003, release: 0.25, knee: 0 },
+    /** M6 Stufe 3: Hochpass vor dem Limiter (Hz) – entfernt Gleichanteil und Tiefstbass */
+    dcCut: 28,
     /** Probe-Klang beim Verschieben eines Lautstärke-Reglers höchstens alle … s (Echtzeit) */
     previewInterval: 0.25,
     /** M6 8.1: gesperrter AudioContext – weitere Gesten versuchen resume() höchstens alle … s */
     resumeRetry: 1,
+    // ---- M6 Stufe 3: Klangidentität (5.2–7.4) ----
+    /** Echo in der Weite (kein Raumhall): Verzögerung (s), Rückkopplung, Tiefpass (Hz), Anteil der Echo-Sends (Explosion, Horn, Glocke) */
+    echo: { delay: 0.22, feedback: 0.25, lowpass: 2500, send: 0.18 },
+    /**
+     * Stimmen (5.3): Klassen 0 Signal · 1 eigene Handlung · 2 nahes Gefecht · 3 Fernes/Ambiente. Gesamt max, je Klasse perClass,
+     * je Art perKind; gleiche Art innerhalb mergeWindow s → +mergeDbStep dB auf die laufende Stimme (höchstens mergeDbMax);
+     * Verdrängen mit cullFade s Ausblendung; Explosionen ab nearDist m sind „fern“ (Klasse 3). pool = Stimmplätze inkl. Ausklingende.
+     */
+    voices: { max: 24, perClass: [Infinity, 8, 10, 8] as readonly number[], nearDist: 60, mergeWindow: 0.03, mergeDbStep: 2, mergeDbMax: 4,
+      perKind: { boom: 4, boomRing: 1, autoShot: 3, shield: 2 } as Readonly<Record<string, number>>, cullFade: 0.02, pool: 32, log: 32 },
+    /** Varianten: Zufall auf Tonhöhe (±Anteil) und Pegel (±dB) je Auslösung */
+    variation: { pitch: 0.03, gainDb: 1.5 },
+    /** Klang-Bäckerei: Abtastrate, Grenze gebackene Gesamtlänge (s), Häppchen (ms Hauptthread), fertig spätestens (s, Ziel) */
+    bake: { rate: 44100, maxSeconds: 24, sliceMs: 8, deadline: 3, seed: 6211 },
+    /**
+     * Wind in drei Schichten (6.4): Lee (immer), Kante (< edgeDist m zum Inselrand, Bandpass edgeBand Hz, Q edgeQ, wandert),
+     * Höhe (0 bei 0 m, voll bei heightFull m über dem Boden; Fallen zählt mit fallFull m/s). Böen alle gustEvery s für gustLen s,
+     * +gustDb und heller (gustBright Hz); steigt wind(t) um gustRise je s, kommt die nächste Böe sofort.
+     */
+    wind: { edgeDist: 6, edgeBand: [1100, 1600] as readonly number[], edgeQ: 8, edgeGain: 0.07, heightFull: 25, heightGain: 0.1, fallFull: 30,
+      gustEvery: [6, 14] as readonly number[], gustLen: [1.5, 3] as readonly number[], gustDb: 3, gustBright: 300, gustRise: 0.02, flightShare: 0.5 },
+    /** Streuklänge (Taue, Segel, Vogel, Windspiel): je every s einer, nie derselbe zweimal; im Kampf aus */
+    scatter: { every: [8, 20] as readonly number[], gain: 0.5 },
+    /** Ducking (7.2): dB, Anstieg in / Rückkehr out (s). impact: Herzstein-Treffer, Explosion näher als dist m */
+    duck: { attack: { ambDb: -4, musicDb: -3, in: 1.5, out: 3 }, horn: { musicDb: -8, ambDb: -6, in: 0.15, out: 1 },
+      impact: { musicDb: -4, in: 0.03, out: 0.6, dist: 25, hold: 0.08 }, panel: { fxDb: -10, in: 0.2, out: 0.3 } },
+    /** Pause: Musik und Ambiente −pauseDb; nach suspendAfterPause s ohne Eingabe hält der Ton an */
+    pauseDb: -6,
+    suspendAfterPause: 30,
+    /** Zeitlupe: Musik-Tiefpass (Hz) und Pegel (dB) – Tempo bleibt */
+    slowMusic: { lowpass: 1400, db: -3 },
+    /** ferne Explosion: Verzögerung nach Schallgeschwindigkeit (m/s), höchstens maxDelay s, dumpfer (Tonhöhe × rate), leiser (dB) */
+    farExplosion: { soundSpeed: 340, maxDelay: 0.4, rate: 0.7, db: -4 },
+    /** Schritte: je stepLen m am Boden; Landung „hart“ ab landHardSpeed m/s Fallgeschwindigkeit, „weich“ ab landMinSpeed */
+    footsteps: { stepLen: 1.4, landHardSpeed: 7, landMinSpeed: 2.5, woodAbove: 0.25, rockEdge: 2.5, gain: 0.35 },
+    /** Jetpack: Warnung unter lowFuel (Anteil) alle lowEvery s; „leer“-Stottern höchstens alle emptyEvery s; Blasebalg-Puls (Hz) */
+    jetpack: { lowFuel: 0.2, lowEvery: 0.45, emptyEvery: 0.6, pulseHz: 7, pulseDepth: 0.35 },
+    /** Kuppel fällt, wenn ihre Versorgung unter domeDown sinkt; wieder scharf ab domeUp */
+    domeDown: 0.5, domeUp: 0.95,
+    /** Absturz: unter dieser Höhe (m, Welt) beginnt der Fallwind-Klang (einmal je Sturz) */
+    fallBelowY: -12,
+    /** Energie: Flaute ab wind(t) ≤ lullWind (einmal je Flaute, Rückkehr über lullWind + lullHyst) */
+    lullWind: 0.42, lullHyst: 0.05,
+    /** Turm ohne Energie: trockenes Klicken höchstens so oft je s */
+    starvedClickRate: 3,
+    /** Schleifen unter quietDb werden nach quietAfter s abgetrennt (Akku) */
+    quietDb: -60, quietAfter: 0.5,
+    /** Pegel der Gegner-Schleifen je zweiter Stimme und Schwarm-Teppich je weiterem Gegner (Anteil, höchstens carpetMax) */
+    enemyLoops: { second: 0.7, carpetPer: 0.08, carpetMax: 0.5 },
+  },
+  /**
+   * M6 6 (Stufe 3): Musik – prozedural aus gebackenen Instrumenten. Grundton D (root Hz = D4), Drift D-Dorisch, Sturm D-Äolisch;
+   * 96 BPM (Achtel-Raster), Ruhe im halben Zeitgefühl. motif = eigenes Kernmotiv „Heimkehr“ (Tonstufen ab Grundton, Dauer in Achteln).
+   */
+  music: {
+    bpm: 96, rootHz: 293.66,
+    dorian: [0, 2, 3, 5, 7, 9, 10] as readonly number[], aeolian: [0, 2, 3, 5, 7, 8, 10] as readonly number[],
+    motif: [0, 4, 5, 3, 4] as readonly number[], motifLen: [3, 1, 2, 2, 4] as readonly number[],
+    /** Zweitakt-Bausteine (Tonstufen der Akkordgrundtöne) */
+    blocks: [[0, 3], [0, 6], [0, 4], [3, 0], [6, 3], [2, 6], [5, 3], [0, 2]] as readonly (readonly number[])[],
+    /** Zupf-Rhythmen der Ruhe (8 Achtel je Bit) */
+    pluckMasks: [0b10001000, 0b10100010, 0b10010100, 0b10001010, 0b11000100] as readonly number[],
+    /** Sturm-Ostinato (Halbtöne über dem Akkordgrundton, je Achtel) */
+    ostinato: [0, 0, 7, 0, 12, 0, 7, 10] as readonly number[],
+    maxVoices: 10, lookahead: 0.25,
+    phrase: [45, 90] as readonly number[], silence: [25, 60] as readonly number[],
+    stormBarsIn: 2, calmLeadRest: 8, victoryTime: 4, defeatBellHz: 110,
+    /** Pegel je Instrument (Gain vor dem Musik-Bus) */
+    gain: { pluck: 0.38, flute: 0.24, drum: 0.9, block: 0.35, shaker: 0.22, chime: 0.2, bell: 0.5, pad: 0.055 },
+    /** Teppich: Tiefpass Ruhe/Sturm (Hz), Anschwellen (s), Verstimmung (Cent) */
+    pad: { calmLp: 1200, stormLp: 800, swell: 2, detune: 7, release: 3 },
+    /** Wahrscheinlichkeiten je Takt/Achtel: Windspiel, Holzblock, Lead-Gruppe spielt */
+    chimeChance: 0.04, blockChance: 0.6, leadChance: 0.75,
   },
   /** Zeitsteuerung (Spezifikation 6) */
   time: {

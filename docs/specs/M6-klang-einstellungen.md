@@ -959,3 +959,65 @@ Hochformat-HUD rechts- und linkshändig).
 | TT2/E7 | 130 %: keine Überlappung/alles im Bild bei 640 × 360, 844 × 390, 863 × 360, 412 × 839 (zu Fuß, Turm, Gleiter); Linkshänder-Stick rechts bewegt (5,2 m) |
 | Hochformat | Pixel 7 412 × 839: Medaillon 354..394 × 8..48, Energie 206..348 × 8..30, Treffer 14..71 × 116..133, Zeitschalter 66..202 × 12..60, Vorrang 66..198 × 64..104, Gürtel 115..298 × 112..160 – keine Überlappung (linkshändig gespiegelt ebenso) |
 | Prüfläufe | `npm run typecheck` sauber; Unit 30 Dateien / 417 Tests grün; E2E 258/258 grün (36,4 min); `npm run balance` gegen ca00014 inhaltlich identisch (nur Reihenfolge der Ausgabeblöcke verschieden) |
+
+### 25.3 Umsetzungsnachweis Stufe 3 (Klangidentität)
+
+**Entscheidungen des Leads:** offene Fragen mit dem Standard (Musik 70 %, Stille-Fenster 25–60 s an, keine Audiodateien in M6).
+„Taktwechsel“ heißt hier: jeder Zustandswechsel der Musik (Drift ↔ Sturm, Sieg, Motiv-Einwurf) geschieht am nächsten
+Taktanfang; das Tempo bleibt immer 96 BPM.
+
+**Umgesetzt**
+| Bereich | Wo | Stand |
+|---|---|---|
+| Klang-Bäckerei (5.2): 26 Rezepte mit 1–5 Varianten in einem `OfflineAudioContext` je Rezept, Häppchen-Budget 4 ms Hauptthread (halbe `sliceMs`) über `requestIdleCallback` (Ersatz `setTimeout`), Start erst bei `running`, Rauschpuffer mit Seed, 10-ms-Ausblendung je Variante, gebacken 23,85 s ≤ 24 s; bis zum Backen spielt dasselbe Rezept live | `src/audio/bake.ts` (DOM-frei) | ✓ |
+| Eigene Materialfamilien (4.3): Holz (Modal 1 : 2,4 : 3,9 + Anschlag), Kristall (1 : 2,32 : 3,71 : 5,1, ±2 Hz Schwebung), Glut (Poisson-Knistern), Messing (Bandpass-Klick + Feder), Leinwand/Wind (gefiltertes Rauschen), Gegner kalt (Schwebung ohne warmen Körper) | `src/audio/bake.ts` | ✓ |
+| Alle ✗/◐-Zeilen aus Kap. 3: Schritte Gras/Holz/Fels (je 4 Varianten, an die Laufphase gekoppelt), Sprung, Landung weich/hart, Jetpack (Blasebalg-Puls, Zünden/Aus, < 20 % Warnung, Stottern), Absturz-Fallwind, Wiedereinstieg, Speicher leer/Flaute, Turm ohne Energie (≤ 3/s), Kuppel fällt, 5 Schuss-Varianten mit Echo, eigener Automatik-Schuss, Überhitzung/bereit, Einsteigen/Aussteigen/Wechsel, Baubeginn, Glocke/Hammer je 4 Varianten, Explosion nah/fern (340 m/s, ≤ 0,4 s, dumpfer), Plünderung, Sieg, Niederlage, „Kniff gelernt“, Heimkehr-Motiv, Gegner je Typ 2 Schleifen + Schwarm-Teppich | `src/audio/audio.ts`, `src/main.ts` | ✓ |
+| Stimmen und Prioritäten (5.3): fester Pool (32 Plätze, Gain + Panner dauerhaft), Klassen 0–3 mit Limits 8/10/8, gesamt 24, je Art (Explosion 4, Metallklang 1, Automatik 3, Schild 2), verdrängt wird die leiseste Stimme der niedrigsten Klasse (20 ms Ausblendung), Klasse 0 nie; gleiche Art in 30 ms ⇒ +2 dB (≤ +4 dB) | `src/audio/mix.ts` (DOM-frei), `audio.ts` | ✓ |
+| Varianten (Z11): nie zweimal dieselbe hintereinander, zusätzlich ±3 % Tonhöhe und ±1,5 dB | `mix.ts` `pickVariant`, `audio.ts` | ✓ |
+| Wind in drei Schichten (6.4): Lee (Bandpass 420 Hz + LFO), Kante (Bandpass 1,1–1,6 kHz, Q 8, wandernd, < 6 m vom Rand), Höhe (Hochpass 1,8 kHz, 0–25 m über dem Boden, Fallgeschwindigkeit, Fahrtwind); Böen alle 6–14 s (+3 dB, heller, bei steigendem `wind(t)` sofort); Streuklänge Taue/Segel/Vogelruf/Windspiel alle 8–20 s, nie zweimal derselbe, im Kampf und in der Pause aus | `audio.ts`, `main.ts` | ✓ |
+| Musik-Sequenzer (6.2–6.5): Achtel-Raster 96 BPM, D-Dorisch/D-Äolisch, Zweitakt-Bausteine per Seed, Kernmotiv (eigen, 5 Töne) mit Umkehrung/Krebs/Verschiebung/Rhythmusvarianten, Teppich (6 verstimmte Dreiecke, 1,2 kHz/800 Hz), Zupf, Holzflöte, Rahmentrommel/Holzblock/Kettenrasseln, Windspiel; Sturm am nächsten Taktanfang, Perkussion blendet in 2 Takten ein, Ausklang 4 s, dann 8 s ohne Lead; Phrasen 45–90 s (Fahrt eher lang), Stille 25–60 s; Sieg (Motiv + Glocke, 4 s), Niederlage (Abbruch nach einer Viertel, Glocke 110 Hz, Stille bis Neustart), Herzschlag im Sturm; höchstens 10 Musikstimmen (Teppich zählt 3) | `src/audio/music.ts` (DOM-frei), `audio.ts` | ✓ |
+| Ducking (7.2–7.4): Angriff (Ambiente −4, Musik −3), Horn (Musik −8, Ambiente −6, sofort beim Stoß), Herzstein-Treffer/Explosion < 25 m (Musik −4), Menü/Tafel (Effekte −10), Pause (Musik und Ambiente −6 dB), Zeitlupe (Musik 1400 Hz, −3 dB, Tempo bleibt, Zupf nur auf Halben); Pause > 30 s ⇒ `suspend()`, „Weiter“ ⇒ `resume()` | `mix.ts` `duckTargets`, `audio.ts` | ✓ |
+| Echo-Bus (Send aus Schuss, Glocke, Explosion, Horn), Hochpass 28 Hz vor dem Limiter (kein Gleichanteil), Schleifen < −60 dB nach 0,5 s getrennt | `audio.ts` | ✓ |
+| Debug: `state().audio.{duck, filters, music{state,voices,bar,mode}, nodes, voicesByClass, bake, lastSounds, loops}`, `playSound(id, v)`, `renderSound(id, v)` und `renderMix(s, dt, script)` (WAV, Base64, über `OfflineAudioContext` mit dem echten Graphen), `audioSfx()` | `src/audio/debug.ts`, `src/main.ts` | ✓ |
+
+**Tests:** Unit `tests/unit/audioMix.test.ts` (K3 mit 40 Explosionen + Dauerfeuer, Zusammenfassen, Verdrängen, Verwerfen,
+Wiederverwendung; Z11 mit 20 Seeds × 6 Klängen; Ducking-Ziele K4/K6/Pause; Bäckerei mit Fake-Kontext) und
+`tests/unit/music.test.ts` (deterministisch je Seed, Tempo in Zeitlupe, Sturm am Taktanfang ≤ 2,5 s und Ruhe ≤ 12 s, erneuter
+Sturm im Ausklang, Phrasen/Stille-Fenster über 15 min, Motiv, Sieg mit Glocke, Niederlage bis `reset()`, Überspringen nach
+Pause, ≤ 10 Stimmen). E2E `tests/e2e/m6-sound.spec.ts`: T1/Z3 Bäckerei, T3 (K4–K6, Knoten), K3/Z2 schlimmster Fall, Pause-Duck
+und Aussetzen nach 30 s, T4/K1 (Ereignisse über das Spiel ausgelöst, 22 Klang-Gruppen), Pegelprüfung gerenderter Klänge und
+Mischungen (Spitze < 0 dBFS, kein Übersteuern, Gleichanteil < 0,005, Busverhältnis), T7/Z1 nur lokal.
+
+**Abweichungen (begründet)**
+1. **Teppich live statt gebacken:** sechs dauerhafte Dreiecke mit Tiefpass (Akkordwechsel per `setTargetAtTime`) – ein
+   gehaltener Klang ändert sich mit Akkord und Zustand, Backen bräuchte je Akkord einen eigenen Puffer (Budget 24 s).
+2. **Live statt gebacken** bleiben die seltenen Klänge (Klasse 0, Bau, Reise, Figur außer Schritten); gebacken sind die häufigen
+   (Schüsse, Schritte, Hammer, Glocke, Explosion, Bolzen, Schild, Treffer, Klick, Streuklänge) und alle Musik-Instrumente.
+3. **Z2 schlimmster Fall:** Die Schätzung `nodes` (feste Knoten + 3 je gebackener, 8 je Live-Stimme, 2 je Musikstimme) liegt in
+   echten Szenen deutlich unter 160 (Ruhe 44–88, Kampf T7 62, T3 Vorwarnung/Sturm 52). Der künstliche Fall „alle vier
+   Gegner-Schleifen + alle Windschichten + Teppich + 10 Musikstimmen + 40 Explosionen + Herzstein-Treffer“ erreicht 146–186; der
+   Test begrenzt ihn auf 200. Weniger Schleifen-Knoten hieße, die zweite Schleife je Gegnertyp (Kap. 3) aufzugeben.
+4. **Kuppel fällt:** Das alte Ereignis `pylonAutoOff` gibt es nur noch mit `autoOffWhenEmpty` (M2). Der Klang folgt deshalb der
+   Versorgung einer eingeschalteten Kuppel (fällt unter 50 %, wieder scharf ab 95 %, `audio.domeDown/domeUp`).
+5. **K6 gemessen ab dem Hornstoß:** Das Horn erklingt im nächsten Spielbild nach dem Wellenstart; die Absenkung wird beim Stoß
+   sofort gesetzt (nicht erst im folgenden Bild).
+6. **Zusammenfassen nach der Spieluhr:** Das 30-ms-Fenster misst die Spielzeit (`update(dt)`), nicht die Kontextzeit – ein
+   angehaltener Kontext (Zeit steht) würde sonst jede Wiederholung zusammenfassen (fiel in QA31-4 als fehlendes Ticken auf).
+7. **Hörproben** (WAV) liegen nicht im Repo; `renderSound`/`renderMix` erzeugen sie bei Bedarf.
+8. **Debug-Renderer im Hauptbundle:** als eigener Chunk spart er wegen des Vite-Vorlade-Helfers nur ≈ 10 Byte (gzip), deshalb
+   statisch eingebunden.
+
+**Messwerte (lokal, Chromium/SwiftShader, `?test&webgl`)**
+| Ziel | Messung |
+|---|---|
+| Z3 Bäckerei | 26 Puffer, 23,85 s; fertig **0,19–0,24 s** nach `running` (Ziel ≤ 3 s); größtes Häppchen **6,5–8,4 ms** Hauptthread (Ziel: kein Bild > 33 ms), gesamt 39–57 ms |
+| Z1/T7 | Kampf Welle 4 mit Automatik-Türmen, Dauerfeuer-Klänge, je 3 × 5 s abwechselnd mit angehaltenem Kontext: Bildrate mit Ton **97–98 %** der ohne Ton (SwiftShader, ≈ 9 FPS, Rendern dominiert; Pixel 7 steht im Playtest aus) |
+| Z2 | Ruhe 44–88, Vorwarnung/Sturm 52, Kampf T7 62; künstlicher schlimmster Fall (K3) 146–186; Effekt-Stimmen ≤ 24 (K3: ≤ 21), Musik ≤ 10 |
+| K3 | 40 Explosionen in 0,5 s: höchstens **4** gleichzeitig, Herzstein-Treffer (Klasse 0) nie verdrängt, Horn läuft |
+| K4 | Zeitlupe: Filter Effekte 2200 Hz, Musik 1400 Hz; 2 Takte in 6,2 s (96 BPM ⇒ 2,48) |
+| K5 | Sturm nach **1,5 s** (nächster Taktanfang, ≤ 2,5 s); Wellenende ⇒ Drift nach **3,9–5,8 s** (≤ 12 s) |
+| K6 | Musik ≤ −7 dB beim Hornstoß (Abtastung 10 ms), Tiefe −8 dB; Rückkehr ≥ −1 dB **0,4–0,6 s** nach Hornende (≤ 1,5 s) |
+| Pegel (gerendert) | Einzelklänge Spitze −20 … −0,9 dBFS, kein Sample ≥ 0 dBFS, Gleichanteil ≤ 0,0025; Mischung Sturm + Dauerfeuer + Explosionen: Spitze −6,1 dBFS, RMS −28 dBFS, kein Übersteuern, Gleichanteil < 10⁻⁶; Busse allein (RMS): Effekte −25, Musik −28, Ambiente −32 dBFS |
+| Z4 Download | JS gzip 2 020,9 → 2 051,5 KB: **+29,9 KB** für M6 gesamt (Stufe 3: +10,4 KB), Ziel „JS-Zuwachs ≤ 30 KB“ knapp erfüllt; mit CSS/HTML +31,6 KB; keine Audiodateien |
+| Balance | `npm run balance` gegen 72141c3: Ausgabe inhaltlich identisch (nur Reihenfolge der Ausgabeblöcke verschieden) |
+| Prüfläufe | `npm run typecheck` sauber; Unit 32 Dateien / 439 Tests grün; E2E 265/265 grün (32,1 min) |
