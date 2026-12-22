@@ -133,6 +133,24 @@ export function ambushSetup(seed: number, ctx?: AmbushContext): { dirOffset: num
   return { dirOffset, reward, hpMul };
 }
 
+/**
+ * M5 QA F2: Toast der Plünderung – nennt genau, was weg ist; nie „0 E“. „Die Räuber plündern 32 E und 1 Kristall-Windrad“,
+ * „… plündern 56 E und drehen ab“, „… plündern 1 Glut-Pylon und drehen ab“, „Die Räuber finden nichts und drehen ab“.
+ */
+export function plunderText(energy: number, relic: string | null): string {
+  const e = Math.round(energy);
+  const r = relic ? `1 ${relicLabel(relic)}` : '';
+  if (e >= 1 && r) return `Die Räuber plündern ${e} E und ${r}`;
+  if (e >= 1) return `Die Räuber plündern ${e} E und drehen ab`;
+  if (r) return `Die Räuber plündern ${r} und drehen ab`;
+  return 'Die Räuber finden nichts und drehen ab';
+}
+
+/** QA F8: Auszahlung eines Verkaufs – höchstens der Preis, höchstens der freie Platz im Speicher (ganze E, nie negativ) */
+export function sellPay(price: number, stored: number, capacity: number): number {
+  return Math.max(0, Math.min(price, Math.floor(capacity - stored + 1e-9)));
+}
+
 /** Verkaufspreis einer Relikt-Art (Kristall/Glut) */
 export function sellPrice(key: string): number {
   const k = parseRelicKey(key);
@@ -165,6 +183,8 @@ export interface TraderCtx {
   /** Tafel im zweiten Schritt „… geben“ (Fertigteil bzw. Kniff-Rolle) */
   giving: 'part' | 'scroll' | null;
   page: number;
+  /** QA F10: Grund, warum „Leb wohl“ (Weiterfahren) gerade nicht geht ('' / fehlt = darf) */
+  leaveBlock?: string;
 }
 
 /**
@@ -182,9 +202,11 @@ export function traderRows(c: TraderCtx): TraderRow[] {
     return paged(rows, c.page, T.maxRows);
   }
   for (const r of c.relics) {
-    const price = sellPrice(r.key);
-    const reason = c.sold >= T.sellMax ? `Höchstens ${T.sellMax} je Besuch` : c.stored + price > c.capacity + 1e-9 ? 'Speicher voll' : '';
-    rows.push({ kind: 'sell', key: r.key, label: `${relicLabel(r.key)} (${r.n})`, sub: `verkaufen → +${price} E`, enabled: !reason, reason });
+    const price = sellPrice(r.key), pay = sellPay(price, c.stored, c.capacity);
+    // QA F8: verkauft, solange Platz ist – ausgezahlt wird bis zur Speichergrenze; ohne Platz grau „Speicher voll“
+    const reason = c.sold >= T.sellMax ? `Höchstens ${T.sellMax} je Besuch` : pay <= 0 ? 'Speicher voll' : '';
+    const sub = pay > 0 && pay < price ? `verkaufen → +${pay} E (Speicher fast voll)` : `verkaufen → +${price} E`;
+    rows.push({ kind: 'sell', key: r.key, label: `${relicLabel(r.key)} (${r.n})`, sub, enabled: !reason, reason });
   }
   {
     const reason = c.bought ? 'Schon gekauft' : !c.canStore(c.buyKey) ? 'Kein Platz' : c.stored < T.buyGlut - 1e-9 ? 'Zu wenig Energie' : '';
@@ -199,7 +221,8 @@ export function traderRows(c: TraderCtx): TraderRow[] {
     const reason = c.part ? 'Schon getauscht' : !anyRelic ? 'Kein Relikt' : '';
     rows.push({ kind: 'scroll', label: `Kniff-Rolle: ${kniffName('sail')}`, sub: `← ${T.partPrice} Relikt`, enabled: !reason, reason });
   }
-  rows.push({ kind: 'continue', label: 'Leb wohl', sub: 'weiterfahren', enabled: true, reason: '' });
+  // QA F10: „Leb wohl“ grau mit Grund, solange nicht weitergefahren werden kann (z. B. Figur auf dem Floß) – wie die Wrack-Zeile
+  rows.push({ kind: 'continue', label: 'Leb wohl', sub: 'weiterfahren', enabled: !c.leaveBlock, reason: c.leaveBlock ?? '' });
   rows.push({ kind: 'close', label: 'Schließen', sub: 'Händler bleibt', enabled: true, reason: '' });
   return paged(rows, c.page, T.maxRows);
 }

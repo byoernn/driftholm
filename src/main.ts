@@ -33,7 +33,7 @@ import { CrownFade } from './world/crownFade';
 import { KniffFindsView } from './world/kniffFinds';
 import { AnchorPlace, PassageScenery, TravelStreaks, apparentWindDeg, clampDir, tripHeading } from './world/voyageView';
 import { EventView } from './world/eventView';
-import { ambushSetup, relicLabel, sellPrice, traderOffer, traderRows, cheapestPart, WreckState, type TraderRow } from './systems/travelEvents';
+import { ambushSetup, plunderText, relicLabel, sellPay, sellPrice, traderOffer, traderRows, cheapestPart, WreckState, type TraderRow } from './systems/travelEvents';
 import { SkyMap, type MapInfo, type MapModel } from './ui/skyMap';
 import { TimeControl, fixedSteps, type TimeStep } from './systems/time';
 import {
@@ -1334,6 +1334,8 @@ async function boot() {
         break;
       }
       case 'boltImpact': burstAt('spark', e.x, e.y, e.z, C.fx.boltImpact.n, C.fx.boltImpact.speed); break;
+      // M5 QA F1: Geschosse der plündernden Räuber verpuffen (kleiner Rauch-/Funkenhauch, kein Schaden, kein Knall)
+      case 'fizzle': burstAt('smoke', e.x, e.y, e.z, e.bomb ? C.fx.fizzle.bomb : C.fx.fizzle.bolt, C.fx.fizzle.speed); burstAt('spark', e.x, e.y, e.z, C.fx.fizzle.sparks, C.fx.fizzle.speed); break;
       case 'domePass': {
         // warmer Ring an der Durchtrittsstelle, Normale der Halbellipsoid-Hülle (M3 5.3)
         const b = baseView.socketBottom(e.pylon), s = sim.sockets[e.pylon];
@@ -1423,7 +1425,7 @@ async function boot() {
           const rt = rewardText(e.rewards);
           if (rt) toastQueue.push({ text: `Belohnung: ${rt}`, time: TUNING.ui.toastTime });
         } else if (e.outcome === 'plundered') {
-          hud.toast(`Die Räuber plündern ${Math.round(e.plunderE)} E und drehen ab`);
+          hud.toast(plunderText(e.plunderE, e.plunderRelic));
           // sichtbarer Energie-Funkenstrom vom Herzstein zu den abdrehenden Räubern
           for (const en of combat.enemies) if (en.alive) burstAt('spark', en.x, en.y, en.z, 6, 4);
           burstAt('spark', 0, heartBase + HT.height, 0, 24, 9);
@@ -1710,7 +1712,8 @@ async function boot() {
     const l = legBetween(voyage.node, sel);
     if (d.kind === 'locked') return { title, sub, lines: ['Sturmgürtel – folgt'], warn: '', button: '', blocked: '', canGo: false };
     if (!l) return { title, sub, lines: ['Nicht direkt erreichbar'], warn: '', button: '', blocked: '', canGo: false };
-    const reg = TUNING.travel.regions[l.region];
+    // QA F9: nach dem Sieg ist die Passage eine gewöhnliche Fahrt („Passage: befahren · ruhige Fahrt“, ohne „Mission 3“)
+    const reg = TUNING.travel.regions[l.mission && missionWon(l.mission) && TUNING.travel.regions[`${l.region}Done`] ? `${l.region}Done` : l.region];
     if (!legOpen(l)) return { title, sub, lines: [`${reg?.label ?? ''}: ${reg?.hint ?? ''}`, 'Passage folgt'], warn: '', button: '', blocked: '', canGo: false };
     const pm = passageMission(sel);
     if (pm) {
@@ -1996,12 +1999,13 @@ async function boot() {
     const sg = traderSig.begin().add(Math.floor(sim.stored)).add(Math.floor(sim.capacity)).add(ev.sold).add(ev.bought).add(ev.part).add(traderGiving ?? '').add(traderPage);
     for (const s of sim.belt.slots) sg.add(s ? s.key : '').add(s ? s.n : 0);
     for (const s of sim.vault.slots) sg.add(s ? s.key : '').add(s ? s.n : 0);
-    sg.add(sim.progress.readyMask()).add(sim.progress.learned.sail);
+    const leave = continueReason();
+    sg.add(sim.progress.readyMask()).add(sim.progress.learned.sail).add(leave);
     if (!sg.end() && !force) return;
     traderRowsCache = traderRows({
       stored: sim.stored, capacity: sim.capacity, relics: traderRelics(), canStore: (k) => { const p = parseRelicKey(k); return !!p && sim.canStore(relicKey(p.type, p.variant)); },
       sold: ev.sold, bought: ev.bought, part: ev.part, buyKey: traderOffer(ev.seed), learned: sim.progress.learned, done: sim.progress.done,
-      giving: traderGiving, page: traderPage,
+      giving: traderGiving, page: traderPage, leaveBlock: leave,
     });
     menuRowsCache = traderRowsCache.map((r) => ({ id: r.kind === 'close' ? 'close' : r.kind, label: r.label, sub: r.sub, enabled: r.enabled, reason: r.reason, glutLoss: false, key: r.key }));
     if (menu.hovered >= menuRowsCache.length) menu.hovered = menuRowsCache.length - 1;
@@ -2026,12 +2030,13 @@ async function boot() {
       case 'sell': {
         if (!k || ev.sold >= T.sellMax) { sfx.deny(); return; }
         const rk = relicKey(k.type, k.variant);
-        const price = sellPrice(rk);
-        if (sim.stored + price > sim.capacity + 1e-9 || !sim.takeRelic(rk)) { sfx.deny(); return; }
-        sim.credit(price);
+        // QA F8: ausgezahlt wird bis zur Speichergrenze; ohne Platz kein Verkauf (der Zähler sold bleibt über Neuladen erhalten)
+        const pay = sellPay(sellPrice(rk), sim.stored, sim.capacity);
+        if (pay <= 0 || !sim.takeRelic(rk)) { sfx.deny(); return; }
+        sim.credit(pay);
         ev.sold++;
         sfx.tradeClink();
-        hint(`${relicLabel(rk)} verkauft · +${price} E`);
+        hint(`${relicLabel(rk)} verkauft · +${pay} E`);
         break;
       }
       case 'buy': {
@@ -2798,7 +2803,9 @@ async function boot() {
   const driveHud: DriveHud = { visible: false, stage: 'cruise', throttled: false, touch: false, dim: false, sailing: false, line: '' };
   const driveLine = (tr: NonNullable<typeof voyage.trip>) => {
     const gate = tr.passage && tr.gate === 0 ? ` · Tor in ${mss(etaTo(TUNING.missions.m3.gateAt))}${gateGrowText()}` : '';
-    return `Antrieb: ${Math.round(tr.supply * 100)} % · ${tr.speed.toFixed(1).replace('.', ',')} m/s${gate}`;
+    // QA F5: in „Treiben“ (kein Bedarf) und beigedreht steht die Stufe statt der Versorgung – die Zeile bleibt in allen Stufen
+    const head = voyage.driveActive ? `${Math.round(tr.supply * 100)} %` : TUNING.travel.drive.names[voyage.drive];
+    return `Antrieb: ${head} · ${tr.speed.toFixed(1).replace('.', ',')} m/s${gate}`;
   };
   const prioHud: PrioHud = {
     visible: true, priority: 'defense', expanded: false, touch: false, dim: false, combat: false,
@@ -2930,20 +2937,27 @@ async function boot() {
 
   const heartCol = new THREE.Color(), heartColFull = new THREE.Color(TUNING.heart.colorFull), heartColMid = new THREE.Color(TUNING.heart.colorMid);
   const waveOut: [string, '' | 'warn' | 'won'] = ['', ''];
-  /** M5 9.5: Restzeit bis Strecke m bei jetziger Fahrt (s; ohne Fahrt: Schätzung mit der Stufe) */
-  const etaTo = (m: number) => {
-    const tr = sim.voyage.trip;
-    if (!tr) return 0;
-    const v = Math.max(tr.speed, TUNING.travel.drive[sim.voyage.drive].speed * 0.25, 0.5);
-    return Math.max(0, (m - tr.dist) / v);
+  /** M5 9.5 / QA F3: Restzeit bis Strecke m mit der Geschwindigkeit der Hebelstufe (Anfahr-Rampe eingerechnet; dock: + Anlegen) */
+  const etaTo = (m: number, dock = false) => voyage.etaTo(m, dock);
+  /**
+   * M5 25 / QA F4, F7: Torwache bei jetziger Fahrzeit in der Wellenzeile. Desktop vor dem ersten Wachsen „Torwache 18 · wächst in
+   * 1:12“, danach „Torwache 19“; Touch kurz „Wache 18“ (die Wellenzeile steht dort zwischen Energieleiste und Medaillon – die Frist
+   * steht in der Zeitlupe-Zeile).
+   */
+  const gateWord = () => {
+    const t = sim.mission.passage?.time ?? 0, n = gateGrowth(t);
+    if (input.usingTouch) return `Wache ${gateSize(n)}`;
+    return n === 0 ? `Torwache ${gateSize(0)} · wächst in ${mss(gateNextGrowth(t) - t)}` : `Torwache ${gateSize(n)}`;
   };
-  /** M5 25: Torwache bei jetziger Fahrzeit („Torwache 19“, Touch „Tor 19“) */
-  const gateWord = () => `${input.usingTouch ? 'Tor' : 'Torwache'} ${gateSize(gateGrowth(sim.mission.passage?.time ?? 0))}`;
-  /** Zeitlupe: „ · Torwache 19 · +1 in 0:08“ (bis die Höchststufe erreicht ist); Touch kurz „ · Tor 19“ (schmale Weichen-Liste) */
+  /**
+   * Zeitlupe: „ · Torwache 19 · +1 in 0:08“ (bis die Höchststufe erreicht ist); vor dem Wachsen „ · Torwache 18 · wächst in 1:12“
+   * (Touch „ · Wache wächst in 1:12“, danach „ · Wache 19“).
+   */
   const gateGrowText = () => {
-    const t = sim.mission.passage?.time ?? 0, nx = gateNextGrowth(t);
-    if (input.usingTouch) return ` · ${gateWord()}`;
-    return ` · Torwache ${gateSize(gateGrowth(t))}${Number.isFinite(nx) ? ` · +1 in ${mss(nx - t)}` : ''}`;
+    const t = sim.mission.passage?.time ?? 0, n = gateGrowth(t), nx = gateNextGrowth(t);
+    if (n === 0) return input.usingTouch ? ` · Wache wächst in ${mss(nx - t)}` : ` · Torwache ${gateSize(0)} · wächst in ${mss(nx - t)}`;
+    if (input.usingTouch) return ` · Wache ${gateSize(n)}`;
+    return ` · Torwache ${gateSize(n)}${Number.isFinite(nx) ? ` · +1 in ${mss(nx - t)}` : ''}`;
   };
   const waveLine = (): [string, '' | 'warn' | 'won'] => {
     const d = sim.mission, n = mission.wavesTotal;
@@ -2955,7 +2969,7 @@ async function boot() {
       const way = `${Math.floor(Math.min(tr.dist, tr.length))}/${tr.length} m`;
       const gateWave = d.wavesDone + 1 >= n;
       if (d.phase === 'calm') {
-        waveOut[0] = d.wavesDone >= n ? `${named}${way} · Ankunft in ${mss(etaTo(tr.length))}`
+        waveOut[0] = d.wavesDone >= n ? `${named}${way} · Ankunft in ${mss(etaTo(tr.length, true))}`
           : d.wavesDone >= n - 1 ? `${named}${way} · Tor in ${mss(etaTo(TUNING.missions.m3.gateAt))} · ${gateWord()}`
             : `${named}${way} · Welle ${d.wavesDone + 1} in ${mss(d.timer)} · ${gateWord()}`;
         waveOut[1] = '';
@@ -3087,7 +3101,8 @@ async function boot() {
     dh.stage = voyage.drive; dh.touch = ph.touch; dh.dim = ph.dim;
     dh.sailing = !!tr && voyage.driveActive;
     dh.throttled = dh.sailing && tr!.demand > 0 && tr!.supply < 1 - 1e-3;
-    dh.line = ph.expanded && dh.sailing && voyage.driveUnlocked ? driveLine(tr!) : '';
+    // QA F5: Antriebs-Zeile in der Zeitlupe in jeder Hebelstufe (auch Treiben), solange die Insel unterwegs ist
+    dh.line = ph.expanded && !!tr && voyage.driveUnlocked ? driveLine(tr) : '';
     hud.setDrive(dh);
     // Rang-1-Vorwarnung: „Speicher leer in 0:08“ (Rang 1 nach Verbrauchern, L4); ohne gemessene Prognose nur „Abwehr wird knapp“ (F1)
     let r1 = sim.circles[0];

@@ -201,21 +201,34 @@ test.describe('QA M5 – Touch', () => {
     });
   }
 
-  test('QA5-T3 F4: Touch-Zeitlupe „Tor in 2:51 · Tor 18“ – zweimal „Tor“ mit verschiedener Bedeutung', async ({ page }) => {
-    test.fail(true, 'F4 (docs/qa/M5.md): Torwache auf Touch als „Tor 18“ mehrdeutig');
-    test.setTimeout(180_000);
-    await page.setViewportSize({ width: 640, height: 360 });
-    const errors = await boot(page);
-    await m2Won(page);
-    expect(await call(page, 'travelTo', 'E')).toBe('');
-    await advQ(page, 60 * 12);
-    const wave = (await st(page)).hud.waveText;
-    await call(page, 'setTimeScale', 'slow');
-    await adv(page, 30);
-    const line = await page.locator('#prio .pdrive').evaluate((el) => el.textContent ?? '');
-    log('QA5-T3', { wave, line });
-    await page.screenshot({ path: `${SHOTS}/m5qa-touch-640x360-torwache-zeitlupe.png` });
-    expect(errors).toEqual([]);
-    expect(line).not.toMatch(/Tor in .* · Tor \d+$/);
-  });
+  for (const vp of [{ width: 640, height: 360 }, { width: 863, height: 360 }, { width: 844, height: 390 }] as const) {
+    test(`QA5-T3 ${vp.width}x${vp.height} F4/F6/F7 (behoben): Touch „Wache 18“ statt „Tor 18“, Zeitlupe vor dem Wachsen „Wache wächst in m:ss“; Wellenzeile frei von Liste und Medaillon`, async ({ page }) => {
+      test.setTimeout(180_000);
+      await page.setViewportSize(vp);
+      const errors = await boot(page);
+      await m2Won(page);
+      expect(await call(page, 'travelTo', 'E')).toBe('');
+      await advQ(page, 60 * 12);
+      const wave = (await st(page)).hud.waveText;
+      await call(page, 'setTimeScale', 'slow');
+      await adv(page, 30);
+      const line = await page.locator('#prio .pdrive').evaluate((el) => el.textContent ?? '');
+      const wl = (await visibleRects(page, ['#wave-line']))[0];
+      const list = (await visibleRects(page, ['#prio .plist']))[0];
+      log(`QA5-T3 ${vp.width}x${vp.height}`, { wave, line, wl, list });
+      await page.screenshot({ path: `${SHOTS}/m5qa-touch-${vp.width}x${vp.height}-torwache-zeitlupe.png` });
+      expect(errors).toEqual([]);
+      expect(line).not.toMatch(/Tor in .* · Tor \d+$/);
+      expect(wave).toMatch(/· Wache 18$/);
+      expect(line).toMatch(/· Wache wächst in \d:\d\d$/);
+      expect(wl && list).toBeTruthy();
+      expect(overlaps(wl, list)).toBe(false);
+      // sichtbarer Text der Wellenzeile (nicht nur der Kasten) frei vom Medaillon und von der aufgeklappten Liste
+      const text = await page.evaluate(() => { const r = document.createRange(); r.selectNodeContents(document.getElementById('wave-line')!); const b = r.getBoundingClientRect(); return { x: b.x, y: b.y, width: b.width, height: b.height, name: 'wave-text' }; });
+      const medal = (await visibleRects(page, ['#heart-medal']))[0];
+      log(`QA5-T3 ${vp.width}x${vp.height} Text`, { text, medal });
+      expect(overlaps(text, medal)).toBe(false);
+      expect(overlaps(text, list)).toBe(false);
+    });
+  }
 });

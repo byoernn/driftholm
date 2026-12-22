@@ -25,7 +25,9 @@ describe('M5 Händler (7.2)', () => {
   });
   it('R25: Verkauf gesperrt bei sellMax und vollem Speicher; Kauf gesperrt ohne Energie/Platz bzw. nach dem Kauf', () => {
     expect(traderRows(ctx({ sold: T.sellMax }))[0]).toMatchObject({ enabled: false, reason: `Höchstens ${T.sellMax} je Besuch` });
-    expect(traderRows(ctx({ stored: 290 }))[0]).toMatchObject({ enabled: false, reason: 'Speicher voll' });
+    // QA F8: grau erst ohne Platz; mit wenig Platz wird bis zur Grenze ausgezahlt
+    expect(traderRows(ctx({ stored: 300 }))[0]).toMatchObject({ enabled: false, reason: 'Speicher voll' });
+    expect(traderRows(ctx({ stored: 290 }))[0]).toMatchObject({ enabled: true, sub: 'verkaufen → +10 E (Speicher fast voll)' });
     expect(traderRows(ctx({ stored: 10 })).find((q) => q.kind === 'buy')).toMatchObject({ enabled: false, reason: 'Zu wenig Energie' });
     expect(traderRows(ctx({ stored: 100, canStore: () => false })).find((q) => q.kind === 'buy')).toMatchObject({ enabled: false, reason: 'Kein Platz' });
     expect(traderRows(ctx({ stored: 100, bought: true })).find((q) => q.kind === 'buy')).toMatchObject({ enabled: false, reason: 'Schon gekauft' });

@@ -348,6 +348,29 @@ export class Voyage {
   /** Zielgeschwindigkeit bei voller Rampe */
   private target(tr: Trip): number { return this.held ? 0 : driveSpeed(this.drive, this.rate > 1e-9 ? tr.supply : 1); }
 
+  /**
+   * M5 QA F3: Restzeit (s) bis Strecke `m` mit der Zielgeschwindigkeit der gewählten Stufe (bei jetziger Versorgung), die
+   * Anfahr-Rampe eingerechnet – auch aus dem Stand (am Tor, beigedreht, Ablegen). `dock`: + Anlegezeit (Ankunft). Nie Division
+   * durch 0 (mindestens `drive.etaMinSpeed`).
+   */
+  etaTo(m: number, dock = false): number {
+    const tr = this.trip;
+    if (!tr) return 0;
+    const D = TUNING.travel.drive, K = TUNING.travel.dock;
+    const vT = Math.max(D.etaMinSpeed, driveSpeed(this.drive, this.rate > 1e-9 ? tr.supply : 1));
+    let t = 0, ramp = tr.ramp;
+    if (tr.status === 'undocking') { t += Math.max(0, K.undockTime - tr.t); ramp = 1; }
+    else if (tr.status === 'event') ramp = 0;
+    else if (tr.status === 'docking') return dock ? Math.max(0, K.dockTime - tr.t) : 0;
+    const d = Math.max(0, m - tr.dist);
+    const v0 = vT * ramp, tR = (1 - ramp) * D.accelTime, dR = (v0 + vT) * 0.5 * tR;
+    if (d <= dR) {
+      const a = vT / D.accelTime;
+      t += (-v0 + Math.sqrt(v0 * v0 + 2 * a * d)) / a;
+    } else t += tR + (d - dR) / vT;
+    return t + (dock ? K.dockTime : 0);
+  }
+
   /** Strecke, die das Anlegen noch zurücklegt (m) – Lage der ankommenden Ankerinsel. */
   remaining(): number {
     const tr = this.trip;

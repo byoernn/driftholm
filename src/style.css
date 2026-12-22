@@ -382,6 +382,8 @@ body.touch-mode #hud[data-mode="glider"] #glider-hud { opacity: .8; }
 #prio { position: relative; }
 #prio .plist { display: none; position: absolute; top: 100%; left: 0; margin-top: 4px; padding: 3px 6px; border-radius: 7px; background: #1d3550d9; border: 1px solid #8fd0ff88; pointer-events: none; z-index: 2; }
 #prio.expanded .plist { display: flex; flex-direction: column; }
+/* QA F6: Desktop – die aufgeklappte Liste beginnt unter der Wellenzeile (in der Passage lang) und dem kurzen Zeit-Hinweis darunter */
+body:not(.touch-mode) #prio .plist { margin-top: 34px; }
 #prio .pl, #prio .pdrive { white-space: nowrap; font-size: 11px; font-weight: bold; color: #fff3dc; text-shadow: 0 1px 2px #000; line-height: 1.35; }
 #prio .pl.throttled, #prio .pl.warn { color: #ffb347; }
 #prio .pl.idle { opacity: .7; }

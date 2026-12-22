@@ -70,8 +70,8 @@ describe('M5 Hinterhalt (8)', () => {
     const s = setup();
     s.mission.startSide(90, 'pylon:glut');
     step(s, A.warningTime + 1);
-    s.sim.setEnergy(200);
-    const st0 = s.sim.storedNet;
+    // QA F2: Beute bezieht sich auf den Speicher bei Angriffsbeginn
+    const st0 = s.mission.plunderBase;
     s.combat.applyDamage({ kind: 'heart' }, TUNING.heart.hp * 2);
     expect(s.sim.heartHp).toBeCloseTo(TUNING.heart.hp * A.plunderAt, 6);
     const ev = step(s, H);

@@ -19,7 +19,7 @@ export type MissionEvent =
   /** M5 8: Hinterhalt (Nebenwelle) – Vorwarnung, Angriff, Ende (Sieg/Plünderung/Timeout) */
   | { kind: 'sideWarning'; dirs: readonly number[] }
   | { kind: 'sideAttack' }
-  | { kind: 'sideEnd'; outcome: 'won' | 'plundered' | 'timeout'; rewards: readonly WaveReward[]; plunderE: number }
+  | { kind: 'sideEnd'; outcome: 'won' | 'plundered' | 'timeout'; rewards: readonly WaveReward[]; plunderE: number; plunderRelic: RelicKey | null }
   /** M5 9.2: Passage – Tor erreicht (Insel hält); skipped = entfallene Wellen (1-basiert) */
   | { kind: 'gate'; skipped: readonly number[]; /** Stufe und Räuber der Torwache (gateGrow) */ grown: number; size: number }
   /** Leitentscheidung „Verfolger holen auf“: die Torwache ist um eine Stufe gewachsen (vor dem Tor) */
@@ -237,8 +237,11 @@ export class Mission {
     this.clearRun();
     this.pending = this.buildSpawns(this.waveDef()!);
     this.sideHits0 = this.combat.heartHits;
+    this.plunderBase = this.sim.stored;
     this.events.push({ kind: 'sideAttack' });
   }
+  /** M5 QA F2: Speicher bei Beginn des Hinterhalt-Angriffs (Bezug der Plünder-Beute) */
+  plunderBase = 0;
   /** Herzstein-Treffer zu Beginn des Hinterhalt-Angriffs (Review R2: Plünderung nur nach Treffer in dieser Nebenwelle) */
   private sideHits0 = Infinity;
 
@@ -250,13 +253,18 @@ export class Mission {
     if (!d.side || d.phase !== 'attack') return false;
     if (!(this.combat.heartHits > this.sideHits0)) return false;
     if (this.sim.heartHp > TUNING.travel.ambush.plunderAt * TUNING.heart.hp + 1e-6) return false;
-    const e = this.sim.plunder(TUNING.travel.ambush.plunderShare);
+    const A = TUNING.travel.ambush;
+    // M5 QA F2: Beute = plunderShare des Speichers bei Angriffsbeginn; fehlt Energie, nehmen die Räuber ersatzweise ein Relikt
+    const loot = this.sim.plunderLoot(A.plunderShare * this.plunderBase, A.plunderRestMin);
+    // M5 QA F1: Bomben/Bolzen in der Luft verpuffen, Räuber drehen ab; der Herzstein bleibt bis zu ihrem Abflug ≥ plunderAt
+    this.combat.fizzle(A.wave);
     this.combat.allLeave();
-    this.endSide('plundered', e);
+    this.combat.holdHeart(A.wave, A.plunderAt * TUNING.heart.hp);
+    this.endSide('plundered', loot.energy, loot.relic);
     return true;
   }
 
-  private endSide(outcome: 'won' | 'plundered' | 'timeout', plunderE = 0) {
+  private endSide(outcome: 'won' | 'plundered' | 'timeout', plunderE = 0, plunderRelic: RelicKey | null = null) {
     const d = this.sim.mission;
     const sd = d.side!;
     const def = ambushWave(sd);
@@ -266,7 +274,7 @@ export class Mission {
     d.timer = sd.prev === 'calm' ? this.calmTime(d.wavesDone) : 0;
     d.side = null;
     this.clearRun();
-    this.events.push({ kind: 'sideEnd', outcome, rewards, plunderE });
+    this.events.push({ kind: 'sideEnd', outcome, rewards, plunderE, plunderRelic });
   }
 
   /** Vorwarnung der Welle n (1-basiert) beginnen. */

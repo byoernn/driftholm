@@ -762,6 +762,24 @@ export class BaseSim {
     return take;
   }
 
+  /**
+   * M5 QA F2: Plünderung mit festem Ziel `want` (E): nimmt bis zu `want` aus dem Speicher (Guthaben anteilig); fehlen mehr als
+   * `restMin` E, wird ersatzweise ein Relikt genommen – zuerst aus der Truhe, sonst aus dem Gürtel, jeweils die häufigste Art
+   * (Gleichstand: die billigere, also Kristall vor Glut). Gibt Energie und Relikt zurück (null = keins).
+   */
+  plunderLoot(want: number, restMin: number): { energy: number; relic: RelicKey | null } {
+    const take = Math.max(0, Math.min(want, this.stored));
+    const k = this.stored > 1e-9 ? (this.stored - take) / this.stored : 0;
+    this.stored -= take;
+    for (const c of this.circles) c.credit *= k;
+    let relic: RelicKey | null = null;
+    if (want - take > restMin) {
+      relic = commonestRelic(this.vault.slots) ?? commonestRelic(this.belt.slots);
+      if (relic && !(this.vault.count(relic) > 0 ? this.vault.remove(relic, 1) === 1 : this.belt.remove(relic, 1) === 1)) relic = null;
+    }
+    return { energy: take, relic };
+  }
+
   /** M4 2.5: Fund-Kniff aufsammeln (einmalig je Fund). */
   collectFind(id: string): boolean {
     const f = TUNING.progress.finds.find((q) => q.id === id);
@@ -1694,4 +1712,14 @@ export class BaseSim {
   completeDemolitions() {
     for (const s of this.sockets) if (s.state === 'demolishing') this.finishDemolish(s);
   }
+}
+
+/** M5 QA F2: häufigste Relikt-Art eines Fachs (Gleichstand: Kristall vor Glut, dann vordere Stelle); null = leer */
+export function commonestRelic(slots: readonly ({ key: RelicKey; n: number } | null)[]): RelicKey | null {
+  let best: { key: RelicKey; n: number } | null = null;
+  for (const s of slots) {
+    if (!s || s.n <= 0) continue;
+    if (!best || s.n > best.n || (s.n === best.n && best.key.endsWith(':glut') && s.key.endsWith(':crystal'))) best = s;
+  }
+  return best ? best.key : null;
 }

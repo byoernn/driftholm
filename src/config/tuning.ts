@@ -823,6 +823,8 @@ export const TUNING = {
       ridgeRaiders: { label: 'Grat', hint: 'Räuber gesichtet', icon: 'lantern' },
       crosswind: { label: 'Querwind', hint: 'wechselhaft', icon: 'wind' },
       passage: { label: 'Passage', hint: 'Mission 3 · Fahrt unter Beschuss', icon: 'arch' },
+      /** QA F9: Gegend `<region>Done` gilt nach dem Sieg in der Mission des Teilstücks */
+      passageDone: { label: 'Passage', hint: 'befahren · ruhige Fahrt', icon: 'arch' },
       locked: { label: 'Gesperrt', hint: 'folgt', icon: 'lock' },
     } as Record<string, { label: string; hint: string; icon: string }>,
     /**
@@ -882,6 +884,11 @@ export const TUNING = {
       rewards: [{ kind: 'energy', amount: 30 }] as readonly WaveReward[],
       rewardPool: ['turret:glut', 'pylon:glut', 'windmill:glut'] as readonly string[],
       plunderAt: 0.2, plunderShare: 0.4, resumeDelay: 5, wave: 100,
+      /**
+       * QA-Nachbesserung F2: plunderShare bezieht sich auf den Speicher bei Angriffsbeginn. Fehlen beim Plündern mehr als
+       * plunderRestMin E, nehmen die Räuber ersatzweise ein Relikt (Truhe vor Gürtel, die häufigste Art; bei Gleichstand die billigere).
+       */
+      plunderRestMin: 1,
       /** Belohnungs-Relikt neben dem Herzstein: Winkel (Grad) */
       rewardAngleDeg: 200,
     },
@@ -897,6 +904,8 @@ export const TUNING = {
        */
       names: { drift: 'Treiben', cruise: 'Fahrt', full: 'Volle Fahrt' } as Record<DriveStage, string>,
       toastTime: 1.2, deskPx: 28, touchPx: 44, touchLeftPx: 14, touchTopPx: 64, gapPx: 6,
+      /** QA-Nachbesserung F3: Ankunfts-/Tor-Schätzung rechnet mit mindestens dieser Geschwindigkeit (m/s; Schutz gegen 0) */
+      etaMinSpeed: 1,
     },
     /**
      * Ankerplatz (4.5): Ablegen/Anlegen (s), Collider ab Kantenabstand colliderDrop m, Ankerinsel sichtbar bis spawnDistance m,
@@ -1144,7 +1153,7 @@ export const TUNING = {
      * warningTime s vorher), fällige Welle wartet bis Wellenende + minGap; Tor bei gateAt m (Insel bremst gateBrake s, noch nicht
      * begonnene Wellen entfallen), dann Torwelle `gate`, danach die letzten Meter bis E. Antriebs-Bedarf in der Passage × passWindMul.
      * Richtungen relativ zum Kurs (0° = von vorn, 180° = von hinten). driveHintTime: einmaliger Hebel-Hinweis (s, Echtzeit).
-     * Balance Fahrthebel (M5 25): Strecke 1100 m, Tor bei 950 m, Wellen 35/120/160/200/250 s; drehen in der Passage alle Übrigen einer
+     * Balance Fahrthebel (M5 25): Strecke 1100 m, Tor bei 950 m, Wellen 35/120/160/200 s (W5 entfällt, QA-Nachbesserung); drehen in der Passage alle Übrigen einer
      * Welle schon ab, ist sie vorbei. Die Torwache wächst mit der Fahrzeit (gateGrow).
      */
     m3: {
@@ -1155,8 +1164,9 @@ export const TUNING = {
         { at: 35, groups: [{ t: 0, dir: 180, swarmers: 8, bombers: 0 }], rewards: [{ kind: 'energy', amount: 20 }] },
         { at: 120, groups: [{ t: 0, dir: 150, swarmers: 6, bombers: 0 }, { t: 10, dir: 210, swarmers: 4, bombers: 0 }], rewards: [{ kind: 'energy', amount: 20 }] },
         { at: 160, groups: [{ t: 0, dir: 120, swarmers: 8, bombers: 1 }, { t: 15, dir: 240, swarmers: 6, bombers: 1 }], rewards: [{ kind: 'relic', key: 'turret:glut' }] },
-        { at: 200, groups: [{ t: 0, dir: 90, swarmers: 8, bombers: 2 }, { t: 15, dir: 270, swarmers: 8, bombers: 2 }], rewards: [{ kind: 'energy', amount: 30 }], hpMul: 1.15 },
-        { at: 250, groups: [{ t: 0, dir: 180, swarmers: 10, bombers: 3 }, { t: 20, dir: 60, swarmers: 6, bombers: 2 }], rewards: [{ kind: 'relic', key: 'pylon:glut' }], hpMul: 1.15 },
+        // QA-Nachbesserung (Abschnitt 26): Welle 5 entfällt – auch „Treiben“ kämpft W4 bis ans Tor (W4 endet bei Ankunft am Tor,
+        // 10/10); ihre Belohnung, der Glut-Schildpylon, kommt mit Welle 4, der letzten regelmäßig erreichten Welle
+        { at: 200, groups: [{ t: 0, dir: 90, swarmers: 8, bombers: 2 }, { t: 15, dir: 270, swarmers: 8, bombers: 2 }], rewards: [{ kind: 'energy', amount: 30 }, { kind: 'relic', key: 'pylon:glut' }], hpMul: 1.15 },
       ] as readonly WaveDef[],
       gate: {
         // M5 25: Torwache lauert an den Torfelsen (Anflug 130 m statt 220 m), Grundbesetzung 18 – mit den Verfolgern höchstens 24
@@ -1258,6 +1268,8 @@ export const TUNING = {
       hit: { n: 4, speed: 6 }, boltImpact: { n: 3, speed: 5 },
       killFire: { swarmerSpeed: 9, bomberSpeed: 14 }, killCold: { swarmer: 4, bomber: 8, speed: 6 },
       bombFire: { speed: 10 }, bombWood: { n: 6, speed: 7 }, buildingWood: { n: 14, speed: 8, up: 1.5 },
+      /** M5 QA F1: verpuffende Bombe/Bolzen nach der Plünderung (Rauch-Teilchen je Bombe/Bolzen, Funken, Tempo) */
+      fizzle: { bomb: 5, bolt: 2, sparks: 3, speed: 2.5 },
     },
     /** Gruppen-Pfeil der Vorwarnung zielt auf diese Höhe (m); Bedienelemente (Touch) für Marker so oft neu vermessen (s, Echtzeit) */
     groupMarkerHeight: 30,

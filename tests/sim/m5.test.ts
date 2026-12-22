@@ -46,7 +46,8 @@ it('M5 V4/V5: Hinterhalt aktiv (Turm 0 bemannt, Regel active, Speicher 60 %) und
   const remove = [0, 1, 2, 3, 4, 5, 6, 7];
   const act = await Promise.all(SEEDS.map((seed) => runScenario({ wave: 1, seed, ambush: true, calmRules: true, remove, builds: M1_END_ISLAND, manned: 0, priorityRule: 'active', energy: cap * 0.6 })));
   const pas = await Promise.all(SEEDS.map((seed) => runScenario({ wave: 1, seed, ambush: true, calmRules: true, remove, builds: M1_END_ISLAND, priority: 'defense', energy: cap * 0.6 })));
-  const line = (r: Result) => `${r.ambush?.outcome ?? '?'} ${f(r.ambush?.time ?? 0)} s Herz −${pct(r.heartDmg / HP)} E-Ende ${f(r.energyEnd)}`;
+  // QA F2: Plünder-Beute (Energie aus dem Speicher bei Angriffsbeginn, ersatzweise ein Relikt) je Seed
+  const line = (r: Result) => `${r.ambush?.outcome ?? '?'} ${f(r.ambush?.time ?? 0)} s Herz −${pct(r.heartDmg / HP)} E-Ende ${f(r.energyEnd)}${r.ambush?.outcome === 'plundered' ? ` · geplündert ${f(r.ambush.plunderE)} E${r.ambush.plunderRelic ? ` + ${r.ambush.plunderRelic}` : ''}` : ''}`;
   const wins = act.filter((r) => r.ambush?.outcome === 'won').length;
   const loss = act.map((r) => r.heartDmg / HP);
   const dur = act.map((r) => r.ambush?.time ?? 0);
@@ -167,10 +168,10 @@ const sumP = (rs: Result[], name: string) => {
   const arr = rs.filter((r) => r.passage?.won).map((r) => r.passage!.arriveTime);
   const loot = rs.map((r) => r.passage?.lootE ?? 0);
   return { name, won, heart: mean(heart), heartWon: arr.length ? mean(rs.filter((r) => r.passage?.won).map((r) => r.passage!.heartGate / HP)) : 0, heartMin: mean(rs.map((r) => (r.passage?.heartMin ?? 0) / HP)), arrive: arr.length ? mean(arr) : -1, loot: mean(loot),
-    faced: mean(rs.map((r) => r.passage?.wavesFaced ?? 0)), gate: mean(rs.map((r) => r.passage?.gateTime ?? -1)), storedGate: mean(rs.map((r) => r.passage?.storedAtGate ?? -1)),
+    faced: mean(rs.map((r) => r.passage?.wavesFaced ?? 0)), relics: mean(rs.map((r) => r.passage?.rewardsTaken ?? 0)), gate: mean(rs.map((r) => r.passage?.gateTime ?? -1)), storedGate: mean(rs.map((r) => r.passage?.storedAtGate ?? -1)),
     supC: mean(rs.map((r) => r.passage?.supplyCombat ?? 1)), lost: rs.map((r) => r.lostWave), grown: mean(rs.map((r) => r.passage?.gateGrown ?? -1)), size: mean(rs.map((r) => r.passage?.gateSize ?? -1)) };
 };
-const lineP = (q: ReturnType<typeof sumP>) => `${q.name}: Sieg ${q.won}/${SEEDS.length}, Herz nach Tor Ø ${pct(q.heart)} (Siege ${pct(q.heartWon)}, min Ø ${pct(q.heartMin)}), Ankunft Ø ${f(q.arrive)} s, Tor Ø ${f(q.gate)} s, Wellen Ø ${f(q.faced, 1)}, Beute Ø ${f(q.loot)} E, Speicher am Tor Ø ${f(q.storedGate)} E, Torwache Ø ${f(q.size, 1)} (Stufe ${f(q.grown, 1)}), Versorgung Kampf Ø ${f(q.supC, 2)}, verloren in W ${q.lost.join(',')}`;
+const lineP = (q: ReturnType<typeof sumP>) => `${q.name}: Sieg ${q.won}/${SEEDS.length}, Herz nach Tor Ø ${pct(q.heart)} (Siege ${pct(q.heartWon)}, min Ø ${pct(q.heartMin)}), Ankunft Ø ${f(q.arrive)} s, Tor Ø ${f(q.gate)} s, Wellen Ø ${f(q.faced, 1)}, Beute Ø ${f(q.loot)} E, Relikte/Kniffe Ø ${f(q.relics, 1)}, Speicher am Tor Ø ${f(q.storedGate)} E, Torwache Ø ${f(q.size, 1)} (Stufe ${f(q.grown, 1)}), Versorgung Kampf Ø ${f(q.supC, 2)}, verloren in W ${q.lost.join(',')}`;
 
 it('M5 V8–V12: Mission 3 „Schleierpass“ – Fahrthebel-Regeln', { timeout: 1_200_000 }, async () => {
   const run = (rule: DriveRule, extra: Partial<Parameters<typeof runScenario>[0]> = {}) => Promise.all(SEEDS.map((s) => runScenario(M3(s, rule, extra))));

@@ -5,6 +5,7 @@
  * Fanghaken im echten Flug, Hinterhalt bei niedrigem Herz, Plünderung), Zeitskala/Pause/Fahrthebel (Taste C, Gamepad R3), Rückfahrt
  * nach dem Sieg, Torwache-Anzeige, Leistung und Speicherleck (WebGL-Objektzähler) bei wiederholten Wracks.
  * Alle Tests sammeln pageerror + console.error (boot) und prüfen am Ende `errors` = []. Gefundene Fehler: `test.fail` mit F-Verweis
+ * (F1–F6 in der QA-Nachbesserung behoben, Markierungen entfernt)
  * (docs/qa/M5.md).
  */
 import { test, expect, type Page } from '@playwright/test';
@@ -477,14 +478,13 @@ test.describe('QA M5 – Randfälle', () => {
     const hint3 = await page.locator('#hint').innerText();
     s = await st(page);
     log('QA5-6 Hinweis nach dem Tipp (sofort / 3 Frames)', { hint0, hint3, toast: s.hud.toast, row: s.trader.rows[ci] });
-    // Fahrt geht nicht los (Figur nicht auf der Heimatinsel) – Zeile nicht ausgegraut, Grund nur als Toast: F10
+    // Fahrt geht nicht los (Figur nicht auf der Heimatinsel); F10 (behoben): Zeile ausgegraut mit Grund wie die Wrack-Zeile (R22)
     expect(s.voyage.trip.status).toBe('event');
-    expect(s.hud.toast).toBe('Erst auf die eigene Insel zurück');
+    expect(s.trader.rows[ci]).toMatchObject({ enabled: false, reason: 'Erst auf die eigene Insel zurück' });
     expect(errors).toEqual([]);
   });
 
   test('QA5-7 F1: nach der Plünderung fallen nachfliegende Bomben weiter – das Herz sinkt unter 20 % bis auf 1 HP', async ({ page }) => {
-    test.fail(true, 'F1 (docs/qa/M5.md): Herz nach der Plünderung < plunderAt');
     test.setTimeout(180_000);
     const errors = await boot(page);
     await wonFree(page);
@@ -513,7 +513,6 @@ test.describe('QA M5 – Randfälle', () => {
   });
 
   test('QA5-8 F2: Plünder-Toast bei leerem Speicher meldet „plündern 0 E“', async ({ page }) => {
-    test.fail(true, 'F2 (docs/qa/M5.md): Toast „Die Räuber plündern 0 E …“');
     test.setTimeout(120_000);
     const errors = await boot(page);
     await wonFree(page);
@@ -528,6 +527,8 @@ test.describe('QA M5 – Randfälle', () => {
     expect(s.voyage.trip.event.outcome).toBe('plundered');
     expect(errors).toEqual([]);
     expect(s.hud.toast).not.toMatch(/plündern 0 E/);
+    // F2 (behoben): Toast nennt genau, was weg ist (Energie und/oder ein Relikt) oder dass nichts zu holen war
+    expect(s.hud.toast).toMatch(/^Die Räuber (plündern (\d+ E und 1 \S+|\d+ E und drehen ab|1 \S+ und drehen ab)|finden nichts und drehen ab)$/);
   });
 });
 
@@ -607,6 +608,15 @@ test.describe('QA M5 – Zeit, Hebel, Rückfahrt, Torwache', () => {
     expect(s.voyage.trip.passage).toBe(false);
     await call(page, 'advanceTrip', 10000);
     await advUntil(page, '!s.voyage.trip', 60 * 60, 10);
+    // F9 (behoben): an D nach dem Sieg heißt D–E „Passage: befahren …“, ohne „Mission 3“
+    expect(await call(page, 'mapOpen')).toBe(true);
+    expect(await call(page, 'mapTap', 'E')).toBe(true);
+    const info = (await call(page, 'mapState')).info;
+    log('QA5-9 Karte D→E nach dem Sieg', info);
+    expect(info.lines.join(' ')).toContain('Passage: befahren');
+    expect(JSON.stringify(info)).not.toContain('Mission 3');
+    expect(info.button).toBe('Ablegen');
+    await call(page, 'mapClose');
     // D→B (B–D noch unbefahren: Ereignis), B→A (befahren: keines), A→B (befahren: keines)
     const legs0 = (await st(page)).voyage.legsDone;
     log('QA5-9 befahren vor der Rückfahrt', legs0);
@@ -673,7 +683,6 @@ test.describe('QA M5 – Zeit, Hebel, Rückfahrt, Torwache', () => {
   });
 
   test('QA5-10b F5: in „Treiben“ fehlt die Antriebs-Zeile der Zeitlupe samt „Torwache n · +1 in …“', async ({ page }) => {
-    test.fail(true, 'F5 (docs/qa/M5.md): Zeitlupe-Zeile nur bei ziehendem Antrieb');
     test.setTimeout(120_000);
     const errors = await boot(page);
     await m2Won(page);
@@ -690,8 +699,7 @@ test.describe('QA M5 – Zeit, Hebel, Rückfahrt, Torwache', () => {
     expect(line).toContain('Torwache');
   });
 
-  test('QA5-10c F6: Desktop-Zeitlupe – die aufgeklappte Weiche deckt die (längere) Wellenzeile der Passage samt „Torwache n“ zu', async ({ page }) => {
-    test.fail(true, 'F6 (docs/qa/M5.md): Weichen-Liste überdeckt die Wellenzeile');
+  test('QA5-10c F6/F7 (behoben): Desktop-Zeitlupe – die aufgeklappte Weiche liegt unter der (längeren) Wellenzeile der Passage; „Torwache 18 · wächst in m:ss“', async ({ page }) => {
     test.setTimeout(120_000);
     const errors = await boot(page);
     await m2Won(page);
@@ -705,10 +713,18 @@ test.describe('QA M5 – Zeit, Hebel, Rückfahrt, Torwache', () => {
     expect(errors).toEqual([]);
     expect(wl && list).toBeTruthy();
     expect(overlaps(wl, list)).toBe(false);
+    // sichtbarer Text der Wellenzeile frei von Liste und Medaillon
+    const text = await page.evaluate(() => { const r = document.createRange(); r.selectNodeContents(document.getElementById('wave-line')!); const b = r.getBoundingClientRect(); return { x: b.x, y: b.y, width: b.width, height: b.height, name: 'wave-text' }; });
+    const medal = (await visibleRects(page, ['#heart-medal']))[0];
+    expect(overlaps(text, list)).toBe(false);
+    expect(overlaps(text, medal)).toBe(false);
+    // F7 (behoben): vor dem ersten Wachsen steht die Frist ausgeschrieben in der Wellenzeile und in der Zeitlupe-Zeile
+    const s = await st(page);
+    expect(s.hud.waveText).toMatch(/Torwache 18 · wächst in \d:\d\d$/);
+    expect(await page.locator('#prio .pdrive').evaluate((el) => el.textContent ?? '')).toMatch(/Torwache 18 · wächst in \d:\d\d$/);
   });
 
   test('QA5-11 F3: „Ankunft in …“ direkt nach dem Tor liegt um mehr als das Doppelte daneben', async ({ page }) => {
-    test.fail(true, 'F3 (docs/qa/M5.md): Ankunftszeit nach dem Tor aus Geschwindigkeit 0 geschätzt');
     test.setTimeout(180_000);
     const errors = await boot(page);
     await m2Won(page);

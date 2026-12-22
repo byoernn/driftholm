@@ -69,7 +69,7 @@ test.describe('M5 Reisen – Etappe 3: Mission 3 (Desktop)', () => {
     await advUntil(page, "s.mission.phase === 'attack'", 60 * 20, 5);
     await adv(page, 60);
     s = await st(page);
-    expect(s.hud.waveText).toMatch(new RegExp(`^Welle 1/6 · \\d+ Räuber · \\d+/${M3.length} m$`));
+    expect(s.hud.waveText).toMatch(new RegExp(`^Welle 1/${M3.list.length + 1} · \\d+ Räuber · \\d+/${M3.length} m$`));
     await page.screenshot({ path: `${SHOTS}/m5-m3-welle-desktop.png` });
     // V15: Spiel-Tick ohne Zeichnen in der Welle während der Fahrt
     const tick = await page.evaluate(() => { const d = (window as any).__driftholm; const t0 = performance.now(); d.advanceQuiet(300, 1 / 60); return (performance.now() - t0) / 300; }); // eslint-disable-line @typescript-eslint/no-explicit-any
@@ -220,7 +220,7 @@ test.describe('M5 Reisen – Etappe 3: Mission 3 (Desktop)', () => {
     expect(errors).toEqual([]);
   });
 
-  test('T8b: Treiben → alle 5 Wellen + Tor; Niederlage → Welle wiederholen (Strecke, Hebel vom Checkpoint), Mission neu beginnen → an D (R38, R40)', async ({ page }) => {
+  test('T8b: Treiben → alle Wellen (W1–W4, QA-Nachbesserung: W5 entfällt) + Tor; Niederlage → Welle wiederholen (Strecke, Hebel vom Checkpoint), Mission neu beginnen → an D (R38, R40)', async ({ page }) => {
     test.skip(CI, 'lange Simulation');
     test.setTimeout(300_000);
     const errors = await boot(page);
@@ -254,13 +254,13 @@ test.describe('M5 Reisen – Etappe 3: Mission 3 (Desktop)', () => {
           expect(ps.passage).toBe(true);
           continue;
         }
-        if (s.mission.wave === 5 && !w5) {
-          // V15: schwerste Welle in Fahrt (W5, beide Gruppen erschienen)
+        if (s.mission.wave === M3.list.length && !w5) {
+          // V15: schwerste Welle in Fahrt (letzte Welle vor dem Tor, beide Gruppen erschienen)
           for (let k = 0; k < 6; k++) { await call(page, 'setHeartHp', s.heart.max); await advQ(page, 60 * 5); }
           const n5 = (await st(page)).enemies.length;
           const sp = (await call(page, 'passageState')).speed;
           const t5 = await page.evaluate(() => { const d = (window as any).__driftholm; let t = 0; for (let k = 0; k < 10; k++) { d.setHeartHp(1e9); const t0 = performance.now(); d.advanceQuiet(10, 1 / 60); t += performance.now() - t0; } return t / 100; }); // eslint-disable-line @typescript-eslint/no-explicit-any
-          log('V15 Tick ms (Welle 5 in Fahrt, advanceQuiet)', { ms: t5.toFixed(3), enemies: n5, speed: sp });
+          log(`V15 Tick ms (Welle ${M3.list.length} in Fahrt, advanceQuiet)`, { ms: t5.toFixed(3), enemies: n5, speed: sp });
           expect(t5).toBeLessThanOrEqual(1.5);
           w5 = true;
         }
@@ -274,7 +274,7 @@ test.describe('M5 Reisen – Etappe 3: Mission 3 (Desktop)', () => {
     log('T8b Treiben', { faced, skipped: ps.skipped, time: ps.time });
     expect(ps.gate).toBe(1);
     expect(ps.skipped).toEqual([]);
-    expect(faced).toEqual([1, 2, 3, 4, 5]);
+    expect(faced).toEqual(M3.list.map((_: unknown, i: number) => i + 1));
     // Niederlage in der Torwelle → „Mission neu beginnen“: angelegt an D, Mission 3 von vorn, legt wieder ab
     await advUntil(page, "s.mission.phase === 'attack'", 60 * 20, 5);
     await call(page, 'damageHeart', 100000);

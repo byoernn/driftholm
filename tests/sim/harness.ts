@@ -203,13 +203,13 @@ export interface Result {
   /** Wiederaufbauten des Bots (rebuildInCalm) */
   rebuilt: number;
   /** M5 Hinterhalt: Ausgang, Dauer des Angriffs (s), geplünderte Energie */
-  ambush: { outcome: string; time: number; plunderE: number } | null;
+  ambush: { outcome: string; time: number; plunderE: number; plunderRelic: string | null } | null;
   /**
    * M5 Passage (13.1): Ankunft (Fahrzeit s, −1 = nicht angekommen), Tor erreicht (Fahrzeit s), Wellen gekämpft/entfallen (ohne Tor),
    * Beute-Energie (Abschüsse + Energie-Belohnungen, E), Relikt-/Kniff-Belohnungen, mittlere Antriebs-Versorgung je Abschnitt
    * (Ruhe / Kampf), Speicher am Tor, Herz am Ende (HP)
    */
-  passage: { arriveTime: number; gateTime: number; wavesFaced: number; wavesSkipped: number; lootE: number; rewardsTaken: number; supplyCalm: number; supplyCombat: number; storedAtGate: number; heartEnd: number; heartGate: number; heartMin: number; won: boolean; /** Stufe und Räuber der Torwache (gateGrow) */ gateGrown: number; gateSize: number } | null;
+  passage: { arriveTime: number; gateTime: number; wavesFaced: number; wavesSkipped: number; lootE: number; rewardsTaken: number; supplyCalm: number; supplyCombat: number; storedAtGate: number; heartEnd: number; heartGate: number; heartMin: number; won: boolean; /** Stufe und Räuber der Torwache (gateGrow) */ gateGrown: number; gateSize: number; /** QA-Nachbesserung: Fahrzeit bei Vorwarnung/Ende je Welle (Torwelle zuletzt) */ waveTimes: { wave: number; warn: number; end: number }[] } | null;
 }
 
 /** Fehlalarm: Folge-Fenster nach dem Ende einer Vorwarnung (s Sim) */
@@ -471,6 +471,7 @@ export async function runScenario(sc: Scenario): Promise<Result> {
     if (sc.repairHeartAt !== undefined && Math.abs(atk - sc.repairHeartAt) < h / 2) sim.repairHeart();
   };
   let gateGrown = -1, gateSize = -1;
+  const waveTimes: { wave: number; warn: number; end: number }[] = [];
   let lootE = 0, rewardsTaken = 0, gateTime = -1, storedAtGate = -1, wavesFaced = 0, heartGate = -1, heartMin = Infinity;
   const supC = { calm: 0, calmN: 0, combat: 0, combatN: 0 };
   const step = () => {
@@ -540,8 +541,10 @@ export async function runScenario(sc: Scenario): Promise<Result> {
     combat.events = [];
     for (const ev of mission.events) {
       if (ev.kind === 'attack' || ev.kind === 'sideAttack') { atk = 0; scriptI = 0; shieldWarned = false; }
-      if (ev.kind === 'sideEnd') res.ambush = { outcome: ev.outcome, time: atk, plunderE: ev.plunderE };
+      if (ev.kind === 'sideEnd') res.ambush = { outcome: ev.outcome, time: atk, plunderE: ev.plunderE, plunderRelic: ev.plunderRelic };
       if (ev.kind === 'warning' && sc.passage && ev.wave < mission.wavesTotal) wavesFaced++;
+      if (ev.kind === 'warning' && sc.passage) waveTimes.push({ wave: ev.wave, warn: sim.mission.passage?.time ?? -1, end: -1 });
+      if (ev.kind === 'waveEnd' && sc.passage) { const w = waveTimes.find((q) => q.wave === ev.wave && q.end < 0); if (w) w.end = sim.mission.passage?.time ?? -1; }
       if (ev.kind === 'waveEnd' && sc.passage) {
         for (const r of ev.rewards) { if (r.kind === 'energy') lootE += r.amount; else rewardsTaken++; }
         if (ev.wave === mission.wavesTotal) heartGate = sim.heartHp;
@@ -645,7 +648,7 @@ export async function runScenario(sc: Scenario): Promise<Result> {
     if (mission.phase === 'lost') res.lostWave = sim.mission.wavesDone + 1;
     const P = sim.mission.passage;
     res.passage = {
-      arriveTime: mission.phase === 'won' ? mt : -1, gateTime, wavesFaced, wavesSkipped: P ? P.skipped.length : 5 - wavesFaced, lootE, rewardsTaken,
+      arriveTime: mission.phase === 'won' ? mt : -1, gateTime, wavesFaced, wavesSkipped: P ? P.skipped.length : 5 - wavesFaced, waveTimes, lootE, rewardsTaken,
       supplyCalm: supC.calmN ? supC.calm / supC.calmN : 1, supplyCombat: supC.combatN ? supC.combat / supC.combatN : 1, storedAtGate,
       heartEnd: sim.heartHp, heartGate, heartMin, won: mission.phase === 'won', gateGrown, gateSize,
     };
