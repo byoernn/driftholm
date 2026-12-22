@@ -382,7 +382,7 @@ body.touch-mode #hud[data-mode="glider"] #glider-hud { opacity: .8; }
 #prio { position: relative; }
 #prio .plist { display: none; position: absolute; top: 100%; left: 0; margin-top: 4px; padding: 3px 6px; border-radius: 7px; background: #1d3550d9; border: 1px solid #8fd0ff88; pointer-events: none; z-index: 2; }
 #prio.expanded .plist { display: flex; flex-direction: column; }
-#prio .pl { white-space: nowrap; font-size: 11px; font-weight: bold; color: #fff3dc; text-shadow: 0 1px 2px #000; line-height: 1.35; }
+#prio .pl, #prio .pdrive { white-space: nowrap; font-size: 11px; font-weight: bold; color: #fff3dc; text-shadow: 0 1px 2px #000; line-height: 1.35; }
 #prio .pl.throttled, #prio .pl.warn { color: #ffb347; }
 #prio .pl.idle { opacity: .7; }
 #prio.expanded .pc { border-color: #8fd0ff; }
@@ -392,7 +392,7 @@ body.touch-mode #prio.dim { opacity: var(--prio-dim, .8); }
 body.touch-mode #prio .pc, body.touch-mode #prio .pc.first { width: var(--prio-touch, 40px); height: var(--prio-touch, 40px); }
 body.touch-mode #prio .pc .pi { width: 20px; height: 20px; }
 body.touch-mode #prio .pc.first .pi { width: 24px; height: 24px; }
-body.touch-mode #prio .pl { font-size: 10px; }
+body.touch-mode #prio .pl, body.touch-mode #prio .pdrive { font-size: 10px; }
 #heart-wrench { position: absolute; right: -6px; bottom: -4px; width: 16px; height: 16px; color: #e6c46a; display: none; filter: drop-shadow(0 0 2px #000); animation: blink .6s infinite alternate; }
 #heart-wrench.on { display: block; }
 #heart-wrench svg { width: 100%; height: 100%; }
@@ -419,8 +419,8 @@ body.touch-mode #drive.dim { opacity: var(--prio-dim, .8); }
 #prio .pc .sail { display: none; position: absolute; left: -5px; bottom: -5px; width: 12px; height: 12px; color: #fff3dc; filter: drop-shadow(0 1px 1px #000); }
 #prio .pc .sail svg { width: 100%; height: 100%; display: block; }
 #prio[data-sailing="1"] .pc[data-c="maintenance"] .sail { display: block; }
-#prio .pl.drive:empty { display: none; }
-#prio .pl.drive { color: #e6c46a; }
+#prio .pdrive:empty { display: none; }
+#prio .pdrive { color: #e6c46a; }
 #prio .peta { position: absolute; top: 100%; left: 0; margin-top: 4px; white-space: nowrap; font-size: 12px; font-weight: bold; color: #ffb347; text-shadow: 0 0 3px #000, 0 1px 2px #000; pointer-events: none; animation: blink .5s infinite alternate; }
 #prio .peta:empty { display: none; }
 body.touch-mode #prio .peta { font-size: 11px; }

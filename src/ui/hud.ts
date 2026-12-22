@@ -382,7 +382,7 @@ export class Hud {
     }
     this.prioEl.appendChild(this.prioList);
     // M5 9.4: Zeitlupe-Zeile des Antriebs (unter den Kreisen) und Segel-Zeichen an der Wartung
-    this.driveLine.className = 'pl drive';
+    this.driveLine.className = 'pdrive'; // nicht .pl: die drei Kreis-Zeilen bleiben unter sich (Rang-Sortierung)
     this.driveLine.style.order = '9';
     this.prioList.appendChild(this.driveLine);
     this.sailMark.className = 'sail';

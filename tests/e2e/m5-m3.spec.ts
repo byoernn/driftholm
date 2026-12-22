@@ -54,8 +54,10 @@ test.describe('M5 Reisen – Etappe 3: Mission 3 (Desktop)', () => {
     expect((await st(page)).paused).toBe(false);
     // R35: Volle Fahrt voll versorgt – Bedarf = full.rate · passWindMul · Zugsegel
     await call(page, 'setDrive', 'full');
-    await advQ(page, 60 * 10);
+    // voll versorgt messen: Speicher während der Messung voll halten (sonst hängt das Ergebnis am Speicherstand der Testinsel)
+    for (let i = 0; i < 10; i++) { await call(page, 'setEnergy', 1e6); await advQ(page, 60); }
     let ps = await call(page, 'passageState');
+    expect(ps.supply).toBeCloseTo(1, 2);
     const sailMul = ps.sails > 0 ? 1 - TUNING.progress.kniffe.sail.rateCut * ps.sails : 1;
     expect(ps.demand).toBeCloseTo(DV.full.rate * M3.passWindMul * sailMul, 1);
     expect(ps.speed).toBeCloseTo(DV.full.speed, 0);

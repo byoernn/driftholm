@@ -1140,3 +1140,6 @@ R29) und `m5-m3-touch.spec.ts` (TT3/TT5 je 640×360, Pixel 7, 844×390). Ergebni
     und Messreihe verfehlt; Vorschlag „Torwelle härter mit der Fahrzeit“ an den Designer.
 12. **Beobachtung (bestand vorher):** Bei 640×360 überdeckt die aufgeklappte Weichen-Liste in der Zeitlupe den Anfang eines
     gleichzeitigen Toasts; die neue Antriebs-Zeile verlängert die Liste um eine Zeile.
+13. **E2E-Lauf (lokal, ohne CI):** 205 Tests, 203 bestanden; `m5-m3.spec.ts` T8 (Messung R35 hing am Speicherstand der Testinsel,
+    jetzt mit vollem Speicher gemessen) danach einzeln bestanden. `m4-qa.spec.ts` QA4-1b überschreitet die 120-s-Grenze knapp
+    (≈ 2,0 min) – **bestand schon vor Etappe 3** (auf 02dd8de nachgestellt), unabhängig von der Passage.
