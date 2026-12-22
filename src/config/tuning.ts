@@ -1613,6 +1613,33 @@ export const TUNING = {
     vibrate: { touchGap: 0.25, padGap: 0.1, strongMul: 1.6, logSize: 32,
       patterns: { bomberKill: [30], heartHit: [50], buildingLost: [25, 40, 25], gliderBump: [20], built: [12] } as Readonly<Record<string, readonly number[]>> },
     rumble: { bomberKill: [0.2, 0.6, 120], heartHit: [0.3, 0.8, 180], buildingLost: [0.2, 0.5, 150], gliderBump: [0.4, 0.2, 80], built: [0.15, 0, 60], shot: [0.08, 0, 30] } as Readonly<Record<string, readonly number[]>>,
+    /**
+     * M6 12.3 (Stufe 4): Effekte – rein Darstellung, ohne Einfluss auf die Simulation. Partikel-Budget = combat.maxParticles(Touch)
+     * × Effektdichte; bei Überschuss verfallen zuerst Rauch (Klasse 0), dann Funken (1), nie Feuer/Trümmer (2) und nie Warnzeichen
+     * (eigene Pools). Partikel und Blitze näher als nearCull m an der Kamera werden nicht gezeichnet. Farben als RGB 0..1.
+     */
+    fx: {
+      /** Gegner leuchtet die ersten hitFlash s nach einem Treffer türkis-weiß (statt der ganzen enemies.hitFlash) */
+      hitFlash: 0.06, hitFlashColor: '#c8fff6',
+      nearCull: 2,
+      /** Trefferfunken je Waffe: Turm Messing-Gelb, Gleiter Weiß-Gold; Feind-Einschläge kalt */
+      sparkTurret: [1, 0.78, 0.3] as readonly number[], sparkGlider: [1, 0.95, 0.78] as readonly number[], sparkCold: [0.6, 1, 0.94] as readonly number[],
+      /** Explosion Schicht 1: Lichtblitz (Kugel, additiv), time s, Größe m je Ursache, Pool */
+      flash: { time: 0.08, pool: 8, color: '#ffbf6a', gain: 1.6, swarmer: 2.6, bomber: 4.2, bomb: 3.2, air: 2 },
+      /** Schicht 3: langsamer Rauch (n je Explosion, Leben s, Steigen m/s, Größe m, Farbe) */
+      smoke: { n: 6, life: 2, rise: 1.6, speed: 1.5, size: 1.4, color: [0.44, 0.45, 0.48] as readonly number[] },
+      /** kalt-schiefe Trümmer (Feindfarben) je Abschuss */
+      debris: { swarmer: 3, bomber: 6, speed: 9 },
+      /** Schild: Sechseck-Raster flackert lokal (s, Größe m, Flacker-Hz, Pool) */
+      shieldHex: { time: 0.25, size: 1.5, hz: 24, pool: 6, color: '#ffe2a0' },
+      /** „Kuppel fällt“: Scherben je Kuppel, s, Größe m, Tempo m/s, Pool */
+      shards: { n: 12, time: 0.6, size: 1.3, speed: 3.5, pool: 24, color: '#ffe7b8' },
+      /** Bau: Staub-Puff am Sockelrand (spread m) bei Baubeginn (Erdfarben), Messing-Funken + Ring am Boden bei Fertigstellung */
+      buildDust: { n: 8, speed: 3, up: 0.2, size: 2.2, spread: 1.6 },
+      buildDone: { sparks: 10, speed: 5, up: 1.2, ringTime: 0.5, ringSize: 6, color: '#e6b84a' },
+      /** Bomben-Bodenkreis: ab lead s vor dem Einschlag, Radius = enemies.bomb.falloffRadius (Schadensbereich), Puls-Hz, Anhebung über Boden m */
+      bombWarn: { lead: 1.5, pulseHz: 5, lift: 0.15, color: '#c8452f', bright: '#ee5a3c', opacity: 0.85 },
+    },
   },
   render: {
     maxPixelRatio: 2,

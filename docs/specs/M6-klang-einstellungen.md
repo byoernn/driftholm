@@ -639,7 +639,7 @@ graphics: {
 | Z1 | **Audio-CPU:** Bildrate mit Ton ≥ 97 % der Bildrate mit `audio.enabled = false` in der Kampfszene „Welle 4, 12 Gegner, Dauerfeuer, Zeitlupe an/aus“ | E2E-Leistungslauf Chrome Desktop mit CPU-Drossel 4×, Mittel über 20 s; Pixel 7 manuell (Debug `state().fps`) ≤ 2 FPS Unterschied |
 | Z2 | Aktive Audio-Knoten im schlimmsten Fall ≤ 160, Effekt-Stimmen ≤ 24, Musikstimmen ≤ 10 | Debug `state().audio.nodes/voices/musicVoices` |
 | Z3 | **Bäckerei:** fertig ≤ 3 s nach `start()`, kein Bild > 33 ms durch die Bäckerei, gebackene Länge ≤ 24 s | Debug `state().audio.bake`; Performance-Trace |
-| Z4 | **Download:** keine Audiodateien; JS-Zuwachs (gzip) ≤ 30 KB für Klang + Musik + Menü | `vite build`, Vergleich mit main |
+| Z4 | **Download:** keine Audiodateien; JS-Zuwachs (gzip) ≤ **40 KB für M6 gesamt** (Lead-Entscheidung Stufe 4, vorher 30 KB für Klang + Musik + Menü); CSS und HTML werden getrennt ausgewiesen | `vite build`, Vergleich mit main |
 | Z5 | **Gesamt-FPS:** kein Rückgang > 3 % gegenüber main in den M5-Szenen (Fahrt, Kampf) bei Qualität „Hoch“ (Desktop) bzw. „Mittel“ (Touch) | E2E-Leistungslauf, 3 Läufe Median |
 | Z6 | **Menü-Bedienbarkeit:** alle Steuerelemente ≥ 40 × 40 px (Ziel 44), keine Überlappung, nichts außerhalb des Bildes, aktiver Reiter sichtbar – bei 640 × 360, 844 × 390, 915 × 412 (Pixel 7 quer), 412 × 915 (Pixel 7 hoch), 1280 × 720 | Bounding-Box-Prüfung (Helfer aus `tests/e2e/layout-helpers.ts`) |
 | Z7 | Menü öffnen ≤ 100 ms bis zum ersten Bild, Reiterwechsel ≤ 50 ms | Performance-Trace |
@@ -749,6 +749,10 @@ sind eigen. **Quellenlage:** wie `docs/ESSENCE.md` (Stand 19.12.2026), keine neu
 - R5 Trigger 0,25 ⇒ kein Schuss, 0,35 ⇒ Schuss.
 - R6 Inhaltshinweis auf dem Startbildschirm sichtbar (alle Größen, keine Überlappung) und vollständig im Info-Reiter.
 - R7 Explosion mit „Blitze dämpfen“ ⇒ Blitz-Deckkraft ≤ 0,4.
+
+**Download (Lead-Entscheidung zu Stufe 4)**
+- Z4 gilt für M6 gesamt: JS-Zuwachs gegenüber main ≤ 40 KB gzip; CSS und HTML werden getrennt ausgewiesen und zählen nicht
+  in die 40 KB. Für Stufe 4 bleiben damit ≈ 10 KB.
 
 ---
 
@@ -1021,3 +1025,63 @@ Mischungen (Spitze < 0 dBFS, kein Übersteuern, Gleichanteil < 0,005, Busverhäl
 | Z4 Download | JS gzip 2 020,9 → 2 051,5 KB: **+29,9 KB** für M6 gesamt (Stufe 3: +10,4 KB), Ziel „JS-Zuwachs ≤ 30 KB“ knapp erfüllt; mit CSS/HTML +31,6 KB; keine Audiodateien |
 | Balance | `npm run balance` gegen 72141c3: Ausgabe inhaltlich identisch (nur Reihenfolge der Ausgabeblöcke verschieden) |
 | Prüfläufe | `npm run typecheck` sauber; Unit 32 Dateien / 439 Tests grün; E2E 265/265 grün (32,1 min) |
+
+### 25.4 Umsetzungsnachweis Stufe 4 (Effekte-Feinschliff)
+
+**Entscheidung des Leads:** Z4 gilt ab Stufe 4 für M6 gesamt als JS-Zuwachs ≤ 40 KB gzip (CSS/HTML getrennt ausgewiesen), siehe
+Kap. 16 und 20.
+
+**Umgesetzt**
+| Bereich | Wo | Stand |
+|---|---|---|
+| Treffer: Funken nach Waffe (Turm Messing-Gelb, Gleiter Weiß-Gold), Gegner leuchtet die ersten 60 ms eines Treffers türkis-weiß (`feedback.fx.hitFlash`; die Simulationsdauer `enemies.hitFlash` bleibt) | `src/world/combatView.ts`, `src/main.ts` | ✓ |
+| Explosion in drei Schichten: Lichtblitz (zur Kamera gedrehte Scheibe mit weichem Rand, prozedurale 32²-Textur, 80 ms Simulationszeit, ≤ 0,4 mit „Blitze dämpfen“, nie näher als `nearCull` um die Kamera ⇒ kein Vollbild-Blitz), Feuerball (bestehende Partikel), 6 graue Rauchteilchen (2 s, steigen, wachsen); kalt-schiefe Trümmer zusätzlich zur kalten Glut; gilt für Abschüsse und Bomben (Boden und Luft) | `combatView.ts`, `main.ts` | ✓ |
+| Schild: Ring **und** flackerndes Sechseck-Raster (7 Waben, 0,25 s) an der Durchtrittsstelle; abgefangener Treffer ⇒ Ring + Raster auf der Kuppelhülle über dem getroffenen Ziel (nicht in der Mitte); „Kuppel fällt“ ⇒ 12 Scherben fallen nach außen und verblassen (0,6 s) | `combatView.ts`, `main.ts` | ✓ |
+| Bau: Erdstaub am Sockelrand bei Baubeginn (8 Teilchen), Messing-Funken + Messing-Ring am Boden bei Fertigstellung (0,5 s); der Staubring aus M2 bleibt | `combatView.ts`, `main.ts` | ✓ |
+| Bomben-Bodenkreis: Einschlagpunkt aus Fallparabel und Gelände (Herzstein-Oberkante über dem Herzstein), ab 1,5 s vor dem Einschlag, Radius = Schadensbereich (`enemies.bomb.falloffRadius`), Signalrot pulsierend (5 Hz), innerer Kreis zieht sich bis zum Einschlag zusammen; ohne Dunst, eigener Pool (wird nie verdrängt) | `combatView.ts` | ✓ |
+| Partikel-Budget = `combat.maxParticles(Touch)` × Effektdichte, Teilchen je Ausbruch × Effektdichte; bei vollem Budget verdrängt ein neues Teilchen das älteste einer niedrigeren Klasse (Rauch/Staub → Funken → nie Feuer/Trümmer), Warnzeichen/Ringe/Blitze/Scherben in eigenen Pools; Teilchen näher als 2 m an der Kamera werden nicht gezeichnet; Zähler `active` statt Zählschleife | `combatView.ts` | ✓ |
+| Menüzeile **„Effektdichte“** (Gering/Normal/Voll) im Reiter Grafik zwischen Schatten und Bildrate, wirkt sofort auf Budget, Teilchen je Ausbruch und Windlinien der Fahrt; ein geänderter Wert setzt „Eigene“ | `src/ui/settingsMenu.ts`, `src/ui/texts.ts`, `src/world/voyageView.ts` | ✓ |
+| Lesbarkeit: Einschläge feindlicher Bolzen und verpuffende Räuber-Geschosse sprühen kalte Funken (vorher warm) – Feind kalt, Spieler warm ohne Ausnahme | `main.ts` | ✓ |
+| Hochformat: aufgeklappte Vorrang-Liste (Zeitlupe) lag unter den Vorrang-Knöpfen über Gürtel und Trefferzähler (Pixel 7: Liste 66..184 × 108..157, Gürtel 115..298 × 112..160). Jetzt neben den Knöpfen (rechtshändig 204..322 × 52..94, linkshändig 90..208 × 52..94), Warnzeile ebenso; quer (640 × 360, 863 × 360, 844 × 390) überdeckt sie nichts und bleibt unverändert | `src/style.css` | ✓ |
+| Debug: `fxState()` (Dichte, Budget, Teilchen je Klasse, gezeichnet, verdrängt, hellster Blitz seit dem letzten Aufruf, Pools, Lage des Bodenkreises/der Ringe), `fxBurst(kind, x, y, z, n, speed)`, `fxTest('explosion' \| 'shield' \| 'shatter', …)` | `main.ts` | ✓ |
+
+Alle Werte stehen in `TUNING.feedback.fx`; keine Allokation pro Bild (Pools, feste Vektoren); die Simulation ist unverändert.
+
+**Tests:** E2E `tests/e2e/m6-fx.spec.ts`: Explosion in Schichten + R7 (Blitz 0,79 → gedämpft 0,32), Budget 150/225/300 je
+Effektdichte und Verfall-Reihenfolge (Rauch → Funken, Feuer bleibt, Bodenkreis trotz vollem Budget), Nah-Ausblenden, Bodenkreis
+(Vorlauf, Lage), Schild an der Durchtrittsstelle, Kuppel fällt (12 Scherben), Bau-Staub/-Ring, Menüzeile; Screenshots der
+Kampfmomente bei 1280 × 720, 640 × 360, Pixel 7 quer (863 × 360) und hoch (412 × 839), je Effektdichte Voll/Gering
+(`tests/e2e/screenshots/m6-fx-*`). `m6-sound.spec.ts` **K1 Nachtrag**: Herzstein-Treffer und „Kuppel fällt“ in Welle 1 (ohne
+Türme, Kuppel ohne Energie), Heimkehr-Motiv bei der Ankunft A → B, Plünderung im Hinterhalt B → D durch die Räuber selbst (Herz
+nur bis knapp über die Schwelle vorgeschädigt) – vorher nur per Debug-Aufruf geprüft. `m6-touch-controls.spec.ts`: Hochformat mit
+offener Vorrang-Liste (rechts- und linkshändig). `tests/e2e/m6-perf.spec.ts` (nur lokal): Z5/Z1-Leistungsläufe, auch gegen einen
+main-Build (`PERF_BASE`).
+
+**Abweichungen (begründet)**
+1. **Effektdichte und Ringe:** Kuppel- und Bau-Ringe, Bodenkreise, Blitze und Scherben werden nicht ausgedünnt – sie sind
+   Spielinformation bzw. einzelne Ereignisse; die Effektdichte wirkt auf Partikel und Windlinien.
+2. **Blitz als weiche Scheibe** statt Sprite-Datei: prozedurale 32²-Textur im Code (keine Assets). Auf hellem Himmel ist er bewusst
+   dezent (additiv auf hell = wenig Kontrast); vor Gelände und Gegnern deutlich.
+3. **Treffer-Aufblitzen:** Die Simulation hält `enemies.hitFlash` (0,08 s) unverändert; die Darstellung zeigt davon nur die ersten
+   60 ms (türkis-weiß statt weiß), damit die Spiellogik gleich bleibt.
+4. **Bodenkreis über Gebäuden:** Der Einschlagpunkt berücksichtigt Gelände und Herzstein, nicht Gebäudedächer – dort erscheint der
+   Kreis am Boden unter dem Dach und etwas später als 1,5 s vor dem Einschlag (Bomber zielen auf den Herzstein, der berücksichtigt ist).
+5. **Stufe-4-Tests in eigener Datei** `m6-fx.spec.ts` statt Ergänzungen in `m6.spec.ts` (Übersicht, eigene Screenshot-Gruppe).
+
+**Messwerte (lokal, Chromium/SwiftShader, `?test&webgl`)**
+| Ziel | Messung |
+|---|---|
+| Z4 Download | JS gzip (-9) main 2 020,9 → 2 054,7 KB: **+33,8 KB für M6 gesamt** (Stufe 4: +3,1 KB), Ziel ≤ 40 KB erfüllt. Getrennt: CSS 8,9 → 10,6 KB (+1,7 KB), HTML 1,97 → 2,03 KB (+0,06 KB); keine Audio- oder Bilddateien |
+| Z5 Desktop (Hoch, 1280 × 720) | Kampf Welle 4: main 8,49 / 8,48 / 8,15 / 8,13 FPS, M6 8,27 / 9,07 / 8,26 FPS (Median je 3 × 6 s); Fahrt: main 7,77 / 7,33 / 7,17 / 7,31, M6 7,32 / 7,09 / 7,66. Mediane über die Läufe gleich (Kampf 8,3 ↔ 8,3, Fahrt 7,3 ↔ 7,3); die Streuung zwischen Seitenaufrufen (±5 %) ist größer als jeder Unterschied – kein messbarer Rückgang |
+| Z5 Pixel-7-Emulation (Mittel, CPU 4×) | Kampf: main 8,70 → M6 11,11 FPS; Fahrt: main 7,73 → M6 10,71 FPS (Stufe Mittel rendert mit Pixelverhältnis 1,2 statt 1,5) |
+| Z1 Pixel-7-Emulation | Kampf mit/ohne Ton (Dauerfeuer-Klänge): 0,965 (3 Paare) bzw. 0,999 (5 Paare); Streuung der Einzelläufe ±5 % – im Mittel beider Läufe 0,98, Ziel ≥ 0,97 erfüllt; Einzelmessungen schwanken darum |
+| R7 | Explosions-Blitz ungedämpft 0,79 im ersten Bild, gedämpft 0,32 (≤ 0,4) |
+| Budget | höchstens 150 / 225 / 300 Teilchen bei Gering / Normal / Voll (Desktop); Touch 75 / 113 / 150 |
+| Bodenkreis | erscheint 1,50 s vor dem Einschlag; Kreismitte ↔ letzte Bombenlage 0,03 m |
+| Balance | `npm run balance` gegen 893d873: Ausgabe zeilenweise gleich (sortiert verglichen) |
+| Prüfläufe | siehe Bericht des Abschlusslaufs |
+
+**Offen**
+- **Echte Gerätewerte Pixel 7** (Z1, Z5, Bildzeit mit vielen Explosionen) – nur emuliert (SwiftShader, CPU-Drossel); Messung im
+  Playtest mit `state().fps` bzw. FPS-Anzeige.
+- Blitz-Helligkeit (`feedback.fx.flash.gain`) und Bodenkreis-Puls im Playtest beurteilen (Stellschrauben).

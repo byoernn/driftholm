@@ -27,6 +27,7 @@ export const TEXT = {
     } as Record<string, string>,
     sub: {
       'graphics.shadow': 'wirkt beim Schließen des Menüs',
+      'graphics.fx': 'Funken, Rauch, Trümmer, Windlinien',
       'comfort.reduceMotion': 'kein Wackeln, weniger Rückstoß, kein Kamerarollen',
       'controls.padDeadInner': 'beide Sticks, rund gemessen',
       'controls.padGlyphs': 'Auto erkennt die Controller-Familie',

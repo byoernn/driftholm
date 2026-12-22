@@ -1220,10 +1220,20 @@ async function boot() {
     baseView.onEvent(e);
     relicsView.onEvent(e, player.renderPosition, socketPos);
     switch (e.kind) {
-      case 'buildStart': { const b = socketPos(e.socket); const s = spatial(b.x, b.y, b.z); sfx.buildStart(s.dist, s.pan); break; }
+      case 'buildStart': {
+        const b = socketPos(e.socket); const s = spatial(b.x, b.y, b.z); sfx.buildStart(s.dist, s.pan);
+        burstAt('dust', b.x, baseView.socketTop(e.socket) + FXT.buildDust.up, b.z, FXT.buildDust.n, FXT.buildDust.speed);
+        break;
+      }
       case 'buildDone': {
         sfx.bell();
         haptic('built');
+        {
+          // M6 12.3: Messing-Funken + Ring am Boden
+          const b = socketPos(e.socket), top = baseView.socketTop(e.socket);
+          burstAt('brass', b.x, top + FXT.buildDone.up, b.z, FXT.buildDone.sparks, FXT.buildDone.speed);
+          combatView.buildRing(b.x, top + 0.08, b.z);
+        }
         hud.toast(`Bau fertig: ${BUILDING_NAMES[e.type]}`);
         // Sicherheitsnetz: Figur aus dem Gebäude-Collider schieben
         const s = sim.sockets[e.socket];
@@ -1390,6 +1400,26 @@ async function boot() {
   const hailShot = newHailShot();
 
   const burstAt = (kind: BurstKind, x: number, y: number, z: number, n: number, speed?: number) => combatView.burst(kind, x, y, z, n, speed);
+  const FXT = TUNING.feedback.fx;
+  /** M6 12.3: Explosion in drei Schichten – Blitz (hier), Feuerball (Aufrufer), langsamer Rauch */
+  const explosionFx = (x: number, y: number, z: number, size: number) => {
+    combatView.flash(x, y, z, size);
+    burstAt('plume', x, y, z, FXT.smoke.n, FXT.smoke.speed);
+  };
+  /** Kuppel einer Kraftsäule: Mitte (Sockelboden) und Radien */
+  const domeOf = (pylon: number) => {
+    const s = sim.sockets[pylon], R = buildingStats('pylon', s.variant ?? 'crystal').domeRadius;
+    return { b: baseView.socketBottom(pylon), R, Ry: R * TUNING.build.buildings.pylon.domeHeight };
+  };
+  /** abgefangener Treffer: Ring + Sechseck-Raster auf der Kuppelhülle über dem getroffenen Ziel (nicht in der Mitte) */
+  const shieldFx = (pylon: number, x: number, y: number, z: number) => {
+    const { b, R, Ry } = domeOf(pylon);
+    const ux = (x - b.x) / R, uy = (y - b.y) / Ry + 0.6, uz = (z - b.z) / R, l = Math.hypot(ux, uy, uz) || 1;
+    const px = b.x + (ux / l) * R, py = b.y + (uy / l) * Ry, pz = b.z + (uz / l) * R;
+    const nx = (px - b.x) / (R * R), ny = (py - b.y) / (Ry * Ry), nz = (pz - b.z) / (R * R);
+    combatView.domeRing(px, py, pz, nx, ny, nz);
+    combatView.shieldHit(px, py, pz, nx, ny, nz);
+  };
   /** Treffer je Quelle und Gegnertyp (Debug-API, Balance-Messung) */
   /** Kuppel-Durchtritte gesamt (Debug-API) */
   let domePasses = 0;
@@ -1406,7 +1436,7 @@ async function boot() {
       case 'enemyHit':
         if (e.source === 'auto' || e.source === 'manned' || e.source === 'glider') hitStats[e.source][e.type]++;
         if (!e.kill && (e.source === 'manned' || e.source === 'glider')) { hud.showHit(); sfx.hit(); }
-        burstAt('spark', e.x, e.y, e.z, C.fx.hit.n, C.fx.hit.speed);
+        burstAt(e.source === 'glider' ? 'hitGlider' : e.source === 'manned' || e.source === 'auto' ? 'hitTurret' : 'spark', e.x, e.y, e.z, C.fx.hit.n, C.fx.hit.speed);
         break;
       case 'kill': {
         mission.countKill(e.wave);
@@ -1416,8 +1446,10 @@ async function boot() {
         const sp = spatial(e.x, e.y, e.z);
         if (sp.dist <= TUNING.audio.explosionRange) sfx.explosion(sp.dist, sp.pan, big);
         if (e.source === 'manned' || e.source === 'glider') { hud.showHit(true); sfx.kill(); if (big) haptic('bomberKill'); }
+        explosionFx(e.x, e.y, e.z, big ? FXT.flash.bomber : FXT.flash.swarmer);
         burstAt('fire', e.x, e.y, e.z, big ? C.burstBomber : C.burstSwarmer, big ? C.fx.killFire.bomberSpeed : C.fx.killFire.swarmerSpeed);
         burstAt('cold', e.x, e.y, e.z, big ? C.fx.killCold.bomber : C.fx.killCold.swarmer, C.fx.killCold.speed);
+        burstAt('debris', e.x, e.y, e.z, big ? FXT.debris.bomber : FXT.debris.swarmer, FXT.debris.speed);
         // Hit-Stop nur bei eigenen Treffern (bemannt, Gleiter, Debug-Treffer), nicht bei Automatik oder Ablauf-Abschüssen
         if (big && settings.s.comfort.hitStop && (e.source === 'manned' || e.source === 'glider' || e.source === 'debug')) hitStop = C.hitStop;
         if (big) shake(C.shakeBomb * Math.max(0, 1 - sp.dist / C.shakeBomberRange));
@@ -1437,18 +1469,20 @@ async function boot() {
       case 'bombExploded': {
         const sp = spatial(e.x, e.y, e.z);
         if (sp.dist <= TUNING.audio.explosionRange) sfx.explosion(sp.dist, sp.pan, false);
+        explosionFx(e.x, e.y, e.z, e.air ? FXT.flash.air : FXT.flash.bomb);
         burstAt('fire', e.x, e.y, e.z, C.burstBomb, C.fx.bombFire.speed);
         if (!e.air) { burstAt('wood', e.x, e.y, e.z, C.fx.bombWood.n, C.fx.bombWood.speed); shake(C.shakeBomb * Math.max(0, 1 - sp.dist / C.shakeBombRange)); }
         break;
       }
-      case 'boltImpact': burstAt('spark', e.x, e.y, e.z, C.fx.boltImpact.n, C.fx.boltImpact.speed); break;
+      case 'boltImpact': burstAt('coldSpark', e.x, e.y, e.z, C.fx.boltImpact.n, C.fx.boltImpact.speed); break;
       // M5 QA F1: Geschosse der plündernden Räuber verpuffen (kleiner Rauch-/Funkenhauch, kein Schaden, kein Knall)
-      case 'fizzle': burstAt('smoke', e.x, e.y, e.z, e.bomb ? C.fx.fizzle.bomb : C.fx.fizzle.bolt, C.fx.fizzle.speed); burstAt('spark', e.x, e.y, e.z, C.fx.fizzle.sparks, C.fx.fizzle.speed); break;
+      case 'fizzle': burstAt('smoke', e.x, e.y, e.z, e.bomb ? C.fx.fizzle.bomb : C.fx.fizzle.bolt, C.fx.fizzle.speed); burstAt('coldSpark', e.x, e.y, e.z, C.fx.fizzle.sparks, C.fx.fizzle.speed); break;
       case 'domePass': {
         // warmer Ring an der Durchtrittsstelle, Normale der Halbellipsoid-Hülle (M3 5.3)
         const b = baseView.socketBottom(e.pylon), s = sim.sockets[e.pylon];
         const R = buildingStats('pylon', s.variant ?? 'crystal').domeRadius, Ry = R * TUNING.build.buildings.pylon.domeHeight;
         combatView.domeRing(e.x, e.y, e.z, (e.x - b.x) / (R * R), (e.y - b.y) / (Ry * Ry), (e.z - b.z) / (R * R));
+        combatView.shieldHit(e.x, e.y, e.z, (e.x - b.x) / (R * R), (e.y - b.y) / (Ry * Ry), (e.z - b.z) / (R * R));
         const sp = spatial(e.x, e.y, e.z);
         if (sp.dist <= TUNING.audio.explosionRange) sfx.shieldPlop(sp.dist, sp.pan);
         domePasses++;
@@ -1458,7 +1492,7 @@ async function boot() {
         if (e.target.kind === 'heart') { heartFlash = TUNING.heart.medalFlash; heartView.hit(); sfx.heartHit(spatial(0, heartBase, 0).pan); haptic('heartHit'); }
         else if (e.target.kind === 'glider' && mode === 'glider') haptic('gliderBump');
         else if (e.target.kind === 'socket') hpShow[e.target.id] = C.hpBarAfterHit;
-        if (e.absorbed > 0) { const sp = spatial(e.x, e.y, e.z); sfx.shieldPlop(sp.dist, sp.pan); baseView.domeFlash = 1; }
+        if (e.absorbed > 0) { const sp = spatial(e.x, e.y, e.z); sfx.shieldPlop(sp.dist, sp.pan); baseView.domeFlash = 1; if (e.pylon >= 0) shieldFx(e.pylon, e.x, e.y, e.z); }
         break;
       }
       default: break;
@@ -2878,7 +2912,7 @@ async function boot() {
         }
       }
     }
-    combatView.sync(combat, simDt, paused ? 0 : dt);
+    combatView.sync(combat, simDt, paused ? 0 : dt, camera);
     gliderView.sync(glider, paused ? 0 : dt, simDt, sim.glider.state === 'rebuilding' ? 1 - sim.glider.rebuildLeft / GL.rebuildTime : -1, camera);
     launchPad.lamp.visible = glider.state !== 'launching' || Math.floor(realClock * GL.padLampToggles) % 2 === 0;
     launchPad.sock.rotation.y = launchPad.angle - (baseView.windFromDeg + 180) * DEG + Math.sin(realClock * GL.sockSwayRate) * GL.sockSwayAmp * sim.wind;
@@ -3018,7 +3052,11 @@ async function boot() {
     // Kuppel fällt: eine eingeschaltete Kuppel verliert ihre Versorgung (Hysterese domeDown/domeUp)
     let domeMin = 1;
     for (const k of sim.sockets) if (k.state === 'ready' && k.type === 'pylon' && k.on && k.spin > 0) domeMin = Math.min(domeMin, k.supply);
-    if (!domeWeak && domeMin < A.domeDown) { domeWeak = true; sfx.domeFall(); }
+    if (!domeWeak && domeMin < A.domeDown) {
+      domeWeak = true; sfx.domeFall();
+      // M6 12.3: jede eingeschaltete Kuppel unter der Schwelle zerfällt in Scherben
+      for (const k of sim.sockets) if (k.state === 'ready' && k.type === 'pylon' && k.on && k.spin > 0 && k.supply < A.domeDown) { const d = domeOf(k.id); combatView.domeShatter(d.b.x, d.b.y, d.b.z, d.R, d.Ry); }
+    }
     else if (domeWeak && domeMin >= A.domeUp) domeWeak = false;
     // M4 Nachbesserung B1: erste Ermüdung der Überladung je Mission erklären (Kuppel-Leuchten sinkt gleichzeitig)
     if (!fatigueToasted && sim.inCombat && sim.boostStamina < 1 && sim.hasActiveDome()) {
@@ -3428,7 +3466,9 @@ async function boot() {
     rig.kickMul = rm ? R.kickMul : 1; rig.rollMul = rm ? R.camRoll : 1; rig.boostFovMul = rm ? R.boostFov : 1;
     streaks.opacityMul = rm ? R.windLinesMul : 1;
     const fm = s.comfort.dimFlashes ? TUNING.feedback.dimFlash : 1;
-    heartView.flashMax = fm; baseView.flashMax = fm;
+    heartView.flashMax = fm; baseView.flashMax = fm; combatView.flashMax = fm;
+    // M6 12.3 (Stufe 4): Effektdichte wirkt sofort auf Partikel-Budget, Partikel je Ausbruch und Windlinien
+    combatView.fx = s.graphics.fx; streaks.density = s.graphics.fx;
     fpsEl.classList.toggle('on', s.comfort.showFps);
     if (s.comfort.showFps && !all && path === 'comfort.showFps') fpsLabelT = 0;
     if (all || path.startsWith('graphics.')) {
@@ -3679,6 +3719,21 @@ async function boot() {
     bindGroups: () => BIND_GROUPS,
     addShake: (a: number, shot = false) => shake(a, shot),
     flashTest: () => { heartView.hit(); baseView.domeFlash = 1; },
+    // ---- M6 17 (Stufe 4): Effekte ----
+    /** Effekt-Pools: Dichte, Budget, Partikel, verdrängte Partikel, hellster Blitz seit dem letzten Aufruf, Bodenkreise … */
+    fxState: () => combatView.fxState(),
+    fxBurst: (kind: BurstKind, x: number, y: number, z: number, n: number, speed?: number) => burstAt(kind, x, y, z, n, speed),
+    /** Effekt an (x, y, z) auslösen (Screenshots, Tests): 'explosion' (Bomber), 'shield' (Kuppel von Sockel x), 'shatter' (Kuppel von Sockel x) */
+    fxTest: (kind: string, x = 0, y = 0, z = 0) => {
+      if (kind === 'explosion') { explosionFx(x, y, z, FXT.flash.bomber); burstAt('fire', x, y, z, C.burstBomber, C.fx.killFire.bomberSpeed); burstAt('debris', x, y, z, FXT.debris.bomber, FXT.debris.speed); }
+      else if (kind === 'shield' || kind === 'shatter') {
+        const s = sim.sockets[x];
+        if (!s || s.type !== 'pylon') return false;
+        const d = domeOf(x);
+        if (kind === 'shatter') combatView.domeShatter(d.b.x, d.b.y, d.b.z, d.R, d.Ry); else shieldFx(x, d.b.x + y, d.b.y + d.Ry * 0.6, d.b.z + z);
+      } else return false;
+      return true;
+    },
     simulateFps: (v: number | null) => { simFps = v; },
     graphicsAdapt: (on: boolean) => { adaptEnabled = on; },
     audioStart: () => sfx.start(),

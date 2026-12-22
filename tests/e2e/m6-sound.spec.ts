@@ -253,6 +253,59 @@ test.describe('M6 Stufe 3 – Klangidentität', () => {
     expect(errors).toEqual([]);
   });
 
+  test('K1 Nachtrag (Stufe 4): Herzstein-Treffer, Kuppel fällt, Heimkehr-Motiv und Plünderung im echten Spielablauf', async ({ page }) => {
+    test.setTimeout(240_000);
+    const errors = await boot(page);
+    await startAudio(page);
+    const seen = new Set<string>();
+    const grab = async () => { for (const x of await sounds(page)) seen.add(x.id); };
+    /** Frames in Häppchen vorrücken und mithören, bis cond wahr ist */
+    const until = async (cond: string, frames: number) => {
+      for (let i = 0; i < frames; i += 30) {
+        await advQ(page, 30); await grab();
+        if (await page.evaluate((c) => new Function('s', `return (${c});`)((window as any).__driftholm.state()), cond)) return i;
+      }
+      return -1;
+    };
+    // Welle 1 ohne Türme, Kraftsäule an, aber ohne Energie: Räuber treffen den Herzstein, die Kuppel fällt
+    for (const id of [0, 1]) await call(page, 'setTurretAuto', id, false);
+    await call(page, 'build', 3, 'pylon', 'crystal', { instant: true, free: true });
+    await call(page, 'setEnergy', 100);
+    await adv(page, 10);
+    const hp0 = (await st(page)).heart.hp;
+    await call(page, 'startWave', 1, { skipWarning: true });
+    await adv(page, 2);
+    await call(page, 'setEnergy', 0);
+    await call(page, 'setReserve', 0, { max: 0, regenPerSec: 0 });
+    expect(await until(`s.heart.hp < ${hp0}`, 60 * 120)).toBeGreaterThanOrEqual(0);
+    await adv(page, 2); await grab();
+    log('K1 Welle', { hp0, hp: (await st(page)).heart.hp, heard: [...seen].filter((x) => x === 'heartHit' || x === 'domeFall') });
+    // Mission gewinnen, „Weiter bauen“, Fahrt A → B: Ankunft spielt das Heimkehr-Motiv
+    await call(page, 'startWave', 5, { skipWarning: true });
+    for (let i = 0; i < 30 && (await st(page)).mission.phase === 'attack'; i++) { await call(page, 'killAllEnemies'); await advQ(page, 5 * 60); }
+    expect((await st(page)).mission.phase).toBe('won');
+    expect(await call(page, 'victoryChoice', 'continue')).toBe(true);
+    await call(page, 'teleport', 0, 4, 5);
+    await adv(page, 30);
+    await call(page, 'setEnergy', (await st(page)).energy.capacity);
+    expect(await call(page, 'travelTo', 'B', { event: 'calm' })).toBe('');
+    await call(page, 'advanceTrip', 10000);
+    expect(await until('!s.voyage.trip', 60 * 140)).toBeGreaterThanOrEqual(0);
+    // Hinterhalt B → D: Herz knapp über der Plünder-Schwelle, die Räuber treffen selbst und plündern
+    expect(await call(page, 'travelTo', 'D', { event: 'ambush' })).toBe('');
+    await call(page, 'advanceTrip', 10000);
+    expect(await until("s.mission.phase === 'attack' && s.mission.side", 60 * 80)).toBeGreaterThanOrEqual(0);
+    for (const id of [0, 1]) await call(page, 'setTurretAuto', id, false);
+    await call(page, 'damageHeart', (await st(page)).heart.hp - TUNING.heart.hp * (TUNING.travel.ambush.plunderAt + 0.03));
+    await adv(page, 2);
+    expect((await st(page)).mission.side).not.toBeNull();
+    expect(await until("s.voyage.trip && s.voyage.trip.event.outcome === 'plundered'", 60 * 90)).toBeGreaterThanOrEqual(0);
+    await adv(page, 5); await grab();
+    log('K1 Nachtrag gehört', [...seen].filter((x) => ['heartHit', 'domeFall', 'motif', 'plunder'].includes(x)));
+    for (const id of ['heartHit', 'domeFall', 'motif', 'plunder']) expect(seen.has(id), id).toBe(true);
+    expect(errors).toEqual([]);
+  });
+
   test('Pegel: gerenderte Klänge und Mischung ohne Übersteuern, ohne Gleichanteil; Busse im Verhältnis', async ({ page }) => {
     test.setTimeout(150_000);
     const errors = await boot(page);

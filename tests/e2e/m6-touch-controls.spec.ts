@@ -149,7 +149,7 @@ test.describe('M6 Stufe 2 – Touch-Layout', () => {
     await touchAgain(page);
     await call(page, 'setWave', 2).catch(() => null);
     await adv(page, 10);
-    const sels = ['#heart-medal', '#score-box', '#energy', '.time-switch', '#prio', '#belt', '#wave-line', '.tbtn-pause', '#drive'];
+    const sels = ['#heart-medal', '#score-box', '#energy', '.time-switch', '#prio', '#prio .plist', '#belt', '#wave-line', '.tbtn-pause', '#drive'];
     const check = async (label: string) => {
       const out: { sel: string; r: R }[] = [];
       for (const sel of sels) {
@@ -170,6 +170,17 @@ test.describe('M6 Stufe 2 – Touch-Layout', () => {
     await adv(page, 2);
     await check('linkshändig');
     await page.screenshot({ path: `${SHOTS}/m6-hud-portrait-pixel7-links.png` });
+    // M6 Stufe 4: Zeitlupe klappt die Vorrang-Liste auf – sie liegt neben den Knöpfen, nicht über Gürtel/Treffern
+    await call(page, 'setTimeScale', 'slow', { instant: true });
+    await adv(page, 3);
+    expect((await st(page)).hud.priority.expanded).toBe(true);
+    await expect(page.locator('#prio .plist')).toBeVisible();
+    await check('Zeitlupe linkshändig');
+    await page.screenshot({ path: `${SHOTS}/m6-hud-portrait-pixel7-vorrang-links.png` });
+    await call(page, 'setSetting', 'touch.leftHanded', false);
+    await adv(page, 3);
+    await check('Zeitlupe rechtshändig');
+    await page.screenshot({ path: `${SHOTS}/m6-hud-portrait-pixel7-vorrang.png` });
     expect(errors).toEqual([]);
   });
 });

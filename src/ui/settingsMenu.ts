@@ -78,8 +78,7 @@ function rowsFor(tab: TabId, d: ReturnType<SettingsMenuHooks['devices']>): RowDe
     case 'controls': return controlRows(d);
     case 'camera': return [slider('camera.sensMouse'), slider('camera.sensPad'), slider('camera.sensTouch'), slider('camera.turretAim'),
       choice('camera.invertMouse'), choice('camera.invertTouch'), slider('camera.fovFoot')];
-    // „Effektdichte“ (graphics.fx) ist im Format und in den Stufen enthalten, die Zeile erscheint mit dem Partikel-Budget (Stufe 4)
-    case 'graphics': return [choice('graphics.quality'), slider('graphics.scale'), choice('graphics.shadow'), choice('graphics.fpsCap')];
+    case 'graphics': return [choice('graphics.quality'), slider('graphics.scale'), choice('graphics.shadow'), choice('graphics.fx'), choice('graphics.fpsCap')];
     case 'comfort': return [slider('comfort.shake'), choice('comfort.reduceMotion'), choice('comfort.dimFlashes'), choice('comfort.hitStop'),
       choice('comfort.showFps'), { id: 'hintsReset', kind: 'button', text: T.hintsReset }];
     case 'info': return [
