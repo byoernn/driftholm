@@ -180,6 +180,11 @@ export const TUNING = {
     stickZone: 0.45,
     /** M3: Stick im Gleiter – Auslenkung × Faktor (ganz ausgelenkt = volle Rate) */
     gliderSensitivity: 1,
+    /**
+     * M6 (Stufe 2) Knopfgröße > 100 %: Höhe der rechten Spalte + Daumenfeld = base + perScale · Größe (px, aus style.css:
+     * Kontextknopf oben 58 + Abstand 8 + Sprung unten 26 + Abstand 14; Höhen 48 + 52 + 62 + 88); passt das nicht → „tight“
+     */
+    tight: { base: 106, perScale: 250, margin: 4 },
   },
   /**
    * M2 – Aufbau (docs/specs/M2-aufbau.md). Nur Daten; Logik liegt in den Systemen.
@@ -632,7 +637,9 @@ export const TUNING = {
     lockedOpacity: 0.45,
     lockedHintCooldown: 3,
     /** M4 3.4: Touch-Layout ein-/zweireihig (px) */
-    touchLayout: { gapPx: 3, padPx: 5, ctxReservePx: 160, sideMarginPx: 12, cols2Row: 4, toastGapPx: 6, storeTabPx: 40, topPx: 50, toastMinTopPx: 124, rightPx: 18, prioRightPx: 198 },
+    touchLayout: { gapPx: 3, padPx: 5, ctxReservePx: 160, sideMarginPx: 12, cols2Row: 4, toastGapPx: 6, storeTabPx: 40, topPx: 50, toastMinTopPx: 124, rightPx: 18, prioRightPx: 198,
+      /** M6 Stufe 2: Hochformat (schmal, hoch) – Gürtel unter Weiche und Energiezeile, Grenze für „schmal“ */
+      topPxPortrait: 112, portraitMaxWidth: 520 },
     /** M4 Nachbesserung L1: zweireihiger Touch-Gürtel ist eingeklappt (eine Reihe: Reihe des gewählten Platzes); die Lasche rechts
      *  (Tippziel tabPx × slotPxTouch) klappt die andere Reihe für expandTime s (Echtzeit) auf; Berührung des Gürtels verlängert */
     fold: { expandTime: 4, tabPx: 40 },
@@ -672,8 +679,6 @@ export const TUNING = {
     creakMinSpeed: 0.1,
     /** Generator-Brummen: volle Lautstärke am Gebäude, linear leiser bis zu dieser Entfernung (m) */
     humRange: 30,
-    /** M3 (Spezifikation 8.2): gleichzeitig höchstens so viele Effekt-Stimmen; älteste wird verworfen */
-    maxVoices: 24,
     /** Signalhorn: Stöße, Dauer je Stoß (s), Abstand (s), Frequenzen (Hz), Tiefpass (Hz), Anschwellen (s) */
     hornBlasts: 3,
     hornBlastTime: 1.2,
@@ -698,6 +703,96 @@ export const TUNING = {
     gliderWindGain: 0.22,
     /** M5 4.3: Fahrtwind – Zuschlag zum Wind-Ambiente steigt linear bis atSpeed m/s auf max */
     travelWindGain: { min: 0, max: 0.35, atSpeed: 12 },
+    // ---- M6 Stufe 1 (docs/specs/M6-klang-einstellungen.md 5.1, 7.1) ----
+    /** Grundpegel der Busse bei allen Reglern 100 % (Gain) */
+    buses: { master: 0.6, fx: 1, ui: 0.8, music: 0.45, ambience: 0.9 },
+    /** Lautstärke-Regler wirken mit dieser Rampe (s, linear, ohne Knacken) */
+    volumeRamp: 0.05,
+    /** Limiter vor dem Ausgang (DynamicsCompressor) */
+    limiter: { thresholdDb: -6, ratio: 12, attack: 0.003, release: 0.25, knee: 0 },
+    /** M6 Stufe 3: Hochpass vor dem Limiter (Hz) – entfernt Gleichanteil und Tiefstbass */
+    dcCut: 28,
+    /** Probe-Klang beim Verschieben eines Lautstärke-Reglers höchstens alle … s (Echtzeit) */
+    previewInterval: 0.25,
+    /** M6 8.1: gesperrter AudioContext – weitere Gesten versuchen resume() höchstens alle … s */
+    resumeRetry: 1,
+    // ---- M6 Stufe 3: Klangidentität (5.2–7.4) ----
+    /** Echo in der Weite (kein Raumhall): Verzögerung (s), Rückkopplung, Tiefpass (Hz), Anteil der Echo-Sends (Explosion, Horn, Glocke) */
+    echo: { delay: 0.22, feedback: 0.25, lowpass: 2500, send: 0.18 },
+    /**
+     * Stimmen (5.3): Klassen 0 Signal · 1 eigene Handlung · 2 nahes Gefecht · 3 Fernes/Ambiente. Gesamt max, je Klasse perClass,
+     * je Art perKind; gleiche Art innerhalb mergeWindow s → +mergeDbStep dB auf die laufende Stimme (höchstens mergeDbMax);
+     * Verdrängen mit cullFade s Ausblendung; Explosionen ab nearDist m sind „fern“ (Klasse 3). pool = Stimmplätze inkl. Ausklingende.
+     */
+    voices: { max: 24, perClass: [Infinity, 8, 10, 8] as readonly number[], nearDist: 60, mergeWindow: 0.03, mergeDbStep: 2, mergeDbMax: 4,
+      perKind: { boom: 4, boomRing: 1, autoShot: 3, shield: 2 } as Readonly<Record<string, number>>, cullFade: 0.02, pool: 32, log: 32 },
+    /** Varianten: Zufall auf Tonhöhe (±Anteil) und Pegel (±dB) je Auslösung */
+    variation: { pitch: 0.03, gainDb: 1.5 },
+    /** Klang-Bäckerei: Abtastrate, Grenze gebackene Gesamtlänge (s), Häppchen (ms Hauptthread), fertig spätestens (s, Ziel) */
+    bake: { rate: 44100, maxSeconds: 24, sliceMs: 8, deadline: 3, seed: 6211 },
+    /**
+     * Wind in drei Schichten (6.4): Lee (immer), Kante (< edgeDist m zum Inselrand, Bandpass edgeBand Hz, Q edgeQ, wandert),
+     * Höhe (0 bei 0 m, voll bei heightFull m über dem Boden; Fallen zählt mit fallFull m/s). Böen alle gustEvery s für gustLen s,
+     * +gustDb und heller (gustBright Hz); steigt wind(t) um gustRise je s, kommt die nächste Böe sofort.
+     */
+    wind: { edgeDist: 6, edgeBand: [1100, 1600] as readonly number[], edgeQ: 8, edgeGain: 0.07, heightFull: 25, heightGain: 0.1, fallFull: 30,
+      gustEvery: [6, 14] as readonly number[], gustLen: [1.5, 3] as readonly number[], gustDb: 3, gustBright: 300, gustRise: 0.02, flightShare: 0.5,
+      /** Lee-Schicht: Startpegel, Bandpass-Mitte (Hz) = leeHz + leeHzWind · Wind + leeHzFlight · Fahrtwind; Höhen-Schicht Hochpass (Hz) */
+      leeStart: 0.16, leeHz: 360, leeHzWind: 200, leeHzFlight: 700, heightHp: 1800 },
+    /** Streuklänge (Taue, Segel, Vogel, Windspiel): je every s einer, nie derselbe zweimal; im Kampf aus */
+    scatter: { every: [8, 20] as readonly number[], gain: 0.5 },
+    /** Ducking (7.2): dB, Anstieg in / Rückkehr out (s). impact: Herzstein-Treffer, Explosion näher als dist m */
+    duck: { attack: { ambDb: -4, musicDb: -3, in: 1.5, out: 3 }, horn: { musicDb: -8, ambDb: -6, in: 0.15, out: 1 },
+      impact: { musicDb: -4, in: 0.03, out: 0.6, dist: 25, hold: 0.08 }, panel: { fxDb: -10, in: 0.2, out: 0.3 } },
+    /** Pause: Musik und Ambiente −pauseDb; nach suspendAfterPause s ohne Eingabe hält der Ton an */
+    pauseDb: -6,
+    suspendAfterPause: 30,
+    /** Zeitlupe: Musik-Tiefpass (Hz) und Pegel (dB) – Tempo bleibt */
+    slowMusic: { lowpass: 1400, db: -3 },
+    /** ferne Explosion: Verzögerung nach Schallgeschwindigkeit (m/s), höchstens maxDelay s, dumpfer (Tonhöhe × rate), leiser (dB) */
+    farExplosion: { soundSpeed: 340, maxDelay: 0.4, rate: 0.7, db: -4 },
+    /** Schritte: je stepLen m am Boden; Landung „hart“ ab landHardSpeed m/s Fallgeschwindigkeit, „weich“ ab landMinSpeed */
+    footsteps: { stepLen: 1.4, landHardSpeed: 7, landMinSpeed: 2.5, woodAbove: 0.25, rockEdge: 2.5, gain: 0.35 },
+    /** Jetpack: Warnung unter lowFuel (Anteil) alle lowEvery s; „leer“-Stottern höchstens alle emptyEvery s; Blasebalg-Puls (Hz) */
+    jetpack: { lowFuel: 0.2, lowEvery: 0.45, emptyEvery: 0.6, pulseHz: 7, pulseDepth: 0.35 },
+    /** Kuppel fällt, wenn ihre Versorgung unter domeDown sinkt; wieder scharf ab domeUp */
+    domeDown: 0.5, domeUp: 0.95,
+    /** Absturz: unter dieser Höhe (m, Welt) beginnt der Fallwind-Klang (einmal je Sturz) */
+    fallBelowY: -12,
+    /** Energie: Flaute ab wind(t) ≤ lullWind (einmal je Flaute, Rückkehr über lullWind + lullHyst) */
+    lullWind: 0.42, lullHyst: 0.05,
+    /** Turm ohne Energie: trockenes Klicken höchstens so oft je s */
+    starvedClickRate: 3,
+    /** Schleifen unter quietDb werden nach quietAfter s abgetrennt (Akku) */
+    quietDb: -60, quietAfter: 0.5,
+    /** Pegel der Gegner-Schleifen je zweiter Stimme und Schwarm-Teppich je weiterem Gegner (Anteil, höchstens carpetMax) */
+    enemyLoops: { second: 0.7, carpetPer: 0.08, carpetMax: 0.5, swarmGain: 0.05, bomberGain: 0.16 },
+    /** Schleifen-Pegel: Jetpack-Düse, Generator-Summen (× Nähe); Sprung-Klang ab dieser Steiggeschwindigkeit (m/s) beim Abheben */
+    jetGain: 0.35, humGain: 0.05, jumpVy: 0.5,
+  },
+  /**
+   * M6 6 (Stufe 3): Musik – prozedural aus gebackenen Instrumenten. Grundton D (root Hz = D4), Drift D-Dorisch, Sturm D-Äolisch;
+   * 96 BPM (Achtel-Raster), Ruhe im halben Zeitgefühl. motif = eigenes Kernmotiv „Heimkehr“ (Tonstufen ab Grundton, Dauer in Achteln).
+   */
+  music: {
+    bpm: 96, rootHz: 293.66,
+    dorian: [0, 2, 3, 5, 7, 9, 10] as readonly number[], aeolian: [0, 2, 3, 5, 7, 8, 10] as readonly number[],
+    motif: [0, 4, 5, 3, 4] as readonly number[], motifLen: [3, 1, 2, 2, 4] as readonly number[],
+    /** Zweitakt-Bausteine (Tonstufen der Akkordgrundtöne) */
+    blocks: [[0, 3], [0, 6], [0, 4], [3, 0], [6, 3], [2, 6], [5, 3], [0, 2]] as readonly (readonly number[])[],
+    /** Zupf-Rhythmen der Ruhe (8 Achtel je Bit) */
+    pluckMasks: [0b10001000, 0b10100010, 0b10010100, 0b10001010, 0b11000100] as readonly number[],
+    /** Sturm-Ostinato (Halbtöne über dem Akkordgrundton, je Achtel) */
+    ostinato: [0, 0, 7, 0, 12, 0, 7, 10] as readonly number[],
+    maxVoices: 10, lookahead: 0.25,
+    phrase: [45, 90] as readonly number[], silence: [25, 60] as readonly number[],
+    stormBarsIn: 2, calmLeadRest: 8, victoryTime: 4, defeatBellHz: 110,
+    /** Pegel je Instrument (Gain vor dem Musik-Bus) */
+    gain: { pluck: 0.38, flute: 0.24, drum: 0.9, block: 0.35, shaker: 0.22, chime: 0.2, bell: 0.5, pad: 0.055 },
+    /** Teppich: Tiefpass Ruhe/Sturm (Hz), Anschwellen (s), Verstimmung (Cent) */
+    pad: { calmLp: 1200, stormLp: 800, swell: 2, detune: 7, release: 3 },
+    /** Wahrscheinlichkeiten je Takt/Achtel: Windspiel, Holzblock, Lead-Gruppe spielt */
+    chimeChance: 0.04, blockChance: 0.6, leadChance: 0.75,
   },
   /** Zeitsteuerung (Spezifikation 6) */
   time: {
@@ -1456,6 +1551,119 @@ export const TUNING = {
     /** Maus als virtueller Stick: so viele px = volle Auslenkung, Zentrieren mit Zeitkonstante (s) */
     mouseStickPx: 160,
     mouseStickTau: 0.35,
+  },
+  /** M6 Stufe 1: Einstellungen (docs/specs/M6-klang-einstellungen.md 9–11), getrennt vom Spielstand gespeichert */
+  settings: {
+    key: 'driftholm.settings', version: 1, legacyInvertKey: 'driftholm.opt.invertPitch', saveDelay: 0.5, maxBytes: 4096,
+    /** Einmal-Hinweise (Komfort → „Hinweise zurücksetzen“ löscht alle Schlüssel mit diesem Präfix) */
+    hintPrefix: 'driftholm.hint.',
+    defaults: {
+      master: 80, fx: 100, music: 70, ambience: 90, bgAudio: false,
+      sensMouse: 1, sensPad: 1, sensTouch: 1, turretAim: 100, invertMouse: false, invertTouch: false, invertPad: false,
+      touchScale: 100, touchOpacity: 85, leftHanded: false, stickZone: 45, touchVibrate: 'light' as 'off' | 'light' | 'strong',
+      padDeadInner: 15, padCurve: 'standard' as 'linear' | 'standard' | 'fine', padVibrate: 60, padGlyphs: 'auto' as 'auto' | 'xbox' | 'ps' | 'neutral', swapSticks: false,
+      quality: 'auto' as 'auto' | 'low' | 'mid' | 'high' | 'custom', shake: 100, reduceMotion: false, dimFlashes: false, hitStop: true, showFps: false,
+    },
+    /** Empfindlichkeit: 13 Stufen, annähernd logarithmisch, 1,0 und 2,0 liegen genau auf dem Raster */
+    sensSteps: [0.25, 0.35, 0.5, 0.6, 0.7, 0.85, 1, 1.2, 1.4, 1.7, 2, 2.5, 3] as readonly number[],
+    /** Sichtfeld zu Fuß (Grad) */
+    fovRange: [55, 80] as readonly number[],
+    /** Menü: Wiederholung beim Halten (s), Ziehen über die Zeile (px je Schritt), Stick-Schwelle für Menü-Richtungen */
+    repeatDelay: 0.35, repeatRate: 0.08, dragPx: 28, stickThreshold: 0.5,
+    /** Bedienmaße (px): Zeilenhöhe, Tippfeld, Reiter einzeilig ab dieser Breite */
+    rowHeight: 48, minTap: 44, narrowTabs: 700,
+    /** M6 11.1 (Stufe 2): nie belegbare Codes (Pointer-Lock, Pause, Home, Funktionstasten, Systemtasten) */
+    reservedCodes: ['Escape', 'Pad9', 'Pad16', 'MetaLeft', 'MetaRight', 'F1', 'F2', 'F3', 'F4', 'F5', 'F6', 'F7', 'F8', 'F9', 'F10', 'F11', 'F12'] as readonly string[],
+    /** Belegen: so viele s ohne Eingabe → abgebrochen; Rückmeldung „gesperrt“ so lange sichtbar (s) */
+    rebindTimeout: 5, rebindNoteTime: 1.2,
+  },
+  /** M6 13 (Stufe 2): Gamepad – radiale Totzone (innen aus den Einstellungen, außen fest), Blickkurven, Turm-Feinzone, Trigger-Schwelle */
+  pad: {
+    deadOuter: 0.95,
+    /** Blick-Stick: Auslenkung^Exponent (Bewegungs-Stick immer linear) */
+    curves: { linear: 1, standard: 1.6, fine: 2.2 },
+    /** Turm: unter below Auslenkung × mul (präzises Nachführen), darüber stetig zur Kurve zurück */
+    turretFine: { below: 0.4, mul: 0.6 },
+    /** fire/aim (Pad6/Pad7) gelten ab button.value ≥ trigger; losgelassen erst unter triggerRelease (Hysterese, Review R11) */
+    trigger: 0.3, triggerRelease: 0.2, triggerButtons: [6, 7] as readonly number[],
+  },
+  /** M6 10.4: Grafikstufen. scale = Anteil von maxPixelRatio(Touch), shadow = Kantenlänge der Schattenkarte (0 = aus), fx = Effektdichte */
+  graphics: {
+    presets: { low: { scale: 0.6, shadow: 0, fx: 0.5 }, mid: { scale: 0.8, shadow: 1024, fx: 0.75 }, high: { scale: 1, shadow: 2048, fx: 1 } },
+    autoStart: { touch: 'mid', webgpu: 'high', webgl: 'mid' } as const,
+    /** Auto: geglättete Bildrate lowFor s unter lowFps (bei Begrenzung 30: lowFps30) → −step bis minScale; highFor s über highFps → +step (nie im Kampf) */
+    adapt: { lowFps: 50, lowFps30: 27, lowFor: 4, highFps: 58, highFor: 10, step: 0.1, minScale: 0.6 },
+    /** Bildratenbegrenzung: Standard auf Touch-Geräten (0 = aus); ein Bild wird übersprungen, wenn es um mehr als capSlackMs zu früh käme */
+    fpsCapTouch: 60,
+    capSlackMs: 2,
+    /** Auflösung im Menü 50–100 %, Schritt 10 */
+    scaleRange: [50, 100] as readonly number[],
+    /** FPS-Anzeige: Textwechsel höchstens alle … s */
+    fpsLabelInterval: 0.25,
+  },
+  /** M6 12 (Stufe 1): Kamerawackeln mit Obergrenze, Bewegungsreduktion, Blitze dämpfen */
+  feedback: {
+    /** Summe der Stöße je windowSec ≤ maxSum (1 = camera.shakeAngle), Überschuss verfällt; Schuss-Wackeln nach sustainAfter s Dauerfeuer × sustainMul; Zeitlupe × slowMul */
+    shake: { windowSec: 0.5, maxSum: 0.6, sustainAfter: 1, sustainMul: 0.5, sustainGap: 0.3, slowMul: 0.5, ring: 64 },
+    /** Bewegung reduzieren: Rückstoß-Kick, Boost-FOV, Kamerarollen im Gleiter, Windlinien (Faktoren) */
+    reduceMotion: { kickMul: 0.3, boostFov: 0, camRoll: 0, windLinesMul: 0.5 },
+    /** Blitze dämpfen: Aufhellung (Herzstein-Treffer, Kuppel) höchstens dieser Anteil */
+    dimFlash: 0.4,
+    /**
+     * M6 12.2 (Stufe 2): Vibration am Handy (Android, navigator.vibrate) – Muster in ms (Vibration, Pause, Vibration …) für „Leicht“,
+     * „Stark“ = Vibrationsdauern × strongMul; höchstens eine je touchGap s. Gamepad-Rumble [schwach, stark (0..1), Dauer ms] ×
+     * Gamepad-Vibration %, höchstens eins je padGap s. Protokoll (Debug) hält die letzten logSize Aufrufe.
+     */
+    vibrate: { touchGap: 0.25, padGap: 0.1, strongMul: 1.6, logSize: 32,
+      patterns: { bomberKill: [30], heartHit: [50], buildingLost: [25, 40, 25], gliderBump: [20], built: [12] } as Readonly<Record<string, readonly number[]>> },
+    rumble: { bomberKill: [0.2, 0.6, 120], heartHit: [0.3, 0.8, 180], buildingLost: [0.2, 0.5, 150], gliderBump: [0.4, 0.2, 80], built: [0.15, 0, 60], shot: [0.08, 0, 30] } as Readonly<Record<string, readonly number[]>>,
+    /**
+     * M6 12.3 (Stufe 4): Effekte – rein Darstellung, ohne Einfluss auf die Simulation. Partikel-Budget = combat.maxParticles(Touch)
+     * × Effektdichte; bei Überschuss verfallen zuerst Rauch (Klasse 0), dann Funken (1), nie Feuer/Trümmer (2) und nie Warnzeichen
+     * (eigene Pools). Partikel und Blitze näher als nearCull m an der Kamera werden nicht gezeichnet. Farben als RGB 0..1.
+     */
+    fx: {
+      /** Gegner leuchtet die ersten hitFlash s nach einem Treffer türkis-weiß (statt der ganzen enemies.hitFlash) */
+      hitFlash: 0.06, hitFlashColor: '#c8fff6',
+      nearCull: 2,
+      /** Trefferfunken je Waffe: Turm Messing-Gelb, Gleiter Weiß-Gold; Feind-Einschläge kalt */
+      sparkTurret: [1, 0.78, 0.3] as readonly number[], sparkGlider: [1, 0.95, 0.78] as readonly number[], sparkCold: [0.6, 1, 0.94] as readonly number[],
+      /**
+       * Explosion Schicht 1: Lichtblitz (zur Kamera gedrehte Scheibe, additiv, ohne Tonemapping), time s, Größe m je Ursache, Pool.
+       * QA M6 F4 (Nachbesserung): länger, größer, heller (QA-Vorschlag). Helligkeit = min(1, k · gain) × „Blitze dämpfen“ (k = Restanteil);
+       * Radius = Größe × (radius[0] − radius[1] · k) – wächst beim Verblassen; Randverlauf der Textur: Deckkraft (1 − r)^edge.
+       */
+      flash: { time: 0.14, pool: 8, color: '#ffbf6a', gain: 2.4, swarmer: 4.5, bomber: 7, bomb: 5.5, air: 3.5, radius: [1, 0.3] as readonly number[], edge: 1,
+        /**
+         * deckender Feuerkern (normal gemischt, gesättigt – hebt sich auch vor hellem Himmel ab): Radius = Größe × core × √k,
+         * Deckkraft coreOpacity (× „Blitze dämpfen“), weicher Rand coreSoft (Anteil des Radius), Farbe Anfang → Ende
+         */
+        core: 0.5, coreOpacity: 0.9, coreSoft: 0.45, coreColor: '#ff8f1f', coreColorEnd: '#b8361a' },
+      /**
+       * Schicht 2: Feuerball – Partikel `fire` ohne Tonemapping (Orange bleibt Orange), Größe m = size[0] + Zufall · size[1] (F4: × 2).
+       * Farbe linear = color + Zufall · colorVar (ohne Tonemapping ergibt das Orange bis Gelb-Orange statt Creme)
+       */
+      fire: { size: [1.8, 1.8] as readonly number[], color: [1, 0.25, 0.03] as readonly number[], colorVar: [0, 0.4, 0.07] as readonly number[] },
+      /**
+       * Schicht 3: langsamer Rauch (n je Explosion, Leben s, Steigen m/s, Größe m, Farbe). F4: dunkel statt himmelsgrau (hebt sich vom
+       * Himmel ab), größer, länger. drag = Abbremsen seitlich (1/s); Größe über die Lebenszeit grow[0] + grow[1] · (1 − k)
+       */
+      smoke: { n: 8, life: 2.4, rise: 1.6, speed: 1.5, size: 2.6, color: [0.2, 0.19, 0.2] as readonly number[], drag: 1.2, grow: [0.5, 0.8] as readonly number[] },
+      /** kalt-schiefe Trümmer (Feindfarben) je Abschuss; Farben (zwei Töne) */
+      debris: { swarmer: 3, bomber: 6, speed: 9, colorA: [0.23, 0.29, 0.36] as readonly number[], colorB: [0.37, 0.44, 0.53] as readonly number[] },
+      /** Schild: Sechseck-Raster flackert lokal (s, Größe m, Flacker-Hz, Pool) */
+      shieldHex: { time: 0.25, size: 1.5, hz: 24, pool: 6, color: '#ffe2a0' },
+      /** „Kuppel fällt“: Scherben je Kuppel, s, Größe m, Tempo m/s, Pool */
+      shards: { n: 12, time: 0.6, size: 1.3, speed: 3.5, pool: 24, color: '#ffe7b8', gravityMul: 0.3 },
+      /** Bau: Staub-Puff am Sockelrand (spread m) bei Baubeginn (Erdfarben), Messing-Funken + Ring am Boden bei Fertigstellung */
+      buildDust: { n: 8, speed: 3, up: 0.2, size: 2.2, spread: 1.6, color: [0.5, 0.4, 0.28] as readonly number[], colorVar: [0.12, 0.1, 0.08] as readonly number[] },
+      /** ringLift: Messing-Ring so weit über der Sockel-Oberkante (m) */
+      buildDone: { sparks: 10, speed: 5, up: 1.2, ringTime: 0.5, ringSize: 6, color: '#e6b84a', ringLift: 0.08 },
+      /** Schild-Treffer: Zielpunkt auf der Kuppelhülle – Anhebung der Richtung (Anteil der Kuppelhöhe), damit Ring/Raster oben sitzen */
+      shieldAim: 0.6,
+      /** Bomben-Bodenkreis: ab lead s vor dem Einschlag, Radius = enemies.bomb.falloffRadius (Schadensbereich), Puls-Hz, Anhebung über Boden m */
+      bombWarn: { lead: 1.5, pulseHz: 5, lift: 0.15, color: '#c8452f', bright: '#ee5a3c', opacity: 0.85 },
+    },
   },
   render: {
     maxPixelRatio: 2,

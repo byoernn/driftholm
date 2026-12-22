@@ -49,14 +49,15 @@ body.touch-mode .desk { display: none; }
 .tbtn { position: absolute; border-radius: 50%; border: 2px solid #fff8ec99; background: #2a3b4a66; color: #fff8ec; font: inherit;
   display: flex; flex-direction: column; align-items: center; justify-content: center; line-height: 1; padding: 0;
   backdrop-filter: blur(3px); -webkit-backdrop-filter: blur(3px); text-shadow: 0 1px 3px #0008; touch-action: none; }
-.tbtn span { font-size: 26px; }
-.tbtn small { font-size: 10px; margin-top: 3px; letter-spacing: .5px; opacity: .85; }
+.tbtn span { font-size: calc(26px * var(--tz, 1)); }
+.tbtn small { font-size: calc(10px * var(--tz, 1)); margin-top: 3px; letter-spacing: .5px; opacity: .85; }
 .tbtn.on { background: #c8452fcc; border-color: #fff8ec; transform: scale(.94); }
-.tbtn-jump, .tbtn-fire { width: 88px; height: 88px; right: calc(22px + env(safe-area-inset-right)); bottom: calc(26px + env(safe-area-inset-bottom)); }
-.tbtn-aim { width: 62px; height: 62px; right: calc(126px + env(safe-area-inset-right)); bottom: calc(22px + env(safe-area-inset-bottom)); }
-.tbtn-next { width: 62px; height: 62px; right: calc(40px + env(safe-area-inset-right)); bottom: calc(128px + env(safe-area-inset-bottom)); }
-.tbtn-interact { right: calc(18px + env(safe-area-inset-right)); top: calc(58px + env(safe-area-inset-top)); border-radius: 24px; width: auto; height: 48px;
-  padding: 0 18px; font-size: 15px; background: #c8452fb0; }
+/* M6 Stufe 2: Knopfgröße --tz (1 = wie M1–M5), Deckkraft --top; Abstände zum Rand bleiben, Abstände zwischen Knöpfen wachsen mit */
+.tbtn-jump, .tbtn-fire { width: calc(88px * var(--tz, 1)); height: calc(88px * var(--tz, 1)); right: calc(22px + env(safe-area-inset-right)); bottom: calc(26px + env(safe-area-inset-bottom)); }
+.tbtn-aim { width: calc(62px * var(--tz, 1)); height: calc(62px * var(--tz, 1)); right: calc(38px + 88px * var(--tz, 1) + env(safe-area-inset-right)); bottom: calc(22px + env(safe-area-inset-bottom)); }
+.tbtn-next { width: calc(62px * var(--tz, 1)); height: calc(62px * var(--tz, 1)); right: calc(22px + 18px * var(--tz, 1) + env(safe-area-inset-right)); bottom: calc(40px + 88px * var(--tz, 1) + env(safe-area-inset-bottom)); }
+.tbtn-interact { right: calc(18px + env(safe-area-inset-right)); top: calc(58px + env(safe-area-inset-top)); border-radius: 24px; width: auto; height: calc(48px * var(--tz, 1));
+  padding: 0 18px; font-size: calc(15px * var(--tz, 1)); background: #c8452fb0; }
 .tbtn-interact.on { transform: scale(.95); }
 .tbtn-pause { width: 44px; height: 44px; left: calc(14px + env(safe-area-inset-left)); top: calc(12px + env(safe-area-inset-top)); font-size: 14px; }
 body.touch-mode #score-box { right: calc(18px + env(safe-area-inset-right)); top: calc(14px + env(safe-area-inset-top)); font-size: 14px; }
@@ -228,11 +229,11 @@ body.touch-mode #hud.view #toast { bottom: auto; top: calc(50px + env(safe-area-
   transform: none; text-align: center; z-index: 2; background: #2b1d12; padding: 6px 8px; border-radius: 10px; overflow: hidden; text-overflow: ellipsis;
   line-height: 1.3; min-height: 1.3em; }
 body.touch-mode #hold-ring { display: none; }
-.tbtn-gear { width: 48px; height: 48px; right: calc(18px + env(safe-area-inset-right)); top: calc(114px + env(safe-area-inset-top)); font-size: 24px; }
-.tbtn-confirm { width: 84px; height: 84px; right: calc(22px + env(safe-area-inset-right)); bottom: calc(22px + env(safe-area-inset-bottom)); background: #5f8f3acc; }
-.tbtn-confirm.disabled { opacity: .45; }
-.tbtn-drop { width: 70px; height: 70px; left: calc(22px + env(safe-area-inset-left)); bottom: calc(22px + env(safe-area-inset-bottom)); }
-.tbtn-cancel { width: 52px; height: 52px; right: calc(18px + env(safe-area-inset-right)); top: calc(58px + env(safe-area-inset-top)); font-size: 22px; }
+.tbtn-gear { width: calc(48px * var(--tz, 1)); height: calc(48px * var(--tz, 1)); right: calc(18px + env(safe-area-inset-right)); top: calc(66px + 48px * var(--tz, 1) + env(safe-area-inset-top)); font-size: calc(24px * var(--tz, 1)); }
+.tbtn-confirm { width: calc(84px * var(--tz, 1)); height: calc(84px * var(--tz, 1)); right: calc(22px + env(safe-area-inset-right)); bottom: calc(22px + env(safe-area-inset-bottom)); background: #5f8f3acc; }
+.tbtn-confirm.disabled { opacity: calc(.45 * var(--top, 1)); }
+.tbtn-drop { width: calc(70px * var(--tz, 1)); height: calc(70px * var(--tz, 1)); left: calc(22px + env(safe-area-inset-left)); bottom: calc(22px + env(safe-area-inset-bottom)); }
+.tbtn-cancel { width: calc(52px * var(--tz, 1)); height: calc(52px * var(--tz, 1)); right: calc(18px + env(safe-area-inset-right)); top: calc(58px + env(safe-area-inset-top)); font-size: calc(22px * var(--tz, 1)); }
 .time-switch { position: absolute; left: calc(66px + env(safe-area-inset-left)); top: calc(12px + env(safe-area-inset-top)); display: flex; border-radius: 22px; overflow: hidden; border: 2px solid #fff8ec99; background: #2a3b4a66; }
 .time-switch .tseg { width: 44px; height: 44px; border: 0; background: transparent; color: #fff8ec; font: inherit; font-size: 13px; font-weight: bold; padding: 0; touch-action: none; }
 .time-switch .tseg + .tseg { border-left: 1px solid #fff8ec55; }
@@ -340,9 +341,9 @@ body.defeat #vignette { opacity: 1; background: radial-gradient(ellipse at cente
 #glider-steer { position: absolute; left: 50%; top: 50%; width: 9px; height: 9px; margin: -4.5px 0 0 -4.5px; border-radius: 50%; background: #c9a24a; border: 1px solid #2a1d12; opacity: 0; }
 body.touch-mode #glider-hud { left: calc(12px + env(safe-area-inset-left)); bottom: calc(8px + env(safe-area-inset-bottom)); padding: 4px 8px 4px 4px; background: #2a1d1266; transform: scale(.85); transform-origin: bottom left; }
 body.touch-mode #hud[data-mode="glider"] #glider-hud { opacity: .8; }
-.tbtn-boost { width: 62px; height: 62px; right: calc(126px + env(safe-area-inset-right)); bottom: calc(22px + env(safe-area-inset-bottom)); }
-.tbtn-brake { width: 62px; height: 62px; right: calc(40px + env(safe-area-inset-right)); bottom: calc(128px + env(safe-area-inset-bottom)); }
-.tbtn-home { width: 52px; height: 52px; right: calc(18px + env(safe-area-inset-right)); top: calc(114px + env(safe-area-inset-top)); font-size: 24px; }
+.tbtn-boost { width: calc(62px * var(--tz, 1)); height: calc(62px * var(--tz, 1)); right: calc(38px + 88px * var(--tz, 1) + env(safe-area-inset-right)); bottom: calc(22px + env(safe-area-inset-bottom)); }
+.tbtn-brake { width: calc(62px * var(--tz, 1)); height: calc(62px * var(--tz, 1)); right: calc(22px + 18px * var(--tz, 1) + env(safe-area-inset-right)); bottom: calc(40px + 88px * var(--tz, 1) + env(safe-area-inset-bottom)); }
+.tbtn-home { width: calc(52px * var(--tz, 1)); height: calc(52px * var(--tz, 1)); right: calc(18px + env(safe-area-inset-right)); top: calc(66px + 48px * var(--tz, 1) + env(safe-area-inset-top)); font-size: calc(24px * var(--tz, 1)); }
 #opt-invert { position: absolute; right: calc(16px + env(safe-area-inset-right)); bottom: calc(14px + env(safe-area-inset-bottom)); margin: 0 !important; font-size: 13px !important; padding: 6px 16px !important; background: #2a1d12b3 !important; border-color: #c9a24a !important; }
 
 /* ---------- M3.1: Energie-Weiche, Kerben, Herz-Erinnerung ---------- */
@@ -526,3 +527,141 @@ body.touch-mode #skymap .sm-warn { margin-bottom: auto; }
 #hud.map > * { visibility: hidden; }
 #hud.map { z-index: 31; }
 body.map-open #touch { visibility: hidden; }
+
+/* ---------- M6 Stufe 1: Einstellungen, Pause als Liste, Inhaltshinweis, FPS ---------- */
+#start .start-settings { margin-top: 10px; font-size: 15px; padding: 8px 20px; min-height: 44px; background: #4a3420cc; border-color: #c9a24a; }
+#start .kfocus { outline: 3px solid #e6c46a; outline-offset: 2px; }
+#start .content-note { margin: 8px 12px 0; font-size: 12px; opacity: .7; text-align: center; }
+@media (max-height: 400px) {
+  #start h1 { font-size: 34px; }
+  #start p { margin: 4px 0; }
+  #start button { margin-top: 8px; padding: 8px 22px; font-size: 17px; }
+  #start .start-settings { margin-top: 6px; font-size: 14px; padding: 6px 16px; }
+  #start .content-note { margin-top: 4px; }
+}
+#fps { position: absolute; right: 24px; top: 46px; font-size: 11px; font-weight: bold; opacity: .8; display: none; text-shadow: 0 1px 2px #000; font-variant-numeric: tabular-nums; }
+#fps.on { display: block; }
+body.touch-mode #fps { right: calc(18px + env(safe-area-inset-right)); top: calc(36px + env(safe-area-inset-top)); }
+
+#settings { position: fixed; inset: 0; z-index: 40; display: none; align-items: center; justify-content: center; background: #1a1008a6; color: #fff3dc;
+  font-family: inherit; user-select: none; -webkit-user-select: none; cursor: default;
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); box-sizing: border-box; }
+#settings.open { display: flex; }
+#settings .st-panel { width: min(760px, calc(100% - 16px)); height: min(560px, calc(100% - 16px)); display: flex; flex-direction: column; box-sizing: border-box;
+  border-radius: 14px; background: linear-gradient(#7b5434, #5a3a24); border: 3px solid #c9a24a; box-shadow: 0 8px 26px #000c, inset 0 1px 0 #9a6d44; overflow: hidden; }
+#settings .st-head { padding: 8px 10px 6px; border-bottom: 1px solid #c9a24a66; }
+#settings .st-title { font-size: 20px; font-weight: bold; text-align: center; margin-bottom: 6px; text-shadow: 0 2px 4px #000a; }
+#settings .st-tabs { display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; touch-action: pan-x; padding: 3px; }
+#settings .st-tabs::-webkit-scrollbar { display: none; }
+#settings .st-btn { font: inherit; color: #fff3dc; background: #3a2616; border: 2px solid #c9a24a88; border-radius: 10px; min-height: 44px; min-width: 44px;
+  padding: 0 12px; cursor: pointer; touch-action: manipulation; box-sizing: border-box; }
+#settings .st-btn:hover { background: #4a3420; }
+#settings .st-tab { flex: 1 0 auto; min-height: 44px; min-width: 88px; padding: 0 12px; font: inherit; font-size: 15px; font-weight: bold; color: #fff3dc; background: #3a2616;
+  border: 2px solid #c9a24a66; border-radius: 10px; cursor: pointer; touch-action: manipulation; }
+#settings .st-tab.on { background: #c9a24a; color: #2b1d12; border-color: #fff3c4; }
+#settings .st-rows { flex: 1 1 auto; overflow-y: auto; overflow-x: hidden; touch-action: pan-y; overscroll-behavior: contain; padding: 4px 10px; min-height: 0; }
+#settings .st-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 48px; padding: 2px 6px; border-bottom: 1px solid #fff3dc22; border-radius: 8px; box-sizing: border-box; }
+#settings .st-row.st-k-slider { touch-action: pan-y; }
+#settings .st-label { flex: 1 1 auto; min-width: 0; font-size: 15px; }
+#settings .st-label small { display: block; font-size: 11px; opacity: .75; }
+#settings .st-ctl { display: flex; align-items: center; gap: 6px; flex: 0 0 auto; }
+#settings .st-step { width: 44px; height: 44px; padding: 0; font-size: 22px; line-height: 1; }
+#settings .st-val { min-width: 64px; text-align: center; font-weight: bold; font-variant-numeric: tabular-nums; }
+#settings .st-choice { min-width: 152px; max-width: 58vw; font-weight: bold; }
+#settings .st-k-text { display: block; font-size: 13px; line-height: 1.45; padding: 8px 6px; }
+#settings .st-note { opacity: .8; font-size: 12px; }
+#settings .st-k-button { justify-content: flex-start; }
+#settings .st-action { min-width: 200px; }
+#settings .st-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 10px; border-top: 1px solid #c9a24a66; flex: 0 0 auto; }
+#settings .st-ask { display: none; align-items: center; gap: 8px; margin-left: auto; font-weight: bold; }
+#settings .st-foot.asking .st-ask { display: flex; }
+#settings .st-foot.asking .st-reset { display: none !important; }
+#settings .st-yes { background: #8a2a1c; }
+#settings .focus { outline: 3px solid #e6c46a; outline-offset: -3px; }
+#settings .st-btn.focus { outline-offset: 1px; }
+@media (max-height: 430px) {
+  #settings .st-panel { height: calc(100% - 8px); width: min(760px, calc(100% - 8px)); }
+  #settings .st-title { display: none; }
+  #settings .st-head { padding: 4px 8px 4px; }
+  #settings .st-foot { padding: 4px 8px; }
+}
+@media (max-width: 520px) and (orientation: portrait) {
+  #settings .st-tabs { display: grid; grid-template-columns: repeat(3, 1fr); overflow: visible; }
+  #settings .st-tab { min-width: 0; padding: 0 4px; }
+  #settings .st-choice { min-width: 120px; }
+  #settings .st-action { min-width: 0; }
+}
+
+/* ---------- M6 Stufe 2: Touch-Knöpfe (Deckkraft, eng, Linkshänder, Vorschau), Belegen, Glyphen, Hochformat ---------- */
+#touch .tbtn, #touch .time-switch { opacity: var(--top, 1); }
+#touch .stick-base.visible { opacity: var(--top, 1); }
+/* eng (Knopfgröße > 100 % auf niedrigen Bildschirmen): Turm/Bremse neben Zoom/Boost statt über Sprung */
+#touch.tight .tbtn-next, #touch.tight .tbtn-brake { right: calc(50px + 150px * var(--tz, 1) + env(safe-area-inset-right)); bottom: calc(22px + env(safe-area-inset-bottom)); }
+/* Linkshänder: Knöpfe gespiegelt – Daumenfeld links, Kontextknopf oben links, Pause und Zeitschalter oben rechts */
+body.left-handed .tbtn-jump, body.left-handed .tbtn-fire, body.left-handed .tbtn-confirm { right: auto; left: calc(22px + env(safe-area-inset-left)); }
+body.left-handed .tbtn-aim, body.left-handed .tbtn-boost { right: auto; left: calc(38px + 88px * var(--tz, 1) + env(safe-area-inset-left)); }
+body.left-handed .tbtn-next, body.left-handed .tbtn-brake { right: auto; left: calc(22px + 18px * var(--tz, 1) + env(safe-area-inset-left)); }
+body.left-handed #touch.tight .tbtn-next, body.left-handed #touch.tight .tbtn-brake { right: auto; left: calc(50px + 150px * var(--tz, 1) + env(safe-area-inset-left)); }
+body.left-handed .tbtn-interact, body.left-handed .tbtn-gear, body.left-handed .tbtn-home, body.left-handed .tbtn-cancel { right: auto; left: calc(18px + env(safe-area-inset-left)); }
+body.left-handed .tbtn-drop { left: auto; right: calc(22px + env(safe-area-inset-right)); }
+body.left-handed .tbtn-pause { left: auto; right: calc(14px + env(safe-area-inset-right)); }
+body.left-handed .time-switch { left: auto; right: calc(66px + env(safe-area-inset-right)); }
+body.left-handed.touch-mode #score-box { right: auto; left: calc(18px + env(safe-area-inset-left)); }
+body.left-handed.touch-mode #fps { right: auto; left: calc(18px + env(safe-area-inset-left)); }
+body.left-handed.touch-mode #prio { left: auto; right: calc(66px + env(safe-area-inset-right)); }
+/* QA M6 F5: Herz-Medaillon gespiegelt links neben der Energie (rechts liegt beim Linkshänder der Zeitschalter) */
+body.left-handed.touch-mode #heart-medal { left: auto; right: 100%; margin: 0 6px 0 0; }
+body.left-handed.touch-mode #drive { left: auto; right: calc(var(--drive-left, 14px) + env(safe-area-inset-right)); }
+body.left-handed.touch-mode #belt .belt-tab { left: auto; right: calc(100% + var(--belt-gap, 3px)); }
+body.left-handed.touch-mode #belt .belt-tab span { border-radius: 10px 0 0 10px; }
+/* Vorschau „Layout ansehen“ (aus den Einstellungen): Touch-Ebene sichtbar über der Szene, Tippen schließt */
+#touch.preview, #touch.preview.paused { display: block; opacity: 1; z-index: 41; pointer-events: none; }
+#touch-preview { position: fixed; inset: 0; z-index: 42; display: none; background: #1a100833; color: #fff3dc; font-weight: bold; touch-action: none; }
+#touch-preview.open { display: flex; align-items: flex-start; justify-content: center; }
+#touch-preview span { margin-top: 30vh; padding: 8px 14px; border-radius: 10px; background: #2b1d12cc; border: 2px solid #c9a24a; text-shadow: 0 1px 2px #000; }
+#settings.previewing { display: none !important; }
+
+/* Belegen (Steuerung) */
+#settings .st-k-head { display: block; min-height: 0; padding: 10px 6px 4px; font-size: 13px; font-weight: bold; color: #e6c46a; letter-spacing: .5px; border-bottom: 1px solid #c9a24a66; }
+#settings .st-key { width: 96px; max-width: 30vw; padding: 0 6px; font-weight: bold; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#settings .st-key.empty { border-color: #c8452f; color: #ffb3a0; }
+#settings .st-key.listen { background: #c9a24a; color: #2b1d12; border-color: #fff3c4; animation: blink .5s infinite alternate; }
+#settings .st-key small { font-size: 11px; opacity: .8; margin-left: 4px; }
+#settings .st-k-bind.conflict { flex-wrap: wrap; }
+#settings .st-k-bind .st-msg { flex: 1 1 100%; font-size: 13px; font-weight: bold; color: #ffd27a; display: none; }
+#settings .st-k-bind.conflict .st-msg, #settings .st-k-bind.note .st-msg { display: block; }
+#settings .st-k-bind.conflict .st-ctl .st-key { display: none; }
+#settings .st-k-bind .st-swap, #settings .st-k-bind .st-abort { display: none; }
+#settings .st-k-bind.conflict .st-swap, #settings .st-k-bind.conflict .st-abort { display: inline-block; }
+#settings .st-k-bind .st-swap { background: #5f8f3a; }
+@media (max-width: 520px) and (orientation: portrait) {
+  #settings .st-key { width: 76px; padding: 0 4px; }
+}
+/* eigene Positions-Glyphe für Gesichtstasten (vier Punkte als Raute, gemeinte Position gefüllt) – kein Hersteller-Symbol */
+.pg { display: inline-block; position: relative; width: 1em; height: 1em; vertical-align: -0.15em; }
+.pg::before { content: ''; position: absolute; inset: 0;
+  background: radial-gradient(circle at 50% 16%, currentColor 0 11%, transparent 13%), radial-gradient(circle at 16% 50%, currentColor 0 11%, transparent 13%),
+    radial-gradient(circle at 84% 50%, currentColor 0 11%, transparent 13%), radial-gradient(circle at 50% 84%, currentColor 0 11%, transparent 13%); opacity: .45; }
+.pg::after { content: ''; position: absolute; width: 40%; height: 40%; border-radius: 50%; background: currentColor; }
+.pg-s::after { left: 30%; bottom: -4%; } .pg-n::after { left: 30%; top: -4%; } .pg-w::after { left: -4%; top: 30%; } .pg-e::after { right: -4%; top: 30%; }
+
+/* Hochformat (Pixel 7 hoch): Energie rechtsbündig vor dem Medaillon, Trefferzähler links unter dem Fahrthebel (kein Überlappen) */
+@media (orientation: portrait) and (max-width: 520px) {
+  body.touch-mode #energy { left: auto; right: calc(64px + env(safe-area-inset-right)); transform: none; gap: 4px; }
+  body.touch-mode #energy-bar { width: 94px; }
+  body.touch-mode #energy-net { min-width: 40px; font-size: 11px; }
+  body.touch-mode #score-box { right: auto; left: calc(14px + env(safe-area-inset-left)); top: calc(116px + env(safe-area-inset-top)); }
+  body.touch-mode #fps { right: auto; left: calc(14px + env(safe-area-inset-left)); top: calc(136px + env(safe-area-inset-top)); }
+  body.touch-mode #belt { top: calc(var(--belt-top-portrait, 112px) + env(safe-area-inset-top)); }
+  body.left-handed.touch-mode #energy { right: auto; left: calc(14px + env(safe-area-inset-left)); }
+  body.left-handed.touch-mode #heart-medal { right: auto; left: 100%; margin: 0 0 0 6px; }
+  body.left-handed.touch-mode #score-box, body.left-handed.touch-mode #fps { left: auto; right: calc(14px + env(safe-area-inset-right)); }
+  /* M6 Stufe 4: aufgeklappte Vorrang-Liste und Warnzeile neben den Vorrang-Knöpfen statt darunter (sonst über Gürtel und Treffern) */
+  body.touch-mode #prio .plist { top: -12px; left: 100%; margin: 0 0 0 6px; padding: 2px 6px; }
+  body.touch-mode #prio .peta { top: 12px; left: 100%; margin: 0 0 0 6px; }
+  body.touch-mode #prio .pl, body.touch-mode #prio .pdrive { line-height: 1.2; }
+  body.left-handed.touch-mode #prio .plist, body.left-handed.touch-mode #prio .peta { left: auto; right: 100%; margin: 0 6px 0 0; }
+}
+
+/* Vorschau „Layout ansehen“: Pause-Tafel ausblenden, nur Szene + Knöpfe */
+body.touch-previewing #start { visibility: hidden; }

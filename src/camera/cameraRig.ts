@@ -30,6 +30,13 @@ export class CameraRig {
   private euler = new THREE.Euler(0, 0, 0, 'YXZ');
   private shakeEuler = new THREE.Euler();
   private shakeQuat = new THREE.Quaternion();
+  // ---- M6 Stufe 1: Einstellungen (Kamera, Bewegung reduzieren) ----
+  /** Sichtfeld zu Fuß (Grad) */
+  fovFoot: number = TUNING.camera.fovFoot;
+  /** Faktoren: Rückstoß-Kick, Kamerarollen im Gleiter, Boost-FOV (Bewegung reduzieren) */
+  kickMul = 1;
+  rollMul = 1;
+  boostFovMul = 1;
 
   constructor(readonly camera: THREE.PerspectiveCamera) {}
 
@@ -53,7 +60,9 @@ export class CameraRig {
   get transitioning() { return this.t < 1; }
 
   addShake(amount: number) { this.shake = Math.min(1, this.shake + amount); }
-  addKick(rad: number) { this.kick += rad; }
+  addKick(rad: number) { this.kick += rad * this.kickMul; }
+  /** aktuelle Wackel-Stärke 0..1 (Debug) */
+  get shakeLevel() { return this.shake; }
 
   /** Third-Person-Pose hinter der Schulter; `castDistance` kürzt den Abstand bei Hindernissen. Die Pose wird wiederverwendet. */
   footPose(target: THREE.Vector3, castDistance: (origin: THREE.Vector3, dir: THREE.Vector3, max: number) => number, dt: number): CamPose {
@@ -72,7 +81,7 @@ export class CameraRig {
     this.euler.set(this.pitch, this.yaw, 0, 'YXZ');
     this.pose.quat.setFromEuler(this.euler);
     this.pose.pos.copy(this.smoothPos);
-    this.pose.fov = C.fovFoot;
+    this.pose.fov = this.fovFoot;
     return this.pose;
   }
 
@@ -119,8 +128,8 @@ export class CameraRig {
     this.gLook.set(pos.x + fwd.x * G.camLookAhead, pos.y + fwd.y * G.camLookAhead, pos.z + fwd.z * G.camLookAhead);
     this.gMat.lookAt(this.pose.pos, this.gLook, this.gUp);
     this.pose.quat.setFromRotationMatrix(this.gMat);
-    this.pose.quat.multiply(this.gRoll.setFromAxisAngle(this.gAxis, -bank * G.camRoll));
-    this.pose.fov = G.fov + G.boostFovDeg * clamp(boost01, 0, 1);
+    this.pose.quat.multiply(this.gRoll.setFromAxisAngle(this.gAxis, -bank * G.camRoll * this.rollMul));
+    this.pose.fov = G.fov + G.boostFovDeg * this.boostFovMul * clamp(boost01, 0, 1);
     this.hasSmooth = false;
     return this.pose;
   }

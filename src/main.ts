@@ -26,6 +26,7 @@ import { isKniffId, KNIFF_IDS, kniffCost, kniffName, kniffTime } from './systems
 import { crackStage, heartPercent, mss } from './systems/heart';
 import { CIRCLE_NAMES, Hud, newWorldLabel, type DriveHud, type EdgeMarker, type EnemyBar, type HudState, type PrioHud, type WorldLabel } from './ui/hud';
 import { Sfx } from './audio/audio';
+import { render as renderAudio } from './audio/debug';
 import { BaseSim, CIRCLES, type SimEvent, type SpawnPoint } from './systems/base';
 import { BaseView } from './world/baseView';
 import { RelicsView } from './world/relicsView';
@@ -35,6 +36,14 @@ import { AnchorPlace, PassageScenery, TravelStreaks, apparentWindDeg, clampDir, 
 import { EventView } from './world/eventView';
 import { ambushSetup, plunderText, relicLabel, sellPay, sellPrice, traderOffer, traderRows, cheapestPart, WreckState, type TraderRow } from './systems/travelEvents';
 import { SkyMap, type MapInfo, type MapModel } from './ui/skyMap';
+import { SettingsMenu, TABS, type TabId } from './ui/settingsMenu';
+import { TEXT } from './ui/texts';
+import { SettingsStore, resolvePreset, type SettingsEnv } from './systems/settings';
+import { Haptics, ShakeLimiter, type HapticEvent } from './systems/feedback';
+import { KeyLabels } from './ui/keyLabels';
+import { padFamilyFromId, setKeyboardLayout, setKeyboardLocale } from './input/glyphs';
+import { BIND_GROUPS, bindGroupsFor, type Device } from './input/bindings';
+import { AutoScaler, FrameCap } from './systems/graphics';
 import { TimeControl, fixedSteps, type TimeStep } from './systems/time';
 import {
   BuildViewState, clockwiseOrder, cursorPick, fitView, fitViewPx, initialSelection, markReason, marksSignature, nearestPoint,
@@ -80,9 +89,21 @@ async function boot() {
   await renderer.init();
   const backendName = (renderer.backend as { isWebGPUBackend?: boolean }).isWebGPUBackend ? 'WebGPU' : 'WebGL2';
 
+  // ---------- M6 Stufe 1: Einstellungen (getrennt vom Spielstand, docs/specs/M6-klang-einstellungen.md 11.2) ----------
+  const settingsEnv: SettingsEnv = {
+    touch: touchDevice, webgpu: backendName === 'WebGPU',
+    reducedMotion: typeof matchMedia !== 'undefined' && matchMedia('(prefers-reduced-motion: reduce)').matches,
+  };
+  const settings = new SettingsStore((() => { try { return window.localStorage; } catch { return null; } })(), settingsEnv, (m) => console.warn(m));
+  settings.load();
+  const SG = settings.s.graphics;
+  /** wirksame Schattenkarte (wechselt erst beim Schließen des Menüs) */
+  let shadowApplied = SG.shadow;
+
   const scene = new THREE.Scene();
-  const camera = new THREE.PerspectiveCamera(TUNING.camera.fovFoot, innerWidth / innerHeight, 0.1, 4000);
-  const sky = createSky(scene, touchDevice ? TUNING.render.shadowMapSizeTouch : TUNING.render.shadowMapSize);
+  const camera = new THREE.PerspectiveCamera(settings.s.camera.fovFoot, innerWidth / innerHeight, 0.1, 4000);
+  const sky = createSky(scene, shadowApplied || (touchDevice ? TUNING.render.shadowMapSizeTouch : TUNING.render.shadowMapSize));
+  sky.sun.castShadow = shadowApplied > 0;
 
   // Physik
   const world = new RAPIER.World({ x: 0, y: TUNING.physics.gravity, z: 0 });
@@ -298,10 +319,9 @@ async function boot() {
   /** Debug: Gleiter-Eingabe überschreiben (gliderInput) */
   let gliderOverride: GliderInput | null = null;
   // M3.1 8: gespeicherte Wahl des Spielers gilt; fehlt sie, der Standard aus tuning.ts (Flugzeug-Logik)
-  try {
-    const v = localStorage.getItem('driftholm.opt.invertPitch');
-    glider.invertPitch = v === '1' ? true : v === '0' ? false : TUNING.glider.invertPitch;
-  } catch { /* egal */ }
+  // M6: jetzt in den Einstellungen (Migration des alten Schlüssels in SettingsStore.load)
+  glider.invertPitch = settings.s.controls.gliderInvert;
+  glider.autoLevel = settings.s.controls.autoLevel;
   // ?test: Mission angehalten, damit M1/M2-Tests unverändert laufen (M3 14)
   mission.paused = testMode;
   // M3.1 3.2: Auto-Wartung und Ruhebetrieb der Kuppeln – im Testmodus aus (M2-Verhalten), per Debug schaltbar
@@ -314,12 +334,91 @@ async function boot() {
   castExclude = player.collider;
 
   const input = new Input(renderer.domElement);
+  // M6 Stufe 2: Beschriftungen aus der Belegung (Hinweise, Toasts, HUD), Tastatur-Lage des Geräts, wo bekannt
+  const KL = new KeyLabels(input, () => settings.s.controls.padGlyphs);
+  {
+    setKeyboardLocale(navigator.language);
+    const kbApi = (navigator as Navigator & { keyboard?: { getLayoutMap?: () => Promise<{ get(code: string): string | undefined }> } }).keyboard;
+    kbApi?.getLayoutMap?.().then((m) => { setKeyboardLayout(m); input.bindingVersion++; }, () => { /* ohne Lage */ });
+  }
+  /** `<kbd>` mit der Taste der Aktion für das gerade benutzte Gerät */
+  const kh = (a: Action) => `<kbd>${KL.any(a, input.usingGamepad)}</kbd>`;
+  /** Text-Taste (Toasts) */
+  const kt = (a: Action) => KL.any(a, input.usingGamepad, false);
+  /** QA M6 F3: Start-/Pausen-Hilfe aus der aktuellen Belegung (neu nur bei geänderten Beschriftungen) */
+  const startKeysEl = document.getElementById('start-keys');
+  let startKeysVer = -1;
+  const refreshStartKeys = () => {
+    if (!startKeysEl || KL.version === startKeysVer) return;
+    startKeysVer = KL.version;
+    const esc = (t: string) => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    const k = (a: Action) => esc(KL.kb(a));
+    startKeysEl.innerHTML = `${k('beltSlot1')}–${k('beltSlot5')} / ${k('buildView')} Bauen · ${k('interact')} Benutzen (halten: Gebäude) · ${k('timeSlow')} Zeitlupe · `
+      + `${k('timeFast')} Schnell · ${k('priorityNext')} Energie-Vorrang<br>Gamepad: Start oder ${esc(KL.pad('confirm', false).split('/')[0])} · Esc gibt die Maus frei · ${k('pause')} / Start pausiert`;
+  };
+  refreshStartKeys();
+  // M6 12.2: Vibration am Handy (Android) und Gamepad-Rumble
+  const inForeignFrame = (() => { try { return window.top !== window.self; } catch { return true; } })();
+  const canVibrate = touchDevice && typeof navigator.vibrate === 'function' && !inForeignFrame;
+  const haptics = new Haptics(
+    canVibrate ? (ms) => { if (document.visibilityState === 'visible') { try { navigator.vibrate(ms as number[]); } catch { /* egal */ } } } : null,
+    (weak, strong, ms) => {
+      const act = (input.activePad as (Gamepad & { vibrationActuator?: { playEffect?: (t: string, p: object) => Promise<unknown> } }) | null)?.vibrationActuator;
+      act?.playEffect?.('dual-rumble', { startDelay: 0, duration: ms, weakMagnitude: Math.min(1, weak), strongMagnitude: Math.min(1, strong) })?.catch?.(() => { /* egal */ });
+    },
+  );
+  /** Rückmeldung an Hand/Gamepad – nicht in Pause und bei Tafeln (12.2) */
+  const haptic = (ev: HapticEvent) => {
+    if (paused || panel !== 'none' || settingsMenu.isOpen) return;
+    haptics.touchOn = canVibrate && input.usingTouch;
+    haptics.padOn = input.usingGamepad;
+    haptics.emit(ev, realClock);
+  };
+  input.onNonStandardPad = () => hud.toast(TEXT.settings.padNonStandard);
   const rig = new CameraRig(camera);
+  // M6 12.1: alle Kamerastöße über die Obergrenze (× Kamerawackeln-%, Zeitlupe × 0,5, Dauerfeuer × 0,5)
+  const shakeLimiter = new ShakeLimiter();
+  const shake = (a: number, shot = false) => { const v = shakeLimiter.add(a, realClock, shot, timeCtl.step === 'slow'); if (v > 0) rig.addShake(v); };
   rig.yaw = 0;
   const targets = new Targets(scene);
   const hud = new Hud();
+  hud.labels = KL;
   hud.setBackend(backendName, params.has('debug'));
   const sfx = new Sfx();
+  // M6 9: Einstellungen-Tafel (Hooks greifen auf Funktionen weiter unten zu – erst nach dem Start aufgerufen)
+  const settingsMenu = new SettingsMenu(settings, {
+    onClose: (resumeGame) => onSettingsClosed(resumeGame),
+    onAction: (id) => { if (id === 'hintsReset') resetHints(); else if (id === 'touchPreview') openTouchPreview(); },
+    onSound: (path) => {
+      if (path.startsWith('audio.') && path !== 'audio.bgAudio') sfx.probe(path.slice(6) as 'master' | 'fx' | 'music' | 'ambience');
+      else sfx.click();
+    },
+    version: typeof __BUILD__ !== 'undefined' ? __BUILD__ : 'dev',
+    // M6 10.2: Bereiche der Steuerung je nach Gerät; Beschriftungen aus der Belegung
+    devices: () => ({ keyboard: !touchDevice || input.keyboardSeen, pad: input.padSeen, touch: touchDevice || input.usingTouch, vibrate: canVibrate }),
+    labels: KL,
+    input,
+  });
+  // M6 10.2: Vorschau „Layout ansehen“ – Tafel weg, Touch-Ebene halbtransparent über der Szene, Tippen schließt
+  const touchPreviewEl = document.createElement('div');
+  touchPreviewEl.id = 'touch-preview';
+  touchPreviewEl.innerHTML = `<span>${TEXT.settings.previewClose}</span>`;
+  document.body.appendChild(touchPreviewEl);
+  const closeTouchPreview = () => {
+    if (!touchPreviewEl.classList.contains('open')) return;
+    touchPreviewEl.classList.remove('open');
+    input.touch.preview(false);
+    settingsMenu.root.classList.remove('previewing');
+    document.body.classList.remove('touch-previewing');
+  };
+  function openTouchPreview() {
+    input.touch.previewLabel = TEXT.settings.previewInteract;
+    input.touch.preview(true);
+    settingsMenu.root.classList.add('previewing');
+    document.body.classList.add('touch-previewing');
+    touchPreviewEl.classList.add('open');
+  }
+  touchPreviewEl.addEventListener('pointerdown', (e) => { e.preventDefault(); e.stopPropagation(); closeTouchPreview(); });
   const timeCtl = new TimeControl();
   const view = new BuildViewState();
   const menu = new BuildingMenuState();
@@ -367,12 +466,18 @@ async function boot() {
   let saveTimer = 0;
   let saveDirty = false;
   addEventListener('visibilitychange', () => {
+    // M6 8.2: Ton im Hintergrund anhalten (außer Einstellung „Ton im Hintergrund“), zurück nur, wenn das Spiel läuft
+    sfx.setHidden(document.visibilityState === 'hidden', !paused);
     if (document.visibilityState !== 'hidden') return;
+    settings.flush();
     doSave();
     // Touch (Nachbesserung M3): App im Hintergrund → Pause, sonst läuft der Kampf beim Zurückkehren einfach weiter
     if (input.usingTouch && !paused && panel === 'none') showPause();
   });
-  addEventListener('pagehide', () => doSave());
+  addEventListener('pagehide', () => { settings.flush(); doSave(); });
+  // M6 8.1: gesperrter AudioContext (iOS-Unterbrechung) – jede weitere Geste versucht resume()
+  // Touch: Chrome wertet erst pointerup/touchend eines Fingers als Nutzergeste (pointerdown nur bei der Maus) – daher alle vier
+  for (const ev of ['pointerdown', 'pointerup', 'touchend', 'keydown'] as const) addEventListener(ev, () => sfx.unlock(), { capture: true, passive: true });
   // Zustand der Tafeln (Sieg/Niederlage) und der Niederlage-Sequenz
   let panel: Panel = 'none';
   let panelSel = 0;
@@ -397,9 +502,11 @@ async function boot() {
   };
   const showPause = () => {
     paused = true;
+    pauseSel = 0; pauseNav = false; showPauseFocus();
     mouseStartPending = false;
     input.lockOnClick = false;
     overlay.classList.remove('hidden');
+    refreshStartKeys();
     sfx.setJetpack(false);
     sfx.setGlider(false, 0);
     // Gegner-Schleifen stumm (enemyAudio läuft in der Pause nicht; nach dem Fortsetzen stellt es die Pegel wieder her)
@@ -408,6 +515,7 @@ async function boot() {
     closeOverlays();
   };
   const resume = () => {
+    if (settingsMenu.isOpen) settingsMenu.close(false);
     paused = false;
     mouseStartPending = false;
     input.lockOnClick = !input.usingTouch && panel === 'none';
@@ -415,17 +523,20 @@ async function boot() {
     sfx.start();
     if (pendingToast) { hud.toast(pendingToast); pendingToast = ''; }
   };
-  // Pausemenü: Schalter „Gleiter-Nicken“ (M3 6.5, M3.1 8), eigener Speicherschlüssel
-  const invertBtn = document.getElementById('opt-invert');
-  const invertLabel = () => { if (invertBtn) invertBtn.textContent = glider.invertPitch ? 'Gleiter-Nicken: Flugzeug (hoch = runter)' : 'Gleiter-Nicken: Direkt (hoch = hoch)'; };
-  invertLabel();
-  invertBtn?.addEventListener('click', (e) => {
-    e.stopPropagation();
-    glider.invertPitch = !glider.invertPitch;
-    try { localStorage.setItem('driftholm.opt.invertPitch', glider.invertPitch ? '1' : '0'); } catch { /* egal */ }
-    invertLabel();
-  });
-  invertBtn?.addEventListener('pointerdown', (e) => e.stopPropagation());
+  // M6 9.1: Pause als Liste „Weiter“ (vorgewählt) / „Einstellungen“; der Schalter „Gleiter-Nicken“ wohnt jetzt im Menü (Steuerung)
+  const pauseItems = [document.getElementById('start-go')!, document.getElementById('opt-settings')!];
+  /** gewählter Eintrag; Fokus erst nach Tastatur-/Gamepad-Navigation sichtbar */
+  let pauseSel = 0;
+  let pauseNav = false;
+  function showPauseFocus() { pauseItems.forEach((b, i) => b.classList.toggle('kfocus', pauseNav && i === pauseSel)); }
+  const openSettings = (tab?: TabId) => {
+    if (!paused) showPause();
+    if (document.pointerLockElement) document.exitPointerLock();
+    hold.cancel();
+    settingsMenu.open(tab);
+  };
+  pauseItems[1].addEventListener('click', (e) => { e.stopPropagation(); sfx.start(); openSettings(); });
+  pauseItems[1].addEventListener('pointerdown', (e) => e.stopPropagation());
   overlay.addEventListener('click', () => {
     if (!paused || mouseStartPending) return;
     sfx.start();
@@ -439,9 +550,16 @@ async function boot() {
     // Tafel offen: Maus wird für die Knöpfe freigegeben, das ist keine Pause
     if (!document.pointerLockElement && !testMode && !paused && panel === 'none' && !skyMap.isOpen && defeatTimer < 0) showPause();
   });
-  const handlePause = (): boolean => {
+  const handlePause = (dt: number): boolean => {
+    if (settingsMenu.isOpen) { settingsMenu.update(dt, input); return true; }
     if (paused) {
-      if (input.pressed('pause') || input.padPressed('jump')) { resume(); return true; }
+      if (input.pressed('pause')) { resume(); return true; }
+      const down = input.pressed('menuDown'), up = input.pressed('menuUp');
+      if (down !== up) { pauseNav = true; pauseSel = (pauseSel + (down ? 1 : pauseItems.length - 1)) % pauseItems.length; showPauseFocus(); sfx.click(); }
+      if (input.pressed('confirm')) {
+        if (pauseSel === 1) { sfx.start(); openSettings(); } else resume();
+        return true;
+      }
     } else if (input.pressed('pause')) {
       showPause();
       if (document.pointerLockElement) document.exitPointerLock();
@@ -498,7 +616,8 @@ async function boot() {
     activeTurret = id;
     activeTurretObj = t;
     player.mesh.visible = false;
-    sfx.click();
+    turretHot = t.isOverheated;
+    sfx.mount();
   };
   const exitTurret = () => {
     const t = activeTurretObj;
@@ -510,7 +629,7 @@ async function boot() {
     }
     rig.pitch = TUNING.camera.exitPitch;
     player.mesh.visible = true;
-    sfx.click();
+    sfx.mount();
   };
 
   // ---------- Gleiter ----------
@@ -619,11 +738,12 @@ async function boot() {
       const e = evs[i];
       switch (e.kind) {
         case 'collision':
-          if (mode === 'glider') { sfx.gliderBump(); rig.addShake(GL.shakePerHit * 2); }
+          if (mode === 'glider') { sfx.gliderBump(); shake(GL.shakePerHit * 2); haptic('gliderBump'); }
           burstAt('wood', e.x, e.y, e.z, GL.fx.bump.n, GL.fx.bump.speed);
           break;
+        case 'launched': sfx.launch(); break;
         case 'landed':
-          if (e.pilot && mode === 'glider') { leaveGlider(null, null); sfx.thunk(); }
+          if (e.pilot && mode === 'glider') { leaveGlider(null, null); sfx.gliderLand(); }
           deliverHooked();
           saveDirty = true;
           break;
@@ -636,7 +756,7 @@ async function boot() {
           burstAt('wood', e.x, e.y, e.z, GL.fx.destroyWood.n, GL.fx.destroyWood.speed);
           if (e.pilot && mode === 'glider') {
             leaveGlider({ x: e.x, y: e.y, z: e.z }, { x: e.vx * GL.bailSpeedFactor, y: GL.ejectUpSpeed, z: e.vz * GL.bailSpeedFactor });
-            rig.addShake(GL.fx.destroyShake);
+            shake(GL.fx.destroyShake);
           }
           // endStep hat den Nachbau dieses Schritts schon eingeordnet: wartet er (Kampf, kein Auftrag), folgt er nach der Welle
           hud.toast(sim.glider.held ? 'Gleiter zerstört – Nachbau nach der Welle' : `Gleiter zerstört – Nachbau am Steg (${GL.rebuildCost} E)`);
@@ -801,7 +921,7 @@ async function boot() {
   let vaultHintAt = -1;
   /** Werkbank-Feilen (Echtzeit-Takt, Simulationszeit) */
   let benchFileTimer = 0;
-  const prioKey = () => (input.usingTouch ? '' : input.usingGamepad ? ' [View]' : ' [V]');
+  const prioKey = () => (input.usingTouch ? '' : ` [${kt('priorityNext')}]`);
   /**
    * Rückmeldung zum Umschalten: Klang und sofort ein kurzer Toast. Ein gerade sichtbarer anderer Toast geht dabei nicht verloren:
    * er rückt an den Anfang der Warteschlange und kommt danach noch einmal (früher überschrieben).
@@ -860,7 +980,7 @@ async function boot() {
     if (!prioToasted[i]) { prioToasted[i] = true; queueToast(throttleText(e.circle, e.rank)); }
     if (!prioHintShown && !prioHintQueued()) {
       // „einmal je Mission“ gilt erst als verbraucht, wenn der Hinweis tatsächlich zu sehen war (F4)
-      const text = input.usingTouch ? 'Zeitlupe · Symbol antippen' : input.usingGamepad ? '[↑] Zeitlupe · [View] Vorrang wechseln' : '[T] Zeitlupe · [V] Vorrang wechseln';
+      const text = input.usingTouch ? 'Zeitlupe · Symbol antippen' : `[${kt('timeSlow')}] Zeitlupe · [${kt('priorityNext')}] Vorrang wechseln`;
       queueToast(text, PRI.hintTime, false, { tag: PRIO_HINT_TAG, when: () => sim.inCombat, onShow: () => { prioHintShown = true; prioHintText = text; prioHintUntil = realClock + PRI.hintTime; } });
     }
   };
@@ -1030,14 +1150,14 @@ async function boot() {
   combat.extraHit = (ax, ay, az, bx, by, bz) => {
     if (!targets.enabled) return false;
     const hit = targets.hitTest(segA.set(ax, ay, az), segB.set(bx, by, bz));
-    if (hit) { hud.showHit(); sfx.hit(); rig.addShake(TUNING.camera.shakePerHit); return true; }
+    if (hit) { hud.showHit(); sfx.hit(); shake(TUNING.camera.shakePerHit); return true; }
     return false;
   };
 
   // Gleiter: Treffer (Bolzen, Bomben) und Bord-MG über die Kampf-Simulation (M3 6.3)
   combat.onGliderHit = (amount) => {
     glider.damage(amount);
-    if (mode === 'glider') { rig.addShake(GL.shakePerHit); sfx.hit(); }
+    if (mode === 'glider') { shake(GL.shakePerHit); sfx.hit(); }
   };
   const gunDir = { x: 0, y: 0, z: 0 };
   glider.onShot = (ox, oy, oz, dx, dy, dz) => {
@@ -1115,8 +1235,20 @@ async function boot() {
     baseView.onEvent(e);
     relicsView.onEvent(e, player.renderPosition, socketPos);
     switch (e.kind) {
+      case 'buildStart': {
+        const b = socketPos(e.socket); const s = spatial(b.x, b.y, b.z); sfx.buildStart(s.dist, s.pan);
+        burstAt('dust', b.x, baseView.socketTop(e.socket) + FXT.buildDust.up, b.z, FXT.buildDust.n, FXT.buildDust.speed);
+        break;
+      }
       case 'buildDone': {
         sfx.bell();
+        haptic('built');
+        {
+          // M6 12.3: Messing-Funken + Ring am Boden
+          const b = socketPos(e.socket), top = baseView.socketTop(e.socket);
+          burstAt('brass', b.x, top + FXT.buildDone.up, b.z, FXT.buildDone.sparks, FXT.buildDone.speed);
+          combatView.buildRing(b.x, top + TUNING.feedback.fx.buildDone.ringLift, b.z);
+        }
         hud.toast(`Bau fertig: ${BUILDING_NAMES[e.type]}`);
         // Sicherheitsnetz: Figur aus dem Gebäude-Collider schieben
         const s = sim.sockets[e.socket];
@@ -1130,6 +1262,7 @@ async function boot() {
       case 'demolishStart': { const b = socketPos(e.socket); const s = spatial(b.x, b.y, b.z); sfx.demolish(s.dist, s.pan); saveDirty = true; break; }
       case 'destroyed': {
         const b = socketPos(e.socket); const s = spatial(b.x, b.y, b.z); sfx.destroyed(s.dist, s.pan);
+        haptic('buildingLost');
         if (menu.open && menu.socket === e.socket) closeMenu();
         if (sim.mission.phase !== 'lost') sim.mission.stats.lost++; // Statistik ab Niederlage eingefroren
         burstAt('wood', b.x, b.y + C.fx.buildingWood.up, b.z, C.fx.buildingWood.n, C.fx.buildingWood.speed);
@@ -1168,14 +1301,14 @@ async function boot() {
         hint(`${e.reason === 'stack' ? 'Stapel voll' : 'Gürtel voll'}${e.vaultFull ? ' und Truhe voll' : ''} – Relikt verbauen oder ablegen`, TUNING.belt.fullToastCooldown);
         break;
       case 'dropped': sfx.plop(); saveDirty = true; break;
-      case 'pylonAutoOff': sfx.deny(); hint('Schild abgeschaltet – keine Energie', 0); saveDirty = true; break;
+      case 'pylonAutoOff': sfx.domeFall(); hint('Schild abgeschaltet – keine Energie', 0); saveDirty = true; break;
       case 'gliderRebuilt': sfx.bell(); hud.toast('Gleiter nachgebaut – bereit am Steg'); saveDirty = true; break;
       case 'circleWarn': break;
       // ----- M4 -----
       case 'kniffLearned':
         // Fund: eigener Toast; der Werkbank-Hinweis dieser Ruhe entfällt (wie nach „Kniff gelernt“)
         if (e.source === 'find') { sfx.kniffFound(); toastNow({ text: `Kniff gefunden: ${kniffName(e.id)}`, time: TUNING.progress.learnToastTime, calm: true }); if (!benchToasted) benchSkipCalm = true; }
-        else if (e.source === 'wave') benchSkipCalm = true; // Toast kommt mit dem Wellenende
+        else if (e.source === 'wave') { benchSkipCalm = true; sfx.kniffLearned(); } // Toast kommt mit dem Wellenende
         else if (e.source === 'debug') queueToast(`Kniff gelernt: ${kniffName(e.id)} – an der Werkbank ausbauen`, TUNING.progress.learnToastTime, true);
         saveDirty = true;
         // QA F6 / 12 „Speichern bei Kniff gefunden“: im Kampf schreibt doSave nicht – der Fund steht schon im Checkpoint
@@ -1282,6 +1415,26 @@ async function boot() {
   const hailShot = newHailShot();
 
   const burstAt = (kind: BurstKind, x: number, y: number, z: number, n: number, speed?: number) => combatView.burst(kind, x, y, z, n, speed);
+  const FXT = TUNING.feedback.fx;
+  /** M6 12.3: Explosion in drei Schichten – Blitz (hier), Feuerball (Aufrufer), langsamer Rauch */
+  const explosionFx = (x: number, y: number, z: number, size: number) => {
+    combatView.flash(x, y, z, size);
+    burstAt('plume', x, y, z, FXT.smoke.n, FXT.smoke.speed);
+  };
+  /** Kuppel einer Kraftsäule: Mitte (Sockelboden) und Radien */
+  const domeOf = (pylon: number) => {
+    const s = sim.sockets[pylon], R = buildingStats('pylon', s.variant ?? 'crystal').domeRadius;
+    return { b: baseView.socketBottom(pylon), R, Ry: R * TUNING.build.buildings.pylon.domeHeight };
+  };
+  /** abgefangener Treffer: Ring + Sechseck-Raster auf der Kuppelhülle über dem getroffenen Ziel (nicht in der Mitte) */
+  const shieldFx = (pylon: number, x: number, y: number, z: number) => {
+    const { b, R, Ry } = domeOf(pylon);
+    const ux = (x - b.x) / R, uy = (y - b.y) / Ry + FXT.shieldAim, uz = (z - b.z) / R, l = Math.hypot(ux, uy, uz) || 1;
+    const px = b.x + (ux / l) * R, py = b.y + (uy / l) * Ry, pz = b.z + (uz / l) * R;
+    const nx = (px - b.x) / (R * R), ny = (py - b.y) / (Ry * Ry), nz = (pz - b.z) / (R * R);
+    combatView.domeRing(px, py, pz, nx, ny, nz);
+    combatView.shieldHit(px, py, pz, nx, ny, nz);
+  };
   /** Treffer je Quelle und Gegnertyp (Debug-API, Balance-Messung) */
   /** Kuppel-Durchtritte gesamt (Debug-API) */
   let domePasses = 0;
@@ -1298,7 +1451,7 @@ async function boot() {
       case 'enemyHit':
         if (e.source === 'auto' || e.source === 'manned' || e.source === 'glider') hitStats[e.source][e.type]++;
         if (!e.kill && (e.source === 'manned' || e.source === 'glider')) { hud.showHit(); sfx.hit(); }
-        burstAt('spark', e.x, e.y, e.z, C.fx.hit.n, C.fx.hit.speed);
+        burstAt(e.source === 'glider' ? 'hitGlider' : e.source === 'manned' || e.source === 'auto' ? 'hitTurret' : 'spark', e.x, e.y, e.z, C.fx.hit.n, C.fx.hit.speed);
         break;
       case 'kill': {
         mission.countKill(e.wave);
@@ -1307,12 +1460,14 @@ async function boot() {
         const big = e.type === 'bomber';
         const sp = spatial(e.x, e.y, e.z);
         if (sp.dist <= TUNING.audio.explosionRange) sfx.explosion(sp.dist, sp.pan, big);
-        if (e.source === 'manned' || e.source === 'glider') { hud.showHit(true); sfx.kill(); }
+        if (e.source === 'manned' || e.source === 'glider') { hud.showHit(true); sfx.kill(); if (big) haptic('bomberKill'); }
+        explosionFx(e.x, e.y, e.z, big ? FXT.flash.bomber : FXT.flash.swarmer);
         burstAt('fire', e.x, e.y, e.z, big ? C.burstBomber : C.burstSwarmer, big ? C.fx.killFire.bomberSpeed : C.fx.killFire.swarmerSpeed);
         burstAt('cold', e.x, e.y, e.z, big ? C.fx.killCold.bomber : C.fx.killCold.swarmer, C.fx.killCold.speed);
+        burstAt('debris', e.x, e.y, e.z, big ? FXT.debris.bomber : FXT.debris.swarmer, FXT.debris.speed);
         // Hit-Stop nur bei eigenen Treffern (bemannt, Gleiter, Debug-Treffer), nicht bei Automatik oder Ablauf-Abschüssen
-        if (big && (e.source === 'manned' || e.source === 'glider' || e.source === 'debug')) hitStop = C.hitStop;
-        if (big) rig.addShake(C.shakeBomb * Math.max(0, 1 - sp.dist / C.shakeBomberRange));
+        if (big && settings.s.comfort.hitStop && (e.source === 'manned' || e.source === 'glider' || e.source === 'debug')) hitStop = C.hitStop;
+        if (big) shake(C.shakeBomb * Math.max(0, 1 - sp.dist / C.shakeBomberRange));
         break;
       }
       case 'escaped': mission.countEscaped(1, e.wave); break;
@@ -1329,27 +1484,30 @@ async function boot() {
       case 'bombExploded': {
         const sp = spatial(e.x, e.y, e.z);
         if (sp.dist <= TUNING.audio.explosionRange) sfx.explosion(sp.dist, sp.pan, false);
+        explosionFx(e.x, e.y, e.z, e.air ? FXT.flash.air : FXT.flash.bomb);
         burstAt('fire', e.x, e.y, e.z, C.burstBomb, C.fx.bombFire.speed);
-        if (!e.air) { burstAt('wood', e.x, e.y, e.z, C.fx.bombWood.n, C.fx.bombWood.speed); rig.addShake(C.shakeBomb * Math.max(0, 1 - sp.dist / C.shakeBombRange)); }
+        if (!e.air) { burstAt('wood', e.x, e.y, e.z, C.fx.bombWood.n, C.fx.bombWood.speed); shake(C.shakeBomb * Math.max(0, 1 - sp.dist / C.shakeBombRange)); }
         break;
       }
-      case 'boltImpact': burstAt('spark', e.x, e.y, e.z, C.fx.boltImpact.n, C.fx.boltImpact.speed); break;
+      case 'boltImpact': burstAt('coldSpark', e.x, e.y, e.z, C.fx.boltImpact.n, C.fx.boltImpact.speed); break;
       // M5 QA F1: Geschosse der plündernden Räuber verpuffen (kleiner Rauch-/Funkenhauch, kein Schaden, kein Knall)
-      case 'fizzle': burstAt('smoke', e.x, e.y, e.z, e.bomb ? C.fx.fizzle.bomb : C.fx.fizzle.bolt, C.fx.fizzle.speed); burstAt('spark', e.x, e.y, e.z, C.fx.fizzle.sparks, C.fx.fizzle.speed); break;
+      case 'fizzle': burstAt('smoke', e.x, e.y, e.z, e.bomb ? C.fx.fizzle.bomb : C.fx.fizzle.bolt, C.fx.fizzle.speed); burstAt('coldSpark', e.x, e.y, e.z, C.fx.fizzle.sparks, C.fx.fizzle.speed); break;
       case 'domePass': {
         // warmer Ring an der Durchtrittsstelle, Normale der Halbellipsoid-Hülle (M3 5.3)
         const b = baseView.socketBottom(e.pylon), s = sim.sockets[e.pylon];
         const R = buildingStats('pylon', s.variant ?? 'crystal').domeRadius, Ry = R * TUNING.build.buildings.pylon.domeHeight;
         combatView.domeRing(e.x, e.y, e.z, (e.x - b.x) / (R * R), (e.y - b.y) / (Ry * Ry), (e.z - b.z) / (R * R));
+        combatView.shieldHit(e.x, e.y, e.z, (e.x - b.x) / (R * R), (e.y - b.y) / (Ry * Ry), (e.z - b.z) / (R * R));
         const sp = spatial(e.x, e.y, e.z);
         if (sp.dist <= TUNING.audio.explosionRange) sfx.shieldPlop(sp.dist, sp.pan);
         domePasses++;
         break;
       }
       case 'damage': {
-        if (e.target.kind === 'heart') { heartFlash = TUNING.heart.medalFlash; heartView.hit(); sfx.heartHit(); }
+        if (e.target.kind === 'heart') { heartFlash = TUNING.heart.medalFlash; heartView.hit(); sfx.heartHit(spatial(0, heartBase, 0).pan); haptic('heartHit'); }
+        else if (e.target.kind === 'glider' && mode === 'glider') haptic('gliderBump');
         else if (e.target.kind === 'socket') hpShow[e.target.id] = C.hpBarAfterHit;
-        if (e.absorbed > 0) { const sp = spatial(e.x, e.y, e.z); sfx.shieldPlop(sp.dist, sp.pan); baseView.domeFlash = 1; }
+        if (e.absorbed > 0) { const sp = spatial(e.x, e.y, e.z); sfx.shieldPlop(sp.dist, sp.pan); baseView.domeFlash = 1; if (e.pylon >= 0) shieldFx(e.pylon, e.x, e.y, e.z); }
         break;
       }
       default: break;
@@ -1430,6 +1588,7 @@ async function boot() {
           for (const en of combat.enemies) if (en.alive) burstAt('spark', en.x, en.y, en.z, 6, 4);
           burstAt('spark', 0, heartBase + HT.height, 0, 24, 9);
           plunderStream = TUNING.travel.plan.plunderFx;
+          sfx.plunder();
         } else hud.toast('Die Räuber drehen ab');
         voyage.ambushEnded(e.outcome);
         sfx.hornBlast(1, true);
@@ -1468,10 +1627,11 @@ async function boot() {
       }
       case 'gateGrow': {
         // M5 25: Torwache wächst mit der Fahrzeit – beim ersten Mal erklärt, danach kurz
+        sfx.gateHorn();
         queueToast(e.grown === 1 ? `Die Verfolger holen auf – Torwache wächst auf ${e.size} Räuber` : `Torwache wächst: ${e.size} Räuber`, TUNING.ui.toastTime);
         break;
       }
-      case 'won': openPanel('victory'); saveDirty = true; break;
+      case 'won': openPanel('victory'); sfx.victory(); saveDirty = true; break;
       case 'lost': startDefeat(); break;
       default: break;
     }
@@ -1501,9 +1661,9 @@ async function boot() {
     forceDockGlider();
     timeCtl.set('normal', { instant: true });
     sfx.setTimeStep('normal');
-    sfx.stopDrums();
+    sfx.defeat();
     rig.startTransition(TUNING.mission.defeatCamTime);
-    rig.addShake(TUNING.mission.defeatShake);
+    shake(TUNING.mission.defeatShake);
   };
   const endDefeat = () => {
     defeatTimer = -1;
@@ -1820,7 +1980,7 @@ async function boot() {
     hud.toast(`${missionName(id)} – Ablegen, Räuber in ${mss(sim.mission.timer)}`);
     if (!driveHintShown) {
       driveHintShown = true;
-      const key = input.usingTouch ? 'Hebel antippen' : `[${input.usingGamepad ? 'R3' : 'C'}]`;
+      const key = input.usingTouch ? 'Hebel antippen' : `[${kt('driveNext')}]`;
       queueToast(`Fahrthebel ${key}: Treiben spart, Volle Fahrt eilt – Wartung vor gibt dem Antrieb Vorrang`, TUNING.missions.m3.driveHintTime, true);
       // M5 25: „Verfolger holen auf“ – die Torwache wächst ab gateGrow.from s Fahrzeit
       queueToast(`Die Verfolger holen auf: ab ${mss(TUNING.missions.m3.gateGrow.from)} wächst die Torwache – wer trödelt, trifft am Tor auf mehr`, TUNING.missions.m3.driveHintTime, true);
@@ -2172,7 +2332,8 @@ async function boot() {
         // Treibgut, das noch am Haken hängt, wird spätestens jetzt abgeliefert
         deliverHooked();
         wreck.clear(); eventView.hideWreck(); eventView.showRaft(false);
-        sfx.bell();
+        // M6 6.5: Ankunft spielt das Heimkehr-Motiv (mit Glocke)
+        sfx.homecoming();
         saveDirty = true;
         const d = nodeDef(e.node);
         if (d.kind === 'mission' && d.mission && sim.mission.phase === 'won' && nextMission(mission.id) === d.mission) {
@@ -2190,7 +2351,7 @@ async function boot() {
     const st = menu.stick(input.stick.y);
     if (st !== 0) { panelSel = Math.max(0, Math.min(last, panelSel + st)); if (panelSel !== last) panelArmed = false; sfx.tick(); }
     if (input.pressed('cancel') && panelArmed) { panelArmed = false; sfx.woodClick(); }
-    else if (input.pressed('confirm') || input.padPressed('jump')) panelChoose(panelSel);
+    else if (input.pressed('confirm')) panelChoose(panelSel);
   };
 
   // ----- Richtungs-Marker, Bomber-HP-Leisten (M3 8.1) -----
@@ -2315,18 +2476,55 @@ async function boot() {
   };
   let nearHeartNow = false;
 
-  /** Gegner-Geräusche: Pegel nach Nähe des nächsten Schwärmers/Bombers. */
+  /** Gegner-Geräusche: je Typ die zwei nächsten (Pegel nach Nähe, Stereo-Lage), weitere als Schwarm-Teppich; „Angriff läuft“ fürs Ducking. */
   const enemyAudio = () => {
-    let ds = Infinity, db = Infinity, ps = 0, pb = 0;
+    let ds = Infinity, ds2 = Infinity, db = Infinity, db2 = Infinity, ps = 0, ps2 = 0, pb = 0, pb2 = 0, n = 0;
     for (const e of combat.enemies) {
       if (!e.alive) continue;
+      n++;
       const sp = spatial(e.x, e.y, e.z);
       const d = Math.hypot(sp.dist, e.y - player.position.y);
-      if (e.type === 'swarmer' && d < ds) { ds = d; ps = sp.pan; }
-      if (e.type === 'bomber' && d < db) { db = d; pb = sp.pan; }
+      if (e.type === 'swarmer') {
+        if (d < ds) { ds2 = ds; ps2 = ps; ds = d; ps = sp.pan; } else if (d < ds2) { ds2 = d; ps2 = sp.pan; }
+      } else if (d < db) { db2 = db; pb2 = pb; db = d; pb = sp.pan; } else if (d < db2) { db2 = d; pb2 = sp.pan; }
     }
-    const A = TUNING.audio;
-    sfx.setEnemyLoops(Math.max(0, 1 - ds / A.swarmerRange), ps, Math.max(0, 1 - db / A.bomberRange), pb);
+    const A = TUNING.audio, k = (d: number, r: number) => Math.max(0, 1 - d / r);
+    sfx.setEnemyLoops(k(ds, A.swarmerRange), ps, k(db, A.bomberRange), pb, k(ds2, A.swarmerRange), ps2, k(db2, A.bomberRange), pb2, Math.max(0, n - 4));
+    sfx.setAttack(n > 0 && sim.mission.phase !== 'lost');
+    sfx.setHeartLow(sim.heartHp / TUNING.heart.hp < TUNING.heart.lowWarn);
+  };
+
+  // M6 3: Körperklänge der Figur (Schritte nach Untergrund, Sprung, Landung, Absturz, Wiedereinstieg), Wind-Schichten nach Lage
+  let stepAcc = 0, wasGrounded = true, wasDead = false, fallVy = 0, fallen = false, turretHot = false, wasEmpty = true, wasLull = true, domeWeak = false;
+  const bodyAudio = (dt: number) => {
+    const FS = TUNING.audio.footsteps, s = player.state, p = player.position;
+    const home = insideEdge(p.x, p.z, island.edge);
+    const ground = home ? island.heightAt(p.x, p.z) : ISLAND_RIM_Y;
+    const feetY = p.y - footOffset;
+    const edgeDist = home ? island.edge(Math.atan2(p.z, p.x)) - Math.hypot(p.x, p.z) : 99;
+    sfx.setWindPos(edgeDist, feetY - ground, mode === 'foot' && !s.grounded ? -s.vy : 0);
+    if (player.dead !== wasDead) { if (!player.dead) { sfx.reentry(); fallen = false; } wasDead = player.dead; }
+    if (mode === 'turret' && activeTurretObj) {
+      const hot = activeTurretObj.isOverheated;
+      if (hot !== turretHot) { if (hot) sfx.overheat(); else sfx.turretReady(); turretHot = hot; }
+    }
+    if (mode !== 'foot' || player.dead) { wasGrounded = true; stepAcc = 0; return; }
+    if (!fallen && p.y < TUNING.audio.fallBelowY && !s.grounded) { fallen = true; sfx.fall(); }
+    if (s.grounded && !wasGrounded) {
+      if (fallVy >= FS.landMinSpeed) sfx.land(fallVy >= FS.landHardSpeed);
+      stepAcc = 0;
+    } else if (!s.grounded && wasGrounded && s.vy > TUNING.audio.jumpVy) sfx.jump();
+    if (!s.grounded) fallVy = Math.max(0, -s.vy);
+    wasGrounded = s.grounded;
+    if (s.grounded) {
+      stepAcc += Math.hypot(s.vx, s.vz) * dt;
+      if (stepAcc >= FS.stepLen) {
+        stepAcc -= FS.stepLen;
+        sfx.step(feetY - ground > FS.woodAbove || !home ? 1 : edgeDist < FS.rockEdge ? 2 : 0);
+      }
+    }
+    // Jetpack leer: Sprung gehalten in der Luft
+    if (!s.grounded && s.fuel <= 0 && input.held('jump')) sfx.jetEmpty();
   };
 
   // ---------- Schleife ----------
@@ -2347,7 +2545,10 @@ async function boot() {
   let nearSocketNow = -1;
   const releaseNext: string[] = [];
 
+  /** M6 10.4: Bildratenbegrenzung (Review R1: Zeitpunkt aufsummiert, nicht am vsync eingerastet) */
+  const frameCap = new FrameCap();
   const frame = (now: number) => {
+    if (!frameCap.shouldDraw(now, settings.s.graphics.fpsCap)) return;
     const raw = Math.max(0, (now - last) / 1000);
     last = now;
     if (raw > 0) avgDt += (raw - avgDt) * TUNING.debug.fpsSmoothing;
@@ -2367,7 +2568,7 @@ async function boot() {
         if (stepAutoTurret(autoRuns[s.id], t, s.variant!, s.auto, h, autoCtx, autoShot).fired) {
           shotsFired++;
           const sp = spatial(autoShot.x, autoShot.y, autoShot.z);
-          if (sp.dist <= TUNING.audio.hammerRange) sfx.shot();
+          sfx.autoShot(sp.dist, sp.pan);
         }
         continue;
       }
@@ -2376,6 +2577,8 @@ async function boot() {
       // M3.1 4.3: darf der Kreis Abwehr nicht zahlen → Notbetrieb (kostenlos, langsamer); gemeinsamer Schritt mit dem Harness
       const { shot, starved } = stepMannedTurret(t, s.variant!, h, firing, sim);
       sim.turretStarved = starved;
+      // M6 3: ohne Energie trockenes Klicken zwischen den (langsameren) Notbetrieb-Schüssen
+      if (starved && firing && !shot) sfx.starved();
       if (shot) {
         shotsFired++;
         autoRuns[s.id].shotsFired++;
@@ -2383,8 +2586,9 @@ async function boot() {
         if (assist) combat.aimAssist(shot.origin.x, shot.origin.y, shot.origin.z, shotDir, TUNING.turret.aimAssistDeg);
         combat.fireShot(shot.origin.x, shot.origin.y, shot.origin.z, shotDir.x, shotDir.y, shotDir.z, { source: 'manned' });
         rig.addKick(TUNING.turret.recoilKickDeg * DEG);
-        rig.addShake(TUNING.camera.shakePerShot);
+        shake(TUNING.camera.shakePerShot, true);
         sfx.shot();
+        if (input.usingGamepad) haptic('shot');
       }
     }
     if (mode !== 'turret') sim.turretStarved = false;
@@ -2401,9 +2605,18 @@ async function boot() {
 
   const tick = (dt: number, draw = true) => {
     realClock += dt;
+    settings.update(dt);
+    updateGraphics(dt);
     const sens = mode === 'turret' ? TUNING.turret.aimSensitivity : TUNING.camera.mouseSensitivity;
+    // M6 10.3: Empfindlichkeit je Gerät × „Zielen im Turm“ (Faktoren 1 = Verhalten wie M1–M5)
+    const SC = settings.s.camera, turretK = mode === 'turret' ? SC.turretAim / 100 : 1, lo = input.lookOpts;
+    lo.mouse = SC.sensMouse * turretK; lo.pad = settings.s.camera.sensPad * turretK; lo.touch = SC.sensTouch * turretK;
+    input.padOpts.turret = mode === 'turret';
     input.poll(dt, sens, mode === 'turret' ? TUNING.touch.aimSensitivity : TUNING.touch.lookSensitivity);
-    const toggled = handlePause();
+    // Review R4 / QA-Risiko: Gamepad-Eingaben zählen als Eingabe (30-s-Aussetzen in der Pause) und versuchen das Freischalten
+    if (input.padActive) sfx.unlock();
+    if (paused) refreshStartKeys();
+    const toggled = handlePause(dt);
     if (paused || toggled) jumpEdge = false;
     // Kontext zu Beginn des Bilds: Eingaben eines frisch geöffneten Kontexts erst ab dem nächsten Bild
     const viewWasOpen = view.open, menuWasOpen = menu.open, mapWasOpen = skyMap.isOpen;
@@ -2438,7 +2651,8 @@ async function boot() {
             rig.startTransition();
             activeTurret = next;
             activeTurretObj = baseView.turret(next);
-            sfx.click();
+            turretHot = !!activeTurretObj?.isOverheated;
+            sfx.mount();
           }
         }
       } else if (mode === 'glider') {
@@ -2714,14 +2928,16 @@ async function boot() {
         }
       }
     }
-    combatView.sync(combat, simDt, paused ? 0 : dt);
+    combatView.sync(combat, simDt, paused ? 0 : dt, camera);
     gliderView.sync(glider, paused ? 0 : dt, simDt, sim.glider.state === 'rebuilding' ? 1 - sim.glider.rebuildLeft / GL.rebuildTime : -1, camera);
     launchPad.lamp.visible = glider.state !== 'launching' || Math.floor(realClock * GL.padLampToggles) % 2 === 0;
     launchPad.sock.rotation.y = launchPad.angle - (baseView.windFromDeg + 180) * DEG + Math.sin(realClock * GL.sockSwayRate) * GL.sockSwayAmp * sim.wind;
     if (!paused) sfx.setGlider(mode === 'glider' && glider.state !== 'docked', glider.f.speed / GL.speedBoost);
-    if (!paused) { sfx.update(dt); enemyAudio(); }
+    sfx.setPaused(paused, settingsMenu.isOpen || panel !== 'none');
+    sfx.update(dt);
+    if (!paused) { enemyAudio(); bodyAudio(dt); }
     for (let i = 0; i < hpShow.length; i++) hpShow[i] = Math.max(0, hpShow[i] - dt);
-    sfx.setJetpack(!paused && mode === 'foot' && !player.dead && player.state.jetpackActive);
+    sfx.setJetpack(!paused && mode === 'foot' && !player.dead && player.state.jetpackActive, player.state.fuel / TUNING.jetpack.fuelMax);
     // M5 4.3: vorbeiziehende Welt, Fahrtwind, scheinbarer Wind (nur Darstellung)
     {
       const tr = voyage.trip;
@@ -2733,6 +2949,7 @@ async function boot() {
       if (wreck.active) eventView.syncParts(wreck, !!eventView.wreck, gameTime, glider.x, glider.y, glider.z);
       baseView.windFromDeg = apparentWindDeg(spd, hd);
       if (!paused) sfx.setTravelWind(spd);
+      sfx.setTravel(!!tr);
       if (anchorsDirty) { anchorsDirty = false; crownFade.recenter(); }
       if (skyMap.isOpen) {
         if (mapAlertT > 0) { mapAlertT -= dt; if (mapAlertT <= 0) skyMap.setAlert(''); }
@@ -2814,7 +3031,8 @@ async function boot() {
     updateHud(dt, barrel);
 
     // M5 3.1: offene Karte auf Touch-Geräten – 3D-Szene nur jedes mapFrameSkip-te Bild
-    mapFrame = skyMap.isOpen && input.usingTouch ? (mapFrame + 1) % TUNING.render.mapFrameSkip : 0;
+    // M6 9.1: ebenso bei offenen Einstellungen
+    mapFrame = (skyMap.isOpen || settingsMenu.isOpen) && input.usingTouch ? (mapFrame + 1) % TUNING.render.mapFrameSkip : 0;
     if (draw && mapFrame === 0) { renderer.render(scene, camera); renderCount++; }
     input.endFrame();
     for (const c of releaseNext.splice(0)) input.simulate(c, false);
@@ -2839,6 +3057,23 @@ async function boot() {
   const benchHammerOn = () => !sim.inCombat && sim.mission.phase !== 'lost' && !sim.progress.job && sim.progress.ready > 0;
   /** Herz-Erinnerung (Toast einmal je Ruhephase) und Ticken der Vorwarnung (Echtzeit) */
   const energyCues = (dt: number) => {
+    // M6 3: Speicher leer / Flaute – absinkender Messington, einmal je Ereignis
+    const A = TUNING.audio;
+    const emptyNow = sim.stored <= TUNING.energy.emptyEpsilon;
+    if (emptyNow && !wasEmpty) sfx.energyEmpty(false);
+    wasEmpty = emptyNow;
+    const lullNow = sim.wind <= A.lullWind || (wasLull && sim.wind < A.lullWind + A.lullHyst);
+    if (lullNow && !wasLull) sfx.energyEmpty(true);
+    wasLull = lullNow;
+    // Kuppel fällt: eine eingeschaltete Kuppel verliert ihre Versorgung (Hysterese domeDown/domeUp)
+    let domeMin = 1;
+    for (const k of sim.sockets) if (k.state === 'ready' && k.type === 'pylon' && k.on && k.spin > 0) domeMin = Math.min(domeMin, k.supply);
+    if (!domeWeak && domeMin < A.domeDown) {
+      domeWeak = true; sfx.domeFall();
+      // M6 12.3: jede eingeschaltete Kuppel unter der Schwelle zerfällt in Scherben
+      for (const k of sim.sockets) if (k.state === 'ready' && k.type === 'pylon' && k.on && k.spin > 0 && k.supply < A.domeDown) { const d = domeOf(k.id); combatView.domeShatter(d.b.x, d.b.y, d.b.z, d.R, d.Ry); }
+    }
+    else if (domeWeak && domeMin >= A.domeUp) domeWeak = false;
     // M4 Nachbesserung B1: erste Ermüdung der Überladung je Mission erklären (Kuppel-Leuchten sinkt gleichzeitig)
     if (!fatigueToasted && sim.inCombat && sim.boostStamina < 1 && sim.hasActiveDome()) {
       fatigueToasted = true;
@@ -2868,7 +3103,7 @@ async function boot() {
     const H = TUNING.heart;
     if (sim.heartHp / H.hp >= H.lowWarn || sim.heartHp <= 0 || defeatTimer >= 0) { heartLowTimer = 0; heartThumpTimer = 0; return; }
     heartLowTimer -= dt;
-    if (heartLowTimer <= 0) { heartLowTimer = H.lowCreakInterval; sfx.islandCreak(); if (!view.open) rig.addShake(H.lowShake); }
+    if (heartLowTimer <= 0) { heartLowTimer = H.lowCreakInterval; sfx.islandCreak(); if (!view.open) shake(H.lowShake); }
     heartThumpTimer -= dt;
     if (heartThumpTimer <= 0) { heartThumpTimer = H.lowThumpInterval; sfx.heartLow(); }
   };
@@ -2948,8 +3183,9 @@ async function boot() {
     const vals = `${fmt(st.cost, 0)} E · ${fmt(st.buildTime, 0)} s · ${rateText(k.type, k.variant, sim.wind)}`;
     const hasVault = sim.vaultSocket() >= 0;
     const dropWord = hasVault ? (viewStore === 'vault' ? 'Auslagern' : 'Einlagern') : 'Ablegen';
-    const storeKey = hasVault ? ` · ${keyHint('F', 'X')} ${viewStore === 'vault' ? 'Gürtel' : 'Truhe'}` : '';
-    const keys = input.usingTouch ? '' : `<div class="vi-keys">${keyHint('A/D', '←/→')} Sockel · ${keyHint('LMB', 'A')} Bauen · ${keyHint('R', 'LB/RB')} Relikt · ${keyHint('X', 'Y')} ${dropWord}${storeKey} · ${keyHint('RMB', 'B')} Zurück</div>`;
+    const storeKey = hasVault ? ` · ${kh('viewStoreToggle')} ${viewStore === 'vault' ? 'Gürtel' : 'Truhe'}` : '';
+    const gp = input.usingGamepad;
+    const keys = input.usingTouch ? '' : `<div class="vi-keys"><kbd>${KL.pair('viewPrev', 'viewNext', gp)}</kbd> Sockel · ${kh('confirm')} Bauen · ${keyHint(KL.kb('viewRelicNext'), `${KL.pad('viewRelicPrev')}/${KL.pad('viewRelicNext')}`)} Relikt · ${kh('drop')} ${dropWord}${storeKey} · ${kh('cancel')} Zurück</div>`;
     const warn = amber ? ' · <span class="amber">Speicher reicht nicht – Bau dauert länger</span>' : '';
     // Touch: eine Zeile, Sockel vorn (wird bei Platzmangel nicht abgeschnitten) – hält die Kopfleiste flach (QA F2)
     if (input.usingTouch) return { html: `<div>${sock}</div><div>${head} · ${vals}${warn}</div>`, amber };
@@ -3040,9 +3276,9 @@ async function boot() {
     tc.dropLabel = view.open && sim.vaultSocket() >= 0 ? (viewStore === 'vault' ? 'Auslagern' : 'Einlagern') : 'Ablegen';
     input.touch.update(tc);
     const lockHint = !testMode && !paused && !pad && !input.usingTouch && !input.pointerLocked && !view.open && !menu.open ? `<kbd>Klick</kbd> Klicken für Mausblick<br>` : '';
-    const E = keyHint('E', 'Y');
+    const E = kh('interact');
     if (input.usingTouch || view.open || panel !== 'none' || defeatTimer >= 0) hud.setHint('');
-    else if (menu.open) hud.setHint(`${keyHint('W/S', '↑/↓')} Auswahl · ${keyHint('E', 'A')} Bestätigen · ${keyHint('RMB', 'B')} Schließen`);
+    else if (menu.open) hud.setHint(`<kbd>${KL.pair('menuUp', 'menuDown', pad)}</kbd> Auswahl · ${keyHint('E', KL.pad('confirm'))} Bestätigen · ${kh('cancel')} Schließen`);
     else if (mode === 'foot') {
       let h = '';
       if (ns && ns.state === 'empty') h = `${E} Bauen`;
@@ -3057,15 +3293,16 @@ async function boot() {
       else if (nearGliderNow) h = `${E} Gleiter fliegen`;
       else if (sim.glider.state === 'rebuilding' && sim.glider.held && nearPad()) h = `Nachbau nach der Welle · <span class="holdkey">${E}<i></i></span> halten: Nachbau jetzt · ${Math.round(sim.glider.rebuildLeft * GL.rebuildCost / GL.rebuildTime)} E`;
       else if (sim.glider.state === 'rebuilding' && nearPad()) h = `Gleiter wird nachgebaut · ${Math.ceil(sim.glider.rebuildLeft)} s`;
-      else h = `${keyHint('WASD', 'L')} Laufen · ${keyHint('Leertaste', 'A')} Springen (halten: Jetpack) · ${keyHint('Shift', 'L3')} Sprinten · ${keyHint(`1–${sim.belt.slotCount}`, 'X')} Bauen`;
+      else h = `${keyHint(KL.move(), 'L')} Laufen · ${kh('jump')} Springen (halten: Jetpack) · ${kh('sprint')} Sprinten · ${keyHint(`${KL.kb('beltSlot1')}–${KL.kb(BELT_ACTIONS[sim.belt.slotCount - 1])}`, KL.pad('buildView'))} Bauen`;
       hud.setHint(lockHint + h);
     } else if (mode === 'glider') {
-      const R = keyHint('R', 'B');
+      const R = kh('glideHome');
+      const thrPad = KL.pad('moveForward') !== '–' ? `${KL.pad('moveForward')}/${KL.pad('moveBack')}` : 'R↕';
       hud.setHint(glider.state === 'launching' ? '' : glider.state === 'autopilot'
         ? `Autopilot · ${keyHint('Maus', 'L')} Lenken bricht ab · ${E} Abspringen`
-        : lockHint + `${keyHint('Maus', 'L')} Lenken · ${keyHint('A/D', 'LB/RB')} Kurve · ${keyHint('W/S', 'R↕')} Schub · ${keyHint('Shift', 'L3')} Boost · ${keyHint('LMB', 'RT')} MG<br>${R} heim · ${E} abspringen`);
+        : lockHint + `${keyHint('Maus', 'L')} Lenken · <kbd>${KL.pair('moveLeft', 'moveRight', pad)}</kbd> Kurve · ${keyHint(`${KL.kb('moveForward')}/${KL.kb('moveBack')}`, thrPad)} Schub · ${kh('glideBoost')} Boost · ${kh('fire')} MG<br>${R} heim · ${E} abspringen`);
     } else {
-      hud.setHint(lockHint + `${keyHint('Maus', 'R')} Zielen · ${keyHint('LMB', 'RT')} Feuer · ${keyHint('RMB', 'LT')} Zoom · ${keyHint('Q', 'LB/RB')} Nächster Turm · ${E} Aussteigen`);
+      hud.setHint(lockHint + `${keyHint('Maus', 'R')} Zielen · ${kh('fire')} Feuer · ${kh('aim')} Zoom · ${kh('nextTurret')} Nächster Turm · ${E} Aussteigen`);
     }
     hud.setHold(hold.active ? Math.min(1, hold.t / TUNING.build.menuHoldTime) : gliderHoldT >= 0 ? Math.min(1, gliderHoldT / TUNING.maintenance.holdTime) : -1);
 
@@ -3161,7 +3398,7 @@ async function boot() {
       title: panel === 'victory' ? (TUNING.missions[mission.id as MissionId]?.victoryTitle ?? 'Die Insel hält stand') : 'Der Herzstein ist zerbrochen',
       stats: panelStats(),
       buttons: panelButtons(), selected: panelSel, armed: panelArmed,
-      keys: `${keyHint('↑/↓', '↑/↓')} Auswahl · ${keyHint('Enter', 'A')} Bestätigen`,
+      keys: `${keyHint('↑/↓', `${KL.pad('menuUp')}/${KL.pad('menuDown')}`)} Auswahl · ${keyHint('Enter', KL.pad('confirm'))} Bestätigen`,
     });
 
     // Beschriftungen über Sockeln/Gebäuden
@@ -3192,6 +3429,90 @@ async function boot() {
     hud.setWorldLabels(labels);
     timeDenied = false;
   };
+
+  // ---------- M6 Stufe 1: Einstellungen anwenden, Grafikstufen, FPS-Anzeige ----------
+  const fpsEl = document.getElementById('fps')!;
+  let fpsLabelT = 0;
+  /** Debug: simulierte Bildrate für die Auto-Anpassung (null = gemessen) */
+  let simFps: number | null = null;
+  /** Auto-Anpassung der Auflösung; im Testmodus aus (Bildrate unter SwiftShader), per Debug schaltbar */
+  let adaptEnabled = !testMode;
+  const autoScaler = new AutoScaler();
+  autoScaler.reset(SG.scale / 100);
+  const effScale = () => (settings.s.graphics.quality === 'auto' ? autoScaler.scale : settings.s.graphics.scale / 100);
+  const pixelRatio = () => Math.min(devicePixelRatio, effScale() * (touchDevice ? TUNING.render.maxPixelRatioTouch : TUNING.render.maxPixelRatio));
+  const applyPixelRatio = () => { const pr = pixelRatio(); if (Math.abs(pr - renderer.getPixelRatio()) > 1e-6) renderer.setPixelRatio(pr); };
+  /** Grafik anwenden; full = auch die Schattenkarte (nur bei geschlossenem Menü, 9.3) */
+  const applyGraphics = (full: boolean) => {
+    applyPixelRatio();
+    const sh = settings.s.graphics.shadow;
+    if (full && sh !== shadowApplied) {
+      // Review R16: WebGPURenderer (auch mit WebGL2-Backend) setzt die Schattenkarte vor jedem Schattenbild auf mapSize
+      // (ShadowNode.renderShadow → shadowMap.setSize); dabei wird die alte Textur freigegeben. Kein dispose() hier – die Karte gehört
+      // dem ShadowNode. Wirksame Größe: Debug state().graphics.shadowMapTex.
+      if (sh > 0) sky.sun.shadow.mapSize.set(sh, sh);
+      sky.sun.castShadow = sh > 0;
+      shadowApplied = sh;
+    }
+  };
+  const updateGraphics = (dt: number) => {
+    const g = settings.s.graphics;
+    if (g.quality === 'auto' && adaptEnabled && !paused) {
+      const combat = sim.mission.phase === 'warning' || sim.mission.phase === 'attack';
+      if (autoScaler.update(dt, simFps ?? 1 / avgDt, g.scale / 100, g.fpsCap, combat)) applyPixelRatio();
+    }
+    if (settings.s.comfort.showFps) {
+      fpsLabelT -= dt;
+      if (fpsLabelT <= 0) { fpsLabelT = TUNING.graphics.fpsLabelInterval; fpsEl.textContent = `${Math.round(1 / avgDt)} FPS`; }
+    }
+  };
+  const applySettings = (path: string) => {
+    const s = settings.s, all = path === '*';
+    if (all || path.startsWith('audio.')) { sfx.setVolumes(s.audio.master, s.audio.fx, s.audio.music, s.audio.ambience); sfx.bgAudio = s.audio.bgAudio; }
+    if (all || path === 'controls.gliderInvert') glider.invertPitch = s.controls.gliderInvert;
+    if (all || path === 'controls.autoLevel') glider.autoLevel = s.controls.autoLevel;
+    const lo = input.lookOpts;
+    lo.invertMouse = s.camera.invertMouse; lo.invertTouch = s.camera.invertTouch; lo.invertPad = s.controls.invertPad;
+    // M6 Stufe 2: Belegungen, Gamepad-Feinschliff, Touch-Layout, Vibration
+    if (all || path === 'controls.bindings') input.applyBindings(s.controls);
+    const po = input.padOpts;
+    po.deadInner = s.controls.padDeadInner / 100; po.curveExp = TUNING.pad.curves[s.controls.padCurve]; po.swapSticks = s.controls.swapSticks;
+    if (all || path.startsWith('touch.')) input.touch.configure(s.touch.scale / 100, s.touch.opacity / 100, s.touch.leftHanded, s.touch.stickZone / 100);
+    haptics.touchMode = s.touch.vibrate; haptics.padScale = s.controls.padVibrate / 100;
+    rig.fovFoot = s.camera.fovFoot;
+    const rm = s.comfort.reduceMotion, R = TUNING.feedback.reduceMotion;
+    shakeLimiter.scale = rm ? 0 : s.comfort.shake / 100;
+    rig.kickMul = rm ? R.kickMul : 1; rig.rollMul = rm ? R.camRoll : 1; rig.boostFovMul = rm ? R.boostFov : 1;
+    streaks.opacityMul = rm ? R.windLinesMul : 1;
+    const fm = s.comfort.dimFlashes ? TUNING.feedback.dimFlash : 1;
+    heartView.flashMax = fm; baseView.flashMax = fm; combatView.flashMax = fm;
+    // M6 12.3 (Stufe 4): Effektdichte wirkt sofort auf Partikel-Budget, Partikel je Ausbruch und Windlinien
+    combatView.fx = s.graphics.fx; streaks.density = s.graphics.fx;
+    fpsEl.classList.toggle('on', s.comfort.showFps);
+    if (s.comfort.showFps && !all && path === 'comfort.showFps') fpsLabelT = 0;
+    if (all || path.startsWith('graphics.')) {
+      if (all || path === 'graphics.quality' || path === 'graphics.scale') autoScaler.reset(s.graphics.scale / 100);
+      applyGraphics(!settingsMenu.isOpen);
+    }
+    if (settingsMenu.isOpen) settingsMenu.refresh();
+  };
+  settings.onChange = applySettings;
+  applySettings('*');
+  function onSettingsClosed(resumeGame: boolean) {
+    applyGraphics(true);
+    settings.flush();
+    if (resumeGame) { resume(); return; }
+    pauseSel = 1; pauseNav = input.usingGamepad || !input.usingTouch; showPauseFocus();
+  }
+  function resetHints() {
+    if (!store) return;
+    try {
+      const keys: string[] = [];
+      for (let i = 0; i < store.length; i++) { const k = store.key(i); if (k && k.startsWith(TUNING.settings.hintPrefix)) keys.push(k); }
+      for (const k of keys) store.removeItem(k);
+    } catch { /* ohne Speicher */ }
+    hud.toast(TEXT.settings.hintsResetDone);
+  }
 
   renderer.setAnimationLoop(frame);
 
@@ -3224,6 +3545,18 @@ async function boot() {
       const rc = skyMap.isOpen ? skyMap.rects() : null;
       return {
         mode, fps: Math.round(1 / avgDt), time: gameTime, paused,
+        // M6 17 (Stufe 1)
+        settings: JSON.parse(JSON.stringify(settings.s)),
+        // M6 17 (Stufe 2): wirksame Belegung, Glyphen-Familie, Gamepad-Optionen, Touch-Layout
+        controls: {
+          keys: JSON.parse(JSON.stringify(input.keys)), family: KL.family, padId: input.padIdOverride ?? input.padId, padSeen: input.padSeen,
+          keyboardSeen: input.keyboardSeen, padDown: input.padButtons(), padActive: input.padActive, pad: { ...input.padOpts }, move: { ...input.move }, look: { ...input.look }, glide: { ...input.glide },
+          hint: hud.hintText, timeHint: hud.timeHintHtml, moveLabel: KL.move(), jumpLabel: KL.any('jump', input.usingGamepad, false), touch: { ...input.touch.opts, previewing: input.touch.previewing, tight: input.touch.root.classList.contains('tight') },
+        },
+        haptics: { vibrateLog: haptics.log('vibrate'), rumbleLog: haptics.log('rumble'), vibrateCount: haptics.vibrateCount, rumbleCount: haptics.rumbleCount, canVibrate, touchMode: haptics.touchMode, padScale: haptics.padScale },
+        settingsMenu: { open: settingsMenu.isOpen, tab: settingsMenu.tab, focus: settingsMenu.focus, ask: settingsMenu.ask, pauseSel, pauseNav },
+        graphics: { quality: settings.s.graphics.quality, preset: resolvePreset(settings.s.graphics.quality, settingsEnv), scale: effScale(), shadow: shadowApplied, shadowSetting: settings.s.graphics.shadow, castShadow: sky.sun.castShadow, shadowMapSize: sky.sun.shadow.mapSize.x, shadowMapTex: (sky.sun.shadow.map as { width?: number } | null)?.width ?? null, fx: settings.s.graphics.fx, fpsCap: settings.s.graphics.fpsCap, adapted: autoScaler.adapted, adaptEnabled, pixelRatio: renderer.getPixelRatio() },
+        feedback: { shakeSum: shakeLimiter.sum(realClock), shake: rig.shakeLevel, shakeScale: shakeLimiter.scale, kickMul: rig.kickMul, rollMul: rig.rollMul, boostFovMul: rig.boostFovMul, heartFlash: heartView.flashLevel, domeFlash: baseView.domeFlashLevel, flashMax: heartView.flashMax, fpsVisible: fpsEl.classList.contains('on'), fpsText: fpsEl.textContent, fov: camera.fov },
         // M5 14
         voyage: {
           seed: voyage.seed, node: voyage.node, visited: [...voyage.visited], legsDone: [...voyage.legsDone], plan: voyage.plan, drive: voyage.drive, driveUnlocked: voyage.driveUnlocked,
@@ -3361,7 +3694,7 @@ async function boot() {
           edge: island.edge(launchPad.angle), dock: { x: launchPad.foot.x + padU.x * GL.dockOffset, z: launchPad.foot.z + padU.z * GL.dockOffset },
         },
         reserve: { value: timeCtl.reserve, max: timeCtl.reserveMax, regenPerSec: timeCtl.regenPerSec, sinceSlow: timeCtl.sinceSlow },
-        audio: { lowpass: sfx.fxLowpass, drums: sfx.drums, horn: sfx.horn, voices: sfx.voiceCount, chimes: sfx.chimes },
+        audio: { lowpass: sfx.fxLowpass, drums: sfx.drums, horn: sfx.horn, voices: sfx.voiceCount, chimes: sfx.chimes, ...sfx.busState() },
         hud: {
           toast: hud.toastText, slowmo: document.body.classList.contains('slowmo'), heldToasts: hud.heldToasts, mapAlert: skyMap.alert,
           scoreText: document.getElementById('score-box')?.textContent?.replace(/\s+/g, ' ').trim() ?? '',
@@ -3383,6 +3716,53 @@ async function boot() {
     advance: (frames: number, dt = 1 / 60) => { for (let i = 0; i < frames; i++) tick(dt, i === frames - 1); },
     /** wie advance, aber ohne Zeichnen (schnelle Mess-Schleifen in Tests) */
     advanceQuiet: (frames: number, dt = 1 / 60) => { for (let i = 0; i < frames; i++) tick(dt, false); },
+    // ---- M6 17 (Stufe 1): Einstellungen ----
+    setSetting: (path: string, value: unknown) => settings.set(path, value),
+    resetSettings: (tab?: string) => settings.reset(tab),
+    settingsOpen: (tab?: TabId) => { openSettings(tab && TABS.includes(tab) ? tab : undefined); return settingsMenu.isOpen; },
+    settingsClose: () => { settingsMenu.close(false); return settingsMenu.isOpen; },
+    settingsRects: () => settingsMenu.rects(),
+    settingsFocusRow: (row: number) => settingsMenu.focusRowAt(row),
+    settingsStored: () => { try { return localStorage.getItem(TUNING.settings.key); } catch { return null; } },
+    // ---- M6 17 (Stufe 2): Belegen, Glyphen, Rückmeldung ----
+    /** wie Belegen im Menü inkl. Konfliktprüfung; Gerät aus dem Code (PadN → Gamepad); swap = „Tauschen“ */
+    rebind: (action: Action, slot: number, code: string, swap = false, dev?: Device) => {
+      const r = settings.rebind(dev ?? (code.startsWith('Pad') ? 'pad' : 'kb'), action, slot, code, swap);
+      return r.ok ? { ok: true, swapped: r.swapped ?? null, swappedAll: r.swappedAll ?? [] }
+        : { ok: false, reason: r.reason, conflict: r.conflict ? { action: r.conflict.action, context: r.conflict.context, fixed: r.conflict.fixed } : null,
+          conflicts: (r.conflicts ?? []).map((c) => ({ action: c.action, context: c.context, fixed: c.fixed })) };
+    },
+    /** gamepad.id simulieren → Glyphen-Familie (null = zurück zum echten Gerät) */
+    padProfile: (id: string | null) => { input.padIdOverride = id; if (id !== null) input.padSeen = true; return id === null ? null : padFamilyFromId(id); },
+    hapticTest: (ev: HapticEvent) => { haptic(ev); return haptics.log('vibrate').length + haptics.log('rumble').length; },
+    touchRects: () => input.touch.rects(),
+    touchPreview: (on: boolean) => { if (on) openTouchPreview(); else closeTouchPreview(); return input.touch.previewing; },
+    bindGroups: (dev?: Device) => (dev ? bindGroupsFor(dev) : BIND_GROUPS),
+    addShake: (a: number, shot = false) => shake(a, shot),
+    flashTest: () => { heartView.hit(); baseView.domeFlash = 1; },
+    // ---- M6 17 (Stufe 4): Effekte ----
+    /** Effekt-Pools: Dichte, Budget, Partikel, verdrängte Partikel, hellster Blitz seit dem letzten Aufruf, Bodenkreise … */
+    fxState: () => combatView.fxState(),
+    fxBurst: (kind: BurstKind, x: number, y: number, z: number, n: number, speed?: number) => burstAt(kind, x, y, z, n, speed),
+    /** Effekt an (x, y, z) auslösen (Screenshots, Tests): 'explosion' (Bomber), 'shield' (Kuppel von Sockel x), 'shatter' (Kuppel von Sockel x) */
+    fxTest: (kind: string, x = 0, y = 0, z = 0) => {
+      if (kind === 'explosion') { explosionFx(x, y, z, FXT.flash.bomber); burstAt('fire', x, y, z, C.burstBomber, C.fx.killFire.bomberSpeed); burstAt('debris', x, y, z, FXT.debris.bomber, FXT.debris.speed); }
+      else if (kind === 'shield' || kind === 'shatter') {
+        const s = sim.sockets[x];
+        if (!s || s.type !== 'pylon') return false;
+        const d = domeOf(x);
+        if (kind === 'shatter') combatView.domeShatter(d.b.x, d.b.y, d.b.z, d.R, d.Ry); else shieldFx(x, d.b.x + y, d.b.y + d.Ry * FXT.shieldAim, d.b.z + z);
+      } else return false;
+      return true;
+    },
+    simulateFps: (v: number | null) => { simFps = v; },
+    graphicsAdapt: (on: boolean) => { adaptEnabled = on; },
+    audioStart: () => sfx.start(),
+    /** M6 17 (Stufe 3): einzelnen Klang auslösen; Hörproben/Messung als WAV (Base64): Rezept roh bzw. ganze Mischung offline */
+    playSound: (id: string, variant = -1, gain = 1, pan = 0) => sfx.play(id, gain, pan, 0, 1, -1, variant),
+    renderSound: async (id: string, variant = 0, rate = 1) => renderAudio('sound', sfx, id, variant, rate),
+    renderMix: async (seconds: number, dt: number, script?: (t: number, o: Sfx) => void) => renderAudio('mix', sfx, seconds, dt, script),
+    audioSfx: () => sfx,
     stopLoop: () => renderer.setAnimationLoop(null),
     startLoop: () => { last = performance.now(); renderer.setAnimationLoop(frame); },
     teleport: (x: number, y: number, z: number) => player.setPosition(new THREE.Vector3(x, y, z)),
@@ -3517,7 +3897,7 @@ async function boot() {
     gliderBail: () => (mode === 'glider' ? gliderBail() : false),
     gliderDamage: (n: number) => { const r = combat.applyDamage({ kind: 'glider' }, n); return r.applied; },
     gliderAutoLevel: (m: 'normal' | 'strong' | 'off') => { glider.autoLevel = m; },
-    gliderInvertPitch: (on: boolean) => { glider.invertPitch = on; invertLabel(); },
+    gliderInvertPitch: (on: boolean) => { settings.set('controls.gliderInvert', on); glider.invertPitch = on; },
     /** Abstand der Gleitermitte zur nächsten Collider-Oberfläche (m; Figur ausgenommen) – Kollisionstests C40 */
     gliderClearance: () => {
       const f = glider.f;
