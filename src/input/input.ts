@@ -105,6 +105,8 @@ export class Input {
   activePad: Gamepad | null = null;
   /** Belegungen haben sich geändert (Beschriftungen neu) */
   bindingVersion = 0;
+  /** Review R4 / QA-Risiko: in diesem Bild kam eine Gamepad-Eingabe (Knopf oder Stick über der Totzone) */
+  padActive = false;
   private readonly lv: Vec2 = { x: 0, y: 0 };
   private readonly mv: Vec2 = { x: 0, y: 0 };
 
@@ -183,6 +185,9 @@ export class Input {
     const pads = navigator.getGamepads ? navigator.getGamepads() : [];
     const po = this.padOpts;
     this.activePad = null;
+    // Review R2: ohne (getrenntes) Pad keine alten Stick-Werte weiterverwenden
+    this.lv.x = this.lv.y = 0; this.mv.x = this.mv.y = 0;
+    this.padActive = false;
     for (const p of pads) {
       if (!p) continue;
       this.activePad = p;
@@ -193,7 +198,8 @@ export class Input {
       // M6 13: Trigger (fire/aim) ab value ≥ trigger, sonst pressed
       for (let i = 0; i < bs.length; i++) {
         const b = bs[i];
-        if (TRIGGERS.has(i) ? b.value >= TUNING.pad.trigger : b.pressed) this.padNow.add(i);
+        // Review R11: Hysterese – gedrückt ab trigger, losgelassen erst unter triggerRelease (keine Mehrfach-Kanten um 0,3)
+        if (TRIGGERS.has(i) ? b.value >= (this.padPrev.has(i) ? TUNING.pad.triggerRelease : TUNING.pad.trigger) : b.pressed) this.padNow.add(i);
       }
       // Bewegungs-Stick links (Achsen 0/1), Blick-Stick rechts (2/3); „Sticks tauschen“ vertauscht die Paare
       const a0 = p.axes[0] ?? 0, a1 = p.axes[1] ?? 0, a2 = p.axes[2] ?? 0, a3 = p.axes[3] ?? 0;
@@ -205,7 +211,7 @@ export class Input {
       ly = this.lv.y;
       shapeLook(this.lv, po.curveExp, po.turret);
       lx = this.lv.x;
-      if (mx || my || lx || ly || this.padNow.size) this.usingGamepad = true;
+      if (mx || my || lx || ly || this.padNow.size) { this.usingGamepad = true; this.padActive = true; }
       break;
     }
     // Gamepad-Tasten als Codes „PadN“ in dieselben Mengen wie Tastatur/Touch
@@ -278,6 +284,9 @@ export class Input {
 
   /** Kam die Aktion in diesem Frame von einer Gamepad-Taste? */
   pressedByPad(a: Action): boolean { return this.padPressed(a); }
+
+  /** Debug: gerade gehaltene Gamepad-Knöpfe (Index) */
+  padButtons(): number[] { return [...this.padNow]; }
 
   /** Am Ende des Frames aufrufen. */
   endFrame() { this.pressedThisFrame.clear(); }

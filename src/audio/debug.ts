@@ -18,9 +18,15 @@ export function renderMix(live: Sfx, seconds: number, dt: number, script?: (t: n
   o.bank = live.bank; o.vol = { ...live.vol };
   const c = new OfflineAudioContext(2, Math.ceil(seconds * sr), sr);
   o.build(c);
+  // Review R15: Zeitpunkte auf Render-Quanten (128 Samples) runden, doppelte überspringen; Ablehnungen abfangen
+  const q = 128 / sr;
+  let lastQ = 0;
   for (let t = dt; t < seconds - 1e-6; t += dt) {
-    const at = t;
-    void c.suspend(at).then(() => { o.update(dt); script?.(at, o); void c.resume(); });
+    const at = Math.round(t / q) * q;
+    if (at <= lastQ || at >= seconds) continue;
+    const step = at - lastQ;
+    lastQ = at;
+    c.suspend(at).then(() => { o.update(step); script?.(at, o); return c.resume(); }).catch(() => undefined);
   }
   o.update(0); script?.(0, o);
   return c.startRendering();

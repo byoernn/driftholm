@@ -64,21 +64,30 @@ const KB_NAMES: Record<string, string> = {
   Comma: ',', Period: '.', Slash: '-', IntlBackslash: '<', Insert: 'Einfg', Delete: 'Entf', Home: 'Pos1', End: 'Ende', PageUp: 'Bild ↑', PageDown: 'Bild ↓',
 };
 const KB_FIXED = new Set(['Space', 'Enter', 'Tab', 'Backspace', 'Escape']);
+/** US-Lage der Satzzeichen (ohne Layout-API und ohne deutsche Sprache) */
+const KB_US: Record<string, string> = {
+  Minus: '-', Equal: '=', BracketLeft: '[', BracketRight: ']', Semicolon: ';', Quote: "'", Backquote: '`', Backslash: '\\', Slash: '/', IntlBackslash: '\\',
+};
 let layout: { get(code: string): string | undefined } | null = null;
-/** Tastatur-Lage des Geräts (navigator.keyboard.getLayoutMap, wo vorhanden) – sonst gilt das deutsche Tastenfeld */
+/** QA M6 F7: ohne Layout-API wird QWERTZ nur bei deutscher Browsersprache angenommen, sonst die US-Lage (Code = Beschriftung) */
+let qwertz = true;
+/** Tastatur-Lage des Geräts (navigator.keyboard.getLayoutMap, wo vorhanden) – sonst nach der Sprache (setKeyboardLocale) */
 export function setKeyboardLayout(m: { get(code: string): string | undefined } | null) { layout = m; }
+/** Browsersprache (navigator.language): „de…“ ⇒ deutsches Tastenfeld, sonst US-Lage */
+export function setKeyboardLocale(lang: string | null | undefined) { qwertz = /^de(-|$)/i.test(lang ?? ''); }
 
 /** Tastatur-/Maus-Code → kurze Beschriftung */
 export function kbLabel(code: string): string {
   if (!code) return '–';
   const lm = layout?.get(code);
   if (lm && lm.trim() && lm.length <= 2 && !KB_FIXED.has(code)) return lm.toUpperCase();
+  if (!qwertz && KB_US[code]) return KB_US[code];
   const n = KB_NAMES[code];
   if (n) return n;
   if (/^Key[A-Z]$/.test(code)) {
     // Code nach US-Lage: Z/Y auf deutschem Tastenfeld vertauscht
     const ch = code[3];
-    return ch === 'Z' ? 'Y' : ch === 'Y' ? 'Z' : ch;
+    return !qwertz ? ch : ch === 'Z' ? 'Y' : ch === 'Y' ? 'Z' : ch;
   }
   if (/^Digit\d$/.test(code)) return code[5];
   if (/^Numpad\d$/.test(code)) return 'Num ' + code[6];

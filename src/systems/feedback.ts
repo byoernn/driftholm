@@ -53,7 +53,8 @@ export interface HapticLogEntry { t: number; pattern: string }
 /**
  * M6 12.2 (Stufe 2): Vibration am Handy und Gamepad-Rumble (DOM-frei; Geräte-Aufrufe werden eingereicht).
  * Touch: Muster aus `feedback.vibrate.patterns` („Stark“ = Vibrationsdauern × strongMul), höchstens eine je touchGap s.
- * Gamepad: [schwach, stark, ms] × Gamepad-Vibration %, höchstens eins je padGap s. Jeder zugelassene Aufruf wird protokolliert –
+ * Gamepad: [schwach, stark, ms] × Gamepad-Vibration %, höchstens eins je padGap s; Schüsse zählen getrennt (Review R5) und
+ * ersetzen nie ein noch laufendes Ereignis-Rumble. Jeder zugelassene Aufruf wird protokolliert –
  * auch wenn das Gerät nichts kann (Debug `state().feedback`). Feste Ringpuffer, keine Allokation je Ereignis.
  */
 export class Haptics {
@@ -65,7 +66,10 @@ export class Haptics {
   /** Gamepad wird gerade benutzt */
   padOn = false;
   private lastTouch = -Infinity;
+  /** letztes Rumble außer Schüssen: Zeit, Ende (s); Schüsse eigener Zeitstempel (Review R5) */
   private lastPad = -Infinity;
+  private lastPadEnd = -Infinity;
+  private lastShot = -Infinity;
   readonly vibrateLog: HapticLogEntry[];
   readonly rumbleLog: HapticLogEntry[];
   private vHead = 0;
@@ -102,8 +106,12 @@ export class Haptics {
       touch = true;
     }
     const r = TUNING.feedback.rumble[ev];
-    if (r && this.padOn && this.padScale > 0 && now - this.lastPad >= V.padGap) {
-      this.lastPad = now;
+    const padOk = ev === 'shot'
+      ? now - this.lastShot >= V.padGap && now >= this.lastPadEnd
+      : now - this.lastPad >= V.padGap;
+    if (r && this.padOn && this.padScale > 0 && padOk) {
+      if (ev === 'shot') this.lastShot = now;
+      else { this.lastPad = now; this.lastPadEnd = now + r[2] / 1000; }
       this.rumble?.(r[0] * this.padScale, r[1] * this.padScale, r[2]);
       const e = this.rumbleLog[this.rHead];
       e.t = now; e.pattern = ev;

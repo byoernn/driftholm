@@ -61,6 +61,8 @@ export class Sequencer {
 
   /** Vorwarnung/Angriff: Sturm am nächsten Taktanfang; aus: Ausklang drumFadeOut s, dann Drift mit Lead-Pause */
   storm(on: boolean, now: number) {
+    // Review R7: nach der Niederlage schweigt der Sequenzer bis reset() – auch eine späte Seitenwelle weckt ihn nicht
+    if (this.state === 'defeat') return;
     if (on) { if (this.state === 'storm') this.fadeEnd = 0; else this.want = 'storm'; }
     else if (this.state === 'storm' && this.fadeEnd === 0) this.fadeEnd = Math.max(now, this.next) + TUNING.audio.drumFadeOut;
     else if (this.want === 'storm') this.want = null;

@@ -14,7 +14,8 @@ import { BELL, BLOCK, CHIME, DRUM, FLUTE, HEART, PAD, PLUCK, SHAKER, STEP, Seque
  *            musIn ─ musFilter ─ musDuck ─ music (Regler Musik) ──────────┼─ master ─ Limiter ─ Ausgang
  *            ambIn ─ ambDuck ─ ambience (Regler Ambiente) ─────────────────┘
  */
-interface Loop { g: GainNode; out: AudioNode; on: boolean; quiet: number; v: number; n: number }
+/** until (Review R3): Kontextzeit, ab der das Ausblenden sicher unter quietDb liegt (Zeitkonstante × ln(Pegel/Schwelle) + Vorlauf) */
+interface Loop { g: GainNode; out: AudioNode; on: boolean; quiet: number; v: number; n: number; until: number }
 type Vol = { master: number; fx: number; music: number; ambience: number };
 const LP_OPEN = 22050;
 /** Musik-Pegel je Instrument (Sequenzer-Index) */
@@ -136,23 +137,48 @@ export class Sfx {
   /** M4: Kniff-Rolle in der Nähe (logisch zählbar, auch ohne AudioContext) */
   chimes = 0;
 
-  /** Muss nach einer Nutzerinteraktion aufgerufen werden. */
+  /** QA M6 F2: kein (funktionierendes) Web-Audio – das Spiel läuft stumm weiter, start() versucht es nicht erneut */
+  disabled = false;
+
+  /** Muss nach einer Nutzerinteraktion aufgerufen werden. Wirft nie (Ton ist Beigabe, QA M6 F2). */
   start() {
-    if (this.actx) { void this.actx.resume(); return; }
+    if (this.actx) { this.resumeSafe(this.actx); return; }
+    if (this.disabled) return;
+    const g = globalThis as { AudioContext?: typeof AudioContext; webkitAudioContext?: typeof AudioContext };
+    const AC = g.AudioContext ?? g.webkitAudioContext;
+    if (typeof AC !== 'function') { this.disable('kein AudioContext'); return; }
     const touch = typeof matchMedia !== 'undefined' && matchMedia('(pointer: coarse)').matches;
-    const ctx = new AudioContext({ latencyHint: touch ? 'balanced' : 'interactive' });
-    this.actx = ctx;
-    this.build(ctx);
+    let ctx: AudioContext;
+    try {
+      ctx = new AC({ latencyHint: touch ? 'balanced' : 'interactive' });
+      this.actx = ctx;
+      this.build(ctx);
+    } catch (e) {
+      try { void this.actx?.close().catch(() => undefined); } catch { /* */ }
+      this.actx = null; this.ctx = null;
+      this.disable(String(e));
+      return;
+    }
     // erster Start einer Sitzung: Heimkehr-Motiv
     this.seq.motif();
-    // M6 5.2/8.1: Bäckerei erst, wenn der Kontext läuft; Häppchen über requestIdleCallback (Ersatz setTimeout)
+    // M6 5.2/8.1: Bäckerei erst, wenn der Kontext läuft; Häppchen über requestIdleCallback (Ersatz setTimeout).
+    // Ohne OfflineAudioContext bleibt alles live (Rückfall wie vor dem Backen).
+    const OAC = (globalThis as { OfflineAudioContext?: typeof OfflineAudioContext }).OfflineAudioContext;
+    if (typeof OAC !== 'function') return;
     const ric = (globalThis as { requestIdleCallback?: (f: () => void, o: { timeout: number }) => number }).requestIdleCallback;
-    this.baker = new Baker((frames, rate) => new OfflineAudioContext(1, frames, rate), (f) => { if (ric) ric(f, { timeout: 40 }); else setTimeout(f, 0); });
+    this.baker = new Baker((frames, rate) => new OAC(1, frames, rate), (f) => { if (ric) ric(f, { timeout: 40 }); else setTimeout(f, 0); });
     this.bank = this.baker.bank;
-    const go = () => { if (ctx.state === 'running') this.baker!.start(); };
+    const go = () => { if (ctx.state === 'running') { try { this.baker!.start(); } catch (e) { console.warn('[audio] Backen nicht möglich', e); } } };
     ctx.addEventListener('statechange', go);
     go();
   }
+  private disable(why: string) {
+    this.disabled = true;
+    console.warn('[audio] Ton aus:', why);
+  }
+  /** resume()/suspend() ohne unbehandelte Ablehnung */
+  private resumeSafe(ctx: AudioContext) { try { void ctx.resume().catch(() => undefined); } catch { /* */ } }
+  private suspendSafe(ctx: AudioContext) { try { void ctx.suspend().catch(() => undefined); } catch { /* */ } }
 
   /** Graph auf einem (Offline-)Kontext aufbauen */
   build(ctx: BaseAudioContext) {
@@ -187,7 +213,7 @@ export class Sfx {
     this.ambIn = G(1, this.ambDuck);
     this.noise = makeNoise(ctx, (Math.random() * 1e9) | 0);
     this.kit.c = ctx; this.kit.z = this.noise;
-    const loop = (g: GainNode, out: AudioNode, n: number): Loop => { const l = { g, out, on: true, quiet: 0, v: g.gain.value, n }; g.connect(out); this.loops.push(l); return l; };
+    const loop = (g: GainNode, out: AudioNode, n: number): Loop => { const l = { g, out, on: true, quiet: 0, v: g.gain.value, n, until: 0 }; g.connect(out); this.loops.push(l); return l; };
     const src = () => { const s = ctx.createBufferSource(); s.buffer = this.noise; s.loop = true; s.start(); this.fixed++; return s; };
 
     // Wind (6.4): eine Rauschquelle, drei Schichten Lee / Kante / Höhe, gemeinsame Böen-Verstärkung
@@ -196,14 +222,14 @@ export class Sfx {
     const bp = F('bandpass', 420, 0.6);
     const lfo = O('sine', 0.07); lfo.connect(G(260, bp.frequency));
     this.windFilter = bp;
-    this.windGain = G(0.16);
+    this.windGain = G(A.wind.leeStart);
     wn.connect(bp).connect(this.windGain).connect(this.gust);
     const W = A.wind;
     const ebp = F('bandpass', (W.edgeBand[0] + W.edgeBand[1]) / 2, W.edgeQ);
     O('sine', 0.05).connect(G((W.edgeBand[1] - W.edgeBand[0]) / 2, ebp.frequency));
     this.edge = loop(G(0), this.gust, 4);
     wn.connect(ebp).connect(this.edge.g);
-    const hp = F('highpass', 1800, 0.5);
+    const hp = F('highpass', A.wind.heightHp, 0.5);
     this.height = loop(G(0), this.gust, 2);
     wn.connect(hp).connect(this.height.g);
 
@@ -300,7 +326,7 @@ export class Sfx {
     for (let i = 0; i < this.pool.slots.length; i++) if (this.pool.slots[i].end > now) nodes += this.ssrc[i] ? 3 : 8;
     for (const e of this.mEnd) if (e > now) nodes += 2;
     return {
-      ctxState: this.actx ? this.actx.state : ctx ? 'offline' : 'none',
+      ctxState: this.actx ? this.actx.state : ctx ? 'offline' : this.disabled ? 'unavailable' : 'none',
       buses: {
         master: live(this.master, this.busTarget('master')), fx: live(this.fxOut, this.busTarget('fx')), ui: live(this.ui, TUNING.audio.buses.ui),
         music: live(this.music, this.busTarget('music')), ambience: live(this.ambience, this.busTarget('ambience')),
@@ -327,8 +353,8 @@ export class Sfx {
   /** M6 8.2: Seite versteckt → anhalten (außer „Ton im Hintergrund“); sichtbar und Spiel läuft → fortsetzen */
   setHidden(hidden: boolean, running: boolean) {
     const ctx = this.actx; if (!ctx) return;
-    if (hidden) { if (!this.bgAudio && ctx.state === 'running') void ctx.suspend(); }
-    else if (running && ctx.state !== 'running') void ctx.resume();
+    if (hidden) { if (!this.bgAudio && ctx.state === 'running') this.suspendSafe(ctx); }
+    else if (running && ctx.state !== 'running') this.resumeSafe(ctx);
   }
 
   /** M6 8.1: nach einer Geste – gesperrter/unterbrochener Context versucht resume() (höchstens alle resumeRetry s) */
@@ -339,7 +365,7 @@ export class Sfx {
     const now = performance.now() / 1000;
     if (now - this.lastResume < TUNING.audio.resumeRetry) return;
     this.lastResume = now;
-    void ctx.resume();
+    this.resumeSafe(ctx);
   }
 
   /** M6 7.3: Probe-Klang auf genau diesem Bus beim Verschieben eines Reglers (höchstens alle previewInterval s) */
@@ -480,13 +506,19 @@ export class Sfx {
     l.v = v;
     if (v > 1e-4 && !l.on) { l.g.connect(l.out); l.on = true; }
     l.g.gain.setTargetAtTime(v, ctx.currentTime, tc);
+    this.fadeUntil(l, ctx.currentTime, tc);
+  }
+  /** Review R3: frühester Zeitpunkt zum Abtrennen nach einem Ausblenden ab t mit Zeitkonstante tc */
+  private fadeUntil(l: Loop, t: number, tc: number) {
+    const q = dbToGain(TUNING.audio.quietDb);
+    l.until = t + tc * Math.log(Math.max(1, Math.max(l.g.gain.value, l.v) / q));
   }
 
   setJetpack(on: boolean, fuel = 1) {
     if (on !== this.jetOn) { this.jetOn = on; this.play(on ? 'jetOn' : 'jetOff'); }
     const J = TUNING.audio.jetpack;
     if (on && fuel < J.lowFuel && this.clock - this.jetLowAt >= J.lowEvery) { this.jetLowAt = this.clock; this.play('jetLow'); }
-    if (this.jet) this.lv(this.jet, on ? 0.35 : 0, 0.06);
+    if (this.jet) this.lv(this.jet, on ? TUNING.audio.jetGain : 0, 0.06);
   }
   /** Sprung gehalten, aber leer: Stottern */
   jetEmpty() {
@@ -509,7 +541,7 @@ export class Sfx {
     this.windApplied = key;
     const t = ctx.currentTime;
     this.windGain.gain.setTargetAtTime(lee, t, 0.5);
-    this.windFilter!.frequency.setTargetAtTime(360 + 200 * k + 700 * this.flightWind + (this.gustOn ? H.gustBright : 0), t, 0.8);
+    this.windFilter!.frequency.setTargetAtTime(H.leeHz + H.leeHzWind * k + H.leeHzFlight * this.flightWind + (this.gustOn ? H.gustBright : 0), t, 0.8);
     const e = Math.max(0, Math.min(1, 1 - this.edgeDist / H.edgeDist)) * (0.4 + 0.6 * k) * H.edgeGain * sl;
     const h = Math.max(0, Math.min(1, Math.max(this.heightAbove / H.heightFull, this.fallSpeed / H.fallFull))) * H.heightGain;
     this.lv(this.edge, e, 0.6);
@@ -524,7 +556,7 @@ export class Sfx {
   }
 
   /** Generator-Summen 0..1 (Nähe). */
-  setHum(level: number) { if (this.hum) this.lv(this.hum, 0.05 * level, 0.3); }
+  setHum(level: number) { if (this.hum) this.lv(this.hum, TUNING.audio.humGain * level, 0.3); }
 
   // ---------- M1/M2 ----------
 
@@ -589,7 +621,7 @@ export class Sfx {
     // Pause: nach suspendAfterPause s ohne Eingabe Ton anhalten (Akku); Fortsetzen über start()/unlock()
     if (this.paused) {
       this.pauseT += realDt;
-      if (act && this.pauseT > A.suspendAfterPause && act.state === 'running') void act.suspend();
+      if (act && this.pauseT > A.suspendAfterPause && act.state === 'running') this.suspendSafe(act);
     }
     if (!ctx) { this.seq.advance(this.clock, TUNING.music.lookahead, NOOP); return; }
     const now = ctx.currentTime;
@@ -626,7 +658,8 @@ export class Sfx {
     // M6 8.3: Schleifen unter quietDb nach quietAfter s abtrennen
     const q = dbToGain(A.quietDb);
     for (const l of this.loops) {
-      if (l.on && l.v < q) { l.quiet += realDt; if (l.quiet > A.quietAfter) { l.g.disconnect(); l.on = false; l.quiet = 0; } }
+      // Review R3: erst trennen, wenn auch der tatsächliche Pegel (Ausklang über setTargetAtTime) unter quietDb liegt
+      if (l.on && l.v < q && now >= l.until && l.g.gain.value < q) { l.quiet += realDt; if (l.quiet > A.quietAfter) { l.g.disconnect(); l.on = false; l.quiet = 0; } }
       else l.quiet = 0;
     }
   }
@@ -659,6 +692,8 @@ export class Sfx {
       } else {
         l.v = 0;
         l.g.gain.setTargetAtTime(0, t, P.release / 3);
+        // Ausklang beginnt erst bei t (Vorlauf); bis dahin und bis er leise ist, bleibt der Teppich verbunden (Review R3)
+        l.until = t + (P.release / 3) * Math.log(MG.pad / dbToGain(TUNING.audio.quietDb));
         this.padOn = false;
       }
       return;
@@ -791,10 +826,10 @@ export class Sfx {
     const ctx = this.ctx; if (!ctx || !this.sw.length) return;
     const t = ctx.currentTime, E = TUNING.audio.enemyLoops;
     const carpet = Math.min(E.carpetMax, extra * E.carpetPer);
-    this.lv(this.sw[0].l, 0.05 * swarm * swarm, 0.1);
-    this.lv(this.sw[1].l, 0.05 * Math.max(E.second * swarm2 * swarm2, carpet * swarm), 0.15);
-    this.lv(this.bo[0].l, 0.16 * bomber * bomber, 0.2);
-    this.lv(this.bo[1].l, 0.16 * E.second * bomber2 * bomber2, 0.25);
+    this.lv(this.sw[0].l, E.swarmGain * swarm * swarm, 0.1);
+    this.lv(this.sw[1].l, E.swarmGain * Math.max(E.second * swarm2 * swarm2, carpet * swarm), 0.15);
+    this.lv(this.bo[0].l, E.bomberGain * bomber * bomber, 0.2);
+    this.lv(this.bo[1].l, E.bomberGain * E.second * bomber2 * bomber2, 0.25);
     this.sw[0].pan.pan.setTargetAtTime(swarmPan, t, 0.1);
     this.sw[1].pan.pan.setTargetAtTime(swarm2Pan, t, 0.15);
     this.bo[0].pan.pan.setTargetAtTime(bomberPan, t, 0.2);

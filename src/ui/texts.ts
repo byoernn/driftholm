@@ -48,11 +48,15 @@ export const TEXT = {
       pause: 'Pause', confirm: 'Bestätigen', cancel: 'Zurück', menuUp: 'Menü hoch', menuDown: 'Menü runter', menuLeft: 'Menü links', menuRight: 'Menü rechts',
       tabPrev: 'Reiter zurück', tabNext: 'Reiter weiter',
     } as Record<string, string>,
+    /** Gamepad: Bewegungsfelder wirken nur im Gleiter (zu Fuß ist der Stick die Achse) */
+    padActions: { moveForward: 'Schub +', moveBack: 'Schub −', moveLeft: 'Kurve links', moveRight: 'Kurve rechts' } as Record<string, string | undefined>,
     listen: 'Taste …',
     listenPad: 'Knopf …',
     listenHint: 'Taste drücken … (Esc bricht ab)',
     listenHintPad: 'Knopf drücken … (B bricht ab)',
-    conflict: (key: string, action: string, ctx: string) => `${key} ist schon „${action}“ (${ctx}). Tauschen?`,
+    partner: (action: string, ctx: string) => `„${action}“ (${ctx})`,
+    conflict: (key: string, partners: string[]) =>
+      `${key} ist schon ${partners.length > 1 ? partners.slice(0, -1).join(', ') + ' und ' + partners[partners.length - 1] : partners[0]}. Tauschen?`,
     fixedConflict: (key: string, action: string) => `${key} ist fest „${action}“ – nicht belegbar.`,
     reserved: (key: string) => `${key} ist gesperrt.`,
     swap: 'Tauschen',

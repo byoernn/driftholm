@@ -37,7 +37,6 @@ test.describe('QA M6 – Touch', () => {
   test.use({ ...touchDev });
   for (const [name, w, h] of SIZES) {
     test(`QA6-T1 ${name}: 130 % + Linkshänder + FPS im Gefecht – Touch-Knöpfe überdecken kein HUD`, async ({ page }) => {
-      test.fail(name === '640x360', 'F5 (docs/qa/M6.md): Linkshänder bei 640 × 360 – Herz-Medaillon liegt auf „0,3×“ des Zeitschalters');
       test.setTimeout(150_000);
       await page.setViewportSize({ width: w, height: h });
       const errors = await boot(page);

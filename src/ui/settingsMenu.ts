@@ -1,7 +1,7 @@
 import { TUNING } from '../config/tuning';
 import type { Input } from '../input/input';
 import type { Action } from '../input/actions';
-import { BIND_GROUPS, defaultExtras, effective, isReservedCode, slotsOf, SLOTS, type Conflict, type Device } from '../input/bindings';
+import { bindGroupsFor, defaultExtras, effective, isReservedCode, slotsOf, SLOTS, type Conflict, type Device } from '../input/bindings';
 import { codeLabel } from '../input/glyphs';
 import { FIELDS, resolvePreset, type QualityLevel, type SettingsStore } from '../systems/settings';
 import type { KeyLabels } from './keyLabels';
@@ -41,7 +41,10 @@ export interface SettingsMenuHooks {
 /** Belegen: wartet auf eine Taste für Feld slot der Zeile row */
 interface Capture { row: number; slot: number; t: number; skip: boolean; note: string; noteT: number }
 /** offener Konflikt in der Zeile: Tauschen/Abbrechen (fixed: nur OK) */
-interface ConflictState { row: number; slot: number; code: string; c: Conflict; swap: boolean }
+interface ConflictState { row: number; slot: number; code: string; c: Conflict; all: Conflict[]; swap: boolean }
+
+/** Zeilenname je Gerät (Gamepad-Bewegung = Gleiter: Schub/Kurve) */
+const actionLabel = (dev: Device, a: Action): string => (dev === 'pad' ? T.padActions[a] : undefined) ?? T.actions[a] ?? a;
 
 const head = (id: string, text: string): RowDef => ({ id: 'head.' + id, kind: 'text', text, cls: 'st-k-head' });
 
@@ -52,7 +55,7 @@ const rectOf = (el: Element): Rect => { const r = el.getBoundingClientRect(); re
 function controlRows(d: ReturnType<SettingsMenuHooks['devices']>): RowDef[] {
   const out: RowDef[] = [];
   const binds = (dev: Device) => {
-    for (const g of BIND_GROUPS) {
+    for (const g of bindGroupsFor(dev)) {
       out.push(head(`${dev}.${g.ctx}`, `${T.heads[dev]} · ${T.ctx[g.ctx]}`));
       for (const a of g.actions) out.push({ id: `${dev}.${a}`, kind: 'bind', dev, action: a });
     }
@@ -222,14 +225,14 @@ export class SettingsMenu {
       if (r.kind === 'bind') {
         const lab = document.createElement('div');
         lab.className = 'st-label';
-        lab.textContent = T.actions[r.action!] ?? r.action!;
+        lab.textContent = actionLabel(r.dev!, r.action!);
         el.appendChild(lab);
         const ctl = document.createElement('div');
         ctl.className = 'st-ctl';
         for (let k = 0; k < SLOTS[r.dev!]; k++) {
           const b = document.createElement('button'); b.type = 'button'; b.className = 'st-btn st-key';
           b.dataset.slot = String(k);
-          b.setAttribute('aria-label', `${T.actions[r.action!] ?? r.action}: ${k === 0 ? T.slotMain : T.slotAlt}`);
+          b.setAttribute('aria-label', `${actionLabel(r.dev!, r.action!)}: ${k === 0 ? T.slotMain : T.slotAlt}`);
           b.addEventListener('click', () => { if (this.cap || this.conflict) return; this.setFocusRow(i); this.slot = k; this.applyFocus(); this.startCapture(i, k); });
           keys.push(b); ctl.appendChild(b);
         }
@@ -317,8 +320,10 @@ export class SettingsMenu {
     el.classList.toggle('conflict', !!cf);
     let text = '';
     if (cf) {
-      const key = codeLabel(cf.code, fam, false), other = T.actions[cf.c.action] ?? cf.c.action;
-      text = cf.c.fixed ? T.fixedConflict(key, other) : T.conflict(key, other, T.ctx[cf.c.context] ?? cf.c.context);
+      const key = codeLabel(cf.code, fam, false);
+      // QA M6 F1: alle Partner nennen („A ist schon „Links“ (Zu Fuß) und „Sockel zurück“ (Bauansicht)“)
+      text = cf.c.fixed ? T.fixedConflict(key, actionLabel(dev, cf.c.action))
+        : T.conflict(key, cf.all.map((x) => T.partner(actionLabel(dev, x.action), T.ctx[x.context] ?? x.context)));
       this.swapEls[i]!.style.display = cf.c.fixed ? 'none' : '';
       this.abortEls[i]!.textContent = cf.c.fixed ? T.ok : T.abort;
     } else if (this.cap?.row === i) text = this.cap.noteT > 0 ? this.cap.note : dev === 'pad' ? T.listenHintPad : T.listenHint;
@@ -347,7 +352,7 @@ export class SettingsMenu {
     const res = this.store.rebind(r.dev!, r.action!, c.slot, code, false);
     if (res.ok) { this.endCapture(); this.refresh(); this.hooks.onSound('bind'); return; }
     if (res.reason === 'reserved' || res.reason === 'invalid') { this.capNote(T.reserved(codeLabel(code, this.hooks.labels.family, false))); return; }
-    this.conflict = { row: c.row, slot: c.slot, code, c: res.conflict!, swap: !res.conflict!.fixed };
+    this.conflict = { row: c.row, slot: c.slot, code, c: res.conflict!, all: res.conflicts ?? [res.conflict!], swap: !res.conflict!.fixed };
     this.cap = null;
     this.refreshBind(c.row);
     this.applyFocus();
@@ -587,7 +592,7 @@ export class SettingsMenu {
       open: this.isOpen, tab: this.tab, viewport: { w: innerWidth, h: innerHeight }, panel: rectOf(this.root.firstElementChild!),
       tabs, tabsClip, rows, rowsClip, foot, focus: this.focus, focusRow: this.focusRow[this.focus], ask: this.ask,
       slot: this.slot, capture: this.cap ? { row: this.cap.row, slot: this.cap.slot } : null,
-      conflict: this.conflict ? { row: this.conflict.row, code: this.conflict.code, action: this.conflict.c.action, context: this.conflict.c.context, fixed: this.conflict.c.fixed, swap: this.conflict.swap } : null,
+      conflict: this.conflict ? { row: this.conflict.row, code: this.conflict.code, action: this.conflict.c.action, context: this.conflict.c.context, fixed: this.conflict.c.fixed, swap: this.conflict.swap, all: this.conflict.all.map((x) => x.action) } : null,
       scroll: { top: this.rowsEl.scrollTop, height: this.rowsEl.scrollHeight, client: this.rowsEl.clientHeight },
     };
   }

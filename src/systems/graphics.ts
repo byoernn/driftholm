@@ -36,3 +36,20 @@ export class AutoScaler {
     return false;
   }
 }
+
+/**
+ * M6 10.4 / Review R1 – Bildratenbegrenzung (DOM-frei). Der Zeitpunkt des nächsten Bilds wird aufsummiert (lastDrawn + 1000/cap),
+ * nicht am vsync eingerastet: auf 90-Hz-Bildschirmen zeichnet Begrenzung 60 so 2 von 3 Bildern (≈ 60 FPS statt 45), bei 120/144 Hz
+ * ebenfalls ≈ 60. Liegt ein Bild mehr als ein Intervall zurück (Ruckler, Tab im Hintergrund), wird nicht nachgeholt.
+ */
+export class FrameCap {
+  private last = -Infinity;
+  /** now in ms (requestAnimationFrame), cap = FPS-Grenze (0 = aus); Rückgabe: dieses Bild zeichnen? */
+  shouldDraw(now: number, cap: number): boolean {
+    if (cap <= 0) { this.last = now; return true; }
+    const iv = 1000 / cap;
+    if (now - this.last < iv - TUNING.graphics.capSlackMs) return false;
+    this.last = Math.max(this.last + iv, now - iv);
+    return true;
+  }
+}

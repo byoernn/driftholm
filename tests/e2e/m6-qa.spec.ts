@@ -163,8 +163,7 @@ test.describe('QA M6 – Tastenbelegung im Spiel', () => {
 });
 
 test.describe('QA M6 – Konflikte beim Tauschen', () => {
-  test('QA6-2 F1: „Vorrang weiter“ auf A → Konflikt nur mit „Sockel ←“ gemeldet, nach „Tauschen“ schaltet Laufen nach links den Vorrang', async ({ page }) => {
-    test.fail(true, 'F1 (docs/qa/M6.md): Tauschen löst nur den ersten Konflikt, A bleibt zugleich „Links“ (zu Fuß)');
+  test('QA6-2 F1: „Vorrang weiter“ auf A → Rückfrage nennt „Links“ und „Sockel zurück“, nach „Tauschen“ ist A nur noch Vorrang', async ({ page }) => {
     test.setTimeout(120_000);
     const errors = await boot(page);
     await call(page, 'resetSettings');
@@ -179,6 +178,9 @@ test.describe('QA M6 – Konflikte beim Tauschen', () => {
     log('QA6-2 Konflikttext', msg);
     await page.screenshot({ path: `${SHOTS}/m6-qa-konflikt-mehrfach.png` });
     expect(r.conflict).toMatchObject({ row, code: 'KeyA' });
+    expect([...r.conflict.all].sort()).toEqual(['moveLeft', 'viewPrev']);
+    expect(msg).toContain('„Links (Gleiter: Kurve)“ (Zu Fuß)');
+    expect(msg).toContain('„Sockel zurück“ (Bauansicht)');
     await tap(page, 'Enter'); // Tauschen
     const keys = (await st(page)).settings.controls.keys;
     log('QA6-2 Belegung nach Tauschen', keys);
@@ -195,8 +197,7 @@ test.describe('QA M6 – Konflikte beim Tauschen', () => {
     expect(errors).toEqual([]);
   });
 
-  test('QA6-3 F1: Benutzen auf Shift → Tauschen mit Sprinten; im Gleiter bleibt Shift zugleich Boost – Boost wirft die Figur ab', async ({ page }) => {
-    test.fail(true, 'F1 (docs/qa/M6.md): Shift bleibt „Boost“ im Gleiter und ist zugleich „Benutzen“ (Abspringen)');
+  test('QA6-3 F1: Benutzen auf Shift → Tauschen mit Sprinten und Boost; im Gleiter boostet die neue Boost-Taste, ohne abzuwerfen', async ({ page }) => {
     test.setTimeout(120_000);
     const errors = await boot(page);
     await call(page, 'resetSettings');
@@ -205,6 +206,11 @@ test.describe('QA M6 – Konflikte beim Tauschen', () => {
     await adv(page, 2);
     let s = await st(page);
     log('QA6-3 wirksam interact / glideBoost / sprint', { i: s.controls.keys.interact, b: s.controls.keys.glideBoost, s: s.controls.keys.sprint });
+    expect(r).toMatchObject({ ok: true });
+    expect([...r.swappedAll].sort()).toEqual(['glideBoost', 'sprint']);
+    expect(s.controls.keys.glideBoost).not.toContain('ShiftLeft');
+    const boostKey = (s.controls.keys.glideBoost as string[]).find((c) => !c.startsWith('Pad') && !c.startsWith('Touch'))!;
+    expect(boostKey).toBe('KeyE');
     await launch(page);
     await adv(page, 90);
     s = await st(page);
@@ -213,9 +219,13 @@ test.describe('QA M6 – Konflikte beim Tauschen', () => {
     await call(page, 'gliderPose', { x: 4, y: 6, z: 4, pitch: 0, bank: 0 });
     await adv(page, 1);
     log('QA6-3 canBail vor Shift', (await st(page)).glider.canBail);
-    await press(page, 'ShiftLeft'); await adv(page, 10); await release(page, 'ShiftLeft'); await adv(page, 10);
+    await press(page, boostKey); await adv(page, 10);
     s = await st(page);
-    log('QA6-3 nach Shift im Gleiter: Modus / Gleiter', { mode: s.mode, glider: s.glider.state });
+    log('QA6-3 neue Boost-Taste im Gleiter: Modus / boosting', { mode: s.mode, boosting: s.glider.boosting });
+    expect(s.glider.boosting).toBe(true);
+    await release(page, boostKey); await adv(page, 10);
+    s = await st(page);
+    log('QA6-3 nach Boost im Gleiter: Modus / Gleiter', { mode: s.mode, glider: s.glider.state });
     expect(s.mode).toBe('glider');
     expect(errors).toEqual([]);
   });
@@ -259,21 +269,46 @@ test.describe('QA M6 – Deutsches Tastaturlayout', () => {
     expect(errors).toEqual([]);
   });
 
-  test('QA6-5 ohne navigator.keyboard (Firefox/Safari): Beschriftung nach deutschem Tastenfeld, Startbildschirm-Hilfe folgt der Belegung nicht', async ({ page }) => {
+  test('QA6-5 ohne navigator.keyboard (Firefox/Safari), Sprache en-US: US-Beschriftung (Z bleibt Z); Start-/Pausen-Hilfe folgt der Belegung (F3, F7)', async ({ page }) => {
     test.setTimeout(90_000);
     await page.addInitScript(() => { Object.defineProperty(navigator, 'keyboard', { value: undefined, configurable: true }); });
     const errors = await boot(page);
+    expect(await page.evaluate(() => navigator.language)).toBe('en-US');
     await call(page, 'resetSettings');
     expect(await call(page, 'rebind', 'jump', 0, 'KeyZ')).toMatchObject({ ok: true });
     expect(await call(page, 'rebind', 'interact', 0, 'KeyF')).toMatchObject({ ok: true });
     await adv(page, 3);
     const s = await st(page);
-    log('QA6-5 Hinweis ohne Layout-API', s.controls.hint);
-    expect(s.controls.hint).toContain('Y Springen');
-    // Pause-/Startbildschirm: feste Hilfezeile aus index.html
+    log('QA6-5 Hinweis ohne Layout-API (en-US)', s.controls.hint);
+    expect(s.controls.hint).toContain('Z Springen');
+    // Pause-/Startbildschirm: Hilfezeile aus der aktuellen Belegung
     await tap(page, 'KeyP');
-    const help = await page.locator('#start p.small.desk').innerText();
+    await adv(page, 1);
+    const help = await page.locator('#start-keys').innerText();
     log('QA6-5 Hilfezeile im Pausebildschirm', help);
+    expect(help).toContain('F Benutzen');
+    expect(help).not.toContain('E Benutzen');
+    expect(await page.locator('#start > p').first().innerText()).toContain('Prototyp M6');
+    expect(errors).toEqual([]);
+  });
+});
+
+test.describe('QA M6 – ohne Layout-API, deutsche Browsersprache', () => {
+  test.use({ locale: 'de-DE' });
+  test('QA6-5b ohne navigator.keyboard, Sprache de-DE: deutsches Tastenfeld (KeyZ heißt „Y“, Semicolon „Ö“) – Hinweis und Pausen-Hilfe', async ({ page }) => {
+    test.setTimeout(90_000);
+    await page.addInitScript(() => { Object.defineProperty(navigator, 'keyboard', { value: undefined, configurable: true }); });
+    const errors = await boot(page);
+    await call(page, 'resetSettings');
+    expect(await call(page, 'rebind', 'jump', 0, 'KeyZ')).toMatchObject({ ok: true });
+    expect(await call(page, 'rebind', 'timeSlow', 0, 'Semicolon')).toMatchObject({ ok: true });
+    await adv(page, 3);
+    expect((await st(page)).controls.hint).toContain('Y Springen');
+    await tap(page, 'KeyP');
+    await adv(page, 1);
+    const help = await page.locator('#start-keys').innerText();
+    log('QA6-5b Hilfezeile (de-DE)', help);
+    expect(help).toContain('Ö Zeitlupe');
     expect(errors).toEqual([]);
   });
 });
@@ -493,7 +528,6 @@ async function bootStart(page: Page, query = '?webgl') {
 
 test.describe('QA M6 – Ton ohne Web Audio', () => {
   test('QA6-9 F2: Browser ohne AudioContext – Klick auf „Klicken zum Spielen“ startet das Spiel, Menü/Regler/Welle ohne Fehler', async ({ page }) => {
-    test.fail(true, 'F2 (docs/qa/M6.md): new AudioContext ohne Prüfung → TypeError im Klick, Spiel startet nicht');
     test.setTimeout(90_000);
     await page.addInitScript(() => {
       for (const k of ['AudioContext', 'webkitAudioContext', 'OfflineAudioContext', 'webkitOfflineAudioContext']) {
@@ -506,6 +540,8 @@ test.describe('QA M6 – Ton ohne Web Audio', () => {
     await page.waitForTimeout(800);
     const s = await st(page);
     log('QA6-9 nach dem Klick: pausiert / Fehler', { paused: s.paused, ctx: s.audio.ctxState, errors: errors.slice(0, 3) });
+    expect(s.audio.ctxState).toBe('unavailable');
+    expect(s.paused).toBe(false);
     // Weiter mit P (ohne Pointer-Lock im Headless-Browser) – Menü, Regler, Welle
     await page.evaluate(() => { const d = (window as any).__driftholm; d.stopLoop(); });
     await call(page, 'settingsOpen', 'sound'); await tap(page, 'ArrowRight'); await call(page, 'settingsClose');
@@ -515,7 +551,6 @@ test.describe('QA M6 – Ton ohne Web Audio', () => {
   });
 
   test('QA6-10 AudioContext verweigert (Konstruktor wirft, z. B. Richtlinie): Spiel läuft weiter, keine Fehler', async ({ page }) => {
-    test.fail(true, 'F2 (docs/qa/M6.md): Fehler im AudioContext-Konstruktor wird nicht abgefangen');
     test.setTimeout(90_000);
     await page.addInitScript(() => {
       (window as any).AudioContext = class { constructor() { throw new DOMException('blocked', 'NotAllowedError'); } };
@@ -523,6 +558,12 @@ test.describe('QA M6 – Ton ohne Web Audio', () => {
     const errors = await bootStart(page);
     await page.click('#start-go');
     await page.waitForTimeout(800);
+    expect((await st(page)).audio.ctxState).toBe('unavailable');
+    expect((await st(page)).paused).toBe(false);
+    // stumm spielbar: Welle läuft ohne Fehler
+    await page.evaluate(() => { const d = (window as any).__driftholm; d.stopLoop(); });
+    await call(page, 'startWave', 1, { skipWarning: true });
+    await adv(page, 60);
     expect(errors).toEqual([]);
   });
 });
@@ -578,28 +619,92 @@ test.describe('QA M6 – Ton: Hintergrund, Pause, Geste', () => {
 });
 
 test.describe('QA M6 – Gamepad-Belegung der Bewegung', () => {
-  test('QA6-13 F6: Gamepad „Zu Fuß · Vorwärts“ auf Steuerkreuz ↑ belegbar, wirkt zu Fuß aber nicht; „Links“ zeigt LB unter „Zu Fuß“', async ({ page }) => {
-    test.fail(true, 'F6 (docs/qa/M6.md): Gamepad-Felder der Bewegung (Zu Fuß) ohne Wirkung zu Fuß');
+  test('QA6-13 F6/R17: Gamepad-Bewegungsfelder stehen unter „Gamepad · Gleiter“ (Schub/Kurve), wirken dort; kein falscher Konflikt zu Fuß', async ({ page }) => {
     test.setTimeout(90_000);
     await fakePad(page);
     const errors = await boot(page);
     await call(page, 'resetSettings');
     await padTap(page, 9); await padTap(page, 13); await padTap(page, 0); await padTap(page, 5);
     expect((await st(page)).settingsMenu.tab).toBe('controls');
+    const ids: string[] = (await rects(page)).rows.map((r: S) => r.id);
+    const at = (id: string) => ids.indexOf(id);
+    log('QA6-13 Reihenfolge Gamepad', ids.filter((x) => x.startsWith('head.pad') || x.startsWith('pad.move')));
+    // Bewegungsfelder nach „Gamepad · Gleiter“, nicht unter „Gamepad · Zu Fuß“
+    for (const a of ['pad.moveForward', 'pad.moveBack', 'pad.moveLeft', 'pad.moveRight']) {
+      expect(at(a), a).toBeGreaterThan(at('head.pad.glider'));
+      expect(at(a), a).toBeLessThan(at('head.pad.view'));
+    }
+    const label = (await page.locator('#settings .st-row[data-id="pad.moveLeft"] .st-label').first().innerText()).trim();
     const left = (await page.locator('#settings .st-row[data-id="pad.moveLeft"] .st-key').first().innerText()).trim();
-    const head = (await page.locator('#settings .st-row[data-id="head.pad.foot"]').innerText()).trim();
-    log('QA6-13 Gamepad-Zeile Links / Überschrift', { left, head });
+    log('QA6-13 Gamepad-Zeile Kurve links', { label, left });
+    expect(label).toBe('Kurve links');
+    // R17: Springen auf LB meldet keinen Konflikt mit „Links“ (zu Fuß wirkt LB nicht als Bewegung)
+    const j = await call(page, 'rebind', 'jump', 0, 'Pad4', false, 'pad');
+    log('QA6-13 rebind jump → Pad4 (ohne Tauschen)', j);
+    expect(j).toMatchObject({ ok: true });
+    await call(page, 'resetSettings');
+    // Schub + auf Steuerkreuz ↑: echter Konflikt mit Zeitlupe (Überall) → Tauschen; im Gleiter gibt ↑ Schub
     const r = await call(page, 'rebind', 'moveForward', 0, 'Pad12', true, 'pad');
     log('QA6-13 rebind moveForward → Pad12 (Tauschen)', r);
-    expect(r).toMatchObject({ ok: true });
+    expect(r).toMatchObject({ ok: true, swapped: 'timeSlow' });
     await padTap(page, 1); await padTap(page, 9);
     expect((await st(page)).paused).toBe(false);
-    const p0 = (await st(page)).player;
-    await padSet(page, { buttons: { 12: true } }); await adv(page, 40); await padSet(page, {}); await adv(page, 2);
-    const p1 = (await st(page)).player;
-    const moved = Math.hypot(p1.x - p0.x, p1.z - p0.z);
-    log('QA6-13 Weg mit Steuerkreuz ↑ (m)', +moved.toFixed(2));
-    expect(moved).toBeGreaterThan(1);
+    await launch(page);
+    await padSet(page, { buttons: { 12: true } }); await adv(page, 3);
+    const thr = (await st(page)).controls.glide.throttle;
+    await padSet(page, {}); await adv(page, 2);
+    log('QA6-13 Schub mit Steuerkreuz ↑ im Gleiter', thr);
+    expect(thr).toBeGreaterThan(0.5);
+    expect(errors).toEqual([]);
+  });
+});
+
+test.describe('Nachbesserung M6 – Gamepad: Trennen, Eingabe in der Pause, Trigger-Hysterese (Review R2, R4, R11)', () => {
+  test('R2 Blick-Stick nach dem Trennen 0; R11 Trigger um 0,3 ohne Mehrfach-Kanten; R4 Pad-Eingaben halten den Ton in der Pause wach', async ({ page }) => {
+    test.setTimeout(150_000);
+    await fakePad(page);
+    const errors = await boot(page);
+    await call(page, 'resetSettings');
+    // R2: rechter Stick ausgelenkt, dann getrennt (getGamepads liefert nur null)
+    await padSet(page, { axes: [0, 0, 0, 0.9] }); await adv(page, 2);
+    const y0 = (await st(page)).controls.look.y;
+    await page.evaluate(() => Object.defineProperty(navigator, 'getGamepads', { value: () => [null], configurable: true }));
+    await adv(page, 2);
+    const y1 = (await st(page)).controls.look.y;
+    log('R2 Blick y vor/nach Trennen', { y0, y1 });
+    expect(Math.abs(y0)).toBeGreaterThan(0);
+    expect(y1).toBe(0);
+    await page.evaluate(() => { const p = (window as any).__pad; Object.defineProperty(navigator, 'getGamepads', { value: () => [p], configurable: true }); });
+    // R11: RT pendelt 0,32 / 0,28 / 0,31 / 0,25 – nur eine Kante, Loslassen erst unter 0,2
+    const trig = (v: number) => page.evaluate((v) => { const p = (window as any).__pad; p.axes = [0, 0, 0, 0]; for (let i = 0; i < p.buttons.length; i++) p.buttons[i] = { pressed: false, touched: false, value: 0 }; p.buttons[7] = { pressed: v > 0.5, touched: v > 0, value: v }; }, v);
+    let downs = 0, was = false;
+    for (const v of [0.32, 0.28, 0.31, 0.25, 0.33, 0.21]) {
+      await trig(v); await adv(page, 1);
+      const on = ((await st(page)).controls.padDown as number[]).includes(7);
+      if (on && !was) downs++;
+      was = on;
+    }
+    expect(downs).toBe(1);
+    const held = (await st(page)).controls.padDown;
+    log('R11 Pad-Knöpfe gehalten nach Pendeln um 0,3', held);
+    expect(held).toContain(7);
+    await trig(0.15); await adv(page, 1);
+    expect((await st(page)).controls.padDown).not.toContain(7);
+    await trig(0);
+    // R4: Ton starten, Pause; 31 s nur Gamepad-Eingaben (Steuerkreuz alle 10 s) ⇒ Kontext läuft weiter
+    await tap(page, 'KeyP');
+    await page.click('#start-go');
+    await page.waitForFunction(() => (window as any).__driftholm.state().audio.ctxState === 'running', null, { timeout: 5_000 });
+    if (!(await st(page)).paused) await tap(page, 'KeyP');
+    expect((await st(page)).paused).toBe(true);
+    for (let i = 0; i < 4; i++) { await adv(page, 10 * 60); await padTap(page, 12); await padTap(page, 13); }
+    expect((await st(page)).audio.ctxState).toBe('running');
+    // ohne Eingabe: nach 30 s ruht der Ton
+    await adv(page, 31 * 60);
+    await page.waitForFunction(() => (window as any).__driftholm.state().audio.ctxState === 'suspended', null, { timeout: 3_000 });
+    // eine Pad-Eingabe weckt ihn wieder (Freischalten über das Gamepad)
+    await padSet(page, { axes: [0, 0, 0.9, 0] }); await adv(page, 2); await padSet(page, {}); await adv(page, 2);
+    await page.waitForFunction(() => (window as any).__driftholm.state().audio.ctxState === 'running', null, { timeout: 3_000 });
     expect(errors).toEqual([]);
   });
 });

@@ -27,7 +27,7 @@ export class VoicePool {
   /** zuletzt verdrängter Platz (−1 = keiner) bzw. zusammengefasster Platz */
   victim = -1;
   merged = -1;
-  constructor(n = TUNING.audio.voices.pool) {
+  constructor(n: number = TUNING.audio.voices.pool) {
     this.slots = [];
     for (let i = 0; i < n; i++) this.slots.push({ end: 0, t0: -1, cls: 3, kind: '', level: 0, boost: 0, culled: false });
   }
@@ -75,8 +75,8 @@ export class VoicePool {
       if (cls > lowest) return DROP;
       pool = 'all';
     }
+    let v = -1;
     if (pool) {
-      let v = -1;
       for (let i = 0; i < S.length; i++) {
         const s = S[i];
         if (s.end <= now || s.culled || s.cls === 0) continue;
@@ -84,14 +84,17 @@ export class VoicePool {
         if (v < 0 || s.cls > S[v].cls || (s.cls === S[v].cls && s.level < S[v].level)) v = i;
       }
       if (v < 0) return DROP;
+    }
+    // Review R8: erst einen freien Platz suchen (das Opfer ausgenommen) – gibt es keinen, wird verworfen, ohne zu verdrängen
+    let free = -1;
+    for (let i = 0; i < S.length; i++) if (S[i].end <= now && i !== v) { free = i; break; }
+    if (free < 0) return DROP;
+    if (v >= 0) {
       const s = S[v];
       s.culled = true;
       s.end = Math.min(s.end, now + V.cullFade);
       this.victim = v;
     }
-    let free = -1;
-    for (let i = 0; i < S.length; i++) if (S[i].end <= now && i !== this.victim) { free = i; break; }
-    if (free < 0) return DROP;
     const f = S[free];
     f.end = now + dur; f.t0 = clock; f.cls = cls; f.kind = kind; f.level = level; f.boost = 0; f.culled = false;
     return free;

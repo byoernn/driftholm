@@ -84,18 +84,17 @@ export function slotsOf(ov: Overrides, dev: Device, a: Action): string[] {
   return out;
 }
 
-export function sharesContext(a: Action, b: Action): boolean {
-  const ca = CONTEXTS[a], cb = CONTEXTS[b];
-  if (!ca || !cb) return false;
-  for (const x of ca) for (const y of cb) {
-    if (x === y) return true;
-    if ((x === 'all' && y !== 'menu') || (y === 'all' && x !== 'menu')) return true;
-  }
-  return false;
+/**
+ * Kontexte einer Aktion je Gerät. QA M6 F6/Review R17: Am Gamepad wirken die Bewegungsaktionen nur im Gleiter (zu Fuß ist der
+ * Stick die Achse) – ihre Pad-Codes zählen deshalb nur zum Kontext „Gleiter“ (keine falschen Konflikte mit Zu-Fuß-Aktionen).
+ */
+const PAD_GLIDER_ONLY: ReadonlySet<Action> = new Set<Action>(['moveForward', 'moveBack', 'moveLeft', 'moveRight']);
+const GLIDER_CTX: readonly BindContext[] = ['glider'];
+export function contextsOf(dev: Device, a: Action): readonly BindContext[] | undefined {
+  return dev === 'pad' && PAD_GLIDER_ONLY.has(a) ? GLIDER_CTX : CONTEXTS[a];
 }
-/** gemeinsamer Kontext (für den Konflikttext) */
-export function sharedContext(a: Action, b: Action): BindContext | null {
-  const ca = CONTEXTS[a], cb = CONTEXTS[b];
+
+function ctxPair(ca: readonly BindContext[] | undefined, cb: readonly BindContext[] | undefined): BindContext | null {
   if (!ca || !cb) return null;
   for (const x of ca) for (const y of cb) {
     if (x === y) return x;
@@ -104,11 +103,25 @@ export function sharedContext(a: Action, b: Action): BindContext | null {
   }
   return null;
 }
+/** Teilen a und b einen Kontext (je Gerät; ohne Gerät: Tastatur-Kontexte) */
+export function sharesContext(a: Action, b: Action, dev: Device = 'kb'): boolean { return ctxPair(contextsOf(dev, a), contextsOf(dev, b)) !== null; }
+/** gemeinsamer Kontext (für den Konflikttext) */
+export function sharedContext(a: Action, b: Action, dev: Device = 'kb'): BindContext | null { return ctxPair(contextsOf(dev, a), contextsOf(dev, b)); }
 
 const ALL_ACTIONS = Object.keys(DEFAULT_KEYS) as Action[];
-const PARTNERS = new Map<Action, Action[]>();
-for (const a of ALL_ACTIONS) PARTNERS.set(a, ALL_ACTIONS.filter((b) => b !== a && sharesContext(a, b)));
-export const partnersOf = (a: Action): readonly Action[] => PARTNERS.get(a) ?? [];
+const PARTNERS: Record<Device, Map<Action, Action[]>> = { kb: new Map(), pad: new Map() };
+for (const dev of ['kb', 'pad'] as const) {
+  for (const a of ALL_ACTIONS) PARTNERS[dev].set(a, ALL_ACTIONS.filter((b) => b !== a && sharesContext(a, b, dev)));
+}
+export const partnersOf = (a: Action, dev: Device = 'kb'): readonly Action[] => PARTNERS[dev].get(a) ?? [];
+
+/** Menü-Gruppen je Gerät: am Gamepad stehen die Bewegungsfelder unter „Gleiter“ (dort wirken sie: Schub/Rollen) */
+const PAD_GROUPS: readonly { ctx: BindContext; actions: readonly Action[] }[] = BIND_GROUPS.map((g) => ({
+  ctx: g.ctx,
+  actions: g.ctx === 'foot' ? g.actions.filter((a) => !PAD_GLIDER_ONLY.has(a))
+    : g.ctx === 'glider' ? [...BIND_GROUPS[0].actions.filter((a) => PAD_GLIDER_ONLY.has(a)), ...g.actions] : g.actions,
+}));
+export const bindGroupsFor = (dev: Device) => (dev === 'pad' ? PAD_GROUPS : BIND_GROUPS);
 
 /** Wirksame Codes einer Aktion: belegte Felder + Standard-Zugaben, die kein Kontext-Partner in einem Feld trägt */
 export function effective(ov: Overrides, dev: Device, a: Action): string[] {
@@ -118,19 +131,25 @@ export function effective(ov: Overrides, dev: Device, a: Action): string[] {
   for (const c of ex) {
     if (out.includes(c)) continue;
     let taken = false;
-    for (const b of partnersOf(a)) if (slotsOf(ov, dev, b).includes(c)) { taken = true; break; }
+    for (const b of partnersOf(a, dev)) if (slotsOf(ov, dev, b).includes(c)) { taken = true; break; }
     if (!taken) out.push(c);
   }
   return out;
 }
 
 export interface Conflict { action: Action; context: BindContext; fixed: boolean }
-/** Wer trägt code schon in einem Kontext, den a teilt? */
-export function findConflict(ov: Overrides, dev: Device, a: Action, code: string): Conflict | null {
-  for (const b of partnersOf(a)) {
-    if (effective(ov, dev, b).includes(code)) return { action: b, context: sharedContext(a, b)!, fixed: FIXED.has(b) || !isBindable(b) };
+/** Alle Aktionen, die code schon in einem Kontext tragen, den a teilt (feste zuerst) */
+export function findConflicts(ov: Overrides, dev: Device, a: Action, code: string): Conflict[] {
+  const out: Conflict[] = [];
+  for (const b of partnersOf(a, dev)) {
+    if (effective(ov, dev, b).includes(code)) out.push({ action: b, context: sharedContext(a, b, dev)!, fixed: FIXED.has(b) || !isBindable(b) });
   }
-  return null;
+  out.sort((x, y) => Number(y.fixed) - Number(x.fixed));
+  return out;
+}
+/** Erster Konfliktpartner (feste zuerst) – null, wenn frei */
+export function findConflict(ov: Overrides, dev: Device, a: Action, code: string): Conflict | null {
+  return findConflicts(ov, dev, a, code)[0] ?? null;
 }
 
 function store(ov: Overrides, dev: Device, a: Action, slots: string[]) {
@@ -144,14 +163,23 @@ function store(ov: Overrides, dev: Device, a: Action, slots: string[]) {
 }
 
 export type RebindResult =
-  | { ok: true; swapped?: Action }
-  | { ok: false; reason: 'reserved' | 'invalid' | 'fixed' | 'conflict'; conflict?: Conflict };
+  | { ok: true; swapped?: Action; swappedAll?: Action[] }
+  | { ok: false; reason: 'reserved' | 'invalid' | 'fixed' | 'conflict'; conflict?: Conflict; conflicts?: Conflict[] };
+
+function restore(ov: Overrides, snap: Overrides) {
+  for (const k of Object.keys(ov.keys)) delete ov.keys[k];
+  for (const k of Object.keys(ov.pad)) delete ov.pad[k];
+  for (const [k, v] of Object.entries(snap.keys)) ov.keys[k] = v.slice();
+  Object.assign(ov.pad, snap.pad);
+}
 
 /**
- * Feld `slot` der Aktion a auf code setzen. Konflikt (gleicher Code in einer Aktion mit gemeinsamem Kontext):
- * ohne swap → { ok: false, reason: 'conflict' } und nichts ändert sich; mit swap → die andere Aktion bekommt an dieser Stelle den
- * bisherigen Code dieses Felds (leer, wenn es keinen gab – oder wenn der alte Code dort selbst kollidieren würde).
- * Feste Aktionen sind nie Tauschpartner. code '' leert das Feld.
+ * Feld `slot` der Aktion a auf code setzen. Konflikt (gleicher Code in Aktionen mit gemeinsamem Kontext – in **allen** Kontexten
+ * von a, QA M6 F1): ohne swap → { ok: false, reason: 'conflict', conflicts } und nichts ändert sich; mit swap → **jeder** Partner
+ * gibt den Code ab und bekommt an dieser Stelle den bisherigen Code dieses Felds (leer, wenn es keinen gab oder wenn der alte Code
+ * dort selbst kollidieren würde). Trägt ein fester Partner den Code, wird abgelehnt ('fixed') – feste Aktionen sind nie verletzbar.
+ * Danach gilt die Invariante „keine Doppelbelegung je Kontext“ (allConflicts leer); sonst wird nichts geändert.
+ * code '' leert das Feld.
  */
 export function rebind(ov: Overrides, dev: Device, a: Action, slot: number, code: string, swap = false): RebindResult {
   if (!isBindable(a) || slot < 0 || slot >= SLOTS[dev]) return { ok: false, reason: 'invalid' };
@@ -160,31 +188,49 @@ export function rebind(ov: Overrides, dev: Device, a: Action, slot: number, code
   const mine = slotsOf(ov, dev, a);
   const old = mine[slot];
   if (old === code) return { ok: true };
-  const c = code === '' ? null : findConflict(ov, dev, a, code);
-  if (c && c.fixed) return { ok: false, reason: 'fixed', conflict: c };
-  if (c && !swap) return { ok: false, reason: 'conflict', conflict: c };
+  const cs = code === '' ? [] : findConflicts(ov, dev, a, code);
+  const fixed = cs.find((c) => c.fixed);
+  if (fixed) return { ok: false, reason: 'fixed', conflict: fixed, conflicts: cs };
+  if (cs.length && !swap) return { ok: false, reason: 'conflict', conflict: cs[0], conflicts: cs };
+  const snap: Overrides = { keys: Object.fromEntries(Object.entries(ov.keys).map(([k, v]) => [k, v.slice()])), pad: { ...ov.pad } };
   // Steht der Code schon im anderen eigenen Feld, tauschen die beiden Felder
   const other = mine.indexOf(code);
   mine[slot] = code;
   if (code !== '' && other >= 0 && other !== slot) mine[other] = old;
   store(ov, dev, a, mine);
-  if (!c) return { ok: true };
-  const b = c.action;
-  const theirs = slotsOf(ov, dev, b);
-  let i = theirs.indexOf(code);
-  if (i < 0) {
+  const swapped: Action[] = [];
+  for (const c of cs) {
+    const b = c.action;
+    swapped.push(b);
+    const theirs = slotsOf(ov, dev, b);
+    const i = theirs.indexOf(code);
     // Code war eine Zugabe von b: sie fällt durch das belegte Feld von selbst weg
-    return { ok: true, swapped: b };
-  }
-  theirs[i] = old;
-  store(ov, dev, b, theirs);
-  if (old !== '' && findConflict(ov, dev, b, old)?.action !== undefined) {
-    // der alte Code würde bei b neu kollidieren → Feld leer lassen
-    i = theirs.indexOf(old);
+    if (i < 0) continue;
     theirs[i] = '';
     store(ov, dev, b, theirs);
+    // alten Code nur geben, wenn er bei b nirgends kollidiert (sonst bleibt das Feld leer)
+    if (old !== '' && !theirs.includes(old) && !findConflicts(ov, dev, b, old).length) {
+      theirs[i] = old;
+      store(ov, dev, b, theirs);
+    }
   }
-  return { ok: true, swapped: b };
+  // Invariante: keine Doppelbelegung je Kontext. Reste (sollte nicht vorkommen) verliert der Partner, nie a oder eine feste Aktion.
+  for (let guard = 0; guard < 16; guard++) {
+    const rest = allConflicts(ov, dev);
+    if (!rest.length) break;
+    const { a: x, b: y, code: k } = rest[0];
+    const loser = x === a || !isBindable(x) ? y : x;
+    const t = slotsOf(ov, dev, loser);
+    const j = t.indexOf(k);
+    if (!isBindable(loser) || j < 0) break;
+    t[j] = '';
+    store(ov, dev, loser, t);
+  }
+  if (allConflicts(ov, dev).length) {
+    restore(ov, snap);
+    return { ok: false, reason: 'conflict', conflict: cs[0], conflicts: cs };
+  }
+  return swapped.length ? { ok: true, swapped: swapped[0], swappedAll: swapped } : { ok: true };
 }
 
 /** Alle Konflikte (Paare) – Prüfung der Standardbelegung (Unit) und nach dem Laden */
@@ -193,7 +239,7 @@ export function allConflicts(ov: Overrides, dev: Device, includeFixedPairs = fal
   for (let i = 0; i < ALL_ACTIONS.length; i++) {
     const a = ALL_ACTIONS[i];
     const ea = effective(ov, dev, a);
-    for (const b of partnersOf(a)) {
+    for (const b of partnersOf(a, dev)) {
       if (ALL_ACTIONS.indexOf(b) <= i) continue;
       if (!includeFixedPairs && !isBindable(a) && !isBindable(b)) continue;
       const eb = effective(ov, dev, b);
@@ -217,13 +263,13 @@ export function hardenBindings(rawKeys: unknown, rawPad: unknown): Overrides {
     // Codes fester Kontext-Partner fallen weg
     for (let i = 0; i < slots.length; i++) {
       const c = slots[i];
-      if (c && partnersOf(a).some((b) => !isBindable(b) && effective(ov, dev, b).includes(c))) slots[i] = '';
+      if (c && partnersOf(a, dev).some((b) => !isBindable(b) && effective(ov, dev, b).includes(c))) slots[i] = '';
     }
     store(ov, dev, a, slots);
     prio.set(dev + a, ++n);
     for (const c of slots) {
       if (!c) continue;
-      for (const b of partnersOf(a)) {
+      for (const b of partnersOf(a, dev)) {
         if (!isBindable(b) || !slotsOf(ov, dev, b).includes(c)) continue;
         // spätere Belegung gewinnt: b fällt auf den Standard, kollidiert der auch → Feld leer
         if (dev === 'pad') delete ov.pad[b]; else delete ov.keys[b];

@@ -4,7 +4,7 @@ import { DEFAULT_KEYS, type Action } from '../../src/input/actions';
 import {
   BINDABLE, CONTEXTS, FIXED, allConflicts, buildKeyMap, effective, findConflict, hardenBindings, rebind, sharesContext, slotsOf, type Overrides,
 } from '../../src/input/bindings';
-import { padFamilyFromId, resolveFamily, padLabel, kbLabel } from '../../src/input/glyphs';
+import { padFamilyFromId, resolveFamily, padLabel, kbLabel, setKeyboardLocale } from '../../src/input/glyphs';
 
 const fresh = (): Overrides => ({ keys: {}, pad: {} });
 
@@ -40,9 +40,9 @@ describe('Belegen (E3, E4)', () => {
   it('E3: interact auf Space ⇒ Konflikt mit jump (Zu Fuß); ohne Tauschen keine Änderung; Tauschen ⇒ jump = KeyE', () => {
     const ov = fresh();
     const r = rebind(ov, 'kb', 'interact', 0, 'Space');
-    expect(r).toEqual({ ok: false, reason: 'conflict', conflict: { action: 'jump', context: 'foot', fixed: false } });
+    expect(r).toMatchObject({ ok: false, reason: 'conflict', conflict: { action: 'jump', context: 'foot', fixed: false } });
     expect(ov).toEqual(fresh());
-    expect(rebind(ov, 'kb', 'interact', 0, 'Space', true)).toEqual({ ok: true, swapped: 'jump' });
+    expect(rebind(ov, 'kb', 'interact', 0, 'Space', true)).toMatchObject({ ok: true, swapped: 'jump' });
     expect(slotsOf(ov, 'kb', 'interact')[0]).toBe('Space');
     expect(slotsOf(ov, 'kb', 'jump')[0]).toBe('KeyE');
     expect(allConflicts(ov, 'kb')).toEqual([]);
@@ -60,9 +60,9 @@ describe('Belegen (E3, E4)', () => {
   });
   it('Gamepad: jump auf X ⇒ Konflikt buildView ⇒ Tauschen ⇒ buildView = A; Standard zurück ⇒ nichts gespeichert', () => {
     const ov = fresh();
-    expect(rebind(ov, 'pad', 'jump', 0, 'Pad2', true)).toEqual({ ok: true, swapped: 'buildView' });
+    expect(rebind(ov, 'pad', 'jump', 0, 'Pad2', true)).toMatchObject({ ok: true, swapped: 'buildView' });
     expect(ov.pad).toEqual({ jump: 'Pad2', buildView: 'Pad0' });
-    expect(rebind(ov, 'pad', 'jump', 0, 'Pad0', true)).toEqual({ ok: true, swapped: 'buildView' });
+    expect(rebind(ov, 'pad', 'jump', 0, 'Pad0', true)).toMatchObject({ ok: true, swapped: 'buildView' });
     expect(ov.pad).toEqual({});
   });
   it('Zugaben: Rad ↑ gehört viewPrev, solange kein Partner es in einem Feld trägt', () => {
@@ -121,6 +121,14 @@ describe('Glyphen (R4)', () => {
     expect(padLabel('Pad0', 'ps', true)).toContain('pg-s');
     for (const f of ['ps', 'nintendo', 'neutral'] as const) for (let i = 0; i < 4; i++) expect(padLabel(`Pad${i}`, f, false)).not.toMatch(/[✕○□△]/);
     expect(kbLabel('Space')).toBe('Leertaste');
+    // QA M6 F7: ohne Layout-API QWERTZ nur bei deutscher Sprache
+    setKeyboardLocale('en-US');
+    expect(kbLabel('KeyZ')).toBe('Z');
+    expect(kbLabel('Semicolon')).toBe(';');
+    setKeyboardLocale('de-AT');
+    expect(kbLabel('KeyZ')).toBe('Y');
+    expect(kbLabel('Semicolon')).toBe('Ö');
+    setKeyboardLocale('de');
     expect(kbLabel('KeyE')).toBe('E');
   });
 });

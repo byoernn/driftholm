@@ -43,14 +43,15 @@ test.describe('M6 Stufe 4 – Effekte', () => {
     // Feuerball + kalte Glut + Trümmer (Klasse 2) und Rauch (Klasse 0)
     expect(f.byPri[2]).toBe(TUNING.combat.burstBomber + TUNING.combat.fx.killCold.bomber + FX.debris.bomber);
     expect(f.byPri[0]).toBe(FX.smoke.n);
-    // Blitz 80 ms, Rauch lebt ≈ 2 s
+    // Blitz flash.time s, Rauch lebt ≈ smoke.life s
     await advQ(page, Math.ceil(FX.flash.time * 60) + 1);
     expect((await fx(page)).flashes).toBe(0);
     await advQ(page, 60);
     f = await fx(page);
     expect(f.byPri[2]).toBe(0);
     expect(f.byPri[0]).toBeGreaterThan(0);
-    await advQ(page, 90);
+    // Rauch lebt höchstens smoke.life × 1,2 (Zufall 0,8–1,2)
+    await advQ(page, Math.ceil(FX.smoke.life * 1.2 * 60) - 60 - Math.ceil(FX.flash.time * 60) + 1);
     expect((await fx(page)).particles).toBe(0);
     // R7: Blitze dämpfen
     await call(page, 'setSetting', 'comfort.dimFlashes', true);

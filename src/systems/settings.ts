@@ -204,6 +204,8 @@ export class SettingsStore {
       }
       return (this.loadState = 'none');
     }
+    // Review R18: liegt der neue Stand vor, ist der alte Schlüssel bedeutungslos – aufräumen
+    try { st.removeItem(S.legacyInvertKey); } catch { /* egal */ }
     let raw: unknown;
     try { raw = JSON.parse(text); } catch { raw = undefined; }
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
@@ -277,6 +279,8 @@ export class SettingsStore {
       this.warn('Driftholm: Einstellungen zu groß – Belegungen verworfen.');
       this.s.controls.keys = {}; this.s.controls.pad = {};
       text = JSON.stringify(this.s);
+      // Review R10: Eingabe und Menü übernehmen den verworfenen Stand sofort (nicht erst nach dem Neuladen)
+      this.onChange('controls.bindings');
     }
     return text;
   }

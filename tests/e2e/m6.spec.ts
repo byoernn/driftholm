@@ -258,6 +258,8 @@ test.describe('M6 Stufe 1 – Grafik (Pixelverhältnis 2)', () => {
     log('E10 Auto (Desktop WebGL2)', g);
     expect(g).toMatchObject({ quality: 'auto', preset: 'mid', scale: 0.8, shadow: 1024, castShadow: true, shadowMapSize: 1024, fx: 0.75, fpsCap: 0 });
     expect(g.pixelRatio).toBeCloseTo(1.6, 6);
+    // Review R16: wirksame Textur der Schattenkarte (nicht nur die Eigenschaft)
+    expect(g.shadowMapTex).toBe(1024);
     // Niedrig: 0,6 × Obergrenze, Schatten erst beim Schließen aus
     await call(page, 'settingsOpen', 'graphics');
     await call(page, 'setSetting', 'graphics.quality', 'low');
@@ -278,6 +280,13 @@ test.describe('M6 Stufe 1 – Grafik (Pixelverhältnis 2)', () => {
     g = (await st(page)).graphics;
     expect(g).toMatchObject({ shadow: 2048, castShadow: true, shadowMapSize: 2048 });
     expect(g.pixelRatio).toBeCloseTo(2, 6);
+    // Hoch → Niedrig → Hoch: die wirksame Schattenkarte folgt (Review R16)
+    expect(g.shadowMapTex).toBe(2048);
+    await call(page, 'setSetting', 'graphics.shadow', 1024);
+    await adv(page, 2);
+    expect((await st(page)).graphics.shadowMapTex).toBe(1024);
+    await call(page, 'setSetting', 'graphics.quality', 'high');
+    await adv(page, 2);
     // Einzelwert → Eigene
     await call(page, 'setSetting', 'graphics.scale', 70);
     expect((await st(page)).graphics).toMatchObject({ quality: 'custom', scale: 0.7 });

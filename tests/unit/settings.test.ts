@@ -2,6 +2,7 @@
  * M6 Stufe 1 – Einstellungen (docs/specs/M6-klang-einstellungen.md 11.2, 21.1): Standardwerte, Migration der alten
  * Gleiter-Invertierung, Härtung (E6, 20 manipulierte Stände), Belegung nur als Abweichung, Größe ≤ 4 KB, Stufenlogik.
  */
+import { BINDABLE } from '../../src/input/bindings';
 import { describe, expect, it } from 'vitest';
 import { TUNING } from '../../src/config/tuning';
 import { FIELDS, SettingsStore, defaultSettings, hardenSettings, stepValue, type SettingsEnv } from '../../src/systems/settings';
@@ -119,6 +120,23 @@ describe('M6 Einstellungen – Speichern', () => {
     const st = new SettingsStore(new Mem(), desk);
     st.s = hardenSettings({ v: 1, controls: { keys: many } }, desk);
     expect(st.serialize().length).toBeLessThanOrEqual(S.maxBytes);
+  });
+  it('Review R10: schlimmster Fall (alle belegbaren Aktionen, 24-Zeichen-Codes, Gamepad) ⇒ ≤ 4 KB; Überlänge ⇒ verworfen und gemeldet', () => {
+    const keys: Record<string, string[]> = {}, pad: Record<string, string> = {};
+    BINDABLE.forEach((a, i) => { keys[a] = ['X'.repeat(21) + String(100 + 2 * i), 'Y'.repeat(21) + String(101 + 2 * i)]; pad[a] = 'Pad' + (i % 9); });
+    const st = new SettingsStore(new Mem(), desk);
+    st.s = hardenSettings({ v: 1, controls: { keys, pad } }, desk);
+    expect(Object.keys(st.s.controls.keys).length).toBe(BINDABLE.length);
+    const seen: string[] = [];
+    st.onChange = (p) => seen.push(p);
+    // gehärtete Höchstbelegung passt (≈ 3,2 KB) – nichts wird verworfen
+    expect(st.serialize().length).toBeLessThanOrEqual(S.maxBytes);
+    expect(seen).toEqual([]);
+    // ungehärtet zu groß ⇒ Belegungen verworfen und gemeldet
+    st.s.controls.keys.jump = ['A'.repeat(S.maxBytes)];
+    expect(st.serialize().length).toBeLessThanOrEqual(S.maxBytes);
+    expect(seen).toEqual(['controls.bindings']);
+    expect(st.s.controls.keys).toEqual({});
   });
   it('Reiter zurücksetzen betrifft nur seine Gruppen; alles zurücksetzen alle', () => {
     const st = new SettingsStore(new Mem(), desk); st.load();

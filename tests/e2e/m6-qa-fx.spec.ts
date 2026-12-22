@@ -15,6 +15,8 @@ const SHOTS = 'tests/e2e/screenshots';
 const strip = <T extends object>(d: T) => { const { defaultBrowserType: _d, ...rest } = d as T & { defaultBrowserType?: string }; void _d; return rest; };
 /** QA-Tuning-Vorschlag für TUNING.feedback.fx (docs/qa/M6.md, Abschnitt Effekte) */
 const PROPOSAL = { flash: { time: 0.14, gain: 2.4, swarmer: 4.5, bomber: 7, bomb: 5.5, air: 3.5 }, smoke: { n: 8, life: 2.4, size: 2.6, color: [0.2, 0.19, 0.2] } };
+/** Messkreis wie im QA-Bericht (Radius 1,6 × Bomber-Blitzgröße vor der Nachbesserung, 4,2 m) – Werte bleiben vergleichbar */
+const MEASURE_R = 4.2 * 1.6;
 const P7Q = { ...strip(devices['Pixel 7']), viewport: { width: 863, height: 360 }, screen: { width: 915, height: 412 } };
 
 type V3 = { x: number; y: number; z: number };
@@ -80,7 +82,6 @@ async function scene(browser: Browser) {
 
 test.describe('QA M6 – Lesbarkeit der Effekte (Pixel 7 quer)', () => {
   test('QA6-F1 Explosion vor Himmel und vor Gelände: sichtbare Fläche je Zeitpunkt (Blitz, Feuerball, Rauch), Ist gegen QA-Vorschlag', async ({ browser }) => {
-    test.fail(true, 'F4 (docs/qa/M6.md): Explosion vor hellem Himmel kaum sichtbar (≈ 2 % des Blitzkreises deutlich verändert)');
     test.setTimeout(240_000);
     const A = await scene(browser), B = await scene(browser);
     const cam0 = (await st(B.page)).camera, vp0 = B.page.viewportSize()!;
@@ -103,7 +104,7 @@ test.describe('QA M6 – Lesbarkeit der Effekte (Pixel 7 quer)', () => {
         {
           const cam = (await st(B.page)).camera, vp = B.page.viewportSize()!;
           const ra = await raw(A.page), rb = await raw(B.page), s = ra.w / vp.width;
-          const pr = project(cam, c.p, TUNING.feedback.fx.flash.bomber * 1.6, vp.width, vp.height);
+          const pr = project(cam, c.p, MEASURE_R, vp.width, vp.height);
           row['0F (ohne Effekt, Rauschen)'] = { ...diff(ra, rb, pr.x * s, pr.y * s, Math.max(40, pr.r * s)), at: [Math.round(pr.x), Math.round(pr.y)], rPx: Math.round(pr.r), depth: +pr.depth.toFixed(1) };
         }
         await call(B.page, 'fxTest', 'explosion', c.p.x, c.p.y, c.p.z);
@@ -115,7 +116,7 @@ test.describe('QA M6 – Lesbarkeit der Effekte (Pixel 7 quer)', () => {
           const vp = B.page.viewportSize()!;
           const ra = await raw(A.page), rb = await raw(B.page);
           const s = ra.w / vp.width;
-          const pr = project(cam, c.p, TUNING.feedback.fx.flash.bomber * 1.6, vp.width, vp.height);
+          const pr = project(cam, c.p, MEASURE_R, vp.width, vp.height);
           const d = diff(ra, rb, pr.x * s, pr.y * s, Math.max(40, pr.r * s));
           row[`${f}F`] = d;
           if (f === 3 || f === 20) await sharp(rb.png).resize(900).jpeg({ quality: 70 }).toFile(`${SHOTS}/m6-qa-fx-${variant}-${c.name.replace(/[\s]/g, '')}-${f}F.jpg`);

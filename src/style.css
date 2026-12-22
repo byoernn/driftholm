@@ -609,6 +609,8 @@ body.left-handed .time-switch { left: auto; right: calc(66px + env(safe-area-ins
 body.left-handed.touch-mode #score-box { right: auto; left: calc(18px + env(safe-area-inset-left)); }
 body.left-handed.touch-mode #fps { right: auto; left: calc(18px + env(safe-area-inset-left)); }
 body.left-handed.touch-mode #prio { left: auto; right: calc(66px + env(safe-area-inset-right)); }
+/* QA M6 F5: Herz-Medaillon gespiegelt links neben der Energie (rechts liegt beim Linkshänder der Zeitschalter) */
+body.left-handed.touch-mode #heart-medal { left: auto; right: 100%; margin: 0 6px 0 0; }
 body.left-handed.touch-mode #drive { left: auto; right: calc(var(--drive-left, 14px) + env(safe-area-inset-right)); }
 body.left-handed.touch-mode #belt .belt-tab { left: auto; right: calc(100% + var(--belt-gap, 3px)); }
 body.left-handed.touch-mode #belt .belt-tab span { border-radius: 10px 0 0 10px; }
@@ -652,6 +654,7 @@ body.left-handed.touch-mode #belt .belt-tab span { border-radius: 10px 0 0 10px;
   body.touch-mode #fps { right: auto; left: calc(14px + env(safe-area-inset-left)); top: calc(136px + env(safe-area-inset-top)); }
   body.touch-mode #belt { top: calc(var(--belt-top-portrait, 112px) + env(safe-area-inset-top)); }
   body.left-handed.touch-mode #energy { right: auto; left: calc(14px + env(safe-area-inset-left)); }
+  body.left-handed.touch-mode #heart-medal { right: auto; left: 100%; margin: 0 0 0 6px; }
   body.left-handed.touch-mode #score-box, body.left-handed.touch-mode #fps { left: auto; right: calc(14px + env(safe-area-inset-right)); }
   /* M6 Stufe 4: aufgeklappte Vorrang-Liste und Warnzeile neben den Vorrang-Knöpfen statt darunter (sonst über Gürtel und Treffern) */
   body.touch-mode #prio .plist { top: -12px; left: 100%; margin: 0 0 0 6px; padding: 2px 6px; }

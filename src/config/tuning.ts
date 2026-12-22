@@ -736,7 +736,9 @@ export const TUNING = {
      * +gustDb und heller (gustBright Hz); steigt wind(t) um gustRise je s, kommt die nächste Böe sofort.
      */
     wind: { edgeDist: 6, edgeBand: [1100, 1600] as readonly number[], edgeQ: 8, edgeGain: 0.07, heightFull: 25, heightGain: 0.1, fallFull: 30,
-      gustEvery: [6, 14] as readonly number[], gustLen: [1.5, 3] as readonly number[], gustDb: 3, gustBright: 300, gustRise: 0.02, flightShare: 0.5 },
+      gustEvery: [6, 14] as readonly number[], gustLen: [1.5, 3] as readonly number[], gustDb: 3, gustBright: 300, gustRise: 0.02, flightShare: 0.5,
+      /** Lee-Schicht: Startpegel, Bandpass-Mitte (Hz) = leeHz + leeHzWind · Wind + leeHzFlight · Fahrtwind; Höhen-Schicht Hochpass (Hz) */
+      leeStart: 0.16, leeHz: 360, leeHzWind: 200, leeHzFlight: 700, heightHp: 1800 },
     /** Streuklänge (Taue, Segel, Vogel, Windspiel): je every s einer, nie derselbe zweimal; im Kampf aus */
     scatter: { every: [8, 20] as readonly number[], gain: 0.5 },
     /** Ducking (7.2): dB, Anstieg in / Rückkehr out (s). impact: Herzstein-Treffer, Explosion näher als dist m */
@@ -764,7 +766,9 @@ export const TUNING = {
     /** Schleifen unter quietDb werden nach quietAfter s abgetrennt (Akku) */
     quietDb: -60, quietAfter: 0.5,
     /** Pegel der Gegner-Schleifen je zweiter Stimme und Schwarm-Teppich je weiterem Gegner (Anteil, höchstens carpetMax) */
-    enemyLoops: { second: 0.7, carpetPer: 0.08, carpetMax: 0.5 },
+    enemyLoops: { second: 0.7, carpetPer: 0.08, carpetMax: 0.5, swarmGain: 0.05, bomberGain: 0.16 },
+    /** Schleifen-Pegel: Jetpack-Düse, Generator-Summen (× Nähe); Sprung-Klang ab dieser Steiggeschwindigkeit (m/s) beim Abheben */
+    jetGain: 0.35, humGain: 0.05, jumpVy: 0.5,
   },
   /**
    * M6 6 (Stufe 3): Musik – prozedural aus gebackenen Instrumenten. Grundton D (root Hz = D4), Drift D-Dorisch, Sturm D-Äolisch;
@@ -1580,8 +1584,8 @@ export const TUNING = {
     curves: { linear: 1, standard: 1.6, fine: 2.2 },
     /** Turm: unter below Auslenkung × mul (präzises Nachführen), darüber stetig zur Kurve zurück */
     turretFine: { below: 0.4, mul: 0.6 },
-    /** fire/aim (Pad6/Pad7) gelten ab button.value ≥ trigger */
-    trigger: 0.3, triggerButtons: [6, 7] as readonly number[],
+    /** fire/aim (Pad6/Pad7) gelten ab button.value ≥ trigger; losgelassen erst unter triggerRelease (Hysterese, Review R11) */
+    trigger: 0.3, triggerRelease: 0.2, triggerButtons: [6, 7] as readonly number[],
   },
   /** M6 10.4: Grafikstufen. scale = Anteil von maxPixelRatio(Touch), shadow = Kantenlänge der Schattenkarte (0 = aus), fx = Effektdichte */
   graphics: {
@@ -1624,19 +1628,39 @@ export const TUNING = {
       nearCull: 2,
       /** Trefferfunken je Waffe: Turm Messing-Gelb, Gleiter Weiß-Gold; Feind-Einschläge kalt */
       sparkTurret: [1, 0.78, 0.3] as readonly number[], sparkGlider: [1, 0.95, 0.78] as readonly number[], sparkCold: [0.6, 1, 0.94] as readonly number[],
-      /** Explosion Schicht 1: Lichtblitz (Kugel, additiv), time s, Größe m je Ursache, Pool */
-      flash: { time: 0.08, pool: 8, color: '#ffbf6a', gain: 1.6, swarmer: 2.6, bomber: 4.2, bomb: 3.2, air: 2 },
-      /** Schicht 3: langsamer Rauch (n je Explosion, Leben s, Steigen m/s, Größe m, Farbe) */
-      smoke: { n: 6, life: 2, rise: 1.6, speed: 1.5, size: 1.4, color: [0.44, 0.45, 0.48] as readonly number[] },
-      /** kalt-schiefe Trümmer (Feindfarben) je Abschuss */
-      debris: { swarmer: 3, bomber: 6, speed: 9 },
+      /**
+       * Explosion Schicht 1: Lichtblitz (zur Kamera gedrehte Scheibe, additiv, ohne Tonemapping), time s, Größe m je Ursache, Pool.
+       * QA M6 F4 (Nachbesserung): länger, größer, heller (QA-Vorschlag). Helligkeit = min(1, k · gain) × „Blitze dämpfen“ (k = Restanteil);
+       * Radius = Größe × (radius[0] − radius[1] · k) – wächst beim Verblassen; Randverlauf der Textur: Deckkraft (1 − r)^edge.
+       */
+      flash: { time: 0.14, pool: 8, color: '#ffbf6a', gain: 2.4, swarmer: 4.5, bomber: 7, bomb: 5.5, air: 3.5, radius: [1, 0.3] as readonly number[], edge: 1,
+        /**
+         * deckender Feuerkern (normal gemischt, gesättigt – hebt sich auch vor hellem Himmel ab): Radius = Größe × core × √k,
+         * Deckkraft coreOpacity (× „Blitze dämpfen“), weicher Rand coreSoft (Anteil des Radius), Farbe Anfang → Ende
+         */
+        core: 0.5, coreOpacity: 0.9, coreSoft: 0.45, coreColor: '#ff8f1f', coreColorEnd: '#b8361a' },
+      /**
+       * Schicht 2: Feuerball – Partikel `fire` ohne Tonemapping (Orange bleibt Orange), Größe m = size[0] + Zufall · size[1] (F4: × 2).
+       * Farbe linear = color + Zufall · colorVar (ohne Tonemapping ergibt das Orange bis Gelb-Orange statt Creme)
+       */
+      fire: { size: [1.8, 1.8] as readonly number[], color: [1, 0.25, 0.03] as readonly number[], colorVar: [0, 0.4, 0.07] as readonly number[] },
+      /**
+       * Schicht 3: langsamer Rauch (n je Explosion, Leben s, Steigen m/s, Größe m, Farbe). F4: dunkel statt himmelsgrau (hebt sich vom
+       * Himmel ab), größer, länger. drag = Abbremsen seitlich (1/s); Größe über die Lebenszeit grow[0] + grow[1] · (1 − k)
+       */
+      smoke: { n: 8, life: 2.4, rise: 1.6, speed: 1.5, size: 2.6, color: [0.2, 0.19, 0.2] as readonly number[], drag: 1.2, grow: [0.5, 0.8] as readonly number[] },
+      /** kalt-schiefe Trümmer (Feindfarben) je Abschuss; Farben (zwei Töne) */
+      debris: { swarmer: 3, bomber: 6, speed: 9, colorA: [0.23, 0.29, 0.36] as readonly number[], colorB: [0.37, 0.44, 0.53] as readonly number[] },
       /** Schild: Sechseck-Raster flackert lokal (s, Größe m, Flacker-Hz, Pool) */
       shieldHex: { time: 0.25, size: 1.5, hz: 24, pool: 6, color: '#ffe2a0' },
       /** „Kuppel fällt“: Scherben je Kuppel, s, Größe m, Tempo m/s, Pool */
-      shards: { n: 12, time: 0.6, size: 1.3, speed: 3.5, pool: 24, color: '#ffe7b8' },
+      shards: { n: 12, time: 0.6, size: 1.3, speed: 3.5, pool: 24, color: '#ffe7b8', gravityMul: 0.3 },
       /** Bau: Staub-Puff am Sockelrand (spread m) bei Baubeginn (Erdfarben), Messing-Funken + Ring am Boden bei Fertigstellung */
-      buildDust: { n: 8, speed: 3, up: 0.2, size: 2.2, spread: 1.6 },
-      buildDone: { sparks: 10, speed: 5, up: 1.2, ringTime: 0.5, ringSize: 6, color: '#e6b84a' },
+      buildDust: { n: 8, speed: 3, up: 0.2, size: 2.2, spread: 1.6, color: [0.5, 0.4, 0.28] as readonly number[], colorVar: [0.12, 0.1, 0.08] as readonly number[] },
+      /** ringLift: Messing-Ring so weit über der Sockel-Oberkante (m) */
+      buildDone: { sparks: 10, speed: 5, up: 1.2, ringTime: 0.5, ringSize: 6, color: '#e6b84a', ringLift: 0.08 },
+      /** Schild-Treffer: Zielpunkt auf der Kuppelhülle – Anhebung der Richtung (Anteil der Kuppelhöhe), damit Ring/Raster oben sitzen */
+      shieldAim: 0.6,
       /** Bomben-Bodenkreis: ab lead s vor dem Einschlag, Radius = enemies.bomb.falloffRadius (Schadensbereich), Puls-Hz, Anhebung über Boden m */
       bombWarn: { lead: 1.5, pulseHz: 5, lift: 0.15, color: '#c8452f', bright: '#ee5a3c', opacity: 0.85 },
     },

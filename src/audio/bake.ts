@@ -44,7 +44,10 @@ export function noise(k: Kit, d: number, dur: number, type: BiquadFilterType, f0
   f.frequency.setValueAtTime(f0 * k.p, t); f.frequency.exponentialRampToValueAtTime(Math.max(20, f1 * k.p), t + dur);
   if (attack > 0) { g.gain.setValueAtTime(0.0001, t); g.gain.linearRampToValueAtTime(gain, t + attack); } else g.gain.setValueAtTime(gain, t);
   g.gain.exponentialRampToValueAtTime(0.0008, t + dur);
-  n.connect(f).connect(g).connect(out); n.start(t, k.r() * 1.5); n.stop(t + dur + 0.02);
+  // Review R6: Versatz nur so weit, dass der Puffer bis zum Ende reicht; längere Klänge laufen in Schleife (nichts abgeschnitten)
+  const room = k.z.duration - dur - 0.03;
+  if (room <= 0) n.loop = true;
+  n.connect(f).connect(g).connect(out); n.start(t, k.r() * Math.max(0, room)); n.stop(t + dur + 0.02);
   return f;
 }
 

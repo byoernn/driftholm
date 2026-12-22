@@ -6,7 +6,8 @@ import { describe, expect, it } from 'vitest';
 import { TUNING } from '../../src/config/tuning';
 import { rng } from '../../src/core/math';
 import { DROP, MERGE, VoicePool, duckTargets, pickVariant, type DuckIn, type DuckOut } from '../../src/audio/mix';
-import { Baker, R, bakeSeconds } from '../../src/audio/bake';
+import { Baker, R, bakeSeconds, noise, type Kit } from '../../src/audio/bake';
+import { Sfx } from '../../src/audio/audio';
 
 const V = TUNING.audio.voices;
 
@@ -142,10 +143,60 @@ describe('Ducking-Ziele (7.2–7.4, K4, K6)', () => {
     expect(duckTargets({ ...off, slow: true }, o).music).toBe(TUNING.audio.slowMusic.db);
     expect(duckTargets({ ...off, panel: true }, o).fx).toBe(D.panel.fxDb);
   });
-  it('Zeitlupe: Effekte 2200 Hz, Musik 1400 Hz, Tempo unverändert (K4)', () => {
-    expect(TUNING.time.slowLowpassHz).toBe(2200);
-    expect(TUNING.audio.slowMusic.lowpass).toBe(1400);
-    expect(TUNING.music.bpm).toBe(96);
+  it('Zeitlupe (K4, Verhalten über Sfx ohne Kontext): Filter gesetzt und wieder offen, Ducking „slow“, Musikraster unverändert', () => {
+    // Review R13: statt Konstanten-Vergleich das Verhalten prüfen
+    const a = new Sfx(), b = new Sfx();
+    const open0 = a.busState().filters;
+    a.setTimeStep('slow');
+    const f = a.busState().filters;
+    expect(f.fx).toBe(TUNING.time.slowLowpassHz);
+    expect(f.music).toBe(TUNING.audio.slowMusic.lowpass);
+    expect(f.fx).toBeLessThan(open0.fx);
+    expect(f.music).toBeLessThan(open0.music);
+    // Takte laufen in der Zeitlupe gleich schnell wie ohne (Raster nach Echtzeit)
+    for (let i = 0; i < 300; i++) { a.update(1 / 60); b.update(1 / 60); }
+    expect(a.busState().music.bar).toBeGreaterThan(0);
+    expect(a.busState().music.bar).toBe(b.busState().music.bar);
+    a.setTimeStep('normal');
+    expect(a.busState().filters).toEqual(open0);
+  });
+});
+
+describe('Stimmenpool: kein Verdrängen ohne freien Platz (Review R8)', () => {
+  it('Art-Grenze erreicht, aber kein freier Platz ⇒ neue Stimme verworfen, keine laufende Stimme verdrängt', () => {
+    const n = V.perKind.boom;
+    const p = new VoicePool(n + 1);
+    expect(p.alloc(0, 0, 'horn', 1, 10)).toBeGreaterThanOrEqual(0);
+    for (let i = 0; i < n; i++) expect(p.alloc(0.1 * (i + 1), 2, 'boom', 0.5 + 0.1 * i, 10)).toBeGreaterThanOrEqual(0);
+    const before = p.count(1);
+    expect(p.alloc(1, 2, 'boom', 1, 1)).toBe(DROP);
+    expect(p.victim).toBe(-1);
+    expect(p.count(1)).toBe(before);
+  });
+});
+
+describe('Rauschen (Review R6)', () => {
+  /** Kit mit 2-s-Rauschpuffer; merkt sich Startversatz und Schleife der Pufferquelle */
+  function kit(r: number) {
+    const got = { offset: -1, loop: false };
+    const param = () => ({ value: 0, setValueAtTime() {}, linearRampToValueAtTime() {}, exponentialRampToValueAtTime() {} });
+    const node = (): any => ({ connect: (x: any) => x, stop() {}, frequency: param(), gain: param(), Q: param(), type: '', buffer: null, loop: false,
+      start(this: any, _t: number, off: number) { got.offset = off; got.loop = this.loop; } });
+    const c = { createBufferSource: node, createBiquadFilter: node, createGain: node } as unknown as BaseAudioContext;
+    const k: Kit = { c, o: node(), t: 0, z: { duration: 2 } as AudioBuffer, r: () => r, p: 1 };
+    return { k, got };
+  }
+  it('langer Rauschklang (1,5 s) wird nie vor seinem Ende abgeschnitten; länger als der Puffer ⇒ Schleife', () => {
+    for (const r of [0, 0.5, 0.999]) {
+      const { k, got } = kit(r);
+      noise(k, 0, 1.5, 'lowpass', 400, 900, 1, 0.5);
+      expect(got.offset + 1.5).toBeLessThanOrEqual(2);
+      expect(got.loop).toBe(false);
+    }
+    const { k, got } = kit(0.9);
+    noise(k, 0, 2.5, 'lowpass', 400, 900, 1, 0.5);
+    expect(got.loop).toBe(true);
+    expect(got.offset).toBe(0);
   });
 });
 

@@ -134,8 +134,13 @@ describe('Sequenzer', () => {
     s.defeat();
     const ev = run(s, 10, 30);
     expect(ev.filter((e) => e[0] > 10.5 && e[1] !== PAD).length).toBe(0);
+    // Review R7: Sturm während der Niederlage (Seitenwelle, Hinterhalt) bleibt stumm
+    s.storm(true, 30);
+    const evd = run(s, 30, 36);
+    expect(evd.filter((e) => e[1] !== PAD).length).toBe(0);
+    expect(s.state).toBe('defeat');
     s.reset();
-    const ev2 = run(s, 30, 40);
+    const ev2 = run(s, 36, 46);
     expect(ev2.filter((e) => e[1] === PLUCK || e[1] === FLUTE).length).toBeGreaterThan(0);
   });
 
