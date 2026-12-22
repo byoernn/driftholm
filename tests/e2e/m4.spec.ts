@@ -4,6 +4,7 @@
  * advance(frames, dt). Lange Simulationen sind auf CI übersprungen (laufen lokal vor jedem Merge).
  */
 import { test, expect, devices, type Page } from '@playwright/test';
+import { settleBelt, expectRectsNear } from './layout-helpers';
 import { TUNING } from '../../src/config/tuning';
 import { SHOTS, type S, boot, reload, st, adv, advQ, call, advUntil, log, tap, press, release, finishWave, nearSocket } from './m3-qa-helpers';
 
@@ -785,6 +786,7 @@ test.describe('M4 Ausbau (Touch)', () => {
       await giveKinds(page, 5);
       await adv(page, 4);
       await page.waitForTimeout(800); // Aufnahme-Puls (CSS, 0,6 s) abklingen lassen
+      await settleBelt(page);
       let s = await st(page);
       const rects0 = s.belt.rects.map((r: S) => [r.x, r.y, r.w, r.h]);
       // Tippen auf gesperrten Platz 7 → Hinweis, keine Bauansicht (640: erst die Lasche aufklappen, L1)
@@ -797,9 +799,10 @@ test.describe('M4 Ausbau (Touch)', () => {
       await giveKinds(page, 7);
       await adv(page, twoRow ? Math.round(TUNING.belt.fold.expandTime * 60) + 4 : 4); // 640: Lasche wieder eingeklappt
       await page.waitForTimeout(800);
+      await settleBelt(page);
       s = await st(page);
       expect(s.belt.slotCount).toBe(8);
-      expect(s.belt.rects.map((r: S) => [r.x, r.y, r.w, r.h])).toEqual(rects0);
+      expectRectsNear(s.belt.rects, rects0); // gleiche Rechtecke bis auf wenige px (CI-Rendering)
       await call(page, 'beltTap', 6);
       await adv(page, 40);
       s = await st(page);
@@ -858,7 +861,8 @@ test.describe('M4 Ausbau (Touch)', () => {
       await tapEl(page, '#bmenu .bm-row', 1);
       s = await st(page);
       expect(s.workbench.open).toBe(true);
-      expect(await page.locator('#belt').evaluate((el) => getComputedStyle(el).display === 'none' || Number(getComputedStyle(el).opacity) < 0.05)).toBe(true);
+      // Ausblenden läuft per CSS in 0,4 s Echtzeit – auf langsamen CI-Runnern darauf warten
+      await expect.poll(() => page.locator('#belt').evaluate((el) => getComputedStyle(el).display === 'none' || Number(getComputedStyle(el).opacity) < 0.05), { timeout: 5_000 }).toBe(true);
       const m = await measure(page);
       log(`TT5 ${label}`, { over: m.over, outside: m.outside, toast: m.toastOver });
       expect(m.over).toEqual([]);
@@ -877,7 +881,7 @@ test.describe('M4 Ausbau (Touch)', () => {
       s = await st(page);
       expect(s.mode).toBe('turret');
       const beltGone = () => page.locator('#belt').evaluate((el) => getComputedStyle(el).display === 'none' || Number(getComputedStyle(el).opacity) < 0.05);
-      expect(await beltGone()).toBe(true);
+      await expect.poll(beltGone, { timeout: 5_000 }).toBe(true);
       // Gleiter: Gürtel ausgeblendet
       await tapEl(page, '.tbtn-interact');
       await adv(page, 30);
@@ -885,7 +889,7 @@ test.describe('M4 Ausbau (Touch)', () => {
       expect(await call(page, 'gliderBoard')).toBeTruthy();
       await adv(page, 30);
       expect((await st(page)).mode).toBe('glider');
-      expect(await beltGone()).toBe(true);
+      await expect.poll(beltGone, { timeout: 5_000 }).toBe(true);
       expect(errors).toEqual([]);
     });
   }

@@ -1677,13 +1677,31 @@ async function boot() {
   };
   const regionIcon = (l: (typeof TUNING.travel.legs)[number]) => TUNING.travel.regions[l.region]?.icon ?? 'calm';
   const mapLegs = TUNING.travel.legs.map((l) => ({ id: l.id, a: l.a, b: l.b, done: false, open: legOpen(l), icon: regionIcon(l), ev: false }));
+  /**
+   * Passage noch zu (Nachlauf M5): Ein Teilstück mit Mission öffnet erst, wenn die Mission davor gewonnen ist – vorher zeigt die Karte
+   * es gesperrt mit Grund (z. B. an der Sturmkante während Mission 2). '' = offen.
+   */
+  const passageGate = (to: NodeId): string => {
+    const l = legBetween(voyage.node, to);
+    const m = l?.mission;
+    if (!m || missionWon(m) || passageMission(to)) return '';
+    const i = TUNING.missions.order.indexOf(m as MissionId);
+    return i > 0 ? `Öffnet nach dem Sieg in Mission ${i}` : 'Passage noch gesperrt';
+  };
+  /** Erreichbare Nachbarn für Karte und Auswahl: offene Teilstücke ohne gesperrte Passage */
+  const mapReachable = (): NodeId[] => voyage.reachable().filter((id) => !passageGate(id));
   const mapModel: MapModel = { node: 'A', visited: [], reachable: [], legs: mapLegs, relics: {}, won: {}, trip: null };
   const buildMapModel = (): MapModel => {
     const m = mapModel;
-    m.node = voyage.node; m.visited = voyage.visited; m.reachable = voyage.reachable();
+    m.node = voyage.node; m.visited = voyage.visited; m.reachable = mapReachable();
     // R6: befahrene Teilstücke tragen das Symbol ihres Ereignisses (aus dem Fahrplan; Stille: Strich)
     for (const l of mapLegs) {
       l.done = voyage.legDone(l.id as LegId);
+      // Passage vor dem Sieg in der Mission davor: gestrichelt-blass wie gesperrt (vom aktuellen Wegpunkt aus mit Grund im Infofeld)
+      const def = TUNING.travel.legs.find((q) => q.id === l.id)!;
+      const here = voyage.node === def.a ? def.b : voyage.node === def.b ? def.a : null;
+      const gated = !!def.mission && !missionWon(def.mission) && !(here && passageMission(here));
+      l.open = legOpen(def) && !gated;
       const pe = voyage.plan[l.id as LegId];
       l.ev = l.done && !!pe;
       l.icon = l.ev ? pe!.kind : regionIcon(TUNING.travel.legs.find((q) => q.id === l.id)!);
@@ -1715,6 +1733,8 @@ async function boot() {
     // QA F9: nach dem Sieg ist die Passage eine gewöhnliche Fahrt („Passage: befahren · ruhige Fahrt“, ohne „Mission 3“)
     const reg = TUNING.travel.regions[l.mission && missionWon(l.mission) && TUNING.travel.regions[`${l.region}Done`] ? `${l.region}Done` : l.region];
     if (!legOpen(l)) return { title, sub, lines: [`${reg?.label ?? ''}: ${reg?.hint ?? ''}`, 'Passage folgt'], warn: '', button: '', blocked: '', canGo: false };
+    const gate = passageGate(sel);
+    if (gate) return { title, sub, lines: [`${l.length} m`, `${reg?.label ?? ''}: ${reg?.hint ?? ''}`], warn: '', button: 'Ablegen', blocked: `Gesperrt – ${gate}`, canGo: false };
     const pm = passageMission(sel);
     if (pm) {
       // M5 9.1: Passage – die Mission beginnt mit dem Ablegen
@@ -1743,7 +1763,7 @@ async function boot() {
   let mapAlertT = 0;
   const mapAlert = (text: string) => { if (!skyMap.isOpen) return; skyMap.setAlert(text); mapAlertT = TUNING.travel.map.alertTime; };
   /** Wählbare Wegpunkte (Tastatur/Gamepad): erreichbare Nachbarn; unterwegs nur das Ziel */
-  const mapCycle = (): NodeId[] => voyage.trip ? [voyage.trip.to] : voyage.reachable();
+  const mapCycle = (): NodeId[] => voyage.trip ? [voyage.trip.to] : mapReachable();
   const mapSelect = (id: NodeId) => { if (skyMap.selected !== id) { skyMap.selected = id; sfx.tick(); } mapUiTimer = 0; };
   const openMap = () => {
     if (menu.open) closeMenu();
@@ -1773,7 +1793,8 @@ async function boot() {
   };
   /** Ablegen zum gewählten Wegpunkt (Knopf, E/Enter, A) */
   const departTo = (to: NodeId): string => {
-    const why = blockReason();
+    const gate = passageGate(to);
+    const why = gate ? `Gesperrt – ${gate}` : blockReason();
     if (why) { sfx.deny(); hint(why); return why; }
     const pm = passageMission(to);
     if (pm) return departPassage(to, pm);
@@ -3526,7 +3547,7 @@ async function boot() {
     mapClose: () => { closeMap(); return !skyMap.isOpen; },
     mapState: () => ({
       open: skyMap.isOpen, selected: skyMap.selected, layout: { ...skyMap.layout }, rects: skyMap.isOpen ? skyMap.rects() : null,
-      info: mapInfo(skyMap.selected), reachable: voyage.reachable(), block: blockReason(), hudHidden: hud.root.classList.contains('map'),
+      info: mapInfo(skyMap.selected), reachable: mapReachable(), block: blockReason(), hudHidden: hud.root.classList.contains('map'),
     }),
     mapTap: (id: string) => { if (!skyMap.isOpen || !NODE_IDS.includes(id as NodeId)) return false; mapSelect(id as NodeId); return true; },
     mapNodeCenter: (id: string) => skyMap.nodeCenter(id as NodeId),

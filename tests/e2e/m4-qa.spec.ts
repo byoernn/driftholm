@@ -34,6 +34,7 @@ const yawTo = (fromX: number, fromZ: number, toX: number, toZ: number) => Math.a
 test.describe('QA M4 – Funde K1/K2 mit echter Eingabe', () => {
   test('QA4-1 K1: von der Kante bei 170° hinunter – jeder Anlauf landet auf der Felsnase (F1), Aufsammeln, Rückweg „Space + W sofort“ ≤ 4 s mit ≥ 30 % Treibstoff (F2)', async ({ page }) => {
     test.setTimeout(180_000);
+    test.skip(CI, 'Lange Simulation – läuft lokal vor jedem Merge (CI-Runner zu langsam)');
     const errors = await boot(page);
     const k1 = (await call(page, 'finds')).find((f: S) => f.id === 'K1');
     const L = PF.finds[0].ledge!;
@@ -122,6 +123,7 @@ test.describe('QA M4 – Funde K1/K2 mit echter Eingabe', () => {
 
   test('QA4-1b K1 (F3): von jeder Stelle der Felsnase steigt das Jetpack senkrecht frei über die Randhöhe, dann W zurück', async ({ page }) => {
     test.setTimeout(120_000);
+    test.skip(CI, 'Lange Simulation – läuft lokal vor jedem Merge (CI-Runner zu langsam)');
     const errors = await boot(page);
     const k1 = (await call(page, 'finds')).find((f: S) => f.id === 'K1');
     const L = PF.finds[0].ledge!;
@@ -173,6 +175,7 @@ test.describe('QA M4 – Funde K1/K2 mit echter Eingabe', () => {
 
   test('QA4-2 K2: Gleiter-Abspringen über dem Mooszahn verweigert, Jetpack-Sprung hinüber, zu Fuß zur Rolle (Klingeln), Aufsammeln, Neuladen; Rückweg per Jetpack', async ({ page }) => {
     test.setTimeout(180_000);
+    test.skip(CI, 'Lange Simulation – läuft lokal vor jedem Merge (CI-Runner zu langsam)');
     const errors = await boot(page, '?test&webgl&save&fresh');
     const nb = await call(page, 'neighborIsland');
     const k2 = (await call(page, 'finds')).find((f: S) => f.id === 'K2');

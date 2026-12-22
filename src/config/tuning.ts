@@ -795,6 +795,11 @@ export const TUNING = {
       spanX: 100, spanY: 60, padPx: 26,
       /** L1: bei offener Karte zurückgehaltene Toasts (höchstens so viele, älteste fallen weg); Hinweisband im Infofeld (s) */
       heldToasts: 4, alertTime: 6,
+      /** Hochformat (Höhe > Breite, ohne Desktop-Tafel): Karte oben über die volle Breite, Infofeld darunter.
+       *  Kartenhöhe = Breite × portraitAspect, höchstens so hoch, dass dem Infofeld portraitInfoMinPx bleiben */
+      portraitAspect: 1.2, portraitInfoMinPx: 240,
+      /** Beschriftungen der Wegpunkte: Mindestabstand zum Kartenrand und zueinander (px) */
+      labelEdgePx: 3, labelGapPx: 2,
     },
     /** Wegpunkte (Tabelle 10). anchor: Ankerinsel (Seed, Radius, Plateau, Tiefe, Kantenabstand, Höhe); A = bisherige Nachbarinsel */
     nodes: [

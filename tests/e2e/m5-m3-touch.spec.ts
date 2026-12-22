@@ -85,8 +85,8 @@ test.describe('M5 Reisen – Etappe 3: Mission 3 (Touch)', () => {
       await adv(page, 10);
       await enterTurret(page, 0);
       await checkLever(page, `${label} Turm`);
-      await page.waitForTimeout(400); // CSS-Übergang 0,2 s
-      expect(Number(await page.locator('#drive').evaluate((el) => getComputedStyle(el).opacity))).toBeCloseTo(0.8, 2);
+      // CSS-Übergang 0,2 s Echtzeit – auf langsamen CI-Runnern darauf warten
+      await expect.poll(async () => Math.round(Number(await page.locator('#drive').evaluate((el) => getComputedStyle(el).opacity)) * 100) / 100, { timeout: 5_000 }).toBe(0.8);
       await tapEl(page, '#drive');
       expect((await st(page)).voyage.drive).toBe('drift');
       expect((await st(page)).mode).toBe('turret');

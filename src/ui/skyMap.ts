@@ -78,7 +78,7 @@ export class SkyMap {
   onGo: () => void = () => {};
   onClose: () => void = () => {};
   /** Layout-Messwerte (Debug-API, Tests) */
-  layout = { frameW: 0, frameH: 0, mapW: 0, mapH: 0, infoW: 0, minGap: 0, nodeHit: 0, goH: 0, closeW: 0, closeH: 0 };
+  layout = { frameW: 0, frameH: 0, mapW: 0, mapH: 0, infoW: 0, minGap: 0, nodeHit: 0, goH: 0, closeW: 0, closeH: 0, portrait: false };
 
   constructor(parent: HTMLElement) {
     const el = (tag: string, cls: string, p?: HTMLElement) => { const e = document.createElement(tag); e.className = cls; p?.appendChild(e); return e; };
@@ -142,27 +142,44 @@ export class SkyMap {
   }
   get alert(): string { return this.alertEl.textContent ?? ''; }
 
-  /** Größen nach 3.5: Desktop 80 % (max. 960 × 560), sonst randlos mit 8 px; Karte ≥ 380 × 300, Infofeld ≥ 210 px. */
+  /** Größen nach 3.5: Desktop 80 % (max. 960 × 560), sonst randlos mit 8 px; Karte ≥ 380 × 300, Infofeld ≥ 210 px.
+   *  Hochformat (Telefon hochkant): Karte oben über die volle Breite, Infofeld darunter (Beschriftungen kollidieren sonst). */
   relayout() {
     const M = TUNING.travel.map;
     const touch = document.body.classList.contains('touch-mode');
     const vw = window.innerWidth, vh = window.innerHeight;
     const wide = !touch && vw >= M.widthMax;
+    const portrait = !wide && vh > vw;
     const fw = wide ? Math.min(M.widthMax, Math.round(vw * M.widthShare)) : vw - 2 * M.edgePx;
     const fh = wide ? Math.min(M.heightMax, vh - 2 * M.edgePx) : vh - 2 * M.edgePx;
     this.root.classList.toggle('wide', wide);
+    this.root.classList.toggle('portrait', portrait);
     this.frame.style.width = wide ? `${fw}px` : '';
     this.frame.style.height = wide ? `${fh}px` : '';
     // nach dem Setzen messen (Sicherheitsabstände der Notch stecken im CSS)
     const fr = this.frame.getBoundingClientRect();
     const pad = M.gapPx;
-    const inner = fr.width - 2 * pad - M.gapPx;
-    const infoW = Math.max(M.infoMinPx, Math.round(inner * (1 - M.mapShare)));
-    const mapW = Math.floor(inner - infoW);
-    const mapH = Math.floor(fr.height - 2 * pad);
+    const infoEl = this.frame.querySelector('.sm-info') as HTMLElement;
+    let mapW: number, mapH: number, infoW: number;
+    if (portrait) {
+      // Innenmaß ohne Rahmenlinie und Polster
+      const cw = this.frame.clientWidth - 2 * pad, ch = this.frame.clientHeight - 2 * pad;
+      mapW = Math.floor(cw);
+      mapH = Math.floor(Math.max(0, Math.min(mapW * M.portraitAspect, ch - M.gapPx - M.portraitInfoMinPx)));
+      infoW = mapW;
+      infoEl.style.width = '';
+      this.closeBtn.style.top = `${pad + mapH + M.gapPx}px`;
+    } else {
+      // Innenbreite ohne Rahmenlinie (vorher mit – das Infofeld ragte um die Rahmenstärke in den Rand)
+      const inner = this.frame.clientWidth - 2 * pad - M.gapPx;
+      infoW = Math.max(M.infoMinPx, Math.round(inner * (1 - M.mapShare)));
+      mapW = Math.floor(inner - infoW);
+      mapH = Math.floor(this.frame.clientHeight - 2 * pad);
+      infoEl.style.width = `${infoW}px`;
+      this.closeBtn.style.top = '';
+    }
     this.mapEl.style.width = `${mapW}px`;
     this.mapEl.style.height = `${mapH}px`;
-    (this.frame.querySelector('.sm-info') as HTMLElement).style.width = `${infoW}px`;
     const nodePx = touch ? M.nodePxTouch : M.nodePx;
     this.root.style.setProperty('--sm-node', `${nodePx}px`);
     this.root.style.setProperty('--sm-hit', `${M.nodeHitPx}px`);
@@ -183,8 +200,37 @@ export class SkyMap {
       const p = this.pos.get(a)!, q = this.pos.get(b)!;
       minGap = Math.min(minGap, Math.hypot(p.x - q.x, p.y - q.y));
     }
-    this.layout = { frameW: fr.width, frameH: fr.height, mapW, mapH, infoW, minGap, nodeHit: M.nodeHitPx, goH: M.confirmHeightPx, closeW: M.closePx, closeH: M.closePx };
+    this.placeLabels(mapW, mapH, nodePx);
+    this.layout = { frameW: fr.width, frameH: fr.height, mapW, mapH, infoW, minGap, nodeHit: M.nodeHitPx, goH: M.confirmHeightPx, closeW: M.closePx, closeH: M.closePx, portrait };
     this.lastKey = '';
+  }
+
+  /**
+   * Beschriftungen ohne Überschneidung: unter dem Wegpunkt, sonst darüber (Relikt-Zähler wechselt dann nach unten); waagerecht in
+   * die Kartenfläche geschoben. Gierig in Wegpunkt-Reihenfolge – bei fünf/sechs Wegpunkten genügt das.
+   */
+  private placeLabels(mapW: number, mapH: number, nodePx: number) {
+    const M = TUNING.travel.map;
+    const E = M.labelEdgePx, G = M.labelGapPx;
+    type Box = { x: number; y: number; w: number; h: number };
+    const hit = (a: Box, b: Box) => a.x < b.x + b.w + G && b.x < a.x + a.w + G && a.y < b.y + b.h + G && b.y < a.y + a.h + G;
+    const rivets: Box[] = NODE_IDS.map((id) => { const p = this.pos.get(id)!; return { x: p.x - nodePx / 2, y: p.y - nodePx / 2, w: nodePx, h: nodePx }; });
+    const placed: Box[] = [];
+    for (const id of NODE_IDS) {
+      const b = this.nodeEls.get(id)!;
+      const lab = b.querySelector('.sm-label') as HTMLElement;
+      const p = this.pos.get(id)!;
+      const w = lab.offsetWidth, h = lab.offsetHeight;
+      const x = Math.max(E, Math.min(mapW - E - w, p.x - w / 2));
+      const below: Box = { x, y: p.y + nodePx / 2 + 1, w, h };
+      const above: Box = { x, y: p.y - nodePx / 2 - 1 - h, w, h };
+      const free = (r: Box) => r.y >= E && r.y + r.h <= mapH - E && !placed.some((q) => hit(r, q)) && !rivets.some((q) => hit(r, q));
+      const up = !free(below) && free(above);
+      const r = up ? above : below;
+      placed.push(r);
+      b.classList.toggle('lab-up', up);
+      lab.style.setProperty('--dx', `${Math.round((x - (p.x - w / 2)) * 10) / 10}px`);
+    }
   }
 
   /** Karte zeichnen (nur bei Änderung) und Infofeld setzen. */
@@ -269,7 +315,8 @@ export class SkyMap {
   rects() {
     const r = (e: Element) => { const b = e.getBoundingClientRect(); return { x: b.left, y: b.top, w: b.width, h: b.height }; };
     const nodes: Record<string, { x: number; y: number; w: number; h: number }> = {};
-    for (const [id, b] of this.nodeEls) nodes[id] = r(b);
-    return { frame: r(this.frame), map: r(this.mapEl), info: r(this.frame.querySelector('.sm-info')!), go: r(this.go), close: r(this.closeBtn), nodes, vw: window.innerWidth, vh: window.innerHeight };
+    const labels: Record<string, { x: number; y: number; w: number; h: number }> = {};
+    for (const [id, b] of this.nodeEls) { nodes[id] = r(b); labels[id] = r(b.querySelector('.sm-label')!); }
+    return { frame: r(this.frame), map: r(this.mapEl), info: r(this.frame.querySelector('.sm-info')!), go: r(this.go), close: r(this.closeBtn), nodes, labels, vw: window.innerWidth, vh: window.innerHeight };
   }
 }
