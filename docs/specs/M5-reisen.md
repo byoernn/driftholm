@@ -740,7 +740,7 @@ letzten 100 m auch ohne Energie (Unit `passage.test.ts`, Ankunft nach der Torwel
 | V13 | (a) 10/10 enden (alle Niederlage in der Torwelle, nie hängend); (b) Herz gehalten: Ankunft **10/10** (Ø 223 s) | ✓ (Lesart oben) |
 | V4/V5 | unverändert: aktiv 10/10, Herzverlust 12,4 %, passiv Plünderung 5/10 (0 Teilstücke). Nach Review-Fix R1 wirkt die Härte nach Strecke: nach 3 Teilstücken (×1,35) aktiv 10/10, Herzverlust 15,3 %, 0 Plünderungen; **passiv 10/10 geplündert** (Info, s. 25.4) | ✓ |
 | V1 | `m31`, `m4`, `sweep`: 168 Messzeilen **zeichengleich** zu 1d20981 (sortiert, Worktree) | bitgleich ✓ |
-| V15 | Torwelle: höchstens 18 + 6 = **24** Räuber (Grundbesetzung + Höchststufe = `combat.maxEnemies`, Unit-Test); Spiel-Tick s. 25.5 | ≤ 24 ✓ |
+| V15 | Torwelle: höchstens 18 + 6 = **24** Räuber (Grundbesetzung + Höchststufe = `combat.maxEnemies`, Unit-Test; E2E T8c höchstens 18 gleichzeitig gezählt); Spiel-Tick ohne Zeichnen (T8, SwiftShader): Welle 1 in Fahrt 0,57 ms, Torwelle 0,32 ms | ≤ 24 ✓, ≤ 1,5 ms ✓ |
 
 **Warum `dash` nicht ≤ 180 s:** `dash` und Rhythmus fahren in den Ruhestücken gleich schnell und erreichen das Tor 9 s auseinander
 (95 s / 104 s); danach kosten Vorwarnung und Torwelle ≈ 80 s, Restweg und Anlegen ≈ 20 s (Bomber brauchen von 130 m bis zum
@@ -1250,6 +1250,9 @@ Hebels und im HUD direkt ablesbar.
 - E2E: `m5-m3.spec.ts` T8 an die neue Strecke angepasst, T8c neu (CI). `m4-qa.spec.ts` QA4-1b: die Jetpack-Schleife läuft Bild für
   Bild im Browser ohne Zeichnen (`advanceQuiet`, gleiche Spiel-Logik) statt mit zwei Rundreisen je Bild – Messwerte (maxUp, ceiling,
   home) unverändert, Laufzeit ≈ 2 min → ≈ 4 s; die 120-s-Grenze bleibt.
+- Läufe nach der letzten Code-Änderung (a27471c): `npm run typecheck` ✓, `npm test` **357/357**, `npm run balance` 11/11 (Werte 13.6),
+  volle E2E-Suite lokal ohne `CI` **206/206** (wegen Container-Neustarts in sieben Teilläufen über alle 21 Dateien, gleicher Build,
+  ein Vorschau-Server; T8, T8b, T8c, QA4-1b grün).
 
 ### 25.6 Abgleich mit dem Original (Ergänzung)
 Wie das Vorbild Zeitdruck auf Reisen erzeugt, ist **unbekannt** (die Befunde in `docs/ESSENCE.md` und Abschnitt 15 beschreiben
