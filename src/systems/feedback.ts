@@ -46,7 +46,7 @@ export class ShakeLimiter {
   }
 }
 
-export type HapticEvent = 'bomberKill' | 'heartHit' | 'buildingLost' | 'gliderBump' | 'built' | 'shot';
+export type HapticEvent = 'bomberKill' | 'heartHit' | 'buildingLost' | 'gliderBump' | 'built' | 'shot' | 'strikeNear';
 export type TouchVibrate = 'off' | 'light' | 'strong';
 export interface HapticLogEntry { t: number; pattern: string }
 

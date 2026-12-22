@@ -180,7 +180,7 @@ export class Mission {
    * Basis melden (je Schritt vor endStep).
    */
   reportThreat() {
-    const ph = this.phase, E = TUNING.enemies, mul = TUNING.mission.difficulty.enemyHp;
+    const ph = this.phase, E = TUNING.enemies, mul = TUNING.mission.difficulty.enemyHp, d0 = this.sim.mission;
     let all = 0, near = 0;
     if (ph === 'warning') {
       const w = this.waveDef();
@@ -193,6 +193,7 @@ export class Mission {
       for (const p of this.pending) all += E[p.type].hp * mul * hm;
     }
     this.sim.reportThreat(all, near);
+    this.sim.waveHardness = d0.side?.hpMul ?? this.waveDef()?.hpMul ?? 1;
   }
 
   /** Frische Mission (Welle 0, calm 150 s). */

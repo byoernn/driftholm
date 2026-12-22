@@ -1,15 +1,15 @@
 import { TUNING } from '../config/tuning';
 
 /** Gebäudetypen und Varianten (M2, docs/specs/M2-aufbau.md 2.1/2.2). */
-export type BuildingType = 'windmill' | 'generator' | 'turret' | 'pylon' | 'vault' | 'hailTower';
+export type BuildingType = 'windmill' | 'generator' | 'turret' | 'pylon' | 'vault' | 'hailTower' | 'lightningRod';
 export type Variant = 'crystal' | 'glut';
 export type RelicKey = `${BuildingType}:${Variant}`;
 
-export const BUILDING_TYPES: readonly BuildingType[] = ['turret', 'windmill', 'generator', 'pylon', 'vault', 'hailTower'];
+export const BUILDING_TYPES: readonly BuildingType[] = ['turret', 'windmill', 'generator', 'pylon', 'vault', 'hailTower', 'lightningRod'];
 export const VARIANTS: readonly Variant[] = ['crystal', 'glut'];
 
 export const BUILDING_NAMES: Record<BuildingType, string> = {
-  turret: 'Geschützturm', windmill: 'Windrad', generator: 'Generator', pylon: 'Schildpylon', vault: 'Truhenhaus', hailTower: 'Hagelturm',
+  turret: 'Geschützturm', windmill: 'Windrad', generator: 'Generator', pylon: 'Schildpylon', vault: 'Truhenhaus', hailTower: 'Hagelturm', lightningRod: 'Blitzfänger',
 };
 export const VARIANT_NAMES: Record<Variant, string> = { crystal: 'Kristall', glut: 'Glut' };
 
@@ -64,7 +64,18 @@ export function buildingStats(type: BuildingType, variant: Variant): BuildingSta
       return { ...base, hp: B.vault.hp * (glut ? G.vaultHpMul : 1), output: 0, capacity: 0, drain: 0, domeRadius: 0, heatMul: 1 };
     case 'hailTower':
       return { ...base, hp: B.hailTower.hp * (glut ? G.hailHpMul : 1), output: 0, capacity: 0, drain: 0, domeRadius: 0, heatMul: 1 };
+    case 'lightningRod':
+      return { ...base, hp: B.lightningRod.hp * (glut ? G.rodHpMul : 1), output: 0, capacity: 0, drain: 0, domeRadius: 0, heatMul: 1 };
   }
+}
+
+/** M7 5.2: Blitzfänger – Fangradius (m, horizontal; Glut × pylonRadiusMul) und Höchstzahl der Ladungen */
+export function rodRadius(variant: Variant): number {
+  return TUNING.build.buildings.lightningRod.radius * (variant === 'glut' ? TUNING.build.glut.pylonRadiusMul : 1);
+}
+export function rodMaxCharges(variant: Variant): number {
+  const R = TUNING.build.buildings.lightningRod;
+  return variant === 'glut' ? R.glutCharges : R.charges;
 }
 
 /** M4: höchstens so viele Gebäude dieses Typs je Insel (Truhenhaus 1), sonst unbegrenzt */

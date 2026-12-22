@@ -15,6 +15,8 @@ export const ICONS: Record<BuildingType, string> = {
   pylon: '<svg viewBox="0 0 24 24"><path d="M3 20a9 9 0 0 1 18 0" fill="none" stroke="currentColor" stroke-width="2.2"/><path d="M12 5l3 5-3 5-3-5z" fill="currentColor"/></svg>',
   vault: '<svg viewBox="0 0 24 24"><path d="M4 10l8-6 8 6" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round"/><rect x="5" y="11" width="14" height="9" rx="1.5" fill="currentColor"/><rect x="10.5" y="13.5" width="3" height="3.4" rx=".8" fill="#2a1d14"/></svg>',
   hailTower: '<svg viewBox="0 0 24 24"><rect x="6" y="14" width="12" height="7" rx="2" fill="currentColor"/><g fill="currentColor"><rect x="7" y="4" width="2.2" height="10" rx="1"/><rect x="10.9" y="2.5" width="2.2" height="11.5" rx="1"/><rect x="14.8" y="4" width="2.2" height="10" rx="1"/></g></svg>',
+  // M7 5.4: Blitzfänger – Dreibein-Mast mit Kugel und Zickzack
+  lightningRod: '<svg viewBox="0 0 24 24"><g stroke="currentColor" stroke-width="2" stroke-linecap="round" fill="none"><path d="M12 9v12M12 13l-5 8M12 13l5 8"/><path d="M8 6l2-3M16 6l-2-3"/></g><circle cx="12" cy="6.5" r="2.6" fill="currentColor"/><path d="M19.5 8.5l-2 3h2.4l-2 3.5" stroke="currentColor" stroke-width="1.5" fill="none" stroke-linejoin="round"/></svg>',
 };
 export const LOCK_ICON = '<svg viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="10" rx="2" fill="currentColor"/><path d="M8 11V8a4 4 0 0 1 8 0v3" fill="none" stroke="currentColor" stroke-width="2.4"/></svg>';
 /** M4: kleiner Messing-Hammer (eigenes Symbol) */
@@ -52,6 +54,9 @@ export interface PrioHud {
   notch: Record<EnergyCircle, number>;
   /** stärkster Verbraucher bei Drosselung (Symbol vor der Bilanz) oder null */
   flow: EnergyCircle | null;
+  /** M7 5.3: Summe der Blitzfänger-Ladungen (−1 = kein Blitzfänger steht) und Zeitlupe-Zeile („Ladung → Kettenblitz“, '' = keine) */
+  sparks: number;
+  sparkLine: string;
 }
 
 /** M5 9.4: Fahrthebel – vom Spiel je Bild befüllt (Objekt wiederverwendet). */
@@ -276,6 +281,11 @@ export class Hud {
   private driveStage: DriveStage | null = null;
   private driveTouch: boolean | null = null;
   private driveLine = document.createElement('div');
+  /** M7 5.3: Funken-Zähler „⚡n“ am aktiven Kreis, Zeitlupe-Zeile der Ladung */
+  private sparkEl = document.createElement('b');
+  private sparkLine = document.createElement('div');
+  private sparkN = -2;
+  private sparkAt: EnergyCircle | null = null;
   private sailMark = document.createElement('i');
   /** Touch/Maus wählt einen Knopf der Sieg-/Niederlage-Tafel */
   onPanelButton: ((index: number) => void) | null = null;
@@ -399,6 +409,10 @@ export class Hud {
     this.driveLine.className = 'pdrive'; // nicht .pl: die drei Kreis-Zeilen bleiben unter sich (Rang-Sortierung)
     this.driveLine.style.order = '9';
     this.prioList.appendChild(this.driveLine);
+    this.sparkEl.className = 'spark gone';
+    this.sparkLine.className = 'pdrive pspark';
+    this.sparkLine.style.order = '8';
+    this.prioList.appendChild(this.sparkLine);
     this.sailMark.className = 'sail';
     this.sailMark.innerHTML = SAIL_SVG;
     this.prioBtns[2]?.el.appendChild(this.sailMark);
@@ -497,6 +511,19 @@ export class Hud {
       const nk = (vis ? 1 : 0) | (c.warn ? 2 : 0) | (c.state === 'throttled' ? 4 : 0) | (pre ? 8 : 0);
       if (nk !== n.key) { n.key = nk; n.el.className = `notch${vis ? '' : ' gone'}${c.warn ? ' warn' : ''}${pre ? ' pre' : ''}${c.state === 'throttled' ? ' throttled' : ''}`; }
     }
+    // M7 5.3: Funken-Zähler sitzt am aktiven Kreis (zieht beim Vorrang-Wechsel mit)
+    if (p.sparks !== this.sparkN) {
+      this.sparkN = p.sparks;
+      this.sparkEl.className = p.sparks >= 0 ? `spark${p.sparks > 0 ? ' on' : ''}` : 'spark gone';
+      this.sparkEl.textContent = p.sparks >= 0 ? `⚡${p.sparks}` : '';
+    }
+    if (p.priority !== this.sparkAt) {
+      this.sparkAt = p.priority;
+      const b = this.prioBtns.find((x) => x.circle === p.priority);
+      if (b) b.el.appendChild(this.sparkEl);
+    }
+    const sl = p.expanded ? p.sparkLine : '';
+    if (this.sparkLine.textContent !== sl) this.sparkLine.textContent = sl;
     if (p.flow !== this.prioFlow) {
       this.prioFlow = p.flow;
       this.flowEl.innerHTML = p.flow ? CIRCLE_ICONS[p.flow] : '';

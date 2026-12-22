@@ -1,7 +1,7 @@
 import { TUNING, type KniffId } from '../config/tuning';
 import { BaseSim, freshMission, type CrystalReturn, type MissionData, type SideWave, type SocketSim } from './base';
 import { isMissionId, isPassageMission, missionCalm, missionWarning, missionWaves } from './mission';
-import { buildingStats, isBuildingType, isVariant, parseRelicKey, type RelicKey } from './types';
+import { buildingStats, isBuildingType, isVariant, parseRelicKey, rodMaxCharges, type RelicKey } from './types';
 import { migrateVoyage, stormPlan, type VoyageSave } from './voyage';
 
 /** Spielstand (M2 Spezifikation 9, M3 10, M4 12, M5 11), Format-Version 5. */
@@ -14,6 +14,8 @@ export interface SaveSocket {
   siteDamage?: number;
   /** M3.1: Reparatur ist ein automatischer Auftrag */
   repairAuto?: boolean;
+  /** M7 5.3: Ladungen eines Blitzfängers */
+  charges?: number;
 }
 export interface SaveData {
   version: number;
@@ -103,6 +105,7 @@ function serializeBase(sim: BaseSim, savedAt: number): SaveData {
       if (s.repairing) o.repairing = true;
       if (s.repairing && s.repairAuto) o.repairAuto = true;
       if (s.free) o.free = true;
+      if (s.type === 'lightningRod' && s.state === 'ready' && s.charges > 0) o.charges = s.charges;
       return o;
     }),
     progress: (() => { const p = sim.progress.snapshot(); return { learned: p.learned, done: p.done, job: p.job, found: p.found }; })(),
@@ -365,6 +368,8 @@ export function applySave(sim: BaseSim, raw: unknown, inCheckpoint = false, inSt
     s.hp = num(so.hp) ? Math.min(st.hp, Math.max(0, so.hp)) : so.state === 'building' ? 0 : st.hp;
     s.repairing = so.state === 'ready' && !!so.repairing && s.hp < st.hp;
     s.repairAuto = s.repairing && so.repairAuto === true;
+    // M7 A26: Ladungen nur am fertigen Blitzfänger, geklemmt auf 0 … Höchstzahl der Variante
+    s.charges = so.type === 'lightningRod' && so.state === 'ready' && num(so.charges) ? Math.max(0, Math.min(rodMaxCharges(s.variant!), Math.floor(so.charges))) : 0;
     s.on = so.type === 'pylon' && so.state !== 'building' ? so.on !== false : false;
     s.powered = s.on;
     s.waiting = false;

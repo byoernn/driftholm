@@ -3110,8 +3110,10 @@ async function boot() {
   const prioHud: PrioHud = {
     visible: true, priority: 'defense', expanded: false, touch: false, dim: false, combat: false,
     circles: CIRCLES.map((c) => ({ circle: c, rank: 1, state: 'full' as const, warn: false, pre: false, held: 0, pct: 100, eta: -1 })),
-    notch: { defense: 0, shield: 0, maintenance: 0 }, flow: null,
+    notch: { defense: 0, shield: 0, maintenance: 0 }, flow: null, sparks: -1, sparkLine: '',
   };
+  /** M7 5.3: Ziel der Ladungen nach Vorrang (Zeitlupe-Zeile) */
+  const SPARK_TARGET: Record<EnergyCircle, string> = { defense: 'Kettenblitz', shield: 'Funkenkuppel', maintenance: `+${TUNING.combat.rod.maintenanceE} E` };
   /** M3.1 3.2: Herzstein beschädigt in Ruhe (Auto-Wartung an, keine Reparatur läuft) */
   const heartReminderOn = () => sim.autoMaintenance && !sim.inCombat && sim.mission.phase !== 'lost' && sim.heartHp < HT.hp - TUNING.maintenance.heartRemindMinDamage && !sim.heartRepairing;
   /** M4 2.4: Messing-Hammer am Herz-Medaillon – in Ruhe ein lernbarer Kniff und kein Auftrag */
@@ -3443,6 +3445,8 @@ async function boot() {
     let strongest = -1, sGot = 0;
     for (let i = 0; i < 3; i++) if (sim.circles[i].got > sGot) { sGot = sim.circles[i].got; strongest = i; }
     ph.flow = anyActive && strongest >= 0 ? CIRCLES[strongest] : null;
+    ph.sparks = sim.hasRod() ? sim.rodCharges : -1;
+    ph.sparkLine = ph.sparks >= 0 ? `Ladung → ${SPARK_TARGET[sim.inCombat ? sim.priority : 'maintenance']}` : '';
     hud.setPriority(ph, dt);
     // M5 9.4: Fahrthebel und Antriebs-Zeile
     const dh = driveHud, tr = voyage.trip;

@@ -389,7 +389,7 @@ export async function runScenario(sc: Scenario): Promise<Result> {
       const o = t.getPivot(pivot);
       leadPoint(o.x, o.y, o.z, e.x, e.y, e.z, e.vx, e.vy, e.vz, T.projectileSpeed, lead);
       // M7 V2: der bemannte Bot sieht den Wimpel und hält die Böe vor (die Automatik nicht)
-      if (sc.aimGust && sim.storm.env > 0) { const k = 0.5 * sim.storm.projectileAccel * lead.t * lead.t; lead.x -= sim.storm.ux * k; lead.z -= sim.storm.uz * k; }
+      if (sc.aimGust && sim.storm.env > 0) { const k = 0.5 * sim.storm.turretShotAccel * lead.t * lead.t; lead.x -= sim.storm.ux * k; lead.z -= sim.storm.uz * k; }
       const dx = lead.x - o.x, dy = lead.y - o.y + 0.5 * T.projectileGravity * lead.t * lead.t, dz = lead.z - o.z;
       const ang = anglesFromDir(dx, dy, dz);
       // Bot: führt wie ein Mensch mit (Vorsteuerung), aber mit wanderndem Zielfehler

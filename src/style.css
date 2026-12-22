@@ -424,6 +424,12 @@ body.touch-mode #drive.dim { opacity: var(--prio-dim, .8); }
 #prio[data-sailing="1"] .pc[data-c="maintenance"] .sail { display: block; }
 #prio .pdrive:empty { display: none; }
 #prio .pdrive { color: #e6c46a; }
+/* M7 5.3: Funken-Zähler „⚡n“ am aktiven Kreis (rechts oben), Zeitlupe-Zeile der Ladung */
+#prio .pc .spark { position: absolute; right: -10px; top: -8px; padding: 0 3px; height: 13px; border-radius: 7px; font-size: 9px; line-height: 13px; white-space: nowrap;
+  color: #d8f4ff; background: #1d3550e6; border: 1px solid #8fd0ff88; pointer-events: none; }
+#prio .pc .spark.on { color: #fff8d0; border-color: #ffe7a0; box-shadow: 0 0 4px #ffe7a0aa; }
+#prio .pc .spark.gone { display: none; }
+#prio .pspark { color: #d8f4ff; }
 #prio .peta { position: absolute; top: 100%; left: 0; margin-top: 4px; white-space: nowrap; font-size: 12px; font-weight: bold; color: #ffb347; text-shadow: 0 0 3px #000, 0 1px 2px #000; pointer-events: none; animation: blink .5s infinite alternate; }
 #prio .peta:empty { display: none; }
 body.touch-mode #prio .peta { font-size: 11px; }
