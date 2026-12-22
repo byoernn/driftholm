@@ -10,9 +10,9 @@ permissions:
   contents: read
 
 jobs:
-  test:
+  unit:
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -20,8 +20,22 @@ jobs:
       - run: npm ci
       - run: npm run typecheck
       - run: npm test
+
+  # E2E in drei Teilen parallel: ein Runner allein brauchte seit M5 über 90 min (1 Worker, SwiftShader)
+  e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - run: npm ci
       - run: npx playwright install --with-deps chromium
-      - run: npm run test:e2e
+      - run: npm run test:e2e -- --shard=${{ matrix.shard }}/3
       - uses: actions/upload-artifact@v4
         if: always()
-        with: { name: screenshots, path: tests/e2e/screenshots, if-no-files-found: ignore }
+        with: { name: screenshots-${{ matrix.shard }}, path: tests/e2e/screenshots, if-no-files-found: ignore }

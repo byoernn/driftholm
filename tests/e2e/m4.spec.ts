@@ -861,7 +861,8 @@ test.describe('M4 Ausbau (Touch)', () => {
       await tapEl(page, '#bmenu .bm-row', 1);
       s = await st(page);
       expect(s.workbench.open).toBe(true);
-      expect(await page.locator('#belt').evaluate((el) => getComputedStyle(el).display === 'none' || Number(getComputedStyle(el).opacity) < 0.05)).toBe(true);
+      // Ausblenden läuft per CSS in 0,4 s Echtzeit – auf langsamen CI-Runnern darauf warten
+      await expect.poll(() => page.locator('#belt').evaluate((el) => getComputedStyle(el).display === 'none' || Number(getComputedStyle(el).opacity) < 0.05), { timeout: 5_000 }).toBe(true);
       const m = await measure(page);
       log(`TT5 ${label}`, { over: m.over, outside: m.outside, toast: m.toastOver });
       expect(m.over).toEqual([]);
@@ -880,7 +881,7 @@ test.describe('M4 Ausbau (Touch)', () => {
       s = await st(page);
       expect(s.mode).toBe('turret');
       const beltGone = () => page.locator('#belt').evaluate((el) => getComputedStyle(el).display === 'none' || Number(getComputedStyle(el).opacity) < 0.05);
-      expect(await beltGone()).toBe(true);
+      await expect.poll(beltGone, { timeout: 5_000 }).toBe(true);
       // Gleiter: Gürtel ausgeblendet
       await tapEl(page, '.tbtn-interact');
       await adv(page, 30);
@@ -888,7 +889,7 @@ test.describe('M4 Ausbau (Touch)', () => {
       expect(await call(page, 'gliderBoard')).toBeTruthy();
       await adv(page, 30);
       expect((await st(page)).mode).toBe('glider');
-      expect(await beltGone()).toBe(true);
+      await expect.poll(beltGone, { timeout: 5_000 }).toBe(true);
       expect(errors).toEqual([]);
     });
   }
