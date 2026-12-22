@@ -642,7 +642,7 @@ Typen: `BuildingType` + `'lightningRod'` (inkl. `BUILDING_TYPES`, `BUILDING_NAME
 | # | Szenario | Ziel |
 |---|---|---|
 | V1 | **Regression:** alle M3.1/M4/M5-Szenarien (Missionen 1–3, Teilstücke A–E, Hinterhalt) | **bitgleich** zu M6-Stand (Sturm wirkt nur im Sturmgürtel) |
-| V2 | Trefferquote in Böen (Stufe 2) gegen ohne, Welle M4/W3 | Automatik −20 … −40 %; bemannter Bot mit `aimGust` ≤ −10 % |
+| V2 | Trefferquote in Böen (Stufe 2) gegen ohne, Welle M4/W3 | Automatik −20 … −40 %; bemannter Bot mit `aimGust` ≤ −10 % (Lead-Entscheidung Stufe 2: eigene Turmgeschosse × `storm.gust.turretShotMul` 7, siehe 25) |
 | V3 | Bomben in Böen | Herz-Treffer je Bombe ≥ 60 % des Werts ohne Böen; Lee-Gebäude bekommen ≥ 1,5 × so viele Streutreffer wie Luv-Gebäude |
 | V4 | Gewitterzelle F–G bei „Fahrt“, M3-Insel **ohne** Mast, keine Kuppel aktiv | Gebäudeschaden Ø 120–260 HP, zerstört ≤ 1 Gebäude in 10/10, Herz unverändert |
 | V5 | Fang-Anteil (1000 Einschläge, Sockel-Varianten) | 1 Mast 45–65 % der Gebäude-Einschläge; 2 gegenüberliegende 85–100 % |
@@ -975,3 +975,69 @@ und nach jedem Tauschen –, Karte, `mapSheetStep`). Balance `tests/sim/m7.test.
    Gebäuden in Bombenreichweite des Herzsteins oder einen Abwurf-Streuwert – Messung mit Stufe 2/3 nachholen.
 3. Infofeld nennt schon „Wetterleuchten“/„Gewitterzelle“, Blitze kommen erst in Stufe 2.
 4. Playtest A32 (Böen fühlen sich fair an, Pixel 7) steht aus.
+
+---
+
+## 25. Umsetzungsnachweis Stufe 2 (Blitze, Blitzfänger, Sturmgut)
+
+**Entscheidungen des Leads zu den offenen Punkten aus Stufe 1:** (1) V2: Automatik-Türme verlieren in Böen 20–40 %, bemannt mit
+Vorhalten ≤ 10 % – umgesetzt über `storm.gust.turretShotMul` **7** (nur eigene Turmgeschosse; Feindbolzen/Bomben unverändert).
+(2) Pixel 7 hoch: „Räuber besiegt:“ überlappte den Gürtel – behoben, E2E-Überlappungsprüfung. (3) Startbildschirm hoch: Rand und
+Zentrierung. (4) Kartentexte folgen dem Verhalten. (5) m6-sound T7/Z1: Median aus drei Durchgängen, Grenze 0,97 bleibt.
+(6) **V3 Lee/Luv → Stufe 3** (Sockel liegen 14 m vom Herz, Bomber zielen aufs Herz, Böen-Drift ≤ 4–5 m, Bomben-Abfall 4 m – Bomben
+erreichen die Gebäude kaum; braucht die Bomber-Ziele aus M4).
+
+**Umgesetzt**
+| Bereich | Wo | Stand |
+|---|---|---|
+| Blitze 4.3: nur Stufe ≥ 2 im Kampf oder in Gewitterzellen auf Fahrt (Zellen-Abstand `strike.cellEvery` 8–12 s), eigener Zufallsstrom, Abstand Beginn-zu-Beginn, nie zwei Blitzmale zugleich; erster Blitz erst nach Fund von E1 bzw. erstem Sturmgut; Ziel: Boden 25 % (≥ 4 m von Figur, Herz, Sockeln), sonst Gebäude nach Höhe; Herzstein nie Ziel; Blitzmal 2 s am Endziel; 60 × Wellenhärte, Kuppeln dämpfen normal; Schubs 1,5 m < 2,5 m ohne Schaden; E–F: erste 2 Zellen-Blitze auf Boden, Zellen-Schaden × `cellDamageMul` | `src/systems/storm.ts`, `src/systems/combat.ts`, `src/systems/base.ts`, `src/systems/mission.ts`, `src/player/player.ts` | ✓ |
+| Blitzfänger 5 (`lightningRod`): Kristall 35 E / 8 s / 200 HP, Radius 18 m, 1 Ladung; Glut HP × 1,5, Radius × 1,3, 2 Ladungen; Collider r 0,6 h 9; fängt Gebäude-Blitze im Radius (nächster Mast), kein Eigenschaden, Überlauf +10 E; Ausschüttung nach Vorrang (0,5 s nach dem Wechsel): Abwehr → Kettenblitz 150 / ≤ 3 Sprünge ≤ 15 m × 0,7 (≤ 45 m), Schild → Funkenkuppel 8 s (Dämpfung 0,9, kein Pylon-Zug, keine Ermüdung, nur mit Gegner), Wartung/außer Kampf → +30 E; HUD „⚡n“ am aktiven Kreis, Weichen-Zeile „Ladung → …“; Relikt E1 (Stille Bucht), Ladungen im Spielstand | `src/systems/*`, `src/ui/hud.ts`, `src/world/buildingModels.ts`, `src/world/baseView.ts`, `src/systems/save.ts` | ✓ |
+| Sturmgut 6: Ereignis ohne Beidrehen („Sturmgut voraus – 3 Bündel“), 3 Bündel 260 m voraus, seitlich 40–80 m abwechselnd, Höhe −5 … +25 m, Abstand 60 m, weltfest, verweht 260 m hinter der Insel; Böen-Versatz 8 m weich (1,5 s); Lichtsäule bis 220 m nebelfrei; Fanghaken (r 3,5, ≤ 2), Abliefern bei der Landung (Gürtel → Truhe → Steg); erstes Sturmgut = Kristall-Blitzfänger + 2 aus dem Pool; Speicher `{kind:'cargo', taken, hooked, gone}`; Händler im Gürtel `buyPoolStorm` (mit Glut-Blitzfänger) | `src/systems/travelEvents.ts`, `src/systems/voyage.ts`, `src/world/eventView.ts`, `src/main.ts` | ✓ |
+| Darstellung: Blitzmal (Zickzack-Ring + Vorleuchten, nebelfrei), Strahl und Kettenblitz als Segment-InstancedMesh (Pool 96), Brandflecken (Pool 6), Funkenkuppel-Schimmer, Mast-Glaskugel (Ladung), Funken an der Spitze – alles über das Effekt-Budget × Effektdichte, ohne Zuweisung je Bild | `src/world/stormView.ts`, `src/world/baseView.ts` | ✓ |
+| Licht 4.5: Einschlag +35 % 120 ms, Wetterleuchten +15 % 200 ms alle 6–20 s (Stufe ≥ 1), Begrenzer ≤ 3 Aufhellungen je echte Sekunde, „Blitze dämpfen“ +12 % / +5 %; Erschütterung nicht bei „Bewegung reduzieren“; Vibration `strikeNear` | `src/world/sky.ts`, `src/systems/storm.ts` (`FlashLimiter`), `src/main.ts` | ✓ |
+| Klang: Einschlag, Fänger-Ladung, Kettenblitz, Funkenkuppel gebacken (+3,0 s); Donner (Verzögerung Abstand/340, nah sofort) und Blitzmal-Knistern live; fernes Grollen zum Wetterleuchten | `src/audio/bake.ts`, `src/audio/audio.ts` | ✓ |
+| Texte: Herzstein-Infofeld im Gürtel „leitet Blitze in den Fels“, einmaliger Toast beim ersten Blitzmal; Karte: Sturmfront „Böen, Wetterleuchten, kurze Gewitterzelle“, Infozeile „Gewitterzelle bei x–y m – Blitze treffen Gebäude (halber Schaden)“ bzw. „– noch ohne Blitze“ vor dem Fund | `src/systems/buildingMenu.ts`, `src/config/tuning.ts`, `src/main.ts` | ✓ |
+| Debug: `state().storm.strike`, `state().storm.flashes`, `state().rods`, `state().cargo`; `forceStrike(ziel?)`, `setCharges`, `spawnCargo`, `hookCargo` | `src/main.ts` | ✓ |
+
+**Tests:** Unit `tests/unit/rod.test.ts` (14: Zielwahl, Umlenken, Ladung/Überlauf, Vorrang-Ausschüttung, Kettenblitz, Funkenkuppel,
+Zellen, Zeitplan, Lichtbegrenzer), `tests/unit/cargo.test.ts` (8: Lage, Inhalt, Verwehen, Böen-Versatz, Haken, kein Beidrehen,
+Speichern/Laden inkl. manipulierter Stände, Händler-Pool). `npm test`: **39 Dateien, 500 Tests** grün. Balance
+`tests/sim/m7.test.ts` um V4, V5, V13, V16, V17 erweitert. E2E `tests/e2e/m7-s2.spec.ts` (10 Tests: T2 Blitze/Fänger, T4 Sturmgut,
+Zähler-Überlappung – Desktop 1280 × 720, Pixel 7 quer, 640 × 360, Pixel 7 hoch); Startbildschirm-Test prüft Rand und Zentrierung.
+Volllauf `npm run test:e2e`: **330 bestanden, 5 übersprungen** (CI-Schalter), 0 fehlgeschlagen. Screenshots
+`tests/e2e/screenshots/m7-s2-blitzmal-*`, `m7-s2-einschlag-*`, `m7-s2-ladung-*`, `m7-s2-sturmgut-*`, `m7-s2-zaehler-*`,
+`m7-start-pixel7-hoch.png`.
+
+**Messwerte**
+| # | Ergebnis |
+|---|---|
+| V1 | m31/m4/m5-Messungen (10 Tests) Stand Stufe 1 (890edf0) gegen Stufe 2: Ausgabe zeilengleich (201 Zeilen) – **bitgleich** ✓ |
+| V2 | `turretShotMul` 7, Dauerböe 2, M3-Insel W3, Seeds 1–10: Automatik 72,0 % → 52,4 % (**−27,3 %** ✓); bemannt mit Vorhalten 72,8 % → 67,1 % (**−7,8 %** ✓); bemannt ohne Vorhalten −31,5 %. Sweep: Mul 2/3/4/5/6/7/8 → Automatik −1,6/−5,9/−9,8/−16,9/−21,9/−27,3/−32,4 % |
+| V3 | Herz je Bombe 96,3 % des Werts ohne Böe ✓; Lee/Luv jetzt messbar, × 0,31 (10/32) ✗ – nach Stufe 3 verschoben (Lead) |
+| V4 | Zelle F–G „Fahrt“, M3-Insel ohne Mast, Kuppeln aus: Gebäudeschaden Ø **132 HP** (60–240), 0 zerstört, Herz unverändert ✓ |
+| V5 | 1000 Gebäude-Blitze: M4-Insel (1 Kristall-Mast Sockel 2) **47,8 %** ✓; „Zwei Masten“ (2 Glut + 5 Kristall) **100 %** ✓; Lagen zum Vergleich: Sockel 4 51,5 %, Sockel 7 44,9 %, 2 Kristall 4 + 7 83,7 % |
+| V13 | Gleiter-Bot: Treiben 3/3 in 10/10 ✓, Fahrt 3/3 in 10/10 ✓, Volle Fahrt 2/3 in 10/10 ✓ |
+| V16 | Seeds 1–100, alle Teilstücke bis H: min 11, Ø 12,1 Arten; ≥ 11 in 100/100, > 8 in 100/100 ✓ |
+| V17 | gedrängte Folge (Blitz alle 0,2–1 s + Wetterleuchten, 60 s): höchstens 3 je 1-s-Fenster ✓; „Blitze dämpfen“ +12 % / +5 % ✓ |
+| T7/Z1 | Ton an/aus, drei Durchgänge: Verhältnisse 0,968 / 0,977 / 1,014, Median **0,977** ≥ 0,97 ✓ |
+
+**Abweichungen (begründet)**
+1. **Donner und Blitzmal-Knistern live** statt gebacken (Abstand-abhängiger Filter, je Einschlag andere Länge); gebacken sind
+   Einschlag, Fänger, Kettenblitz, Funkenkuppel. Back-Budget `audio.bake.maxSeconds` 24 → **27 s** (+3,0 s).
+2. **Kein Dauer-Summen** des Blitzfängers; die Ladung hört man beim Fang (tiefes Summen im Fänger-Klang) und sieht sie an der Kugel.
+3. **Boden-Einschläge werden nicht umgelenkt**, nur Gebäude-Blitze (der Fangradius schützt Gebäude, nicht Wiese).
+4. **Zellen-Abstand** eigener Wert `storm.strike.cellEvery` 8–12 s (vorher wie Stufe 2: V4 lag bei Ø 108 HP).
+5. **Außerhalb des Kampfs** geht eine gefangene Ladung sofort als +30 E in den Speicher (wie Vorrang Wartung); bei vollem
+   Speicher verfällt der Rest wie beim Überlauf.
+6. **Zähler Pixel 7 hoch** sitzt jetzt unter dem Gürtel (`--belt-top-portrait` + 56 px), FPS-Anzeige darunter.
+7. **Weichen-Zeile** der Ladung hat eine eigene Klasse `.pspark` (zuerst `.pdrive` – brach Selektoren der M5-Tests).
+8. **Angepasste Alt-Tests:** m2 B1 (E1 an A verborgen), m6-sound T7/Z1 (Median aus drei Durchgängen).
+9. Sturmträger × 2 (Kettenblitz), Laternen-Funke (M4) und V6/V7–V12 folgen mit Mission 4/5 (Stufe 3).
+
+**Offene Punkte**
+1. **V3 Lee/Luv** (× 0,31, Ziel ≥ 1,5) – Stufe 3, sobald Bomber in M4 Gebäude anfliegen.
+2. Lage-Abhängigkeit V5: zwei Kristall-Masten auf 4 + 7 fangen 83,7 % (knapp unter 85 %); die Spec-Aufstellung (2 Glut + 5) 100 %.
+3. Blitzmal und Strahl sind auf dem hellen Ankerplatz (Stufe 1) gut sichtbar, die Himmels-Aufhellung dort kaum – im Kampf
+   (Stufe 2, dunkler) wirkt sie stärker; Playtest A32/A33 (Fairness, Lichtempfindlichkeit, Pixel 7) steht aus.
+4. Leistung V18 (Sturmträger + 20 Gegner) erst mit Stufe 3 messbar.
+

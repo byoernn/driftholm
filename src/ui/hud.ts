@@ -412,7 +412,7 @@ export class Hud {
     this.driveLine.style.order = '9';
     this.prioList.appendChild(this.driveLine);
     this.sparkEl.className = 'spark gone';
-    this.sparkLine.className = 'pdrive pspark';
+    this.sparkLine.className = 'pspark'; // eigene Klasse: .pdrive bleibt eindeutig (Fahrthebel-Zeile)
     this.sparkLine.style.order = '8';
     this.prioList.appendChild(this.sparkLine);
     this.sailMark.className = 'sail';
