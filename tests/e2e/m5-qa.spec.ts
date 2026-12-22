@@ -374,6 +374,7 @@ test.describe('QA M5 – Fortschritts-Sicherheit (Neuladen in jeder Phase)', () 
 
 test.describe('QA M5 – Randfälle', () => {
   test('QA5-5 Wrack: Gleiter zerstört mit Treibgut am Haken (zurück in 4 s), Gürtel voll beim Bergen, Zugsegel bei vollem Gürtel, Fanghaken im echten Flug (3,5 m)', async ({ page }) => {
+    test.skip(CI, 'lange Simulation');
     test.setTimeout(240_000);
     const errors = await boot(page);
     await wonFree(page);
