@@ -214,7 +214,7 @@ nicht unter `minHpOutsideWave` fallen (M3, unverändert).
 | `B-C` | Lichtbank – Gratwacht | 480 m | 270° | Querwind „wechselhaft“ | Wrack 1 · Händler 1 · Hinterhalt 1 |
 | `B-D` | Lichtbank – Sturmkante | 800 m | 350° | Grat „Räuber gesichtet“ | Hinterhalt 2 · Händler 1 · Wrack 1 |
 | `C-D` | Gratwacht – Sturmkante | 600 m | 30° | Wolkenbank „Treibgut gesichtet“ | Wrack 2 · Händler 1 |
-| `D-E` | Sturmkante – Stille Bucht | 1800 m | 0° | Passage **Mission 3** (9) | – (eigene Wellen) |
+| `D-E` | Sturmkante – Stille Bucht | 1100 m (25; vorher 1800 m) | 0° | Passage **Mission 3** (9) | – (eigene Wellen) |
 | `E-F` | Stille Bucht – Sturmgürtel | – | – | gesperrt „folgt“ | – |
 
 „Stille“ = kein Ereignis, nur Fahrt (bewusst: Atempause, ESSENCE 6.4).
@@ -365,15 +365,15 @@ in den Ruhestücken, Treiben/Abwehr im Gefecht.
 
 ### 9.2 Ablauf
 1. Nach dem Sieg an der Sturmkante liegt die Insel an D; Vorbereitung **ohne Zeitlimit**. Auf der Karte führt nur `D-E` weiter
-   (Torbogen-Symbol, „Mission 3 · Fahrt unter Beschuss · ≈ 3–7 min“).
+   (Torbogen-Symbol, „Mission 3 · Fahrt unter Beschuss · ≈ 3–7 min“; nach 25 ≈ 3,5–7 min, Rhythmus ≈ 3,5 min).
 2. **„Mission beginnen“** = Ablegen. `missionStart` wird **vorher** geschrieben (Stand an D, angelegt). Fahrthebel wird
    freigeschaltet; einmaliger Hinweis (Toast 5 s Echtzeit): „Fahrthebel [C]: Treiben spart, Volle Fahrt eilt – Wartung vor gibt dem
    Antrieb Vorrang“.
-3. **Fahrt** über `length` 1800 m mit Hebel-Stufe; Antriebs-Bedarf im Pass × `passWindMul` **2** („Gegenwind im Pass“): Fahrt 2,0,
+3. **Fahrt** über `length` 1800 m (**25: 1100 m**) mit Hebel-Stufe; Antriebs-Bedarf im Pass × `passWindMul` **2** („Gegenwind im Pass“): Fahrt 2,0,
    Volle Fahrt 5,0 E/s.
 4. **Wellen nach Fahrzeit** (`at`, s seit dem Ablegen; Vorwarnung 15 s vorher). Läuft eine Welle noch, wenn die nächste fällig ist,
    wartet diese bis Wellenende + `minGap` 10 s (nie zwei Wellen zugleich).
-5. **Tor bei `gateAt` 1700 m:** Die Insel hält zwischen den Torfelsen (bremst 6 s). Eine laufende Welle wird zu Ende gekämpft,
+5. **Tor bei `gateAt` 1700 m (25: 950 m; die Torwache wächst mit der Fahrzeit bis hierher, 25.1):** Die Insel hält zwischen den Torfelsen (bremst 6 s). Eine laufende Welle wird zu Ende gekämpft,
    **noch nicht begonnene Wellen entfallen** („Die Verfolger fallen zurück“), dann **Torwelle** (immer). Danach die letzten 100 m,
    Ankunft an E → **Sieg**.
 6. Herzstein auf 0 → Niederlage wie M3 („Welle wiederholen“ = Checkpoint mit Strecke, „Mission neu beginnen“ = `missionStart`).
@@ -390,6 +390,11 @@ in den Ruhestücken, Treiben/Abwehr im Gefecht.
 | **Tor** | bei 1700 m | 0 s · 0° · 6 S + 2 B; 15 s · 330° · 4 S + 2 B; 30 s · 30° · 6 S | 16 S, 4 B | 1,2 | Kniff `sail` · Relikt **Glut-Generator** + Sieg |
 
 Richtung: Kurs der Passage ist 0° (Darstellung); 180° = von hinten (Verfolger), 0° = von vorn (Torwache). Gegner-Pool 24 wie M4.
+
+**Stand nach 25 (Balance Fahrthebel):** `at` 35 / 120 / 160 / 200 / 250 s (Inhalte W1–W5 wie 13.5); Torwelle 0 s · 0° · 4 S + 6 B und
+5 s · 330° · 2 S + 6 B, beide aus 130 m (Torwache an den Torfelsen), Härte 1,5; dazu die **Verfolger**: ab 1:35 Fahrzeit je 12 s
++1 Bomber (höchstens +6, 10 s nach Beginn aus 180°, 130 m), Härte +0,04 je Stufe – 18 bis 24 Räuber. Drehen in der Passage alle
+Übrigen einer Welle schon ab (Bomben abgeworfen), ist die Welle vorbei.
 
 **Rechnung (voll versorgt, ohne Beidrehen):** Ankunft am Tor bei Treiben 425 s (alle 5 Wellen + Tor), Fahrt 213 s (W1–W3 + Tor),
 Volle Fahrt 142 s (W1–W2 + Tor). Im Gefecht bekommt der Antrieb bei Vorrang Abwehr nur den Wartungsanteil (Rang 3, Schwelle 35 %,
@@ -530,7 +535,7 @@ Teil-IDs; `sold` ≤ `sellMax`; `passage.dist` geklemmt; `trip` während einer l
 | `travel.ambush` | `{ warningTime: 10, attackTimeout: 120, groups: [{ t: 0, dir: 300, swarmers: 6, bombers: 0 }, { t: 15, dir: 60, swarmers: 4, bombers: 1 }], dirOffsets: [0, 90, 180, 270], rewards: [{ kind: 'energy', amount: 30 }], rewardPool: ['turret:glut', 'pylon:glut', 'windmill:glut'], plunderAt: 0.2, plunderShare: 0.4, resumeDelay: 5 }` | 8 |
 | `progress.kniffe.sail` | `{ name: 'Zugsegel', levels: 2, cost: [30, 50], time: [8, 10], rateCut: 0.2 }` | 5.4 |
 | `missions.order` | `['m1', 'm2', 'm3']` | |
-| `missions.m3` | `{ name: 'Schleierpass', victoryTitle: 'Durch den Schleier', length: 1800, gateAt: 1700, passWindMul: 2, minGap: 10, warningTime: 15, attackTimeout: 180, driveHintTime: 5, list: […9.3 mit at], gate: {…9.3} }` | 9 |
+| `missions.m3` (Stand 25: `length` 1100, `gateAt` 950, `passWindMul` 5, `gateGrow`, Gruppen mit `dist`) | `{ name: 'Schleierpass', victoryTitle: 'Durch den Schleier', length: 1800, gateAt: 1700, passWindMul: 2, minGap: 10, warningTime: 15, attackTimeout: 180, driveHintTime: 5, list: […9.3 mit at], gate: {…9.3} }` | 9 |
 | `missions.m1/m2.victoryTitle` | unverändert | |
 | `save.version` | **5** | 11 |
 | `save.maxDropped` | 144 (unverändert) | |
@@ -554,7 +559,7 @@ Typen: `MissionId = 'm1' | 'm2' | 'm3'`, `KniffId` + `'sail'`, `WaveDef.at?`, `T
 - `Scenario.leg: LegId` (Fahrt simulieren: Einnahme, Bedarf, Strecke, Zeit), `Scenario.event: 'ambush'` (Nebenwelle 8.1 mit
   Plünderregel), `Scenario.mission: 'm3'` (Passage mit Strecke, Tor, Hebel).
 - Bot-Regeln Hebel: `fixed:drift|cruise|full`; **`rhythm`** (Volle Fahrt, solange kein Gegner der laufenden Welle lebt und keine
-  Vorwarnung läuft; ab Vorwarnung bis Wellenende Treiben); `dash` (Volle Fahrt + Vorrang Wartung durchgehend). Vorrang-Regel wie M4
+  Vorwarnung läuft; ab Vorwarnung bis Wellenende Treiben – **ab 13.6 ersetzt**, s. dort); `dash` (Volle Fahrt + Vorrang Wartung durchgehend). Vorrang-Regel wie M4
   `active` (sofern nicht anders angegeben); Herz-Reparatur in jeder Ruhe; `kniffPolicy: 'afterHeart'`; `rebuildInCalm`.
 - Inseln: **„M1-Ende-Insel“** = Sockel 0/1 Turm (Kristall), 2 Kristall-Turm, 3 Glut-Pylon, 4 Kristall-Generator, 5 Glut-Generator,
   6 Kristall-Windrad, 7 Glut-Windrad; Kniffe `beltSlot` 1, `reserve` 1, `stack` 1. **„M3-Insel“** = Standard-Insel M2 (M4 11.2) + alle
@@ -696,6 +701,53 @@ am Tor, Welle endet nie) gibt es nicht: Die Torwelle endet spätestens nach `att
 letzten 100 m auch ohne Energie (Unit `passage.test.ts`, Ankunft nach der Torwelle mit Speicher 0).
 
 
+### 13.6 Messreihe Fahrthebel (Leitentscheidung „Verfolger holen auf“, Abschnitt 25)
+
+**Vorher festgelegt (vor der Messreihe):**
+- **Maß:** das Lead-Maß ohne Ersatz – *Herz nach der Torwelle* (`heartGate`, verloren = 0 %), Seeds 1–10. Der Rhythmus muss **jede**
+  feste Stufe um **≥ 10 Pp** schlagen. Kein Kombi-Maß (Sieg/Herz/Beute) – es wurde nicht gebraucht und daher nicht eingeführt.
+  Zusätzlich: „immer Volle Fahrt“ ≤ 7/10 Siege, Treiben ≥ 8/10 Siege, Rundendauer (Rhythmus 200–320 s, Treiben spürbar länger und
+  ≤ ~420 s, `dash` ≤ 180 s), V4/V5 halten, V1 bitgleich, höchstens 24 Räuber zugleich.
+- **Rhythmus-Regel (Harness `RHYTHM`, nur aus dem HUD ablesbar):** *In Ruhe Volle Fahrt, solange die Energieleiste über 60 % steht,
+  sonst Fahrt. Ab „Räuber im Anflug“ bis zum Wellenende Fahrt; fällt die Leiste unter 30 %, Treiben.* Abzulesen an Wellenzeile
+  (Phase) und Energieleiste (Füllstand) – keine verborgenen Werte. Die alte Regel aus 13.1 (Volle Fahrt in Ruhe ohne Rücksicht auf den
+  Speicher, Treiben in Wellen) wird als Info mitgemessen.
+- **V13 neu gelesen:** „Ankunft 10/10“ bei Speicher 0 und ohne Erzeuger widerspricht V10 (ohne Energie *muss* die Torwelle gewinnbar
+  verloren gehen, sonst ist Volle Fahrt dominant). Gemessen werden deshalb beide Teile getrennt: (a) wie bisher – die Torwelle endet
+  (Sieg oder Niederlage), nie hängend; (b) **Sackgassen-Probe** mit gehaltenem Herzstein (≥ 1 HP, Harness `holdHeart`): Torwelle
+  endet, Grundfahrt trägt bis zur Ankunft – **10/10**.
+
+**Vorher (Stand 1d20981) / nachher (Stand 25), Seeds 1–10** (`npm run balance -- tests/sim/m5.test.ts`):
+
+| Regel | vorher: Sieg · Herz nach Tor · Ankunft · Tor erreicht | nachher: Sieg · Herz nach Tor · Ankunft · Tor erreicht · Torwache (Stufe) · Speicher am Tor |
+|---|---|---|
+| `rhythm` | 10/10 · 58,9 % · 387 s · 232 s (alte Regel) | **10/10 · 71,5 % · 206 s** · 104 s · 19 (1) · 240 E |
+| `fixed:drift` | 10/10 · **65,4 %** · 602 s · 430 s | **10/10** · 30,7 % · **415 s** · 294 s · 24 (6) · 363 E |
+| `fixed:cruise` | 10/10 · 57,3 % · 384 s · 225 s | 10/10 · 45,4 % · 251 s · 143 s · 22,3 (4,3) · 400 E |
+| `fixed:full` | 7/10 · 15,5 % · 380 s · 225 s | **3/10** · 2,9 % · 198 s · 95 s · 18,5 (0,5) · 0 E |
+| `dash` | 6/10 · 8,5 % · 380 s · 225 s | 3/10 · 2,9 % · **197 s** · 95 s · 18,5 (0,5) · 0 E |
+| passiv (V12) | verloren 10/10 | verloren 10/10 |
+| alte Rhythmus-Regel (Info) | (= `rhythm` vorher) | 4/10 · 11,4 % · 241 s · 116 s · 19,9 (1,9) · 120 E |
+| Seeds 11–20 (Gegenprobe) | – | `rhythm` 10/10 · 69,7 %; drift 10/10 · 27,0 %; cruise 10/10 · 44,2 %; full 2/10 · 3,0 % |
+
+| # | nachher | Ziel |
+|---|---|---|
+| V8 | Sieg 10/10, Herz 71,5 %, Ankunft 206 s | ✓ |
+| V9 (Lead) | Rhythmus − Fahrt **+26,1 Pp**, − Treiben **+40,8 Pp**, − Volle Fahrt **+68,6 Pp** (und −7 Siege) | ≥ 10 Pp gegen jede feste Stufe ✓ |
+| V10 | `dash` 3/10; Ankunft **197 s**; „immer Volle Fahrt“ 3/10 | Sieg ≤ 7/10 ✓; Ankunft ≤ 180 s **knapp verfehlt** (+17 s, s. u.) |
+| V11 | Treiben 10/10, Beute 238 E = 3,7 × `dash` (64 E); Ankunft 415 s | ✓ (≥ 8/10, ≥ 1,5 ×, ≤ ~420 s) |
+| V12 | passiv verloren 10/10 | ✓ |
+| V13 | (a) 10/10 enden (alle Niederlage in der Torwelle, nie hängend); (b) Herz gehalten: Ankunft **10/10** (Ø 223 s) | ✓ (Lesart oben) |
+| V4/V5 | unverändert: aktiv 10/10, Herzverlust 12,4 %, passiv Plünderung 5/10 (0 Teilstücke). Nach Review-Fix R1 wirkt die Härte nach Strecke: nach 3 Teilstücken (×1,35) aktiv 10/10, Herzverlust 15,3 %, 0 Plünderungen; **passiv 10/10 geplündert** (Info, s. 25.4) | ✓ |
+| V1 | `m31`, `m4`, `sweep`: 168 Messzeilen **zeichengleich** zu 1d20981 (sortiert, Worktree) | bitgleich ✓ |
+| V15 | Torwelle: höchstens 18 + 6 = **24** Räuber (Grundbesetzung + Höchststufe = `combat.maxEnemies`, Unit-Test); Spiel-Tick s. 25.5 | ≤ 24 ✓ |
+
+**Warum `dash` nicht ≤ 180 s:** `dash` und Rhythmus fahren in den Ruhestücken gleich schnell und erreichen das Tor 9 s auseinander
+(95 s / 104 s); danach kosten Vorwarnung und Torwelle ≈ 80 s, Restweg und Anlegen ≈ 20 s (Bomber brauchen von 130 m bis zum
+letzten Abwurf ≈ 60 s). Ein Ziel „Rhythmus
+≥ 200 s“ und „`dash` ≤ 180 s“ verlangt 20 s Abstand, den nur ein langsamerer Rhythmus brächte – der dann gegen Fahrt verliert. Die
+Siege von `dash` (3/10) kommen mit 2–10 % Herz knapp durch und dauern länger. Vorschlag: V10-Ankunft auf ≤ 200 s setzen.
+
 ---
 
 ## 14. Debug-API (`window.__driftholm`, Ergänzungen)
@@ -739,6 +791,7 @@ abrufbar. Es gelten die Befunde aus `docs/ESSENCE.md` (Abschnitte 4, 5) mit dere
 | Handel | Im Vorbild **unbekannt**; Genre-üblich | Tausch gegen die eine Ressource | kein zweites Geld: Relikte ↔ Energie ↔ Kniff-Fortschritt; Kreislauf-Sperre über Preisabstand |
 | Bewegung kostet Ressource | Im Vorbild **unbekannt** | Antrieb aus der Energie | laufender Verbrauch im Kreis Wartung (bestehende Regeln), **Grundfahrt ohne Energie** – nie gestrandet (GDD 5: Frust vermeiden) |
 | Kämpfen während der Fahrt | Im Vorbild **unbekannt** (Quellen beschreiben Kämpfe auf/um Inseln, nicht ob während der Fahrt) | – | eigene Mission „Fahrt unter Beschuss“ mit Fahrthebel; Kopplung an den Vorrang aus M3.1 |
+| Verfolger, die aufholen (Zeitdruck auf einer Fahrt) | Im Vorbild **unbekannt**; Genre-üblich (Zeitdruck durch wachsende Gegnerzahl, „Verfolger“) | Die Wartezeit hat einen Preis | Sichtbar und vorhersagbar statt verdeckt: feste Sollzeit, feste Schritte, Zahl in der Wellenzeile, Toast je Stufe (25.1) |
 
 Übernommen werden nur Mechaniken; Formen, Symbole, Kartenbild, Klänge, Begriffe und HUD sind eigen (ESSENCE 6.5, ART-DIRECTION).
 
@@ -1143,3 +1196,65 @@ R29) und `m5-m3-touch.spec.ts` (TT3/TT5 je 640×360, Pixel 7, 844×390). Ergebni
 13. **E2E-Lauf (lokal, ohne CI):** 205 Tests, 203 bestanden; `m5-m3.spec.ts` T8 (Messung R35 hing am Speicherstand der Testinsel,
     jetzt mit vollem Speicher gemessen) danach einzeln bestanden. `m4-qa.spec.ts` QA4-1b überschreitet die 120-s-Grenze knapp
     (≈ 2,0 min) – **bestand schon vor Etappe 3** (auf 02dd8de nachgestellt), unabhängig von der Passage.
+
+## 25. Balance Fahrthebel (Leitentscheidung, Systems-Engineer)
+
+Auftrag: Der Hebel war keine Entscheidung (Treiben am sichersten, Rhythmus nicht besser als Fahrt/Treiben, Runden 6–10 min). Lead-
+Entscheidung mit Designer-Freigabe: **„Der Pass schließt sich – die Verfolger holen auf.“** Messung und Ziele in 13.6.
+
+### 25.1 Neue Regel: die Torwache wächst mit der Fahrzeit
+- `missions.m3.gateGrow { from 95, every 12, max 6, dir 180, t 10, dist 130, swarmers 0, bombers 1, hpPer 0.04 }`: ab 1:35 Fahrzeit je
+  12 s eine **Stufe** (höchstens 6). Je Stufe ein Bomber mehr in einer Verfolger-Gruppe (aus 180°, 10 s nach Beginn der Torwelle) und
+  Härte +0,04. Grundbesetzung 18 (`gate`), mit Höchststufe 24 = `combat.maxEnemies` – nie mehr als 24 zugleich, ohne Warteschlange.
+- Die Größe steht beim Erreichen des Tors fest (`passage.gateT` = Fahrzeit am Tor, im Spielstand/Checkpoint, gehärtet auf 0 …
+  `time`). Eine beim Tor laufende Welle wird zu Ende gekämpft; die Zeit bis dahin zählt mit (wer in eine Welle hineinfährt, zahlt).
+- **Sichtbar:** Wellenzeile in Ruhe „Schleierpass · 640/1100 m · Welle 2 in 0:24 · Torwache 19“ (Touch „… · Tor 19“), vor dem Tor
+  „… · Tor in 0:12 · Torwache 19“; Zeitlupe-Zeile „Antrieb: 54 % · 6,2 m/s · Tor in 0:52 · Torwache 19 · +1 in 0:08“. Toasts: beim
+  Ablegen (einmal je Sitzung, nach dem Hebel-Hinweis) „Die Verfolger holen auf: ab 1:35 wächst die Torwache – wer trödelt, trifft am
+  Tor auf mehr“; je Stufe „Die Verfolger holen auf – Torwache wächst auf 19 Räuber“ (erste) bzw. „Torwache wächst: 20 Räuber“; am
+  Tor „Torwache: 22 Räuber“. Debug: `passageState().guard { grown, size, gateT }`.
+- Logik in `src/systems/mission.ts` (`gateGrowth`, `gateSize`, `gateNextGrowth`, `passageGateWave`, `Mission.def`), vom Spiel und vom
+  Harness geteilt; HUD rechnet ohne Allokation (Zahl), die Wellen-Definition wird einmal beim Beginn der Torwelle gebaut.
+
+### 25.2 Rundendauer
+- Strecke D–E **1100 m** (vorher 1800), Tor bei **950 m** (Restweg 150 m), Wellen `at` 35/120/160/200/250 s. Die Torwache lauert an
+  den Torfelsen: Gruppen der Torwelle starten **130 m** vor der Insel (`WaveGroupDef.dist`, Standard `waves.spawnDistance` 220 m).
+- **Nur in der Passage:** Drehen alle Übrigen einer Welle schon ab (alle Bomben abgeworfen), ist die Welle vorbei; sie zählen als
+  entkommen (vorher hing jede Welle ≈ 30 s an abfliegenden Bombern bis 260 m). Mission 1/2 unverändert (V1 bitgleich).
+- Ergebnis (13.6): Rhythmus 206 s, Fahrt 251 s, Treiben 415 s, `dash` 197 s (V10 knapp verfehlt, Begründung 13.6).
+
+### 25.3 Warum der Rhythmus jetzt gewinnt (Messbefund)
+Das Herz nach dem Tor hängt an zwei Größen: **Speicher am Tor** und **Stufe der Torwache**. Treiben kommt voll, aber spät (Stufe 6);
+Fahrt kommt voll, fährt aber in Welle 2 hinein (Tor 143 s, Stufe 4); Volle Fahrt kommt am frühesten, aber leer (0 E, 3/10). Der
+Rhythmus fährt nur mit Speicher > 60 % voll, hält in Wellen Fahrt, schlüpft vor Welle 2 durchs Tor (104 s, Stufe 1) und hat 240 E.
+Die Schwelle ist empfindlich (bei 50 % statt 60 % nur 47 % Herz): **Speicher am Tor entscheidet** – das ist die eigentliche Lehre des
+Hebels und im HUD direkt ablesbar.
+
+### 25.4 Review-Befunde (Stand 1d20981), Status
+| # | Befund | Status |
+|---|---|---|
+| R1 | Hinterhalt spawnte mit `ambush.hpMul` statt `side.hpMul` | **behoben** (`stepSide` nutzt `side.hpMul`); Unit-Test auf `maxHp` (Schwärmer und Bomber). V4/V5 bei 0 Teilstücken unverändert; nach 3 Teilstücken aktiv 10/10, 15,3 %, passiv 10/10 geplündert – die Plünder-Grenze ist sehr steil (×1,20 → 5/10, ×1,23 → 9/10). Belassen (spätere Hinterhalte sollen härter sein, aktiv bleibt sicher); **offen an den Designer**: `hpPerLeg` oder V5 für spätere Teilstücke |
+| R2 | Plünderung ohne Kampf bei Herz ≤ 20 % | **behoben**: Plünderung nur im Angriff und erst nach einem Treffer auf den Herzstein in dieser Nebenwelle (`combat.heartHits`, zählt auch Treffer, deren Schaden unten begrenzt wird); kein Anheben des Herzsteins. Unit-Test |
+| R3 | Treibgut am Haken ging beim Neuladen nach dem Weiterfahren verloren | **behoben**: `wreck.outside()` zählt Teile am Haken mit (Rückfrage greift); `loadEvent` behält bei `done` die gehakten Teile, `restoreEvent` liefert sie beim Laden ab. Unit-Tests (`m5save`, `trader`) |
+| R4 | Neues Spiel nach unlesbarem Stand mit Seed 1 | **behoben** (`doLoad`: bei `invalid` außerhalb `?test` neuer Seed) |
+| R5 | Hebel-Stufe im Kampf nicht im Checkpoint | **behoben** (`BaseSim.setDrive` trägt sie wie den Vorrang in den Checkpoint ein, Speichern im Kampf); Unit-Test, E2E T8c |
+| R6 | Wrack-Materialien nie freigegeben | **behoben** (Deko-Materialien einmal angelegt und wiederverwendet; Insel-Materialien in `hideWreck` freigegeben) |
+| R7 | Kernabnahme M3 nur lokal | **behoben**: `m5-m3.spec.ts` T8c (läuft auch auf CI, ≈ 14 s): Torwache wächst sichtbar, Halt am Tor, Torwelle ≤ 24, Hebel im Checkpoint, Welle wiederholen, Sieg, Mission neu beginnen → an D |
+| R8 | schwache Testaussagen | **behoben**: Timeout-Test erzwingt `timeout` (Bomber behalten ihre Bomben) und prüft „keine Belohnung“; `m5save` prüft die Nebenwelle vor dem Härten; R1/R2-Regressionen ergänzt |
+| R9 | Iterator je Bild in `PassageScenery.update` | **behoben** (Index-Schleife) |
+
+### 25.5 Tests und Laufzeit
+- Unit: `passage.test.ts` (+4: Stufen/Größe/Höchstzahl, Rückmeldung + `gateT` + Härte + Speicher, Wellenende beim Abdrehen, R5),
+  `ambush.test.ts` (R1, R2, R8), `m5save.test.ts` (R3, R8), `trader.test.ts` (R3), `m5balance.test.ts` (V8 mit Ankunft, V9-Auszug,
+  V13 mit gehaltenem Herz).
+- E2E: `m5-m3.spec.ts` T8 an die neue Strecke angepasst, T8c neu (CI). `m4-qa.spec.ts` QA4-1b: die Jetpack-Schleife läuft Bild für
+  Bild im Browser ohne Zeichnen (`advanceQuiet`, gleiche Spiel-Logik) statt mit zwei Rundreisen je Bild – Messwerte (maxUp, ceiling,
+  home) unverändert, Laufzeit ≈ 2 min → ≈ 4 s; die 120-s-Grenze bleibt.
+
+### 25.6 Abgleich mit dem Original (Ergänzung)
+Wie das Vorbild Zeitdruck auf Reisen erzeugt, ist **unbekannt** (die Befunde in `docs/ESSENCE.md` und Abschnitt 15 beschreiben
+weder Verfolger noch Fristen während einer Fahrt; in dieser Runde wurde nicht neu recherchiert). „Gegner holen auf, wenn man trödelt“ ist ein allgemeines Genre-Muster (Zeitdruck durch wachsende
+Gegnerzahl). Wir übernehmen davon nur die Mechanik und machen sie **lesbar statt verdeckt**: feste Sollzeit, feste Schritte, die Zahl
+der Torwache steht in der Wellenzeile, jede Stufe meldet sich mit einem Toast. Keine Namen, Figuren, Orte oder Darstellung aus
+bestehenden Spielen; „Torwache“, „Verfolger“, „Schleierpass“ sind eigene Begriffe (Tabelle 15 um eine Zeile ergänzt).
+
