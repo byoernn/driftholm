@@ -18,7 +18,7 @@ import { hash2, mixn, smooth } from './noise';
 const TAU = Math.PI * 2;
 
 /** Tönung je Lage (multipliziert die neutrale Felstextur): warmbraun, grau-ocker, ocker, dunkelgrau, rotbraun, graubeige */
-const BAND = [[0.7, 0.42, 0.27], [0.6, 0.57, 0.5], [0.8, 0.57, 0.3], [0.4, 0.39, 0.39], [0.64, 0.36, 0.26], [0.54, 0.48, 0.41]];
+const BAND = [[0.66, 0.4, 0.26], [0.68, 0.66, 0.6], [0.8, 0.6, 0.34], [0.58, 0.58, 0.57], [0.6, 0.34, 0.25], [0.6, 0.56, 0.49]];
 /** Gemeinsame Schichtfolge aller Inseln (lokale Höhe): Dicke und Farbe je Lage – Nachbarn zeigen dieselben Lagen */
 const STRATA = (() => {
   const r = rng(4242);
@@ -149,14 +149,14 @@ export function artIsland(data: IslandData, seed: number) {
     const bi = Math.floor(bc + (L0 % 2) * 0.5);
     const bh = hash2(bi, L0, seed), bh2 = hash2(bi, 7, seed);
     const fr = Math.min(1, Math.max(0, st.fr + (bh2 - 0.5) * 0.25));
-    const ledge = A.ledge * 1.4 * (smooth(0, 0.07, fr) * Math.pow(1 - fr, 1.2) - 0.3);
+    const ledge = A.ledge * (0.25 + 1.5 * hash2(L0, 3, 77)) * (smooth(0, 0.07, fr) * Math.pow(1 - fr, 1.2) - 0.3);
     const fb = bc + (L0 % 2) * 0.5 - bi;
     const joint = smooth(0.12, 0.0, Math.min(fb, 1 - fb)) * 0.45;
     const block = (bh - 0.5) * 0.8;
     const cr = Math.abs(fbm2(noise, a * 5, y * 0.04 + 40, 3) * 2 - 1);
     const crev = A.crevice * smooth(0.12, 0.0, cr);
     const hol = smooth(0.6, 0.78, fbm2(noise, a * 2.2 + 9, y * 0.09, 3));
-    const det = (fbm2(noise, a * 8, y * 0.3, 2) - 0.5) * 0.2;
+    const det = (fbm2(noise, a * 8, y * 0.3, 2) - 0.5) * 0.2 + (fbm2(noise, a * 2.2 + 50, y * 0.07, 2) - 0.5) * 2.4 * size;
     const k = Math.min(1, rad / 2.5) * scale;
     const disp = (ledge + block - joint - crev - hol * 1.3 * size + det) * k;
     const nr = Math.max(0.03, rad + disp);
@@ -306,7 +306,17 @@ function getDebrisGeo() {
     body.rotateX(Math.PI);
     body.computeVertexNormals();
     kit.add(body, 'rock', { uv: 'box', vary: 0.12, pos: [0, -0.8, 0] });
-    if (grass) kit.add(new THREE.CylinderGeometry(1.02, 0.95, 0.22, 7), 'grass', { uv: 'box', pos: [0, 0.02, 0], tint: '#e8ffd0' });
+    if (grass) {
+      const cap = new THREE.CylinderGeometry(1.0, 0.95, 0.24, 12, 1);
+      const cp = cap.attributes.position;
+      for (let i = 0; i < cp.count; i++) {
+        const x = cp.getX(i), y = cp.getY(i), z = cp.getZ(i), a = Math.atan2(z, x);
+        const s = 0.85 + n(Math.cos(a) * 2 + 7, Math.sin(a) * 2 + 7) * 0.3;
+        cp.setXYZ(i, x * s, y + (y > 0 ? 0.08 * (1 - Math.hypot(x, z)) : 0), z * s);
+      }
+      cap.computeVertexNormals();
+      kit.add(cap, 'grass', { uv: 'box', pos: [0, 0.02, 0], tint: '#e8ffd0' });
+    }
     return kit.finish({ ground: null });
   };
   debrisGeo = [make(1, true), make(2, false)];
@@ -326,8 +336,8 @@ function addDebris(data: IslandData, seed: number, facing: number[], far: boolea
       const toFacing = i < facing.length * (g === 0 ? 6 : 5);
       const a = toFacing ? facing[i % facing.length] + (r() - 0.5) * 0.9 : r() * TAU;
       const ed = data.edge(a);
-      const out = toFacing ? 1.5 + r() * 7 : 0.8 + r() * 4;
-      const y = toFacing ? -1 - r() * 8 : -2 - r() * data.radius * 0.5;
+      const out = toFacing ? 1.5 + r() * 7 : 3 + r() * 6;
+      const y = toFacing ? -1 - r() * 8 : -1.5 - r() * Math.min(10, data.radius * 0.4);
       const s = (g === 0 ? 0.6 + r() * 1.3 : 0.35 + r() * 0.7) * (toFacing ? 1 : 0.8);
       m.compose(p.set(Math.cos(a) * (ed + out), y, Math.sin(a) * (ed + out)), q.setFromEuler(e.set((r() - 0.5) * 0.5, r() * 6, (r() - 0.5) * 0.5)), sc.set(s, s * (0.8 + r() * 0.4), s));
       im.setMatrixAt(i, m);
