@@ -427,6 +427,7 @@ test.describe('QA M6 – Einstellungen speichern und laden', () => {
     await startWith(page, { [SKEY]: JSON.stringify({ v: 1, controls: { gliderInvert: true } }), 'driftholm.opt.invertPitch': '0' });
     s = await st(page);
     expect(s.settings.controls.gliderInvert).toBe(true);
+    expect(await page.evaluate(() => localStorage.getItem('driftholm.opt.invertPitch'))).toBeNull();
     // Unsinn im alten Schlüssel ⇒ Standard (Flugzeug), kein neuer Stand geschrieben
     await startWith(page, { 'driftholm.opt.invertPitch': 'false' });
     expect((await st(page)).settings.controls.gliderInvert).toBe(true);

@@ -1086,3 +1086,70 @@ Stufe 3 (beide gleichzeitig, einer mit CPU-Drossel) und sind dort deshalb übers
 - **Echte Gerätewerte Pixel 7** (Z1, Z5, Bildzeit mit vielen Explosionen) – nur emuliert (SwiftShader, CPU-Drossel); Messung im
   Playtest mit `state().fps` bzw. FPS-Anzeige.
 - Blitz-Helligkeit (`feedback.fx.flash.gain`) und Bodenkreis-Puls im Playtest beurteilen (Stellschrauben).
+
+## 26. QA-Nachbesserung
+
+Grundlage: QA-Bericht `docs/qa/M6.md` (F1–F7) und Code-Review (R1–R18). Spiellogik M1–M5 unverändert; `npm run balance` liefert dieselben Werte wie vorher. Alle neuen Zahlen stehen in `src/config/tuning.ts`.
+
+### 26.1 Belegung (F1, F6, R17)
+- **Alle Partner:** `findConflicts(dev, a, code)` liefert jeden Partner mit gemeinsamem Kontext (feste Aktionen zuerst), `findConflict` nur noch den ersten davon. Die Rückfrage nennt alle: „A ist schon „Sockel zurück“ (Bauansicht) und „Links“ (Zu Fuß). Tauschen?“
+- **Tauschen** nimmt allen Partnern den Code ab. Jeder Partner bekommt den alten Code der Aktion, aber nur, wenn er dort selbst keinen neuen Konflikt erzeugt; sonst bleibt das Feld leer (Anzeige „—“, wie beim Belegen ohne Taste). `RebindResult` meldet `swappedAll` und `conflicts`.
+- **Feste Aktionen** (Esc, Pause, Bestätigen …) sind unantastbar: Hält ein fester Partner den Code, ist das Ergebnis `fixed`, und nichts ändert sich.
+- **Invariante:** Nach jedem `rebind` läuft `allConflicts(dev)`. Verlierer ist immer der Partner, nie die gerade belegte Aktion und nie eine feste. Bleibt danach ein Konflikt, wird der Stand vor dem Aufruf wiederhergestellt, und das Ergebnis ist `conflict`.
+- **Kontexte je Gerät (R17, F6):** Am Gamepad wirken `moveForward/Back/Left/Right` nur im Gleiter (Schub und Kurve; zu Fuß bewegt der linke Stick). `contextsOf('pad', a)` liefert dafür nur `glider`. Im Menü stehen diese Zeilen unter „Gamepad · Gleiter“ mit den Namen „Schub +“, „Schub −“, „Kurve links“ und „Kurve rechts“. Springen auf LB ist damit konfliktfrei.
+- **Unit (`m6-qa-bindings.test.ts`):** Für Tastatur und Gamepad wird jede belegbare Aktion × jedes Feld × jeder Standard-Code (plus KeyI, KeyZ, Mouse1, Pad16) geprüft, jeweils mit Tauschen. Ergebnis: 0 doppelte Codes je Kontext, feste Aktionen unverändert, Ziel-Code wirklich belegt. Die bisherigen `it.fails` sind entfernt.
+
+### 26.2 Ton (F2, R3, R4, R6, R7, R8, R15)
+- **F2:** `Sfx.start()` prüft, ob `AudioContext` bzw. `webkitAudioContext` vorhanden ist. Bau und Start sind in `try` gekapselt. Bei einem Fehler wird der Kontext geschlossen, das Spiel läuft stumm weiter (`ctxState 'unavailable'`), und die Konsole zeigt eine Warnung. Fehlt `OfflineAudioContext`, entfällt das Vorab-Backen. Alle `resume/suspend` fangen Ablehnungen ab.
+- **Freischalten** über `pointerdown`, `pointerup`, `touchend` und `keydown`, außerdem bei jeder Gamepad-Eingabe (`input.padActive`). Chrome erkennt Gamepad-Knöpfe nicht in jeder Version als Nutzeraktivierung. Das ist ein Playtest-Risiko; es bleibt die Freischaltung per Tipp oder Klick.
+- **R4:** Gamepad-Eingaben setzen den 30-s-Zähler der Pause zurück.
+- **R3:** Eine stille Schleife wird erst getrennt, wenn drei Bedingungen gelten: Ziel unter der Schwelle, Ausklang vorbei (`until`) und tatsächliche Verstärkung unter der Schwelle.
+- **R6:** Der Rausch-Versatz wird auf `Pufferlänge − Dauer` begrenzt. Ist der Puffer zu kurz, läuft der Klang als Schleife.
+- **R7:** Kein Sturm-Wechsel im Zustand „Niederlage“.
+- **R8:** Gibt es keinen freien Platz, wird keine Stimme verdrängt; der neue Klang entfällt.
+- **R15:** `renderMix` rundet die Zeitpunkte auf 128/sr, überspringt doppelte und fängt Ablehnungen ab. Der statische Import bleibt (25.3, Abweichung 8).
+- **R13:** Der tautologische Test ist ersetzt; er prüft jetzt das Verhalten über `Sfx`. Lautstärken von Wind, Gegner-Schleifen, Düse und Summen stehen in `TUNING.audio`.
+
+### 26.3 Effekte (F4, R14, R16)
+- QA-Tuning übernommen:
+  - `flash.time` 0,14; `gain` 2,4; Größen 4,5 / 7 / 5,5 / 3,5
+  - Rauch [0,20; 0,19; 0,20], n 8, Größe 2,6, Lebensdauer 2,4 s
+  - Radius `size · (radius[0] − radius[1]·k)`, Alpha-Rand `edge`
+- **Ohne Tonemapping:** Blitz, Feuer und Feuerkern nutzen `toneMapped: false`; ACES hätte Orange zu Creme ausgebleicht. Feuerpartikel laufen über ein eigenes InstancedMesh (`hotParts`, gleiche Geometrie, kein zusätzlicher Speicher pro Frame).
+- **Feuer:** Größe × 2 (`fire.size` [1,8; 1,8]), Farbe kräftiges Orange (`fire.color/colorVar`).
+- **Feuerkern (neu):** Eine deckende, normal gemischte Scheibe je Blitz. Radius `size · core · √k`, Farbe Orange → Rot-Orange, Deckkraft × „Blitze dämpfen“. Ein additiver Blitz bringt vor hellem Himmel kaum Kontrast, die deckende Scheibe schon.
+- **Gemessen** (QA6-F1, Pixel 7 quer, Bomber-Größe, Δ > 24, Kreis r 81 CSS-px):
+
+| Ort | Bilder | QA-Ist vorher | QA-Vorschlag (gemessen von QA) | jetzt |
+|---|---|---|---|---|
+| Himmel 25 m | 3 | 2 252 px (1,6 %) | 10 361 (7,4 %) | **28 177 (20,1 %)** |
+| Himmel 25 m | 45 (0,75 s) | 9 | 1 650 | **1 907** |
+| Himmel 25 m | 90 (1,5 s) | 0 | 2 185 | **2 632** |
+| Himmel 50 m | 3 | 617 | 1 908 | **5 816 (16,6 %)** |
+| Gelände 14 m | 3 | 6 948 | – | **39 579** |
+
+- **Im Kampf (QA6-F2):** In M2 Welle 6 und in der M3-Torwelle ist der Abschuss in Bildmitte als orangefarbener Ball mit dunklem Rauch lesbar (Bilder unter `docs/qa/m6-shots/nachbesserung-*`).
+- **R7 (nachgemessen):** Mit „Blitze dämpfen“ ist `flashPeak` = 0,4. Der Feuerkern folgt derselben Grenze über die Deckkraft.
+- **R14:** Rauch-Drift und -Wachstum, Gravitationsanteil der Scherben, Farben von Trümmern und Bau-Staub, Höhe des Fertig-Rings, Schild-Zielpunkt, Hysterese der Trigger und Lautstärken stehen in `tuning.ts`.
+- **R16:** `ShadowNode` legt die Karte bei jedem Schattenpass mit `setSize(mapSize)` neu an (three 0.187), ein eigenes `dispose` wäre falsch. Der Debug-Zustand zeigt die wirksame Texturgröße (`graphics.shadowMapTex`). E2E E10 prüft Hoch → 1024/2048 → Hoch.
+
+### 26.4 Anzeige und Gamepad (F3, F5, F7, R1, R2, R5, R10–R12, R18)
+- **F3:** Die Hilfezeile auf Start- und Pausenbildschirm (`#start-keys`) wird aus der aktuellen Belegung erzeugt: beim Start, beim Öffnen der Pause und bei jeder Änderung der Tastennamen. Der Untertitel lautet jetzt „Prototyp M6 – Klang & Einstellungen …“.
+- **F5:** Beim Linkshänder-Touch steht das Herz-Medaillon links neben dem Feld statt rechts, im Hochformat wieder rechts. Bei 640 × 360 gibt es keine Überlappung mehr.
+- **F7:** Ohne Layout-API wird QWERTZ nur bei deutscher Browsersprache (`de`, `de-*`) angenommen; sonst neutrale US-Beschriftung (KeyZ → „Z“).
+- **R1:** `FrameCap.shouldDraw` summiert den Sollzeitpunkt auf (`last = max(last + iv, now − iv)`). Bei 90, 120 und 144 Hz ergibt das 60 FPS, ohne nach einer Lücke Bilder aufzuholen (Unit `frameCap.test.ts`).
+- **R2:** Stick-Werte werden zu Beginn jedes Abfragezyklus auf 0 gesetzt, nach dem Trennen bleibt also kein Drift.
+- **R11:** Trigger mit Hysterese: an ab 0,3, aus unter `pad.triggerRelease` 0,2.
+- **R5:** Das Schuss-Rumble hat einen eigenen Zeitstempel und unterbricht kein laufendes Ereignis-Rumble. Ereignisse halten `padGap` untereinander ein, Touch-Vibration bleibt unverändert.
+- **R12:** Pause und Tafeln bestätigen nur über `confirm`.
+- **R10:** Verwirft `serialize()` übergroße Belegungen, folgt `onChange('controls.bindings')`. Der Härte-Schlimmstfall (≈ 3,2 KB) bleibt unter 4 KB.
+- **R18:**
+  - Liegt ein neuer Stand vor, wird der alte Schlüssel `driftholm.opt.invertPitch` gelöscht.
+  - Der Hinweis „umstellbar im Pausemenü“ bleibt; er stimmt weiterhin (Pause → Einstellungen), und M3.1-Tests prüfen ihn.
+  - Das Budget der Back-Häppchen bleibt offen; gemessen bis 8,4 ms, Ziel ≤ 8 ms, nur einmal beim Start.
+
+### 26.5 Bewusst offen
+- **R9:** B/Pad1 ist im Menü nicht belegbar. Das ist Absicht: „Esc/B bricht ab“ (11.1) muss immer funktionieren, und Zurücksetzen stellt den Standard wieder her.
+- **R15:** Der Debug-Import bleibt statisch (25.3). `window.__driftholm` ist wie bisher ungeschützt.
+- **R1:** Die Zielrate der Auto-Anpassung ist nicht auf `min(cap, refresh)` gesetzt; mit dem neuen Begrenzer ist das nicht mehr nötig.
+- **Playtest:** Ob ein Gamepad allein den Ton freischaltet (je nach Chrome-Version), lässt sich headless nicht prüfen.

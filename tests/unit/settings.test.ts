@@ -77,6 +77,8 @@ describe('M6 Einstellungen – Migration (11.2, E5)', () => {
     const st2 = new SettingsStore(m, desk);
     expect(st2.load()).toBe('loaded');
     expect(st2.s.controls.gliderInvert).toBe(true);
+    // Review R18: der überholte alte Schlüssel wird dabei aufgeräumt
+    expect(m.getItem(S.legacyInvertKey)).toBeNull();
   });
   it('getrennt vom Spielstand: eigener Schlüssel', () => {
     expect(S.key).not.toBe(TUNING.save.key);
