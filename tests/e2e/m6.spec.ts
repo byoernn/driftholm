@@ -5,7 +5,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { test, expect, type Page } from '@playwright/test';
 import { TUNING } from '../../src/config/tuning';
-import { SHOTS, type S, boot, reload, st, adv, call, press, release, tap, log } from './m3-qa-helpers';
+import { SHOTS, type S, boot, reload, st, adv, advQ, call, press, release, tap, log } from './m3-qa-helpers';
 import { TABS, checkTabLayout, inside, overlap, settingsJson } from './m6-helpers';
 
 const SK = TUNING.settings.key;
@@ -15,8 +15,15 @@ const rects = (page: Page): Promise<S> => call(page, 'settingsRects');
 /** Audio-Bus erreicht den Wert (Echtzeit-Rampe im Audio-Thread) */
 const busUntil = (page: Page, cond: string) => page.waitForFunction(`(() => { const b = window.__driftholm.state().audio.buses; return ${cond}; })()`, null, { timeout: 5_000 });
 
+/**
+ * Tipp ohne Zeichnen: das Menü liest Eingaben im Spielschritt, nicht beim Zeichnen. walkAll macht ~250 Tipps; mit Zeichnen
+ * (SwiftShader, Grafikstufen-Wechsel) lief der Test auf dem CI-Läufer über 4 min.
+ */
+const tapQ = async (page: Page, code: string) => { await press(page, code); await advQ(page, 1); await release(page, code); await advQ(page, 1); };
+
 /** Z8: alle Zeilen aller Reiter nur mit Tasten ändern (und zurückstellen); Rückgabe: Anzahl geänderter Zeilen */
 async function walkAll(page: Page, k: { down: string; left: string; right: string; next: string; confirm: string }) {
+  const tap = tapQ;
   let changed = 0;
   for (let t = 0; t < TABS.length; t++) {
     expect((await menu(page)).tab).toBe(TABS[t]);
