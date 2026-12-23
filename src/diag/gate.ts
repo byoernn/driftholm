@@ -17,6 +17,8 @@ export interface DiagBootInfo {
 export interface DiagRuntime {
   readonly active: boolean;
   readonly run: string | null;
+  /** Versand an /api/v1/diag: 'on' oder 'off' (Server meldet diag_disabled o. Ä.; dann nur Datei/App) */
+  readonly remote: 'on' | 'off';
   start(): void;
   stop(): void;
   /** Datei speichern bzw. an die App übergeben; Rückgabe wie saveFile ('download', 'saved', 'app', …) */

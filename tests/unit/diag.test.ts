@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { normalize } from 'truegames-core/diag';
 import {
-  APP_MAX_BYTES, APP_MAX_PER_SEC, APP_MAX_RECORDS, AppQueue, DIAG_KEY, DIAG_MAX_AGE, DIAG_MAX_STORE, DiagCore, appMessages, utf8Len, type KV,
+  APP_MAX_BYTES, APP_MAX_PER_SEC, APP_MAX_RECORDS, AppQueue, DIAG_KEY, DIAG_MAX_AGE, DIAG_MAX_STORE, DiagCore, DiagSender, SEND_MAX_BYTES,
+  SEND_MAX_RECORDS, SEND_PER_HOUR, appMessages, utf8Len, type KV,
 } from '../../src/systems/diag';
 
 /** Diagnosemodus (docs/specs/diagnose.md): Format, Schwärzung, Grenzen, Auto-Aus */
@@ -182,5 +183,211 @@ describe('Diagnose: App-Weg (Kap. 7, window.TrueGames)', () => {
     expect(sent).toHaveLength(25);
     expect(wait).toBe(-1);
     for (let i = 0; i < sent.length; i++) expect(sent.filter((t) => t > sent[i] - 1000 && t <= sent[i]).length).toBeLessThanOrEqual(10);
+  });
+});
+
+/** Versand an /api/v1/diag (Kap. 5.3): Sendungen, Grenzen, Wiederholen, Abbruch */
+describe('Diagnose: Versand (DiagSender)', () => {
+  const OPTS = { retryBase: 10_000, retryMax: 300_000, limitWait: 600_000 };
+  type Call = { body: string; keepalive: boolean };
+  function setup(statuses: (number | 'throw')[] = [], t = { now: 1_800_000_000_000 }, storage: KV = new Mem()) {
+    const core = mk(t, storage);
+    const calls: Call[] = [];
+    const queue = [...statuses];
+    const sender = new DiagSender(core, async (body, keepalive) => {
+      calls.push({ body, keepalive });
+      const s = queue.length ? queue.shift()! : 200;
+      if (s === 'throw') throw new TypeError('Failed to fetch');
+      return s;
+    }, OPTS, () => t.now);
+    return { core, calls, sender, t, storage };
+  }
+  const recs = (c: Call) => JSON.parse(c.body).resourceLogs[0].scopeLogs[0].logRecords as { body: { stringValue: string } }[];
+
+  it('aus: keine Sendung, kein Aufruf', async () => {
+    const { sender, calls, core } = setup();
+    expect(core.nextBatch()).toBeNull();
+    expect(await sender.flush()).toBe(0);
+    expect(sender.leave()).toBe(0);
+    expect(calls).toHaveLength(0);
+  });
+
+  it('Sendung = ExportLogsServiceRequest, den der Collector-Prüfer des Kerns annimmt; danach nur neue Einträge', async () => {
+    const { sender, calls, core } = setup();
+    core.start('UA');
+    core.log('WARN', 'console.warn', 'eins');
+    expect(await sender.flush()).toBe(2);
+    expect(calls).toHaveLength(1);
+    expect(calls[0].keepalive).toBe(false);
+    const req = JSON.parse(calls[0].body);
+    const n = normalize(req, { services: new Set(['driftholm']), service: 'driftholm' });
+    expect(n.ok).toBe(true);
+    if (n.ok) { expect(n.run).toBe(core.run); expect(n.records.map((r) => r.event)).toEqual(['diag.start', 'console.warn']); }
+    expect(core.unsent).toBe(0);
+    // nichts Neues → keine Sendung
+    expect(await sender.flush()).toBe(0);
+    expect(calls).toHaveLength(1);
+    core.log('INFO', 'game.mission', 'm1 waveEnd w1');
+    expect(await sender.flush()).toBe(1);
+    expect(recs(calls[1]).map((r) => r.body.stringValue)).toEqual(['m1 waveEnd w1']);
+    // Puffer bleibt für die Datei vollständig
+    expect(core.exportRequest()!.resourceLogs[0].scopeLogs[0].logRecords).toHaveLength(3);
+  });
+
+  it('Grenzen: je Sendung ≤ 200 Einträge und ≤ 64 KB (ganze Anfrage, UTF-8); alle Einträge kommen genau einmal an', async () => {
+    const { sender, calls, core } = setup();
+    core.start();
+    for (let i = 0; i < 450; i++) core.log('INFO', 'metric', `k${i}`);
+    for (let i = 0; i < 60; i++) core.log('WARN', 'console.warn', `g${i} ` + 'äö '.repeat(600));
+    expect(await sender.flush()).toBe(511);
+    let seen: string[] = [];
+    for (const c of calls) {
+      expect(utf8Len(c.body)).toBeLessThanOrEqual(SEND_MAX_BYTES);
+      expect(c.body.length).toBeLessThanOrEqual(64 * 1024);
+      const r = recs(c);
+      expect(r.length).toBeGreaterThan(0);
+      expect(r.length).toBeLessThanOrEqual(SEND_MAX_RECORDS);
+      seen = seen.concat(r.map((x) => x.body.stringValue));
+    }
+    expect(calls.length).toBeGreaterThanOrEqual(4);
+    expect(seen).toHaveLength(511);
+    expect(new Set(seen).size).toBe(511);
+  });
+
+  it('Netzfehler und 5xx: Einträge bleiben ungesendet, Wartezeit verdoppelt sich (10 s, 20 s, …), danach weiter', async () => {
+    const { sender, calls, core, t } = setup(['throw', 503, 500]);
+    core.start();
+    expect(await sender.flush()).toBe(0);
+    expect(sender.lastStatus).toBe(0);
+    expect(core.unsent).toBe(1);
+    t.now += 9_000;
+    expect(await sender.flush()).toBe(0);
+    expect(calls).toHaveLength(1); // wartet noch
+    t.now += 1_000;
+    expect(await sender.flush()).toBe(0); // 503
+    t.now += 19_000;
+    expect(await sender.flush()).toBe(0);
+    expect(calls).toHaveLength(2);
+    t.now += 1_000;
+    expect(await sender.flush()).toBe(0); // 500
+    t.now += 40_000;
+    expect(await sender.flush()).toBe(1); // 200
+    expect(sender.state).toBe('on');
+    expect(core.unsent).toBe(0);
+  });
+
+  it('Wartezeit nach Fehlern höchstens retryMax', async () => {
+    const { sender, calls, core, t } = setup(Array(12).fill(503));
+    core.start();
+    for (let i = 0; i < 12; i++) { await sender.flush(); t.now += OPTS.retryMax; }
+    expect(calls).toHaveLength(12);
+  });
+
+  it('429: nach limitWait erneut', async () => {
+    const { sender, calls, core, t } = setup([429]);
+    core.start();
+    await sender.flush();
+    t.now += OPTS.limitWait - 1;
+    await sender.flush();
+    expect(calls).toHaveLength(1);
+    t.now += 1;
+    expect(await sender.flush()).toBe(1);
+  });
+
+  it('404 diag_disabled, 400 bad_service, 413, 415: Versand für diese Seite aus; neuer Lauf versucht es wieder', async () => {
+    for (const status of [404, 400, 413, 415]) {
+      const { sender, calls, core, t } = setup([status]);
+      core.start();
+      await sender.flush();
+      expect(sender.state).toBe('off');
+      core.log('ERROR', 'js.error', 'x');
+      t.now += 3600_000;
+      expect(await sender.flush()).toBe(0);
+      expect(sender.leave()).toBe(0);
+      expect(calls).toHaveLength(1);
+      expect(core.unsent).toBe(2); // bleibt für Datei/App
+      core.stop(); core.start(); sender.reset();
+      expect(await sender.flush()).toBe(1);
+    }
+  });
+
+  it(`höchstens ${SEND_PER_HOUR} Sendungen je Stunde (Collector: 60 je Stunde und IP)`, async () => {
+    const { sender, calls, core, t } = setup();
+    core.start();
+    for (let i = 0; i < 80; i++) { core.log('INFO', 'metric', `m${i}`); await sender.flush(); t.now += 10_000; }
+    expect(calls).toHaveLength(SEND_PER_HOUR);
+    t.now += 3600_000;
+    await sender.flush();
+    expect(calls).toHaveLength(SEND_PER_HOUR + 1);
+    expect(core.unsent).toBe(0);
+  });
+
+  it('Verlassen der Seite: eine Sendung mit keepalive, gilt sofort als gesendet; nicht während einer laufenden Sendung', async () => {
+    const { sender, calls, core } = setup();
+    core.start();
+    expect(sender.leave()).toBe(1);
+    expect(calls).toEqual([expect.objectContaining({ keepalive: true })]);
+    expect(core.unsent).toBe(0);
+    core.log('INFO', 'x', 'a');
+    const p = sender.flush();
+    core.log('INFO', 'x', 'b');
+    expect(sender.leave()).toBe(0);
+    await p;
+    // flush sendet a und danach b (ohne keepalive); leave hat nichts gesendet
+    expect(calls.map((c) => c.keepalive)).toEqual([true, false, false]);
+    expect(core.unsent).toBe(0);
+  });
+
+  it('Beenden während einer Sendung: kein Fehler, neuer Lauf beginnt bei 0', async () => {
+    const { sender, core } = setup();
+    core.start();
+    const p = sender.flush();
+    core.stop();
+    expect(await p).toBe(0);
+    core.start();
+    expect(core.unsent).toBe(1);
+  });
+
+  it('Stand übersteht Neuladen: gesendete Einträge werden nicht erneut gesendet', async () => {
+    const t = { now: 1_800_000_000_000 };
+    const storage = new Mem();
+    const a = setup([], t, storage);
+    a.core.start();
+    await a.sender.flush();
+    a.core.persist();
+    const b = setup([], t, storage);
+    b.core.log('INFO', 'diag.resume', '');
+    expect(await b.sender.flush()).toBe(1);
+    expect(recs(b.calls[0]).length).toBe(1);
+  });
+
+  it('Ringpuffer verwirft während einer Sendung vorn Einträge: kein neuer Eintrag geht verloren', async () => {
+    const storage = new Mem();
+    const t = { now: 1_800_000_000_000 };
+    const core = mk(t, storage);
+    let release: (v: number) => void = () => {};
+    const bodies: string[] = [];
+    // erste Sendung hält an, bis release() kommt; alle weiteren gehen sofort durch
+    const sender = new DiagSender(core, (body) => {
+      bodies.push(body);
+      return bodies.length === 1 ? new Promise<number>((r) => { release = r; }) : Promise.resolve(200);
+    }, OPTS, () => t.now);
+    core.start();
+    for (let i = 0; i < 300; i++) core.log('WARN', 'w', `a${i} ` + 'xy '.repeat(400));
+    const p = sender.flush();
+    // während die erste Sendung unterwegs ist: viele neue Einträge, Ringpuffer verwirft vorn
+    for (let i = 0; i < 100; i++) core.log('WARN', 'w', `b${i} ` + 'xy '.repeat(400));
+    core.persist();
+    expect(core.dropped).toBeGreaterThan(0);
+    const firstCount = recs({ body: bodies[0], keepalive: false }).length;
+    release(200);
+    await new Promise((r) => setTimeout(r, 0));
+    // zweite Sendung beginnt beim ersten Eintrag nach der ersten Sendung, der noch im Puffer ist (Index 0 = diag.start, 1… = a0…)
+    const next = Math.max(firstCount, core.dropped);
+    const second = recs({ body: bodies[1], keepalive: false });
+    expect(second[0].body.stringValue.split(' ')[0]).toBe(next <= 300 ? `a${next - 1}` : `b${next - 301}`);
+    expect(core.records[0].body.stringValue.split(' ')[0]).toBe(second[0].body.stringValue.split(' ')[0]);
+    await p;
+    expect(core.unsent).toBe(0);
   });
 });
