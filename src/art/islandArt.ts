@@ -216,8 +216,11 @@ export function artIsland(data: IslandData, seed: number) {
   };
   // Runde 7: spielbare Ankerinseln – rein sichtbare Bruchflächen im Wandband unter dem Rand (Erdkante bleibt stehen → Überhang)
   const anchor = !far;
-  const facets: { a0: number; w: number; R0: number }[] = [];
+  const facets: { a0: number; w: number; R0: number; uMax?: number }[] = [];
   if (anchor) {
+    // Runde 8: Heimat – Abbruchwand dort, wo das abgesprengte Stück fehlt (gleiche Richtung wie in addDebris)
+    const gapA = homeGapAngle(seed, spec.facing);
+    if (gapA !== null) facets.push({ a0: gapA, w: 0.5, R0: T.edge(gapA) * 0.8, uMax: 0.85 });
     const rf = rng(seed + 4242), nF = data.radius > 14 ? 3 : 2;
     for (let i = 0; i < nF; i++) {
       const a0 = (i / nF) * TAU + rf() * 1.2, w = 0.22 + rf() * 0.2;
@@ -225,12 +228,14 @@ export function artIsland(data: IslandData, seed: number) {
     }
   }
   const facetClamp = (p: number[], u: number) => {
-    if (!facets.length || u > 0.5) return;
+    if (!facets.length || u > 0.85) return;
     const a = Math.atan2(p[2], p[0]), rad = Math.hypot(p[0], p[2]);
     for (const f of facets) {
+      const um = f.uMax ?? 0.5;
+      if (u > um) continue;
       let da = a - f.a0; da = Math.atan2(Math.sin(da), Math.cos(da));
       if (Math.abs(da) > f.w) continue;
-      const fade = smooth(f.w, f.w * 0.75, Math.abs(da)) * smooth(0.5, 0.3, u);
+      const fade = smooth(f.w, f.w * 0.75, Math.abs(da)) * smooth(um, um * 0.6, u);
       const target = Math.max(rad - Math.max(1.8, data.radius * 0.09), Math.min(rad, f.R0 / Math.cos(da)));
       const nr = mixn(rad, target, fade);
       p[0] *= nr / rad; p[2] *= nr / rad;
@@ -432,6 +437,17 @@ function fractureFar(top: THREE.BufferGeometry, under: THREE.BufferGeometry, see
   return { top: cut(top), under: cut(under, roots), tilt: [(r() - 0.5) * 0.2, (r() - 0.5) * 0.2] as [number, number] };
 }
 
+/** Runde 8: Richtung, in der der Heimat ein großes Stück fehlt (nicht zur Nachbarinsel hin); andere Inseln: null */
+function homeGapAngle(seed: number, facing: number[]): number | null {
+  if (seed !== 3) return null;
+  const r = rng(seed + 5151);
+  for (let t = 0; t < 20; t++) {
+    const a = r() * TAU;
+    if (!facing.some((f) => Math.abs(((a - f + Math.PI * 3) % TAU) - Math.PI) < 1.0)) return a;
+  }
+  return null;
+}
+
 /**
  * Runde 7 – hängender Strang (Wurzel, Moosbart): 4-kantig, 5 Abschnitte, hängt von base nach unten und leicht nach außen (out),
  * schwingt seitlich. Nicht-indiziert in pos/col/uv; Rückgabe = Anzahl Ecken.
@@ -506,24 +522,22 @@ function addDebris(data: IslandData, seed: number, facing: number[], rimY: (a: n
   // Runde 8: abgerissene Randschollen – hängen mit schmalem Spalt schräg am Rand (Graskappe, Erdband, Fels; Bruchseite zur Insel),
   // machen die Abbruchkante zur Silhouette. Nur Darstellung (kein Collider), nicht vor der Bruchkante zur Nachbarinsel.
   const away = (a: number, w: number) => !facing.some((f) => Math.abs(((a - f + Math.PI * 3) % TAU) - Math.PI) < w);
-  const nFloe = Math.round(2 + data.radius / 9);
+  const nFloe = Math.round(2 + data.radius / 9), gap0 = homeGapAngle(seed, facing);
   for (let i = 0, t = 0; i < nFloe && t < 40; t++) {
     const a = (i / nFloe) * TAU + r() * 1.4;
-    if (!away(a, 0.6)) continue;
+    if (!away(a, 0.6) || (gap0 !== null && Math.abs(((a - gap0 + Math.PI * 3) % TAU) - Math.PI) < 0.7)) continue;
     const s = (1.3 + r() * 1.3) * Math.max(0.6, sizeK);
     const before = chunks.length;
     place(a, s * 0.8 + 0.3 + r() * 0.4, rimY(a) - 0.15 - s * 0.12 - r() * 0.35, s, true, { a, tilt: 0.32 + r() * 0.24 });
     if (chunks.length > before) i++;
   }
   // Heimat: an einer Seite fehlt ein großes Stück – es schwebt abgesprengt vor der Bruchkante
-  if (seed === 3) {
-    for (let t = 0; t < 12; t++) {
-      const a = r() * TAU;
-      if (!away(a, 0.9)) continue;
-      const s = 4.2 + r() * 1.2, before = chunks.length;
-      place(a, s * 1.1 + 2.5 + r() * 2, rimY(a) - 2.2 - r() * 1.5, s, true, { a, tilt: -0.12 - r() * 0.1 });
-      if (chunks.length > before) break;
-    }
+  const gapA = homeGapAngle(seed, facing);
+  if (gapA !== null) {
+    const s = 4.6;
+    chunks.push({ x: 0, y: 0, z: 0, s, grass: true, hang: { a: gapA, tilt: -0.14 } });
+    const d = data.edge(gapA) + s * 1.1 + 3.2, c = chunks[chunks.length - 1];
+    c.x = Math.cos(gapA) * d; c.z = Math.sin(gapA) * d; c.y = rimY(gapA) - 2.6;
   }
   // an der Bruchkante zur Nachbarinsel (Runde 4: ruhiger): 1–3 markante mittlere Brocken nah an der Kante, dazu wenige kleine
   for (const f of facing) {
