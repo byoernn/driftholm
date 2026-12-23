@@ -33,14 +33,25 @@ function textOf(a: unknown): string {
   try { return JSON.stringify(a) ?? String(a); } catch { return String(a); }
 }
 
-/** Band oben links (Desktop: dort ist das HUD frei), im Touch-Modus oben rechts (links liegen Pause und Zeitknöpfe) */
-const CSS = `#diag-band{position:fixed;top:calc(env(safe-area-inset-top) + 6px);left:calc(env(safe-area-inset-left) + 8px);z-index:45;display:none;
+/**
+ * Band oben links (Desktop: dort ist das HUD frei), im Touch-Modus auf dem Pausebildschirm oben rechts. Liegt unter allen
+ * Dialogen (Karte 30, Einstellungen 40, Layout-Vorschau 41/42), nie über deren Knöpfen.
+ * Playtest: im Touch-Spiel deckte das Band oben rechts ✕ (Gebäude-/Herzstein-Menü), „Benutzen“ und ⚙ ab. Darum läuft das Spiel
+ * (Pausebildschirm #start verborgen), zeigt Touch nur eine kleine Marke unten links ohne Knöpfe, die Tipps durchlässt
+ * (pointer-events: none; in der Bauansicht liegt dort der Gürtel → ausgeblendet); Speichern/Beenden über die Pause (Band) oder
+ * Einstellungen › Info.
+ */
+const CSS = `#diag-band{position:fixed;top:calc(env(safe-area-inset-top) + 6px);left:calc(env(safe-area-inset-left) + 8px);z-index:29;display:none;
 grid-template-columns:auto auto;gap:4px 6px;padding:4px 6px 6px;border-radius:10px;background:#2b1d12e6;border:2px solid #c9a24a;color:#fff3dc;
 font-size:13px;font-weight:bold;white-space:nowrap;box-shadow:0 2px 8px #0008;user-select:none;-webkit-user-select:none;pointer-events:auto}
 #diag-band.on{display:grid}#diag-band .db-text{grid-column:1/3;padding:0 2px}#diag-band .db-note{grid-column:1/3;padding:0 2px;font-weight:normal}
-#diag-band .db-note:empty{display:none}body.touch-mode #diag-band{left:auto;right:calc(env(safe-area-inset-right) + 8px)}
+#diag-band .db-note:empty{display:none}#diag-band .db-mini{display:none}body.touch-mode #diag-band{left:auto;right:calc(env(safe-area-inset-right) + 8px)}
 #diag-band button{font:inherit;color:#fff3dc;background:#5a3a24;border:2px solid #c9a24a88;border-radius:8px;min-height:40px;min-width:40px;
-padding:0 10px;cursor:pointer;touch-action:manipulation}#diag-band button:hover{background:#7b5434}`;
+padding:0 10px;cursor:pointer;touch-action:manipulation}#diag-band button:hover{background:#7b5434}
+body.touch-mode #start.hidden~#diag-band{top:auto;right:auto;left:calc(env(safe-area-inset-left) + 6px);bottom:calc(env(safe-area-inset-bottom) + 2px);
+padding:0 5px;border-width:1px;border-radius:6px;font-size:10px;line-height:14px;box-shadow:none;opacity:.8;pointer-events:none}
+body.touch-mode #start.hidden~#diag-band>*{display:none}body.touch-mode #start.hidden~#diag-band>.db-mini{display:block}
+body.touch-mode.build-view #start.hidden~#diag-band{display:none}`;
 
 export function createDiagRuntime(o: DiagOptions): DiagRuntime {
   const core = new DiagCore({ version: o.version, storage: o.storage, lang: document.documentElement.lang || undefined });
@@ -158,7 +169,7 @@ export function createDiagRuntime(o: DiagOptions): DiagRuntime {
     band = document.createElement('div');
     band.id = 'diag-band';
     band.setAttribute('role', 'status');
-    band.innerHTML = `<span class="db-text"></span><span class="db-note"></span><button type="button" class="db-save">${T.bandSave}</button><button type="button" class="db-stop">${T.bandStop}</button>`;
+    band.innerHTML = `<span class="db-mini">${T.bandMini}</span><span class="db-text"></span><span class="db-note"></span><button type="button" class="db-save">${T.bandSave}</button><button type="button" class="db-stop">${T.bandStop}</button>`;
     bandText = band.querySelector('.db-text');
     bandNote = band.querySelector('.db-note');
     // Klicks bleiben im Band (nicht zum Startbildschirm/Spielfeld durchreichen), kein DOM-Fokus auf den Knöpfen
