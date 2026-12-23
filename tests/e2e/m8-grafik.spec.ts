@@ -111,7 +111,7 @@ for (const [device, use] of [['desktop', {}], ['pixel7', strip(devices['Pixel 7 
           await call(page, 'photoCam', ...SCENES.turm);
           log(`M8 ${ART} ${backend} ${device} Bildzeit turm (ms)`, await frameTime(page));
         }
-        await shoot(page, backend, device);
+        if (!ENV.PERFONLY) await shoot(page, backend, device);
         expect(errors).toEqual([]);
       });
     });

@@ -193,9 +193,9 @@ Status: ✅ im Machbarkeitsbeweis, ◻ offen.
 ### 8.1 Welt
 | Asset | Neudesign | Technik | Budget | Stufe | eigene Form, weil … |
 |---|---|---|---|---|---|
-| ✅ **Insel-Oberseite** | sanft gewellte Wiese mit überstehendem Grasrand (+0,32 m), Erdband mit Kieseln | 26 Ringe × 120 Segmente, Gras 512² planar 4,5 m, Tönung über Rauschen | 6,4 k / 1 | 1 | Form folgt unverändert dem eigenen Inselgenerator; Gras ist eigene Textur |
-| ✅ **Felsunterseite** | gestufte Schichtblöcke (~3 m), Fugen, Risse, Erdkappe; Moos auf Absätzen | folgt exakt dem Collider-Gerüst + Verschiebung; Fels-Node-Material | 11,5 k / 2 | 1 | Schichtblock-Kaskade unter dem eigenen Gerüst, kein Vorbild-Umriss |
-| ✅ **Bäume** | 3 Grundformen × 4 Tönungen: verjüngter Stamm mit Wurzelanläufen und Ästen, Krone aus Laubballen mit Blattstruktur | Kit; Rinde/Laub-Textur, Krone mit Verlauf | 1,1 k / 2 | 1 | eigene Ballenkronen, Formen aus eigenem Generator |
+| ✅ **Insel-Oberseite** (Runde 2) | Bruchstück einer Landschaft: Umriss mit geraden Abbrüchen, Buchten und gezackter Feinkante; Relief mit Hügeln, Mulden, weichen Terrassen und Rippen; Bruchkante stellenweise bis 2,4 m hoch; Fels tritt an steilen Stellen aus der Wiese | `terrain.ts` (reine Rechnung), 34 × 144 Netz = Collider; Steigungs-Material (Gras/Fels) | 9,9 k / 1 | 1 | Umriss und Relief aus eigenem Generator; Abbruch-Polygon je Seed |
+| ✅ **Felsunterseite** (Runde 2) | Bruchwand (2–6 m senkrecht) mit gemeinsamer Schichtfolge grau-ocker/hellgrau/warmbraun/rotbraun, darunter Gesteinskörper mit Lappen, Ausbeulungen, Höhlungen, versetzter Hauptspitze und 1–4 Nebenzapfen | Polarnetz + Zapfen in einer Geometrie; Fels-Collider (Gleiter) aus derselben Form, innen liegend | 13,5 k / 2 | 1 | eigene Zapfen-Kaskade, Schichtfolge eigene Werte |
+| ✅ **Bäume** (Runde 2) | 3 Grundformen × 4 Tönungen; Krone aus 15–18 kleinen Blattbüscheln mit Lücken (einzelne Blätter in der Textur, Alpha-Test), weiche Wolken-Normalen, Äste zwischen den Büscheln sichtbar | Kit; Laub-Textur mit Alpha, doppelseitig | 1,6 k / 2 | 1 | eigene Büschel-Anordnung (Spirale) |
 | ✅ **Felsen** | verschobene, gefaste Brocken | Fels ohne Moos | 180 / 1 | 1 | prozedural |
 | ✅ **Wurzeln unten** | hängende, verjüngte Wurzelstränge | `taperTube`, Holzmaterial | ~1 k / 1 | 1 | prozedural |
 | ✅ **Grasbüschel** | 6-Halm-Büschel, Randsaum | `InstancedMesh` | ≤ 16 k / 1 je Insel | 1 | generisch |
@@ -234,7 +234,8 @@ Status: ✅ im Machbarkeitsbeweis, ◻ offen.
 ### 8.4 Himmel und Effekte
 | Asset | Neudesign | Technik | Budget | Stufe | eigene Form, weil … |
 |---|---|---|---|---|---|
-| ◻ **Wolken** | weiche Wolkenbänke statt Ikosaeder: Billboard-Puffs mit gemalter Kante, Dunst unter den Inseln | instanzierte Billboards, weiche Ränder | ≤ 2 k / 3 | 2 | generisch |
+| ✅ **Wolken** (Runde 2) | weiche Puffs: glatte Kugelnormalen, Rand blendet über den Blickwinkel aus, oben warm-hell, unten kühl | gleiche Instanzen und Bewegung wie bisher, Node-Material (keine Textur) | 72 k / 1 (wie bisher) | 2 | generisch |
+| ✅ **Trümmer** (Runde 2) | schwebende Erdschollen mit Graskappe und Felssplitter an den Abbrüchen zur Nachbarinsel und unter dem Rand | 2 InstancedMesh je Insel (nicht bei Ferninseln) | < 3 k / 3 | 2 | generisch |
 | ◻ **Himmel** | Verlauf bleibt; Sonnenhalo, Dunstband am Horizont | Shader | – / 1 | 4 | – |
 | ◻ **Blitzmal / Blitzstrahl (M7)** | kaltweißer Zickzack-Ring (nicht Rot), gezackter Strahl mit Verästelungen, kurzes Aufleuchten | Linien-Mesh, additiv | ≤ 500 / 2 | 3 | M7 4.3 |
 | ◻ **Regen (M7)** | schräge, kurze Streifen, dichter im Gürtel | `InstancedMesh` | ≤ 4 k / 1 | 3 | generisch |
@@ -260,7 +261,7 @@ kein Blut; Fahrzeuge ohne sichtbare Piloten (M7 8.2).
 3. **Figur, Gegner, M7-Assets (Sturmträger, Laterne, Sturmgut, Blitz, Regen), Relikte, Ankerinseln.**
 4. **Effekte und Himmel**, danach Schalter umdrehen: neuer Stil Standard, `?art=alt` für eine Version, dann alten Code entfernen;
    ART-DIRECTION Leitsatz 5 ersetzen.
-5. **Optional nach Messung:** Textur-Cache (IndexedDB), Qualitätsstufe „niedrig“ (256² überall, kein Gras-Instancing), SSAO.
+5. **Optional nach Messung:** Qualitätsstufe „Einfach“ = alter Stil (PO-Entscheidung, Runde 2), SSAO. Textur-Cache (IndexedDB) ist seit Runde 2 umgesetzt.
 
 ## 11. Abnahmekriterien (je Stufe)
 - Vorher/Nachher-Aufnahmen aller betroffenen Szenen: `docs/qa/grafik-shots/{alt,neu}-{webgpu,webgl}-{desktop,pixel7}-{szene}.jpg`
@@ -320,7 +321,7 @@ Grasbüschel-Instanzen. Stellschraube: `ART.island.tuftsPer100` (bereits 22 → 
 | Risiko | Gegenmaßnahme |
 |---|---|
 | Collider weichen von der Optik ab | Unterseite folgt dem Collider-Gerüst exakt; Deko mit identischer Zufallsfolge |
-| Backzeit auf schwachen Handys | Worker; Cache in IndexedDB (Stufe 5); Qualitätsstufe |
+| Backzeit auf schwachen Handys | Worker; Cache in IndexedDB (umgesetzt, Runde 2); Qualitätsstufe „Einfach“ = alter Stil |
 | Dreiecke/Füllrate Gras auf Mobil | Dichte in `ART`, LOD/Ausblenden nach Distanz |
 | WebGPU nur im Rückfall getestet | PO-Gerätetest; `GPU=1` für Geräte mit echter GPU |
 | Draw-Calls steigen je Material | ein Call je Material und Modell; Materialien teilen |
@@ -343,3 +344,70 @@ Grasbüschel-Instanzen. Stellschraube: `ART.island.tuftsPer100` (bereits 22 → 
 4. **Ladezeit:** Ist +1 s Start (Desktop) / +2,5 s (Handy-Emulation) akzeptabel, oder soll der Textur-Cache vorgezogen werden?
 5. **Reihenfolge:** Gebäude (Stufe 2) vor oder nach M7-Abschluss? Vorschlag: nach M7-Merge, damit Blitzfänger gleich neu entsteht.
 6. **Qualitätsstufe:** Soll das Einstellungen-Menü (M6) eine Stufe „einfach“ mit dem alten Stil behalten?
+
+---
+
+## 17. Runde 2: Inseln als Bruchstücke einer Landschaft (umgesetzt, `?art=neu`)
+
+**PO-Rückmeldung (wörtlich):** „Ja, das sieht besser aus, könnte aber noch besser sein. Die Inseln sind sehr eintönig in ihrer Form.
+Es sieht nicht so aus, als sei eine echte Landschaft in fliegende Fragmente zerbrochen.“
+
+**PO-Entscheidungen zu 16:** Sättigung/Patina ausgewogen („lebendig, aber gebraucht“); Fels gemischt grau-ocker/warmbraun; Figur
+nach Vorschlag, aber später; Textur-Cache vorgezogen; Qualitätsstufe „Einfach“ behält den alten Stil.
+
+### 17.1 Form (`src/art/terrain.ts`, reine Rechnung, Unit-getestet)
+- **Umriss:** 7–10 Eckpunkte auf dem alten Rand, dazwischen gerade Abbrüche (zu 78 % Sehne, 22 % alter Rand), 1–2 Buchten, gezackte
+  Feinkante. Zur Nachbarinsel hin (Ankerplatz-Richtung) liegt immer ein gerader Abbruch – bei der Heimatinsel und spiegelbildlich bei
+  jeder Ankerinsel: Die Bruchkanten passen zueinander. Der neue Rand liegt **nie außerhalb** des alten und nie enger als die Schutzzonen.
+- **Relief:** Hügel und Mulden (fbm), weiche Terrassen (halb gestuft), Rippen (Grat-Rauschen), Randprofil mit bis zu 2,4 m hoher
+  Bruchkante. Steile Stellen zeigen Fels (Steigungs-Material).
+- **Schutzzonen** (Werte aus `tuning.ts`, nur gelesen): 8 Bauplätze, Herzstein, Startpunkt, Steg-Achse, Fundorte und Relikte; innen
+  exakt die alte Höhe, außen weicher Übergang (≥ 4,5 m). K1-Felsnase, Steg und Wasserfall: keine Buchten, keine Randanhebung.
+- **Collider = Darstellung:** Die Oberseite ist ein Polarnetz (Heimatinsel 34 Ringe × 144 Segmente); genau diese Punkte und Dreiecke
+  sind der Trimesh-Collider, und `heightAt` interpoliert im selben Dreieck. `edge`, `rimReach` und der Fels-Collider des Gleiters
+  zeigen auf die neue Form. Nachbarinseln werden wie bisher über `edgeGap` platziert (Abstand bleibt gleich).
+- **Balance:** unberührt – die Simulation (`npm run balance`, Unit) läuft ohne `?art=neu`; Bauplätze und Herzstein liegen auf
+  denselben Höhen.
+
+### 17.2 Unterseite, Trümmer, Bäume, Wolken
+- Bruchwand mit **gemeinsamer Schichtfolge** aller Inseln (lokale Höhe, Seed-unabhängig): grau-ocker, hellgrau, ocker, warmbraun,
+  rotbraun; Stufen je Lage verschieden stark; Blöcke, Fugen, Risse, Höhlungen; darunter ein gelappter Körper mit versetzter
+  Hauptspitze und 1–4 Nebenzapfen.
+- Trümmer: Erdschollen mit Graskappe und Felssplitter, gehäuft an der Abbruchseite (zwischen Heimat- und Ankerinsel).
+- Kronen aus Blattbüscheln mit Lücken; Wolken weich (siehe Asset-Liste).
+- Ferninseln: dieselben Regeln, grobes Netz (12 × 56), keine Trümmer.
+
+### 17.3 Prüfungen
+- `tests/unit/artTerrain.test.ts`: Rand innerhalb des alten, Steigung < 42° (Figur klettert bis 50°) auf allen Ankerinseln und der
+  Heimatinsel, Bauplätze/Herzstein/Startpunkt auf alter Höhe und so eben wie bisher, Relief > 2,5 m, `heightAt` = Collider-Netz.
+- `tests/e2e/m8-grafik.spec.ts` „Inselform“: mit `?art=neu` Bauplätze eben (Spanne ≤ 0,45 m), Figur läuft in 6 Richtungen je
+  ≥ 5 m über das Relief und steht danach auf dem Netz.
+
+### 17.4 Iterationen (je ein Commit)
+1. Form, Collider, Bruchwand, Zapfen, Trümmer – Selbstkritik: Fels sonnseitig ausgebrannt, Zapfen mit sichtbarer Deckfläche.
+2. Lockere Kronen, kräftigere Bruchwand, Licht (Sonne 2,6, Aufhellung 0,95) – Selbstkritik: Unterseite im Schatten noch ganz braun.
+3. Weiche Wolken, Textur-Cache – Selbstkritik: Schichten wirken wie gleichmäßige Wellenlinien.
+4. Lagen verschieden stark, großräumige Ausbeulungen, kühle Lagen, Aufhellung von unten neutraler, Trümmer mit unregelmäßiger Kappe.
+
+Collage: `docs/qa/grafik-shots/iteration-collage.jpg` (links alter Stil, Mitte Probestand 1, rechts jetzt; je Totale, Unterseite,
+Spielsicht).
+
+### 17.5 Messung Runde 2 (SwiftShader-WebGL2; die Maschine war durch fremde Läufe stark ausgelastet – Werte schwanken um Faktor 2)
+| Wert | alt | Probestand 1 | Runde 2 |
+|---|---|---|---|
+| Draw-Calls Totale | 485 | 494 | 514 (Budget ≤ 520) |
+| Dreiecke Totale | 129 k | 289 k | 316 k (Desktop-Budget ≤ 400 k eingehalten; Pixel-7-Budget ≤ 300 k um 5 % überschritten – Stellschrauben: Netzauflösung auf Touch, Grasdichte) |
+| CPU-Bildzeit Totale Desktop (ruhigster Lauf) | 3,2 ms | 3,7 ms | 3,9 ms |
+| Start Desktop kalt / warm (Cache) | 2,2 s | 2,8 s | 3,6–4,7 s / 3,2–3,5 s |
+| Texturen backen kalt / aus Cache | – | 0,33 s | 0,39–0,55 s / 0,04–0,10 s |
+| Start Pixel 7 (4× Drossel) kalt / warm | 7,8 s | 6,0 s | 7,2 s (Ausreißer bis 25 s unter Last) / 5,8–5,9 s |
+| gzip Hauptpaket / Stil-Paket | 2 080,4 kB | 2 081,7 / 15,0 kB | 2 081,8 / 20,1 kB (+ Worker 8 kB roh) |
+
+Ehrliche Einordnung: Der Kaltstart ist der teuerste Punkt (Texturen backen, Shader übersetzen, größere Netze); der Cache spart beim
+zweiten Start das Backen. Auf echten Geräten mit GPU ist die Shader-Übersetzung viel schneller als in SwiftShader – Gerätetest durch
+den PO nötig.
+
+### 17.6 Offen nach Runde 2
+- Gebäude, Herzstein, Steg und Figur noch im alten Stil (Stufe 2–3, nach M7).
+- Qualitätsstufe „Einfach“ = alter Stil: Schalter im Einstellungen-Menü verdrahten, sobald der neue Stil Standard wird.
+- Trümmer schweben still – leichtes Wippen (wie die Ferninseln) wäre die nächste Belebung.

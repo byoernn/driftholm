@@ -283,7 +283,7 @@ export function artIsland(data: IslandData, seed: number) {
   data.rockIndices = new Uint32Array(ri);
 
   // ---------- Trümmer: schwebende Brocken an den Abbrüchen und unter dem Rand ----------
-  addDebris(data, seed, spec.facing, far);
+  if (!far) addDebris(data, seed, spec.facing, far);
 
   ART_STATS[`insel ${seed} oben`] = tris(top);
   ART_STATS[`insel ${seed} unten`] = tris(under);
