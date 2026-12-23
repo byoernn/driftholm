@@ -345,6 +345,8 @@ for (const [device, use] of [['desktop', {}], ['pixel7', strip(devices['Pixel 7 
           log(`M8 ${ART} ${backend} ${device} Stil-Info warm`, await call(page, 'artInfo'));
           expect(errors2).toEqual([]);
         }
+        // Runde 14: nach dem ersten Bild Nachgeladenes (Gras, Trümmer, Wolken, ferne Inseln, volle Texturen) sofort fertig zeigen
+        await call(page, 'revealAll');
         await prepare(page);
         if (!ONLY) {
           await call(page, 'photoCam', ...SCENES.total);

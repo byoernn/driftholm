@@ -904,3 +904,67 @@ Zwischen „Welt“ und „erstes Bild“ liegen im neuen Stil 3–6 s, fast nur
 - *Riss:* verläuft schräg von unten rechts. Die Eckpunkte werden auf die gezackte Risslinie gezogen, der Rand folgt also der Linie statt Gitter-Treppen. Dazu ein rundes Loch mit gewelltem Rand und lose Fäden am Riss. Szene `ereignisse`, Aufnahme `wracksegel`.
 
 Collage: `docs/qa/grafik-shots/iteration-collage-r13.jpg` (r12 | r13: Wolken nah, Himmel, Totale, Wracksegel).
+
+## 29. Runde 14: Startzeit
+
+**Messung.**
+- *Aufbau:* m8-stil-Startzeitmessung (Pixel-7-Emulation, WebGL2/SwiftShader, 4-Kern-Maschine unter Fremdlast). Je Stand drei Läufe hintereinander, dann der Median. „bereit“ heißt: Seitenaufruf, Debug-API da, zwei Schritte.
+- *Zwei Durchgänge:* (A) r11 · r12 · r13, (B) r13 · r14, jeweils abwechselnd. r13 ist in beiden Durchgängen gemessen und dient als Anker für die Last.
+
+| Stand | 1× kalt | 1× warm | 4× kalt | 4× warm | Welt 1× kalt/warm | erstes Bild 1× kalt/warm |
+|---|---|---|---|---|---|---|
+| Einfach (A, r11–r13) | 3,5–4,0 | 2,9–3,2 | 6,3–6,7 | 6,3–7,4 | 0,3/0,3–0,5 | 0,9/1,0 |
+| r11 f625c0a (A) | 7,9 | 7,4 | 13,8 | 11,5 | 2,1/1,5 | – |
+| r12 f77226c (A) | 10,6 | 8,5 | 18,7 | 14,3 | 3,0/1,7 | – |
+| r13 04a07b9 (A) | 9,2 | 7,2 | 15,5 | 16,1 | 2,4/1,2 | 4,8/3,2 |
+| r13 04a07b9 (B) | 9,7 | 7,5 | 15,1 | 12,8 | 2,8/1,1 | 5,1/3,6 |
+| **r14 (B)** | **7,0** | **5,8** | **13,2** | **11,2** | 2,0/1,4 | **3,8/3,1** |
+| Einfach (B) | 3,5 | 3,0 | 6,0–6,8 | 6,4–7,2 | 0,3/0,4 | 0,9/1,0 |
+
+(Sekunden. „Welt“ und „erstes Bild“ zählen ab dem Start von `boot()`, ohne das Laden der Seite.)
+
+**Widerspruch r10/r11 ↔ r13.**
+- *Last:* r11 kommt unter den heutigen Bedingungen auf 7,9/7,4 s (1×) statt der damals gemessenen 6,5/5,1 s. Gut 1,5–2 s des Unterschieds sind also Messbedingungen: Fremdlast auf der Maschine und Streuung ±15–20 %.
+- *Echter Rückschritt in r12:* +2,6 s kalt und +1,1 s warm bei 1×, +5 s bzw. +2,8 s bei 4×.
+  - Weltbau: Der Wolken-Atlas wurde auf der CPU gebacken (0,55 s bei 4×), und das Krämerfloß wurde sofort gebaut (0,42 s bei 4×).
+  - Erstes Bild: Neue Shader kamen hinzu – Wolken-Impostor mit Instanzmatrix-Zugriff und der Herzkristall.
+- *r13* hat den Weltbau-Anteil zurückgeholt (Atlas im Worker, Floß bei Bedarf). Dafür kam im Wolken-Shader 3D-Rauschen dazu, das erste Bild blieb also teuer.
+
+**Wohin die Zeit geht (Neu, 1× warm, Messwerkzeug `?probe`, Profil und Trace).**
+1. *Weltbau ≈ 1,1–1,4 s:* Heimatinsel 0,3 s, Ankerinseln 0,35–0,45 s, Bauten 0,15 s, Rest 0,4 s.
+2. *Erstes Zeichnen ≈ 1,6 s:* Knotenbau 0,3–0,5 s. Den Rest wartet das Programm auf das Linken der Shader (`getProgramParameter`).
+3. *Nach dem ersten Bild ≈ 2–3 s Stillstand im Haupt-Thread:* Der Trace zeigt `GLES2::ReadPixels` im Commit. Der Software-Compositor liest das WebGL-Bild zurück und wartet, bis der GPU-Prozess das erste Bild gezeichnet hat. SwiftShader übersetzt jeden Pipeline-Zustand erst beim ersten Zeichnen (JIT): je Material 20–600 ms, Folgebilder ≈ 0,4 s.
+   - Einfach hat denselben Effekt kleiner (≈ 1,3 s).
+   - Auf echten Geräten fällt das Zurücklesen weg. Die Übersetzung beim Linken bleibt.
+   - Texturen sind vernachlässigbar (Hochladen 10–50 ms).
+
+**Maßnahmen r14** (Bild unverändert, siehe Collage):
+- **Schatten-Shader geteilt:** three.js übernimmt für jedes Material mit `map`/`colorNode` dessen ganzen Farbgraphen in den Schatten-Shader, nur um Alpha zu lesen. Undurchsichtige Materialien teilen sich jetzt einen Tiefen-Shader (`shareShadowNodes`). Das sind 10 Shader-Programme und 6 Pipelines weniger: 67/36 → 57/30.
+- **Ein Atlas-Shader:** Randglanz, Fülllicht, Metall und Sturm-Glanz sind jetzt Uniforms, die je Objekt aus `material.userData.atlas` gelesen werden (`onObjectUpdate`). Alle Atlas-Varianten (Bauten, Figur, Gegner, Tuch) teilen Knotengraph, Shader-Text und Pipeline. Nur die Seite und die Instanzierung trennen noch.
+- **Wolken-Shader:** Verschachtelte Sinuswellen ersetzen das 3D-Gradientenrauschen. Die Ballengröße ist gleich, die JIT-Zeit sinkt um 40 %.
+- **Nach dem ersten Bild einblenden** (`src/art/reveal.ts`): je Schritt eine Gruppe, die Übergänge laufen in Spielzeit.
+  - Wolken blenden über die Deckkraft ein.
+  - Gras wächst je Büschel aus dem Boden (gestaffelt, 0,7 s).
+  - Schwebende Trümmer steigen 6 m auf (0,9 s).
+  - Danach folgt je Schritt eine ferne Insel. Sie steigt 40 m aus der Tiefe auf, Maßstab 0,7 → 1, Dauer 1,6 s (`TUNING.render.farRise`). Vorher wurden alle sieben auf einmal gebaut, was ≈ 1 s Stocken auf dem Handy bedeutete.
+  - Abschaltbar mit `?reveal=0`. Debug `revealAll()` zeigt alles sofort (Aufnahmen).
+- **Weltbau parallel zum Backen:** `prebakeTextures` löst auf, sobald Cache und Geometrie-Cache gelesen sind. Texturen, die noch im Worker backen, bekommen einen Platzhalter und werden beim Eintreffen gefüllt. Vor dem ersten Bild wird gewartet (`artBakeDone`).
+- **Allererster Start:** Der Worker backt zuerst Vorschauen mit ¼ Kantenlänge (1/16 der Rechenzeit, bilinear hochgerechnet; `ART.texPreview`). Sie reichen für das erste Bild. Die volle Auflösung folgt im Hintergrund und wird nach 1–2 s eingesetzt; nur sie kommt in den Cache. Der Wolken-Atlas wird nachgereicht und blendet ein.
+- **Ferninseln:** je Bild eine statt aller auf einmal (siehe oben).
+
+**Ziel erreicht?**
+- *Warm, erstes Bild:* 3,1 s gegenüber Einfach 1,0 s. Das liegt im Rahmen von ≤ 2 s Abstand (2,1 s, Messstreuung ±0,3 s).
+- *Kalt, erstes Bild:* 3,8 s gegenüber 0,9 s, also 2,9 s Abstand – noch nicht erreicht.
+- *Spielbereit (1×):* warm 5,8 s gegenüber 3,0 s (1,9×), kalt 7,0 s gegenüber 3,5 s (2,0×). Das Ziel ≤ 1,5× ist noch nicht erreicht.
+
+**Nächste Hebel:**
+1. *Ankerinseln und Heimatinsel cachen:* Die Geometrie hat keine Seiteneffekte und lässt sich trennen. Das braucht einen Eingriff in `islandArt`, der für M9 gesperrt ist. Erwartet: −0,5 bis −0,8 s (1×), −2 s (4×).
+2. *Weitere Pipelines aus dem ersten Bild:* Bewuchs (Blätter, Rinde), Rinnsal, alte Marker-Materialien. Bäume brauchen ein Einwachsen, das nicht wie Aufploppen wirkt.
+3. *`compileAsync` auf echten Geräten erneut messen.* Mit `KHR_parallel_shader_compile` übersetzen die Treiber parallel; unter SwiftShader bringt es nichts.
+
+**Messwerkzeuge:**
+- `?probe`: Knotenbau- und Pipeline-Zeit je Material, Zeiten der ersten Bilder; Debug `probe()`, `probeFrames()`.
+- `?probe2`: zusätzlich Objektpfad, Geometrie und Farbe je Material.
+- `artInfo().boot` bekommt die Marken `seite`, `texturen`, `eingeblendet` und `fern` sowie `bakeFullMs`.
+
+Collage: `docs/qa/grafik-shots/iteration-collage-r14.jpg` (r13 | r14: Totale und Spielsicht auf Desktop und Pixel 7, Figur).
