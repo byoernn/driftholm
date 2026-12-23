@@ -1923,6 +1923,11 @@ export const TUNING = {
        * Trümmer × podDebris, Rauch podSmoke [Anzahl, Tempo]; Absturz – downBlasts Explosionen im Abstand downSpacing m längs des
        * Rumpfs, Blitz × downFlash, Rauch downSmoke, Wackeln downShake
        */
+      /**
+       * Blitzruf-Flackern der Segel und Nähte (weich, Sinus hz Hz, Hub amp, Spitze peak; ein-/ausgeblendet über fade s). „Blitze
+       * dämpfen“: hzDim, ampDim, peakDim – langsames, schwaches Glimmen statt Flackern.
+       */
+      flicker: { hz: 2.9, amp: 1, peak: 1, hzDim: 0.7, ampDim: 0.3, peakDim: 0.5, fade: 0.25 },
       fx: { phaseHornPitch: 0.8, phaseShake: 0.25, podFlash: 1.6, podDebris: 2, podSmoke: [12, 3] as readonly number[], downBlasts: 4, downSpacing: 7, downFlash: 1.4, downSmoke: [20, 4] as readonly number[], downShake: 0.4 } },
     /** Summe der Stöße je windowSec ≤ maxSum (1 = camera.shakeAngle), Überschuss verfällt; Schuss-Wackeln nach sustainAfter s Dauerfeuer × sustainMul; Zeitlupe × slowMul */
     shake: { windowSec: 0.5, maxSum: 0.6, sustainAfter: 1, sustainMul: 0.5, sustainGap: 0.3, slowMul: 0.5, ring: 64 },

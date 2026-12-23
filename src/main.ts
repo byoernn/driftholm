@@ -3321,7 +3321,7 @@ async function boot() {
     // M7 8: Sturmträger (Bild, Dröhnen, Kamerafahrt) und Epilog-Verzögerung
     {
       const K = mission.carrier;
-      carrierView.sync(K, simDt, paused ? 0 : dt, realClock, camera, combat.heartTop);
+      carrierView.sync(K, simDt, paused ? 0 : dt, realClock, camera, combat.heartTop, dimFlashes);
       if (K.alive && !paused) {
         carrierHumT -= simDt;
         if (carrierHumT <= 0) { carrierHumT = TUNING.enemies.carrier.humEvery; const sp = spatial(K.x, K.y, K.z); sfx.carrierHum(Math.hypot(sp.dist, K.y - player.position.y), sp.pan); }

@@ -12,6 +12,19 @@ const V = () => TUNING.feedback.carrier;
 const PODS: readonly CarrierPart[] = ['podL', 'podR'];
 const MARKS: readonly CarrierPart[] = ['podL', 'podR', 'hatch', 'core'];
 
+/**
+ * Blitzruf-Leuchten 0..1 (glow = verbleibende Ankündigung in s, 0 = aus): weich ein-/ausgeblendet, Sinus-Flackern; mit „Blitze
+ * dämpfen“ langsamer, mit kleinerem Hub und niedrigerer Spitze. Rein, ohne Allokation.
+ */
+export function callFlicker(glow: number, realT: number, dim: boolean): number {
+  if (glow <= 0) return 0;
+  const F = V().flicker;
+  const env = Math.max(0, Math.min(1, (TUNING.enemies.carrier.callGlow - glow) / F.fade, glow / F.fade));
+  const hz = dim ? F.hzDim : F.hz, amp = dim ? F.ampDim : F.amp, peak = dim ? F.peakDim : F.peak;
+  const wave = 0.5 + 0.5 * Math.sin(realT * Math.PI * 2 * hz);
+  return env * peak * (1 - amp + amp * wave);
+}
+
 interface Chute { life: number; x: number; y: number; z: number; vx: number; vz: number; spin: number }
 
 export class CarrierView {
@@ -49,6 +62,9 @@ export class CarrierView {
   private cSeam = new THREE.Color('#5ff0e0');
   private cSeamHot = new THREE.Color('#e8fffc');
   private cSeamP3 = new THREE.Color('#ffb48a');
+  private cCoreHit = new THREE.Color('#ffffff');
+  private cCoreHot = new THREE.Color('#e8fbff');
+  private cCoreDim = new THREE.Color('#6fa9c4');
   private tmp = { x: 0, y: 0, z: 0 };
   /** Lage der Teile für Bildschirm-Marker (main.ts) */
   readonly hatchWorld = new THREE.Vector3();
@@ -129,7 +145,7 @@ export class CarrierView {
   }
 
   /** je Bild; simDt für Bewegung der Schirme, realDt für Leuchten; cam für Billboards */
-  sync(c: Carrier, simDt: number, realDt: number, realT: number, cam: THREE.Camera, heartTop: number) {
+  sync(c: Carrier, simDt: number, realDt: number, realT: number, cam: THREE.Camera, heartTop: number, dimFlashes = false) {
     const on = c.active;
     let anyFx = false;
     this.body.visible = on;
@@ -142,6 +158,8 @@ export class CarrierView {
       const P = TUNING.enemies.carrier.parts;
       // Gondeln und Segel (zerstört: verborgen – die Trümmer zeigt der Abschuss-Effekt)
       this.glow = Math.max(0, this.glow - realDt);
+      // Blitzruf: weiches Flackern (Segel und Nähte gleich), „Blitze dämpfen“ senkt Frequenz und Hub
+      const k = callFlicker(this.glow, realT, dimFlashes);
       let n = 0;
       for (const p of PODS) {
         if (c.down[p]) continue;
@@ -152,7 +170,6 @@ export class CarrierView {
         this.pods.setMatrixAt(n, this.m);
         this.sails.setMatrixAt(n, this.m);
         const e = c.part(p);
-        const k = this.glow > 0 ? 0.5 + 0.5 * Math.sin(realT * 18) : 0;
         if (e && e.flash > TUNING.enemies.hitFlash - TUNING.feedback.fx.hitFlash) this.c.copy(this.cHit);
         else this.c.copy(this.cSail).lerp(this.cSailHot, k);
         this.sails.setColorAt(n, this.c);
@@ -177,11 +194,12 @@ export class CarrierView {
       // Kernglas: Hülle aktiv ⇒ gedämpft, offen ⇒ hell pulsierend
       const ce = c.part('core');
       const hot = c.podsUp === 0;
-      this.coreMat.color.set(ce && ce.flash > TUNING.enemies.hitFlash - TUNING.feedback.fx.hitFlash ? '#ffffff' : hot ? '#e8fbff' : '#6fa9c4');
+      this.coreMat.color.copy(ce && ce.flash > TUNING.enemies.hitFlash - TUNING.feedback.fx.hitFlash ? this.cCoreHit : hot ? this.cCoreHot : this.cCoreDim);
       this.coreMat.opacity = hot ? 0.8 + 0.2 * Math.sin(realT * 5) : 0.7;
       this.core.visible = !c.down.core;
       // Leuchtnähte: Phase 3 rötlich-hell, Blitzruf flackert mit den Segeln
-      this.seamMat.color.copy(c.phase === 3 ? this.cSeamP3 : this.glow > 0 && Math.sin(realT * 18) > 0 ? this.cSeamHot : this.cSeam);
+      if (c.phase === 3) this.seamMat.color.copy(this.cSeamP3);
+      else this.seamMat.color.copy(this.cSeam).lerp(this.cSeamHot, k);
       c.partPos('hatch', this.tmp);
       this.hatchWorld.set(this.tmp.x, this.tmp.y, this.tmp.z);
     }
