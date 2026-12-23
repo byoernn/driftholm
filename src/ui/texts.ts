@@ -97,6 +97,8 @@ export const TEXT = {
     askSub: 'Über die Adresse angefragt – zum Einschalten auf „An“ stellen',
     save: 'Diagnose-Datei speichern',
     band: (run: string) => `Diagnose aktiv · ${run}`,
+    /** Marke im laufenden Touch-Spiel (ohne Knöpfe, tippdurchlässig) */
+    bandMini: 'Diagnose',
     bandSave: 'Datei speichern',
     bandStop: 'Beenden',
     saved: { download: 'Datei gespeichert', saved: 'Datei gespeichert', app: 'An die App übergeben', sent: 'An die App übergeben',
