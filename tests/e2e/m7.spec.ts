@@ -101,3 +101,20 @@ test('T3: Böen im Sturmgürtel – Wimpel, Schlierenwand, Zeiten, Gleiter, Figu
   expect(Math.hypot(s.storm.glider.driftX, s.storm.glider.driftZ)).toBeLessThan(1);
   expect(errors).toEqual([]);
 });
+
+test('Review 2: Sturm-Glanz der Gegner wirkt auch unter ?art=neu und färbt nur die Rümpfe', async ({ page }) => {
+  test.setTimeout(120_000);
+  for (const q of ['?test&webgl', '?test&webgl&art=neu']) {
+    const errors = await boot(page, q);
+    let s: S = await st(page);
+    expect(s.storm.enemyRim.level).toBe(0);
+    await toStormBelt(page);
+    await adv(page, 2);
+    s = await st(page);
+    log(`Sturm-Glanz ${q}`, s.storm.enemyRim);
+    expect(s.storm.enemyRim.art).toBe(q.includes('art=neu'));
+    expect(s.storm.enemyRim.level).toBeGreaterThan(0.3);
+    expect(s.storm.enemyRim.others).toBe(0);
+    expect(errors).toEqual([]);
+  }
+});

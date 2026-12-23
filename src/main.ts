@@ -4137,6 +4137,13 @@ async function boot() {
           gust: { phase: sim.storm.phase, t: sim.storm.t, dir: sim.storm.dir, ux: sim.storm.ux, uz: sim.storm.uz, accel: sim.storm.gliderAccel, air: sim.storm.airAccel, env: sim.storm.env, next: sim.storm.phase === 'idle' ? sim.storm.next : 0, level: sim.storm.gustLevel, count: sim.storm.gusts },
           fog: { near: sky.fogState.near, far: sky.fogState.far, sun: sky.fogState.sun },
           rain: streaks.rainShown, wall: streaks.wallShown, wind: sim.wind, millMul: sim.storm.millMul,
+          enemyRim: (() => {
+            // Glanz wirkt (level) und färbt nur die Gegner-Rümpfe (andere Netze mit demselben Material zählen)
+            const r = combatView.stormRimInfo();
+            let others = 0;
+            scene.traverse((o) => { if ((o as THREE.Mesh).isMesh && (o as THREE.Mesh).material === r.material && !r.hulls.includes(o)) others++; });
+            return { level: r.level, others, art: !!art };
+          })(),
           pennant: { phase: hudCtx.gust!.phase, screenDeg: hudCtx.gust!.screenDeg },
           glider: { driftX: glider.driftX, driftZ: glider.driftZ, gustAx: glider.gustAx, gustAz: glider.gustAz },
           player: { gust: player.state.gustAccel },

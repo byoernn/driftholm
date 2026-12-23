@@ -1,4 +1,5 @@
 import * as THREE from 'three/webgpu';
+import { float, normalView, positionViewDirection, pow, uniform } from 'three/tsl';
 import { PartList } from '../world/buildingModels';
 import { Kit, chamferBox, lathe, taperTube, type MatKey, type PartOpts, type V3 } from './kit';
 import { atlasMaterial, toAtlas } from './atlas';
@@ -239,10 +240,20 @@ function bomberGlow() {
 
 export interface FoeSet { body: THREE.BufferGeometry; glow: THREE.BufferGeometry }
 export function enemyArt() {
+  // M7 4.4 Sturm-Glanz: eigenes Material (der Atlas-Speicher teilt Materialien nach Parametern), Glanz als Uniform zum Randglanz addiert
+  const base = foeMaterial();
+  const material = base.clone();
+  const storm = uniform(new THREE.Color(0, 0, 0));
+  const ndv = normalView.dot(positionViewDirection).abs();
+  material.emissiveNode = (base.emissiveNode as ReturnType<typeof float>).add(storm.mul(pow(float(1).sub(ndv), 2).mul(1.4).add(0.6)));
   return {
     swarmer: { body: swarmerBody(), glow: swarmerGlow() } as FoeSet,
     bomber: { body: bomberBody(), glow: bomberGlow() } as FoeSet,
-    material: foeMaterial(),
+    material,
+    /** Sturm-Glanz setzen (Farbe × Stärke; 0 = aus) – nur Uniform, keine Neuübersetzung des Shaders */
+    setStormRim: (c: THREE.Color, k: number) => { storm.value.copy(c).multiplyScalar(k); },
+    /** Debug/Tests: wirksamer Glanz (Summe RGB) */
+    stormRimLevel: () => storm.value.r + storm.value.g + storm.value.b,
     /** Instanzfarben: Schwärmer türkis über weißen Leuchtteilen; Bomber trägt die Akzente in den Vertexfarben */
     accent: { swarmer: FOE.turquoise, bomber: FOE.white, bomberDim: '#6c6a80' },
   };
