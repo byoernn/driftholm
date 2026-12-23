@@ -3,7 +3,7 @@
  * Glocke, Speichern (A13, A28 Auszug); T5 Mission 6 „Schlotfeuer“ an J – Ankunft, Hinweis, Wellen mit Flaute, Steigstoß (forcePulse),
  * Niederlage ⇒ Checkpoint, Sieg „Das Feuer hält“ (A9, A10, A19 Auszug).
  */
-import { test, expect, type Page } from '@playwright/test';
+import { test, expect, devices, type Page } from '@playwright/test';
 import { TUNING } from '../../src/config/tuning';
 import { SHOTS, type S, adv, advUntil, boot, call, log, press, release, st, tap } from './m3-qa-helpers';
 
@@ -182,4 +182,32 @@ async function t5(page: Page, label: string) {
 test.describe('M9 Stufe 2 – Desktop 1280×720', () => {
   test('T3 Steigschlot: Bau, Klappe, Menü, Speichern, Höchstzahl, außerhalb', async ({ page }) => { test.setTimeout(240_000); await t3(page, 'desktop'); });
   test('T5 Mission 6 „Schlotfeuer“: Ankunft, Flaute, Steigstoß, Niederlage, Sieg', async ({ page }) => { test.setTimeout(300_000); await t5(page, 'desktop'); });
+});
+
+/** TT2 (Auszug): Klappe per Tipp auf den Kontextknopf „Klappe“ (≥ 48 px), Pixel 7 quer */
+async function tt2(page: Page) {
+  const errors = await boot(page, Q);
+  await toKettle(page);
+  await call(page, 'demolish', SOCK, { instant: true });
+  await adv(page, 2);
+  expect(await call(page, 'build', SOCK, 'vent', 'crystal', { instant: true, free: true })).toBe(true);
+  await adv(page, Math.round(V.toggleTime * 60) + 4);
+  await nearVent(page, SOCK);
+  await adv(page, 4);
+  const btn = page.locator('.tbtn-interact');
+  await expect(btn).toContainText('Klappe');
+  const b = (await btn.boundingBox())!;
+  expect(Math.min(b.width, b.height)).toBeGreaterThanOrEqual(47.5);
+  await page.screenshot({ path: `${SHOTS}/m9-schlot-touch.png` });
+  await page.touchscreen.tap(b.x + b.width / 2, b.y + b.height / 2);
+  await adv(page, 10);
+  expect((await st(page)).vents.find((q: S) => q.socket === SOCK).open).toBe(false);
+  expect(errors).toEqual([]);
+}
+const phoneDev = devices['Pixel 7 landscape'] ?? { ...devices['Pixel 7'], viewport: { width: 863, height: 360 } };
+const { defaultBrowserType: _dbt, ...phone } = phoneDev as typeof phoneDev & { defaultBrowserType?: string };
+void _dbt;
+test.describe('M9 Stufe 2 – Pixel 7 quer', () => {
+  test.use(phone);
+  test('TT2 Klappe per Kontextknopf', async ({ page }) => { test.setTimeout(180_000); await tt2(page); });
 });

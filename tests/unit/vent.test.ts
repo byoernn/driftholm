@@ -231,6 +231,11 @@ describe('M9 Steigstoß (4.3, A10)', () => {
     // Auftrieb im Kern: nach rampIn × mul
     for (let k = 0; k < Math.ceil(P.rampIn / H) + 2; k++) steps(sim, 1);
     expect(sim.ember.frac(c.x, y, c.z, true) / sim.ember.frac(c.x, y, c.z)).toBeCloseTo(P.mul, 6);
+    // Gleiter: verstärkt unterhalb boundsMaxY − ceilingDamp, darüber gedämpft (ohne Stoß-Faktor)
+    const yHi = TUNING.glider.boundsMaxY - P.ceilingDamp + 2, yLo = Math.min(y, TUNING.glider.boundsMaxY - P.ceilingDamp - 10);
+    const ce = sim.ember;
+    expect(ce.gliderLift(c.x, yLo, c.z)).toBeGreaterThan(ce.frac(c.x, yLo, c.z) * TUNING.ember.thermal.glider.lift * 1.5);
+    expect(ce.gliderLift(c.x, yHi, c.z)).toBeLessThanOrEqual(ce.frac(c.x, yHi, c.z) * TUNING.ember.thermal.glider.lift + 1e-9);
   });
 });
 
