@@ -2,7 +2,7 @@ import * as THREE from 'three/webgpu';
 import { TUNING } from '../config/tuning';
 import { artHooks } from '../art/hooks';
 import type { Ember } from '../systems/ember';
-import { columnHazeMaterial, glutGroundMaterial } from './emberShaders';
+import { columnHazeMaterial, flakeMaterial, glutGroundMaterial } from './emberShaders';
 
 /**
  * M9 12.2 Glutriff-Darstellung: Riffsäulen (ein InstancedMesh, offener Zylinder), aufsteigende Aschewirbel/Funken (ein InstancedMesh),
@@ -78,8 +78,11 @@ export class EmberView {
   private flakeN = 0;
   /** je Flocke: Säule (Index in der sichtbaren Folge), Winkel, Abstand, Phase */
   private fa: Float32Array; private fr: Float32Array; private fp: Float32Array;
+  /** Q5: je Flocke Streuung 0..1 (Größe, Asche-Anteil), Hitze/Deckkraft je Instanz, Weltmaß je Bildpixel und Meter (Uniform) */
+  private fv: Float32Array;
+  private flakeHeat: THREE.InstancedBufferAttribute;
+  private flakePx: { value: number };
   private m = new THREE.Matrix4(); private q = new THREE.Quaternion(); private s = new THREE.Vector3(); private v = new THREE.Vector3();
-  private e = new THREE.Euler();
   private white = new THREE.Color(1, 1, 1);
   private dim = new THREE.Color();
   private visIdx = new Int16Array(MAX_COLS);
@@ -114,16 +117,21 @@ export class EmberView {
     // Flocken: kleine Funken/Aschestücke, steigen in der Säule auf
     const per = touch ? V().flakesTouch : V().flakesPerColumn;
     const nF = per * 8;
-    const fg = new THREE.OctahedronGeometry(0.22, 0);
-    const fm = new THREE.MeshBasicMaterial({ color: '#ffb070', transparent: true, opacity: 0.85, depthWrite: false, blending: THREE.AdditiveBlending, toneMapped: false });
-    this.flakes = new THREE.InstancedMesh(fg, fm, nF);
+    // Q5: weiche Billboard-Funken/Ascheflocken (Hitze, Deckkraft je Instanz), Größe in Bildschirmpixeln begrenzt, nah ausgeblendet
+    const fg = new THREE.PlaneGeometry(1, 1);
+    this.flakeHeat = new THREE.InstancedBufferAttribute(new Float32Array(nF * 2), 2);
+    this.flakeHeat.setUsage(THREE.DynamicDrawUsage);
+    const fm = flakeMaterial(this.flakeHeat, touch);
+    this.flakePx = fm.pxWorld;
+    this.flakes = new THREE.InstancedMesh(fg, fm.material, nF);
     this.flakes.count = 0; this.flakes.frustumCulled = false; this.flakes.renderOrder = 5;
     this.flakes.name = 'ember:flakes';
     this.flakeN = nF;
     this.fa = new Float32Array(nF); this.fr = new Float32Array(nF); this.fp = new Float32Array(nF);
     let seed = 12345;
     const rnd = () => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 4294967296; };
-    for (let i = 0; i < nF; i++) { this.fa[i] = rnd() * Math.PI * 2; this.fr[i] = Math.sqrt(rnd()); this.fp[i] = rnd(); }
+    this.fv = new Float32Array(nF);
+    for (let i = 0; i < nF; i++) { this.fa[i] = rnd() * Math.PI * 2; this.fr[i] = Math.sqrt(rnd()); this.fp[i] = rnd(); this.fv[i] = rnd(); }
     this.flakePer = per;
     // Glutgrund: große Fläche tief unten (Nebel blendet sie zu Glutschimmer)
     // Scheibe bis nahe an die Sichtweite; der äußere Ring läuft in Alpha aus (Vertex-Alpha), damit keine Kante gegen die Kuppel steht
@@ -259,7 +267,7 @@ export class EmberView {
     // Flocken: je Säule flakePer, steigen von der Basis (Insel-Nähe, −30 m) bis +60 m und kehren zurück
     let f = 0;
     if (flakesOn) {
-      const per = this.flakePer, rise = TUNING.ember.ash.rise * 4;
+      const per = this.flakePer, rise = TUNING.ember.ash.rise * 4, FL = V().flake, hb = this.flakeHeat.array as Float32Array;
       for (let k = 0; k < this.visN && f + per <= this.flakeN; k++) {
         const ci = this.visIdx[k], c = ember.columns[ci];
         const cr = c.core * 1.1 * (0.6 + 0.4 * c.str);
@@ -272,20 +280,27 @@ export class EmberView {
           const rr = this.fr[f] * cr * (1 - 0.55 * cw) * (0.55 + 0.45 * ph);
           const yy = (y0 - 30) + ph * 90 * (1 - 0.6 * cw) + 26 * cw * (1 - ph);
           this.v.set(c.x + Math.cos(a) * rr, yy, c.z + Math.sin(a) * rr);
-          this.e.set(t * 2 + f, t * 1.3 + f * 0.7, 0);
-          this.q.setFromEuler(this.e);
-          // Vorwarnung: Funken werden größer und dichter zur Mitte gezogen; Stoß: groß und schnell
-          const sc = (0.6 + 0.8 * Math.sin(ph * Math.PI)) * (1 + 1.2 * cw + 0.8 * cb);
+          this.q.identity();
+          // Vorwarnung: Funken etwas größer und dichter zur Mitte gezogen; Stoß: größer und heißer
+          const vr = this.fv[f];
+          const sc = FL.size * (0.7 + 0.6 * vr) * (1 + 0.6 * cw + 0.4 * cb);
           this.s.set(sc, sc, sc);
           this.m.compose(this.v, this.q, this.s);
           this.flakes.setMatrixAt(f, this.m);
+          // Hitze: glühend am Fuß, kühlt beim Steigen zu Asche ab (ein Teil ist von Beginn an Asche); Deckkraft blendet unten/oben weich
+          const ash = vr < FL.ashShare ? 0.35 : 0;
+          const heat = Math.max(0, Math.min(1, 1 - ph * FL.cool - ash + 0.5 * cw + 0.6 * cb));
+          hb[f * 2] = heat; hb[f * 2 + 1] = Math.min(1, Math.sin(ph * Math.PI) * 1.6);
         }
       }
     }
     this.flakes.count = f;
-    if (f) this.flakes.instanceMatrix.needsUpdate = true;
+    if (f) { this.flakes.instanceMatrix.needsUpdate = true; this.flakeHeat.needsUpdate = true; }
     this.shown.flakes = f;
   }
+
+  /** Q5: Pixel-Grenze der Flocken – Kamera-Öffnungswinkel (Grad, senkrecht) und Bildhöhe (CSS-Pixel); je Bild */
+  setView(fovDeg: number, heightPx: number) { this.flakePx.value = 2 * Math.tan(fovDeg * Math.PI / 360) / Math.max(1, heightPx); }
 
   /** Fernsäule an H (Kurs headingDeg, Abstand dist m) oder aus */
   setBeam(on: boolean, headingDeg = 0, dist = 0, y0 = 0, realT = 0) {

@@ -1,5 +1,5 @@
 import * as THREE from 'three/webgpu';
-import { abs, float, floor, fract, length, max, min, select, vec2, mix, mx_noise_float, normalView, positionView, positionWorld, cameraPosition, pow, sin, smoothstep, time, uniform, uv, vec3 } from 'three/tsl';
+import { Fn, abs, float, floor, fract, instancedBufferAttribute, length, max, min, modelWorldMatrix, select, vec2, vec4, varying, mix, mx_noise_float, normalView, positionView, positionWorld, cameraPosition, pow, sin, smoothstep, time, uniform, uv, vec3 } from 'three/tsl';
 import { TUNING } from '../config/tuning';
 
 /**
@@ -117,4 +117,42 @@ export function glutGroundMaterial(glow: { value: number } | null, detail: 0 | 1
   n.colorNode = mix(mix(near, vec3(...G.smokeColor), smokeK), (fogColor as any).mul(G.fogDark), fogK);
   n.name = 'ember:glutGround';
   return { material: n, glow: g as unknown as { value: number }, fog: { near: fogNear, far: fogFar, color: fogColor as unknown as { value: THREE.Color } } };
+}
+
+/**
+ * M9 Q5: Glut-Funken und Ascheflocken (statt additiver Oktaeder, die nah an der Kamera zu großen beigen Rauten wurden). Je Flocke ein
+ * zur Kamera gedrehtes Viereck mit weichem, rundem Rand (ein Draw-Call wie bisher, beide Stile, kein Bild/keine Textur):
+ * - Lage und Weltgröße aus der Instanzmatrix (Spalte 3, Länge von Spalte 0), Hitze und Deckkraft je Instanz (Attribut `ember`),
+ * - Größe in Bildschirmpixeln begrenzt (minPx … maxPx; pxWorld = Weltmaß je Pixel und Meter Abstand, vom Spiel je Bild gesetzt),
+ * - nahe der Kamera ausgeblendet (near[0] unsichtbar … near[1] voll),
+ * - Farbe: glühender Kern (heiß, hell) → Glut → dunkle Asche beim Abkühlen; Asche mit etwas härterem Rand, Glut weich.
+ */
+export function flakeMaterial(heat: THREE.InstancedBufferAttribute, touch: boolean): { material: THREE.Material; pxWorld: { value: number } } {
+  const F = TUNING.ember.view.flake;
+  const m = new THREE.SpriteNodeMaterial({ transparent: true, depthWrite: false, toneMapped: false });
+  const colCache = new WeakMap<object, any[]>();
+  const col = (b: any, k: number) => {
+    const im = b.object.instanceMatrix as THREE.InstancedBufferAttribute;
+    let c = colCache.get(im);
+    if (!c) { c = [0, 12].map((o) => instancedBufferAttribute(new THREE.InterleavedBufferAttribute(im as any, 4, o) as any)); colCache.set(im, c); }
+    return c[k];
+  };
+  const hv = instancedBufferAttribute(heat as any) as any;
+  const pxWorld = uniform(0.002);
+  m.positionNode = Fn((_: unknown, b: any) => col(b, 1).xyz)();
+  const dist: any = varying(Fn((_: unknown, b: any) => modelWorldMatrix.mul(vec4(col(b, 1).xyz, 1)).xyz.sub(cameraPosition).length())());
+  const maxPx = touch ? F.maxPxTouch : F.maxPx;
+  m.scaleNode = Fn((_: unknown, b: any) => { const px = (dist as any).mul(pxWorld); const s = min(max(col(b, 0).xyz.length(), px.mul(F.minPx)), px.mul(maxPx)); return vec2(s, s); })();
+  const h: any = varying(hv.x), a: any = varying(hv.y);
+  const r: any = length(uv().sub(0.5)).mul(2);
+  // Glut weich (Lichthof), Asche etwas härter (Flocke)
+  const hot: any = smoothstep(float(F.ashBelow), float(F.glowAbove), h);
+  const shape = mix(smoothstep(float(1), float(0.45), r), pow(max(float(1).sub(r), 0), float(1.6)), hot);
+  const glow: any = mix(vec3(...F.ember), vec3(...F.core), h.mul(h).mul(h)).mul(float(1).add(h.mul(F.coreGain)));
+  // heller Kern in der Mitte der Glut
+  const center: any = smoothstep(float(0.5), float(0), r).mul(hot).mul(h);
+  m.colorNode = mix(vec3(...F.ash), glow, hot).add(vec3(...F.core).mul(center).mul(F.coreGain));
+  m.opacityNode = shape.mul(a).mul(smoothstep(float(F.near[0]), float(F.near[1]), dist as any)).mul(mix(float(F.ashAlpha), float(1), hot));
+  m.name = 'ember:flakes';
+  return { material: m, pxWorld: pxWorld as unknown as { value: number } };
 }

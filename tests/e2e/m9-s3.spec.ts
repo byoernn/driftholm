@@ -129,6 +129,24 @@ async function t6(page: Page, label: string) {
 
 test.describe('M9 Stufe 3 – Desktop 1280×720', () => {
   test('T6 Mission 7 „Hohe Kerne“: Kerne, Segler, Raub, Schirm, Nachwachsen, Schlusswelle, Sieg', async ({ page }) => { test.setTimeout(420_000); await t6(page, 'desktop'); });
+  test('Q7 Randmarker der Segler (von unten) bleiben über der Gürtelleiste', async ({ page }) => {
+    test.setTimeout(180_000);
+    const errors = await boot(page, Q);
+    await toBasalt(page);
+    await call(page, 'setMissionPhase', 'attack');
+    await adv(page, 2);
+    await call(page, 'killAllEnemies');
+    // Segler tief unter der Insel (keine Säule): Marker zeigen nach unten
+    expect((await call(page, 'spawnSoarers', 6)).length).toBeGreaterThan(0);
+    await adv(page, 90);
+    const belt = await page.evaluate(() => { const b = document.getElementById('belt')!.getBoundingClientRect(); return { x: b.x, y: b.y, w: b.width, h: b.height }; });
+    const s: S = await st(page);
+    const down = s.hud.markers.filter((m: S) => Math.sin(m.angle) > 0.3);
+    log('Q7 Marker', { belt, markers: s.hud.markers });
+    expect(down.length, 'Marker nach unten vorhanden').toBeGreaterThan(0);
+    for (const m of s.hud.markers) expect(m.y, `Marker ${m.kind} über der Gürtelleiste`).toBeLessThanOrEqual(belt.y);
+    expect(errors).toEqual([]);
+  });
   test('Q2 nach Sieg M7: L–M bleibt gesperrt („Mission 8 – folgt“), m8 gilt nicht als gewonnen', async ({ page }) => {
     test.setTimeout(180_000);
     const errors = await boot(page, Q);

@@ -248,8 +248,11 @@ function bomberGlow() {
 const SOA = { skin: '#3f8f92', skinDark: '#2b5f68', spar: '#4a5468' };
 function soarerBody() {
   const k = new Kit(77);
-  spindle(k, [[0, -1.5], [0.16, -1.15], [0.3, -0.4], [0.32, 0.3], [0.2, 1.0], [0, 1.6]], { sides: 5, squash: 0.55 });
-  rib(k, -0.1, 0.32, { sides: 5, squash: 0.55, w: 0.1, t: 0.04 });
+  // Q7 Lesbarkeit: dickerer Kielrumpf (von der Seite kein Strich) und Rückenfinne aus dunkler Segelhaut als Seitenprofil
+  spindle(k, [[0, -1.5], [0.22, -1.15], [0.42, -0.4], [0.46, 0.3], [0.3, 1.0], [0, 1.6]], { sides: 6, squash: 0.85 });
+  rib(k, -0.1, 0.46, { sides: 6, squash: 0.85, w: 0.12, t: 0.05 });
+  membrane(k, [[-1.3, 0.25, 0], [0.3, 0.3, 0], [-0.3, 1.05, 0], [-1.1, 0.85, 0]], { tint: SOA.skinDark });
+  spike(k, [0.3, 0.3, 0], [-0.3, 1.05, 0], 0.05, { sides: 3, tint: SOA.spar });
   for (const s of [-1, 1]) {
     // drei Spanten je Seite, nach hinten geschwungen, leicht nach oben (V-Stellung)
     blade(k, [[0.4, 0.05, s * 0.2], [0.25, 0.25, s * 1.4], [-0.15, 0.42, s * 2.6], [-0.75, 0.55, s * 3.5]], [0.2, 0.17, 0.12, 0.03], { flat: 0.25, tint: SOA.spar });
@@ -267,13 +270,18 @@ function soarerBody() {
 }
 function soarerGlow() {
   const g = new GlowParts();
-  g.eye([1.55, 0.04, 0], 0.2, FOE.white, [1.4, 0.7, 1]);
+  g.eye([1.55, 0.04, 0], 0.24, FOE.white, [1.4, 0.8, 1]);
   for (const s of [-1, 1]) {
-    // Leuchtnaht an der Schwingen-Vorderkante (türkis über Instanzfarbe)
-    g.seam([0.4, 0.1, s * 0.3], [0.25, 0.3, s * 1.4], 0.05);
-    g.seam([0.25, 0.3, s * 1.4], [-0.15, 0.47, s * 2.6], 0.045);
-    g.seam([-0.15, 0.47, s * 2.6], [-0.75, 0.6, s * 3.45], 0.035);
+    // Leuchtnaht an der Schwingen-Vorderkante (türkis über Instanzfarbe) – Q7: kräftiger (helle Kante auch von weitem)
+    g.seam([0.4, 0.1, s * 0.3], [0.25, 0.3, s * 1.4], 0.08);
+    g.seam([0.25, 0.3, s * 1.4], [-0.15, 0.47, s * 2.6], 0.07);
+    g.seam([-0.15, 0.47, s * 2.6], [-0.75, 0.6, s * 3.45], 0.055);
+    // Q7: Glutfleck an der Rumpfflanke (warm, feste Farbe) – von der Seite lesbar
+    g.eye([0.05, 0.05, s * 0.4], 0.2, '#ffb35c', [1.6, 1, 0.6]);
   }
+  // Q7: helle Kante der Rückenfinne
+  g.seam([0.3, 0.32, 0], [-0.3, 1.08, 0], 0.06);
+  g.seam([-0.3, 1.08, 0], [-1.1, 0.88, 0], 0.05);
   // glimmende Pfeilspitzen im Köcher (warm, feste Vertexfarbe)
   g.eye([-0.6, -0.44, 0], 0.12, '#ffb35c');
   return g.finish('feind:segler-glimmen');

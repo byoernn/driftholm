@@ -59,7 +59,9 @@ function bomberGlowGeo() {
 const SKIN = '#3f8f92', SKIN_D = '#2b5f68';
 function soarerGeo() {
   const p = new PartList();
-  p.add(new THREE.OctahedronGeometry(1, 0), SLATE, [0, 0, 0], [0, 0, 0], [1.6, 0.28, 0.32]);
+  // Q7 Lesbarkeit: dickerer Rumpf und Rückenfinne (Seitenprofil statt Strich)
+  p.add(new THREE.OctahedronGeometry(1, 0), SLATE, [0, 0, 0], [0, 0, 0], [1.6, 0.45, 0.42]);
+  p.add(new THREE.OctahedronGeometry(1, 0), SKIN_D, [-0.5, 0.45, 0], [0, 0, 0], [0.9, 0.6, 0.05]);
   for (const s of [-1, 1]) {
     p.add(new THREE.OctahedronGeometry(1, 0), SKIN, [-0.4, 0.25, s * 1.8], [0, s * 0.3, s * 0.12], [1.1, 0.05, 1.8]);
     p.rod([0.3, 0.1, s * 0.2], [-0.75, 0.55, s * 3.5], 0.06, SLATE_L, 4);
@@ -71,8 +73,14 @@ function soarerGeo() {
 }
 function soarerGlowGeo() {
   const p = new PartList();
-  p.add(new THREE.OctahedronGeometry(0.17, 0), W, [1.58, 0.02, 0]);
-  for (const s of [-1, 1]) p.rod([0.35, 0.14, s * 0.3], [-0.72, 0.6, s * 3.4], 0.045, W, 3);
+  p.add(new THREE.OctahedronGeometry(0.2, 0), W, [1.58, 0.02, 0]);
+  for (const s of [-1, 1]) {
+    p.rod([0.35, 0.14, s * 0.3], [-0.72, 0.6, s * 3.4], 0.075, W, 3);
+    // Q7: Glutfleck an der Rumpfflanke
+    p.add(new THREE.OctahedronGeometry(0.2, 0), '#ffb35c', [0.05, 0.05, s * 0.4], [0, 0, 0], [1.6, 1, 0.6]);
+  }
+  p.rod([0.4, 0.45, 0], [-0.5, 1.07, 0], 0.05, W, 3);
+  p.rod([-0.5, 1.07, 0], [-1.35, 0.5, 0], 0.045, W, 3);
   p.add(new THREE.OctahedronGeometry(0.12, 0), '#ffb35c', [-0.6, -0.42, 0]);
   return p.merge();
 }
@@ -507,7 +515,7 @@ export class CombatView {
       if (e.type === 'soarer') {
         // M9 7.2: Kreisen = Schräglage zur Kreismitte; Sturz = Schwinge angelegt (Pfeilform, quer × 0,3); Taumeln = Rollen
         const dive = e.state === 'dive';
-        const bank = e.tumble > 0 ? e.age * 9 : e.state === 'circle' ? -0.45 * e.orbitDir : Math.sin(e.age * 1.3 + e.id) * 0.12;
+        const bank = e.tumble > 0 ? e.age * 9 : e.state === 'circle' ? -(0.45 + 0.08 * Math.sin(e.age * 1.1 + e.id)) * e.orbitDir : Math.sin(e.age * 1.3 + e.id) * 0.12;
         this.placeS(this.soarers, ng, e.x, e.y, e.z, e.yaw, e.facingPitch, bank, dive ? 0.3 : 1);
         this.placeS(this.soarerGlow, ng, e.x, e.y, e.z, e.yaw, e.facingPitch, bank, dive ? 0.3 : 1);
         this.soarerGlow.setColorAt(ng, e.flash > hitOn ? this.cHit : this.cGlow);

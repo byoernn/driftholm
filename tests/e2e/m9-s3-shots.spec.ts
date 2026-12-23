@@ -29,6 +29,8 @@ for (const [device, use] of [['desktop', {}], ['pixel7', strip(devices['Pixel 7 
         test.setTimeout(400_000);
         const shot = async (n: string) => { await page.waitForTimeout(300); await page.screenshot({ path: `${DIR}/${n}-${device}-${art}.png` }); };
         const errors = await boot(page, `?test&webgl&art=${art}`);
+        // Runde 14: Nachgeladenes (Wolken, Gras, Trümmer, ferne Inseln) sofort zeigen
+        expect(await call(page, 'revealAll')).toBe(true);
         expect(await call(page, 'winMission', 'm4')).toBe(true);
         expect(await call(page, 'travelTo', 'H', { instant: true })).toBe('');
         expect(await call(page, 'winMission', 'm5')).toBe(true);
@@ -55,6 +57,10 @@ for (const [device, use] of [['desktop', {}], ['pixel7', strip(devices['Pixel 7 
         await call(page, 'photoCam', so.x + ux * 60, so.y + 30, so.z + uz * 60 + 30, so.x, so.y + 30, so.z);
         await adv(page, 2);
         await shot('schlot-saeule');
+        // Q5: Schlotsäule nah (Schlot und aufsteigende Funken/Ascheflocken, 22 m neben der Säule, leicht von unten)
+        await call(page, 'photoCam', so.x + ux * 22 - uz * 6, so.y + 5, so.z + uz * 22 + ux * 6, so.x, so.y + 14, so.z);
+        await adv(page, 2);
+        await shot('schlot-nah');
         // Glutgrund: Blick schräg nach unten über den Rand
         await call(page, 'photoCam', ux * 40, so.y + 10, uz * 40, ux * 220, so.y - 260, uz * 220);
         await adv(page, 2);

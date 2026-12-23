@@ -108,7 +108,7 @@ einzuführen. Das freie Spiel bleibt ungestört: Niemand wird ins Glutriff gezwu
 |---|---|---|---|---|---|
 | `I` | Aschhafen | Rast | (24, 16) | 109, 9, 0,9, 14, 12 m, −3 m; Glutfels (12.1) | Relikt **I1** `vent:crystal` (r 4, 200°, Plateau); **Hochfund I2** `hailTower:glut` auf Felsnadel (22 m über Plateau, in Riffsäule) |
 | `J` | Kesselgrund | Mission `m6` | (26, 44) | 113, 10, 1,0, 20, 14 m, −2 m; großer Riffschlot 55 m vor der Heimatinsel | – |
-| `K` | Glimmhang | Rast | (46, 30) | 127, 8, 0,7, 12, 12 m, −5 m | **Hochfund K1** `vent:glut` (30 m, Säule); Händler fest (Glut-Ankauf, 5.3) |
+| `K` | Glimmhang | Rast | (46, 30) | 127, 8, 0,7, 12, 12 m, −5 m | **Hochfund K1** `vent:glut` (30 m, Säule); Händler fest (Glut-Ankauf, 5.3) – **Lead-Entscheidung (Korrekturrunde I–L): kommt mit Teilkapitel L–M (M8), nicht in I–L** |
 | `L` | Basaltwald | Mission `m7` | (64, 14) | 131, 11, 1,1, 24, 14 m, −1 m; 4 Basaltnadeln (20–38 m) mit je einer Säule | – |
 | `M` | Siegelriff | Mission `m9` | (76, 44) | 137, 9, 0,9, 18, 14 m, −3 m; 3 Siegelfelsen 60–110 m entfernt (9.2) | – |
 | `N` | Essengrund | Mission `m10` | (92, 26) | 139, 6, 0,5, 8, 18 m, −6 m; schmale Nadel über dem Schlund | – |
@@ -220,7 +220,7 @@ Stufenfaktor 1,0 / 1,1 / 1,2. Während eines Steigstoßes × 2,2.
 - Die Heimatinsel bleibt **grün**. In Stufe ≥ 1 legt sich nur ein Hauch Asche auf die Gras-Oberseite (Shader-Parameter
   `ashTint` 0,12, kein Draw-Call).
 - „Bewegung reduzieren“: Hitzeflimmern ohne Bildverzerrung (nur Partikel), Stoß ohne Kamerawackeln. „Blitze dämpfen“: Glut-Puls
-  in Stufe 3 aus. Für Schlacken-Aufleuchten gilt der M7-Begrenzer (≤ 3 Aufhellungen je s).
+  in Stufe 3 aus, Unterlicht ohne Puls, geraubter Kern leuchtet ruhig statt zu blinken (Korrekturrunde R3). Für Schlacken-Aufleuchten gilt der M7-Begrenzer (≤ 3 Aufhellungen je s).
 
 ### 4.5 Flaute
 - Im Glutriff `ember.windMean` **0,45** (Schwankung wie bisher, Grenzen 0,3–0,65) statt 0,7. Windräder liefern dort ≈ 35 % weniger,
@@ -260,6 +260,8 @@ dich“. Gleiter-Fanghaken reichen auch (Relikt hängt am Haken und wird bei der
   und 8 Truhenfächern. Die Auswahl wird enger und spannender. Messziel V20: Bis zur Ankunft an N werden ≥ 14 Arten angeboten.
 - Händler im Glutriff (`buyPoolEmber`): `['vent:glut', 'hangar:glut', 'turret:glut', 'pylon:glut']`. Er kauft zusätzlich
   Sturm-Relikte (`lightningRod:*`) für 35 E an. Der Blitzfänger ist hier nutzlos (keine Blitze), und das Lager wird frei.
+- **Fester Händler an K (Q4, Lead-Entscheidung):** Im Teilkapitel I–L bleibt es bei den Händlern auf den Teilstücken (H-I, J-K, K-M).
+  Der feste Händler am Glimmhang kommt mit dem Teilkapitel L–M (Mission 8).
 
 ---
 
@@ -318,10 +320,13 @@ Steigfund enthält ebenfalls einen. Die Mission lehrt drei Dinge: (1) der Schlot
 
 | Welle | Gruppen (t · Richtung · Inhalt) | gesamt | Härte | Flaute | Belohnung |
 |---|---|---|---|---|---|
-| 1 | 0 s · 200° · 8 S + 1 B; 12 s · 240° · 4 S | 12 S, 1 B | 1,55 | 0,45 | +30 E |
-| 2 | 0 s · 30° · 8 S + 2 B; 18 s · 330° · 6 S + 1 B | 14 S, 3 B | 1,6 | 0,40 | Relikt `vent:glut` |
-| 3 | 0 s · 120° · 10 S + 2 B; 15 s · 300° · 6 S + 2 B | 16 S, 4 B | 1,65 | 0,35 | +40 E |
-| 4 | 0 s · 250° · 8 S + 3 B; 15 s · 70° · 8 S + 3 B; 30 s · 160° · 4 S | 20 S, 6 B | 1,7 | 0,30 | Relikt `pylon:glut` + **Sieg** |
+| 1 | 0 s · 200° · 8 S + 2 B; 12 s · 240° · 4 S | 12 S, 2 B | 2,25 | 0,45 | +30 E |
+| 2 | 0 s · 30° · 8 S + 4 B; 18 s · 330° · 6 S + 2 B | 14 S, 6 B | 2,3 | 0,40 | Relikt `vent:glut` |
+| 3 | 0 s · 120° · 10 S + 4 B; 15 s · 300° · 6 S + 4 B | 16 S, 8 B | 2,4 | 0,35 | +40 E |
+| 4 | 0 s · 250° · 8 S + 6 B; 15 s · 70° · 8 S + 6 B; 30 s · 160° · 4 S | 20 S, 12 B | 2,45 | 0,30 | Relikt `pylon:glut` + **Sieg** |
+
+(Stand `tuning.ts` nach Messung V6/V7, Stufe 2: Mit dem Entwurf – 1/3/4/6 Bomber, Härte 1,55–1,7 – hielt die M6-Insel mit Schlot 94 %
+Herz und ohne Schlot 10/10; daher Bomber × 2 und Härte × 1,45.)
 
 - Pool 24, höchstens 24 Gegner zugleich (W4 = 26 Plätze gestaffelt, die dritte Gruppe erscheint erst, wenn Plätze frei sind).
 - **Rechnung:** M5-Insel (M7 Harness `M5_ISLAND`) **ohne** Schlot in Flaute 0,30: Windräder ≈ 0,45 E/s je Stück. Mit 1 Schlot statt
@@ -374,11 +379,13 @@ aus warmem Glas in einer Steinfassung, aus der die Räuber ihre Glutpfeile ziehe
 
 | Welle | Gruppen (t · Richtung · Inhalt) | gesamt | Härte |
 |---|---|---|---|
-| 1 | 0 s · unten · 4 Segler; 10 s · 220° · 8 S | 8 S, 4 G | 1,6 |
-| 2 | 0 s · unten · 6 G; 15 s · 40° · 8 S + 2 B | 8 S, 2 B, 6 G | 1,65 |
-| 3 | 0 s · 120° · 8 S + 2 B; 10 s · unten · 6 G; 25 s · 300° · 6 S + 1 B | 14 S, 3 B, 6 G | 1,7 |
-| 4+ | wie 3, Härte +0,05 je Wiederholung | | |
-| **Schluss** | 0 s · unten · 8 G; 10 s · 180° · 8 S + 4 B; 20 s · unten · 4 G | 8 S, 4 B, 12 G | 1,75 |
+| 1 | 0 s · unten · 4 Segler; 10 s · 220° · 8 S | 8 S, 4 G | 2,3 |
+| 2 | 0 s · unten · 6 G; 15 s · 40° · 8 S + 4 B | 8 S, 4 B, 6 G | 2,4 |
+| 3 | 0 s · 120° · 8 S + 4 B; 10 s · unten · 6 G; 25 s · 300° · 6 S + 2 B | 14 S, 6 B, 6 G | 2,3 |
+| 4+ | wie 3, Härte +0,05 je Wiederholung (höchstens 16 Wellen) | | |
+| **Schluss** | 0 s · unten · 8 G; 10 s · 180° · 8 S + 6 B; 20 s · unten · 4 G | 8 S, 6 B, 12 G | 2,55 |
+
+(Stand `tuning.ts` nach Messung V8–V10; W3 ist bewusst weicher als W2, siehe „Warum (V8)“ unten.)
 
 (G = Aschesegler, „unten“ = Erscheinen unter der Inselkante, Richtung je Gruppe aus dem Los.)
 

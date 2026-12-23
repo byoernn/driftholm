@@ -3032,6 +3032,8 @@ async function boot() {
   const camSpace = new THREE.Vector3();
   let blockerRects: PxRect[] = [];
   let blockerTimer = 0;
+  /** Maus/Tastatur: unterste Marker-Lage (px; Oberkante der Gürtelleiste), Infinity = frei */
+  let markerBottom = Infinity;
   /** Touch: freie Randpunkte (Abstand ≥ markerTouchClear zu allen Bedienelementen), bei jeder Neuvermessung berechnet */
   const freeEdge: number[] = [];
   const EDGE_STEP = 8;
@@ -3073,6 +3075,13 @@ async function boot() {
     }
     // Bedienelemente (Touch) zwischenspeichern
     blockerTimer -= dt;
+    // M9 Q7: Maus/Tastatur – Randmarker nur über der Gürtelleiste (Segler kommen von unten; Pfeile lagen auf dem Gürtel)
+    if (!input.usingTouch && blockerTimer <= 0 && n > 0) {
+      blockerTimer = C.markerBlockerInterval;
+      const be = document.getElementById('belt');
+      const b = be && be.offsetParent !== null ? be.getBoundingClientRect() : null;
+      markerBottom = b && b.height > 0 ? b.y - C.markerMargin * 0.5 : Infinity;
+    }
     if (input.usingTouch && blockerTimer <= 0 && n > 0) {
       blockerTimer = C.markerBlockerInterval;
       blockerRects = [];
@@ -3103,7 +3112,9 @@ async function boot() {
       if (!front && Math.hypot(sx, sy) < 1e-3) sy = 1;
       const len = Math.hypot(sx, sy) || 1;
       sx /= len; sy /= len;
-      const kx = sx !== 0 ? (cx - mg) / Math.abs(sx) : Infinity, ky = sy !== 0 ? (cy - mg) / Math.abs(sy) : Infinity;
+      // nach unten höchstens bis über die Gürtelleiste (Maus/Tastatur; Touch: freie Randpunkte unten)
+      const yDown = input.usingTouch ? H - mg : Math.max(cy + mg, Math.min(H - mg, markerBottom));
+      const kx = sx !== 0 ? (cx - mg) / Math.abs(sx) : Infinity, ky = sy > 0 ? (yDown - cy) / sy : sy < 0 ? (cy - mg) / -sy : Infinity;
       const k = Math.min(kx, ky);
       let px = cx + sx * k, py = cy + sy * k;
       // Touch: Abstand zu Bedienelementen – nächster freier Randpunkt (der Pfeil zeigt weiter in die echte Richtung)
@@ -3935,6 +3946,7 @@ async function boot() {
       }
       pulsePrev[i] = st;
     }
+    emberView.setView(camera.fov, innerHeight);
     emberView.update(em, camera.position.x, camera.position.z, heartBase, realClock, true, dimFlashes);
     // 4.4: Unterlicht pulsiert in Stufe 3 (fog[3].underPulse = [Hz, ±]); „Blitze dämpfen“ ⇒ ruhig
     {
