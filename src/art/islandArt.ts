@@ -216,8 +216,11 @@ export function artIsland(data: IslandData, seed: number) {
   };
   // Runde 7: spielbare Ankerinseln – rein sichtbare Bruchflächen im Wandband unter dem Rand (Erdkante bleibt stehen → Überhang)
   const anchor = !far;
-  const facets: { a0: number; w: number; R0: number }[] = [];
+  const facets: { a0: number; w: number; R0: number; uMax?: number }[] = [];
   if (anchor) {
+    // Runde 8: Heimat – Abbruchwand dort, wo das abgesprengte Stück fehlt (gleiche Richtung wie in addDebris)
+    const gapA = homeGapAngle(seed, spec.facing);
+    if (gapA !== null) facets.push({ a0: gapA, w: 0.5, R0: T.edge(gapA) * 0.8, uMax: 0.85 });
     const rf = rng(seed + 4242), nF = data.radius > 14 ? 3 : 2;
     for (let i = 0; i < nF; i++) {
       const a0 = (i / nF) * TAU + rf() * 1.2, w = 0.22 + rf() * 0.2;
@@ -225,12 +228,14 @@ export function artIsland(data: IslandData, seed: number) {
     }
   }
   const facetClamp = (p: number[], u: number) => {
-    if (!facets.length || u > 0.5) return;
+    if (!facets.length || u > 0.85) return;
     const a = Math.atan2(p[2], p[0]), rad = Math.hypot(p[0], p[2]);
     for (const f of facets) {
+      const um = f.uMax ?? 0.5;
+      if (u > um) continue;
       let da = a - f.a0; da = Math.atan2(Math.sin(da), Math.cos(da));
       if (Math.abs(da) > f.w) continue;
-      const fade = smooth(f.w, f.w * 0.75, Math.abs(da)) * smooth(0.5, 0.3, u);
+      const fade = smooth(f.w, f.w * 0.75, Math.abs(da)) * smooth(um, um * 0.6, u);
       const target = Math.max(rad - Math.max(1.8, data.radius * 0.09), Math.min(rad, f.R0 / Math.cos(da)));
       const nr = mixn(rad, target, fade);
       p[0] *= nr / rad; p[2] *= nr / rad;
@@ -432,6 +437,17 @@ function fractureFar(top: THREE.BufferGeometry, under: THREE.BufferGeometry, see
   return { top: cut(top), under: cut(under, roots), tilt: [(r() - 0.5) * 0.2, (r() - 0.5) * 0.2] as [number, number] };
 }
 
+/** Runde 8: Richtung, in der der Heimat ein großes Stück fehlt (nicht zur Nachbarinsel hin); andere Inseln: null */
+function homeGapAngle(seed: number, facing: number[]): number | null {
+  if (seed !== 3) return null;
+  const r = rng(seed + 5151);
+  for (let t = 0; t < 20; t++) {
+    const a = r() * TAU;
+    if (!facing.some((f) => Math.abs(((a - f + Math.PI * 3) % TAU) - Math.PI) < 1.0)) return a;
+  }
+  return null;
+}
+
 /**
  * Runde 7 – hängender Strang (Wurzel, Moosbart): 4-kantig, 5 Abschnitte, hängt von base nach unten und leicht nach außen (out),
  * schwingt seitlich. Nicht-indiziert in pos/col/uv; Rückgabe = Anzahl Ecken.
@@ -474,45 +490,7 @@ function addAnchorBreaks(up: number[], uuv: number[], ucol: number[], uidx: numb
     const base = up.length / 3;
     for (let i = 0; i < pos.length / 3; i++) { up.push(pos[i * 3], pos[i * 3 + 1], pos[i * 3 + 2]); ucol.push(col[i * 3], col[i * 3 + 1], col[i * 3 + 2]); uuv.push(uv[i * 2], uv[i * 2 + 1]); uidx.push(base + i); }
   };
-  // Schollen: abgeplatzte, nach außen gekippte Bruchstücke – unregelmäßiges Vieleck oben (Moos), darunter spitz zulaufender Fels
-  const nS = Math.round(4 + radius * 0.25), K = Math.max(0.8, radius / 18);
-  for (let i = 0; i < nS; i++) {
-    const a = r() * TAU, e = edge(a), ca = Math.cos(a), sa = Math.sin(a);
-    const S = (0.7 + r() * 0.8) * K, H = S * (1.4 + r() * 0.8);
-    const cx = ca * (e - S * 0.45), cz = sa * (e - S * 0.45), cy = rimY(a) - 0.7 - S * 0.4 - r() * 1.0;
-    const tilt = 0.12 + r() * 0.2, n = 5 + Math.floor(r() * 2);
-    // lokales Gerüst: out (nach außen), tan, up; Kippung um tan nach außen-unten
-    const ct = Math.cos(tilt), st = Math.sin(tilt);
-    const W = (lx: number, ly: number, lt: number): number[] => {
-      const o = lx * ct + ly * st, y = -lx * st + ly * ct;
-      return [cx + ca * o - sa * lt, cy + y, cz + sa * o + ca * lt];
-    };
-    const ring: number[][] = [], low: number[][] = [];
-    for (let j = 0; j < n; j++) {
-      const t = (j / n) * TAU + (r() - 0.5) * 0.6, rr = S * (0.65 + r() * 0.45);
-      ring.push(W(Math.cos(t) * rr, (r() - 0.5) * 0.15 * S, Math.sin(t) * rr * 1.3));
-      low.push(W(Math.cos(t) * rr * 0.55, -H * (0.4 + r() * 0.25), Math.sin(t) * rr * 0.7));
-    }
-    const top = W(0, 0.05 * S, 0), tip = W(S * 0.1, -H * (1.1 + r() * 0.5), 0);
-    const pos: number[] = [], col: number[] = [], uv: number[] = [];
-    const tri = (A: number[], B: number[], C: number[], c: number[]) => {
-      // Normale nach außen (weg von der Schollenmitte)
-      const ax = B[0] - A[0], ay = B[1] - A[1], az = B[2] - A[2], bx = C[0] - A[0], by = C[1] - A[1], bz = C[2] - A[2];
-      const nx = ay * bz - az * by, ny = az * bx - ax * bz, nz = ax * by - ay * bx;
-      const mx = (A[0] + B[0] + C[0]) / 3 - cx, my = (A[1] + B[1] + C[1]) / 3 - (cy - H * 0.3), mz = (A[2] + B[2] + C[2]) / 3 - cz;
-      const pts = nx * mx + ny * my + nz * mz < 0 ? [A, C, B] : [A, B, C];
-      for (const p of pts) { pos.push(p[0], p[1], p[2]); col.push(c[0], c[1], c[2]); uv.push((p[0] + p[2]) * 0.35, p[1] * 0.4); }
-    };
-    for (let j = 0; j < n; j++) {
-      const j2 = (j + 1) % n, sh = 0.85 + r() * 0.3;
-      tri(top, ring[j], ring[j2], [0.8, 0.72, 0.56]);
-      const side = [0.92 * sh, 0.78 * sh, 0.6 * sh];
-      tri(ring[j], low[j], ring[j2], side);
-      tri(ring[j2], low[j], low[j2], side);
-      tri(low[j], tip, low[j2], [0.7 * sh, 0.58 * sh, 0.45 * sh]);
-    }
-    pushTri(pos, col, uv);
-  }
+  const K = Math.max(0.8, radius / 18);
   // Wurzeln an den Bruchflächen (und einzelne am übrigen Rand)
   const pos: number[] = [], col: number[] = [], uv: number[] = [];
   for (const f of facets) for (let i = 0; i < 4; i++) {
@@ -533,13 +511,34 @@ function addDebris(data: IslandData, seed: number, facing: number[], rimY: (a: n
   const r = rng(seed + 919);
   const n = makeNoise2D(seed + 931);
   const sizeK = Math.min(1, Math.max(0.4, data.radius / 26));
-  const chunks: { x: number; y: number; z: number; s: number; grass: boolean }[] = [];
-  const place = (a: number, out: number, y: number, s: number, grass: boolean) => {
+  type Chunk = { x: number; y: number; z: number; s: number; grass: boolean; hang?: { a: number; tilt: number } };
+  const chunks: Chunk[] = [];
+  const place = (a: number, out: number, y: number, s: number, grass: boolean, hang?: Chunk['hang']) => {
     const ed = data.edge(a), d = ed + out;
     const x = Math.cos(a) * d, z = Math.sin(a) * d;
-    if (chunks.some((c) => Math.hypot(c.x - x, c.y - y, c.z - z) < (c.s + s) * 1.25)) return;
-    chunks.push({ x, y, z, s, grass });
+    if (chunks.some((c) => Math.hypot(c.x - x, c.y - y, c.z - z) < (c.s + s) * (hang ? 1.05 : 1.25))) return;
+    chunks.push({ x, y, z, s, grass, hang });
   };
+  // Runde 8: abgerissene Randschollen – hängen mit schmalem Spalt schräg am Rand (Graskappe, Erdband, Fels; Bruchseite zur Insel),
+  // machen die Abbruchkante zur Silhouette. Nur Darstellung (kein Collider), nicht vor der Bruchkante zur Nachbarinsel.
+  const away = (a: number, w: number) => !facing.some((f) => Math.abs(((a - f + Math.PI * 3) % TAU) - Math.PI) < w);
+  const nFloe = Math.round(2 + data.radius / 9), gap0 = homeGapAngle(seed, facing);
+  for (let i = 0, t = 0; i < nFloe && t < 40; t++) {
+    const a = (i / nFloe) * TAU + r() * 1.4;
+    if (!away(a, 0.6) || (gap0 !== null && Math.abs(((a - gap0 + Math.PI * 3) % TAU) - Math.PI) < 0.7)) continue;
+    const s = (1.3 + r() * 1.3) * Math.max(0.6, sizeK);
+    const before = chunks.length;
+    place(a, s * 0.8 + 0.3 + r() * 0.4, rimY(a) - 0.15 - s * 0.12 - r() * 0.35, s, true, { a, tilt: 0.32 + r() * 0.24 });
+    if (chunks.length > before) i++;
+  }
+  // Heimat: an einer Seite fehlt ein großes Stück – es schwebt abgesprengt vor der Bruchkante
+  const gapA = homeGapAngle(seed, facing);
+  if (gapA !== null) {
+    const s = 4.6;
+    chunks.push({ x: 0, y: 0, z: 0, s, grass: true, hang: { a: gapA, tilt: -0.14 } });
+    const d = data.edge(gapA) + s * 1.1 + 3.2, c = chunks[chunks.length - 1];
+    c.x = Math.cos(gapA) * d; c.z = Math.sin(gapA) * d; c.y = rimY(gapA) - 2.6;
+  }
   // an der Bruchkante zur Nachbarinsel (Runde 4: ruhiger): 1–3 markante mittlere Brocken nah an der Kante, dazu wenige kleine
   for (const f of facing) {
     const big = Math.max(1, Math.min(3, Math.round((1 + r() * 2) * sizeK)));
@@ -566,17 +565,20 @@ function addDebris(data: IslandData, seed: number, facing: number[], rimY: (a: n
   const gp: number[] = [], guv: number[] = [], gc: number[] = [], gb: number[] = [], gi: number[] = [];
   const rp: number[] = [], ruv: number[] = [], rc: number[] = [], rb: number[] = [], ri: number[] = [];
   const tG = ART.tile.grass, tR = ART.tile.rock;
-  const SIDES = 9, K = 6;
+  const SIDES = ART_RUNTIME.touch ? 7 : 9, K = ART_RUNTIME.touch ? 5 : 6;
   const root = new THREE.Vector3();
   chunks.forEach((c, ci) => {
-    const rot = r() * TAU, phase = r(), amp = 0.06 + 0.16 / (1 + c.s);
-    const H = c.s * (0.75 + r() * 0.8), off = r() * 40;
-    // leichte Schräglage: jeder Brocken kippt anders (Kippachse um den Drehpunkt)
-    const tiltA = r() * TAU, tilt = (r() - 0.3) * 0.35, tc = Math.cos(tilt), ts = Math.sin(tilt), kx = Math.cos(tiltA), kz = Math.sin(tiltA);
+    let rot = r() * TAU;
+    const phase = r(), amp = c.hang ? 0.02 : 0.06 + 0.16 / (1 + c.s);
+    const H = c.s * (c.hang ? 1.1 + r() * 0.7 : 0.75 + r() * 0.8), off = r() * 40;
+    // leichte Schräglage: jeder Brocken kippt anders (Kippachse um den Drehpunkt); Randschollen kippen nach außen ab
+    const tiltA = c.hang ? c.hang.a : r() * TAU, tilt = c.hang ? -c.hang.tilt : (r() - 0.3) * 0.35;
+    const tc = Math.cos(tilt), ts = Math.sin(tilt), kx = Math.cos(tiltA), kz = Math.sin(tiltA);
     const rad: number[] = [];
-    // Umriss mit einer geraden Bruchseite
+    // Umriss mit einer geraden Bruchseite (bei Randschollen zur Insel gedreht)
     const brk = Math.floor(r() * SIDES);
-    for (let k = 0; k < SIDES; k++) rad.push(k === brk || k === (brk + 1) % SIDES ? 0.78 : 0.82 + r() * 0.35);
+    if (c.hang) rot = c.hang.a + Math.PI - ((brk + 0.5) / SIDES) * TAU;
+    for (let k = 0; k < SIDES; k++) rad.push(k === brk || k === (brk + 1) % SIDES ? (c.hang ? 0.62 : 0.78) : 0.82 + r() * 0.35);
     const tipX = (r() - 0.5) * 0.5 * c.s, tipZ = (r() - 0.5) * 0.5 * c.s;
     const ringPt = (k: number, row: number, out: number[]) => {
       const a = rot + (k / SIDES) * TAU, u = row / K;
@@ -584,7 +586,12 @@ function addDebris(data: IslandData, seed: number, facing: number[], rimY: (a: n
       const rr = c.s * rad[k % SIDES] * (u > 0.99 ? 0.08 : Math.pow(1 - u, 0.38)) * step * (0.82 + 0.36 * n(k * 1.7 + ci * 3, row * 0.9));
       const y = row === 0 ? 0 : row === 1 ? -0.16 * c.s : -H * Math.pow(u, 1.1);
       // lokal → gekippt (Drehung um die waagrechte Achse (−kz, kx))
-      const lx = Math.cos(a) * rr + tipX * u * u, lz = Math.sin(a) * rr + tipZ * u * u;
+      let lx = Math.cos(a) * rr + tipX * u * u, lz = Math.sin(a) * rr + tipZ * u * u;
+      if (c.hang && c.s < 4) {
+        // Randscholle: entlang des Rands gestreckt, quer schmal (abgerissenes Randstück statt runder Brocken)
+        const ca = Math.cos(c.hang.a), sa = Math.sin(c.hang.a), ra = (lx * ca + lz * sa) * 0.65, ta = (-lx * sa + lz * ca) * 1.5;
+        lx = ra * ca - ta * sa; lz = ra * sa + ta * ca;
+      }
       const along = lx * kx + lz * kz;
       const ax = along * tc - y * ts, ay = along * ts + y * tc;
       out[0] = c.x + lx + kx * (ax - along); out[1] = c.y + ay; out[2] = c.z + lz + kz * (ax - along);
@@ -1004,7 +1011,7 @@ export function artDecorate(data: IslandData, seed: number, avoid: { x: number; 
 
   // Grasbüschel (eine Instanz-Zeichnung) – Fläche + dichter Saum an der Kante
   const area = Math.PI * data.radius * data.radius * 0.8;
-  const nT = Math.round(((area / 100) * ART.island.tuftsPer100 + Math.PI * 2 * data.radius * ART.island.fringePerM) * (ART_RUNTIME.touch ? 0.6 : 1));
+  const nT = Math.round(((area / 100) * ART.island.tuftsPer100 + Math.PI * 2 * data.radius * ART.island.fringePerM) * (ART_RUNTIME.touch ? 0.45 : 1));
   const tufts = new THREE.InstancedMesh(D.tuft, D.tuftMat, nT);
   const m = new THREE.Matrix4(), q = new THREE.Quaternion(), sc = new THREE.Vector3(), p = new THREE.Vector3(), e = new THREE.Euler();
   const rr = rng(seed + 77);
