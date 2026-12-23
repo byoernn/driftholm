@@ -36,6 +36,9 @@ export interface SettingsMenuHooks {
   devices(): { keyboard: boolean; pad: boolean; touch: boolean; vibrate: boolean };
   labels: KeyLabels;
   input: Input;
+  /** Diagnose (docs/specs/diagnose.md): läuft sie? angefragt per ?diag=1 (Hinweis in der Zeile)? Umschalten/Speichern über onAction('diag' | 'diagSave') */
+  diagActive?(): boolean;
+  diagAsk?(): boolean;
 }
 
 /** Belegen: wartet auf eine Taste für Feld slot der Zeile row */
@@ -75,7 +78,7 @@ function controlRows(d: ReturnType<SettingsMenuHooks['devices']>): RowDef[] {
   return out;
 }
 
-function rowsFor(tab: TabId, d: ReturnType<SettingsMenuHooks['devices']>): RowDef[] {
+function rowsFor(tab: TabId, d: ReturnType<SettingsMenuHooks['devices']>, diagOn: boolean): RowDef[] {
   switch (tab) {
     case 'sound': return [slider('audio.master'), slider('audio.fx'), slider('audio.music'), slider('audio.ambience'), choice('audio.bgAudio')];
     case 'controls': return controlRows(d);
@@ -87,6 +90,9 @@ function rowsFor(tab: TabId, d: ReturnType<SettingsMenuHooks['devices']>): RowDe
     case 'info': return [
       { id: 'content', kind: 'text', text: TEXT.content.long, cls: 'st-long' },
       { id: 'flash', kind: 'text', text: TEXT.content.flashNote, cls: 'st-long' },
+      { id: 'diag', kind: 'choice' },
+      ...(diagOn ? [{ id: 'diagSave', kind: 'button', text: TEXT.diag.save } as RowDef] : []),
+      { id: 'diagPrivacy', kind: 'text', text: TEXT.diag.privacy, cls: 'st-long' },
       { id: 'saved', kind: 'text', text: T.savedApart, cls: 'st-note' },
       { id: 'version', kind: 'text', text: '', cls: 'st-note' },
       { id: 'resetAll', kind: 'button', text: T.resetAll },
@@ -212,7 +218,7 @@ export class SettingsMenu {
   private build() {
     const d = this.hooks.devices();
     this.devSig = this.devKey(d);
-    this.rows = rowsFor(this.tab, d);
+    this.rows = rowsFor(this.tab, d, !!this.hooks.diagActive?.());
     this.rowsEl.textContent = '';
     this.rowEls = []; this.valueEls = []; this.focusables = []; this.focusRow = [];
     this.keyEls = []; this.msgEls = []; this.swapEls = []; this.abortEls = [];
@@ -255,8 +261,8 @@ export class SettingsMenu {
       } else {
         const lab = document.createElement('div');
         lab.className = 'st-label';
-        lab.textContent = T.rows[r.id] ?? r.id;
-        const sub = T.sub[r.id];
+        lab.textContent = r.id === 'diag' ? TEXT.diag.row : T.rows[r.id] ?? r.id;
+        const sub = r.id === 'diag' ? (this.hooks.diagAsk?.() ? TEXT.diag.askSub : TEXT.diag.sub) : T.sub[r.id];
         if (sub) { const s = document.createElement('small'); s.textContent = sub; lab.appendChild(s); }
         el.appendChild(lab);
         const ctl = document.createElement('div');
@@ -294,6 +300,7 @@ export class SettingsMenu {
     this.rows.forEach((r, i) => {
       const v = this.valueEls[i];
       if (v && r.path) v.textContent = this.format(r.path);
+      else if (v && r.id === 'diag') v.textContent = this.hooks.diagActive?.() ? T.on : T.off;
       if (r.kind === 'bind') this.refreshBind(i);
     });
     this.footEl.classList.toggle('asking', this.ask !== null);
@@ -419,6 +426,7 @@ export class SettingsMenu {
 
   private change(row: number, dir: number) {
     const r = this.rows[row];
+    if (r?.id === 'diag') { this.hooks.onAction('diag'); this.hooks.onSound(''); return; }
     if (!r?.path) return;
     if (this.store.step(r.path, dir)) this.hooks.onSound(r.path);
   }
@@ -595,6 +603,21 @@ export class SettingsMenu {
       conflict: this.conflict ? { row: this.conflict.row, code: this.conflict.code, action: this.conflict.c.action, context: this.conflict.c.context, fixed: this.conflict.c.fixed, swap: this.conflict.swap, all: this.conflict.all.map((x) => x.action) } : null,
       scroll: { top: this.rowsEl.scrollTop, height: this.rowsEl.scrollHeight, client: this.rowsEl.clientHeight },
     };
+  }
+
+  /** Diagnose an/aus: Info-Reiter neu aufbauen (Zeile „Datei speichern“ kommt/geht), Fokus bleibt auf derselben Zeile */
+  diagChanged() {
+    if (!this.isOpen || this.tab !== 'info') return;
+    const id = this.rows[this.focusRow[this.focus]]?.id;
+    this.build();
+    const i = this.rows.findIndex((r) => r.id === id);
+    this.focus = i >= 0 ? Math.max(0, this.focusRow.indexOf(i)) : 0;
+    this.applyFocus(false);
+  }
+  /** Zeile mit Kennung id fokussieren (z. B. 'diag' bei ?diag=1) */
+  focusId(id: string) {
+    const i = this.rows.findIndex((r) => r.id === id);
+    if (i >= 0) this.focusRowAt(i);
   }
 
   /** Debug: Zeile in den sichtbaren Bereich holen und fokussieren */

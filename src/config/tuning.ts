@@ -2008,6 +2008,20 @@ export const TUNING = {
     /** Glättung der FPS-Anzeige (Anteil pro Frame) */
     fpsSmoothing: 0.05,
   },
+  /**
+   * Diagnosemodus (docs/specs/diagnose.md). Feste Grenzen des TrueGames-Standards (24 h, 400 KB, 64 KB/200 Einträge,
+   * 10 Nachrichten/s an die App) stehen in src/systems/diag.ts, nicht hier.
+   */
+  diag: {
+    /** Messfenster der FPS-Metrik (s): ein Eintrag perf.fps je Fenster */
+    fpsWindow: 60,
+    /** so oft gehen neue Einträge an die TrueGames-App und wird der Ablauf (24 h) geprüft (s) */
+    flushInterval: 10,
+    /** Speichern in localStorage gebündelt nach dieser Zeit (s); Fehler (ERROR/FATAL) sofort */
+    saveDelay: 2,
+    /** Rückmeldung im Band nach „Datei speichern“ (s) */
+    noteTime: 3,
+  },
 } as const;
 
 export type Tuning = typeof TUNING;

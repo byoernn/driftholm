@@ -61,6 +61,7 @@ import {
 } from './systems/buildingMenu';
 import { InteractHold, interactKind } from './systems/interact';
 import { edgeGap, neighborPlacement, onHomeIsland, pushOut, socketReach } from './systems/geometry';
+import { diagStored, loadDiag, type DiagBootInfo, type DiagRuntime } from './diag/gate';
 import { applyCheckpointHeartFloor, applySave, freshVoyageSeed, loadFrom, saveTo, snapshot } from './systems/save';
 import { DRIVE_STAGES, EVENT_KINDS, departBlock, legBetween, legOpen, legSheet, legUnlocked, nodeDef, nodeName, nodeSheet, NODE_IDS, sheetUnlocked, voyagePlan as computePlan, voyageRegion } from './systems/voyage';
 import {
@@ -88,7 +89,30 @@ async function boot() {
   // und Renderer starten; eingehängt wird er vor dem Bau der Welt
   const artT0 = performance.now();
   const artLoad = artNeuRequested(location.search) ? import('./art/install').then(async (m) => { await m.prebakeArt(); return m; }) : null;
+  // Diagnose (docs/specs/diagnose.md): Modul nur laden, wenn ein Lauf aus einem früheren Aufruf noch läuft; sonst bleibt alles null
+  const diagStorage = (() => { try { return window.localStorage; } catch { return null; } })();
+  const diagOpts = { version: (typeof __BUILD__ !== 'undefined' ? __BUILD__ : 'dev').replace(' · ', '+'), storage: diagStorage };
+  /** gesetzt, solange die Diagnose läuft (Spielpfad prüft nur auf null) */
+  let diag: DiagRuntime | null = null;
+  /** geladenes Modul (bleibt nach „Beenden“ geladen, ist dann aber nicht mehr im Spielpfad) */
+  let diagRt: DiagRuntime | null = null;
+  let diagBoot: DiagBootInfo | null = null;
+  /** ?diag=1: einmal nachfragen (Einstellungen › Info, Zeile „Diagnose“), Kap. 5.2 */
+  let diagAsk = params.get('diag') === '1' && !diagStored(diagStorage);
+  const bindDiag = (rt: DiagRuntime) => {
+    if (diagRt) return;
+    diagRt = rt;
+    diag = rt.active ? rt : null;
+    rt.on((on) => {
+      diag = on ? rt : null;
+      try { settingsMenu.diagChanged(); settingsMenu.refresh(); } catch { /* Auto-Aus während des Starts: Menü noch nicht gebaut */ }
+    });
+    if (diagBoot) rt.boot(diagBoot);
+  };
+  if (diagStored(diagStorage)) void loadDiag(diagOpts).then(bindDiag);
+  const rapierT0 = performance.now();
   await RAPIER.init();
+  const rapierMs = performance.now() - rapierT0;
 
   const renderer = new THREE.WebGPURenderer({ antialias: true, forceWebGL: params.has('webgl') });
   const touchDevice = isTouchDevice();
@@ -431,7 +455,14 @@ async function boot() {
   // M6 9: Einstellungen-Tafel (Hooks greifen auf Funktionen weiter unten zu – erst nach dem Start aufgerufen)
   const settingsMenu = new SettingsMenu(settings, {
     onClose: (resumeGame) => onSettingsClosed(resumeGame),
-    onAction: (id) => { if (id === 'hintsReset') resetHints(); else if (id === 'touchPreview') openTouchPreview(); },
+    onAction: (id) => {
+      if (id === 'hintsReset') resetHints();
+      else if (id === 'touchPreview') openTouchPreview();
+      else if (id === 'diag') toggleDiag();
+      else if (id === 'diagSave') void diagRt?.save();
+    },
+    diagActive: () => diag !== null,
+    diagAsk: () => diagAsk,
     onSound: (path) => {
       if (path.startsWith('audio.') && path !== 'audio.bgAudio') sfx.probe(path.slice(6) as 'master' | 'fx' | 'music' | 'ambience');
       else sfx.click();
@@ -1760,6 +1791,7 @@ async function boot() {
     ];
   };
   const handleMissionEvent = (e: MissionEvent) => {
+    if (diag !== null && e.kind !== 'spawn') diag.mission(mission.id, e.kind, 'wave' in e ? e.wave : 0);
     switch (e.kind) {
       case 'warning': {
         // Checkpoint vom Beginn der Vorwarnung (M3 10) – sofort gespeichert
@@ -2940,6 +2972,7 @@ async function boot() {
   const frameCap = new FrameCap();
   const frame = (now: number) => {
     if (!frameCap.shouldDraw(now, settings.s.graphics.fpsCap)) return;
+    if (diag !== null) diag.frame(now);
     const raw = Math.max(0, (now - last) / 1000);
     last = now;
     if (raw > 0) avgDt += (raw - avgDt) * TUNING.debug.fpsSmoothing;
@@ -4070,6 +4103,13 @@ async function boot() {
     hud.toast(TEXT.settings.hintsResetDone);
   }
 
+  /** Schalter „Diagnose“ (Einstellungen › Info): Modul erst jetzt nachladen */
+  function toggleDiag() {
+    diagAsk = false;
+    if (diag) { diag.stop(); return; }
+    void loadDiag(diagOpts).then((rt) => { bindDiag(rt); rt.start(); });
+  }
+
   renderer.setAnimationLoop(frame);
 
   addEventListener('resize', () => {
@@ -4087,6 +4127,9 @@ async function boot() {
   });
   const firstTurret = () => (activeTurret >= 0 && isReadyTurret(activeTurret) ? activeTurret : readyTurrets()[0] ?? -1);
   const worldMs = performance.now() - artT0;
+  diagBoot = { backend: backendName, rapierMs, bakeMs: art ? art.artInfo().bakeMs : null, worldMs };
+  (diagRt as DiagRuntime | null)?.boot(diagBoot); // per bindDiag asynchron gesetzt
+  if (diagAsk) { openSettings('info'); settingsMenu.focusId('diag'); }
   (window as unknown as { __driftholm: unknown }).__driftholm = {
     backend: backendName,
     state: () => {
@@ -4345,6 +4388,7 @@ async function boot() {
     // ---- M6 17 (Stufe 1): Einstellungen ----
     setSetting: (path: string, value: unknown) => settings.set(path, value),
     resetSettings: (tab?: string) => settings.reset(tab),
+    diag: () => ({ loaded: diagRt !== null, active: diag !== null, run: diagRt?.run ?? null }),
     settingsOpen: (tab?: TabId) => { openSettings(tab && TABS.includes(tab) ? tab : undefined); return settingsMenu.isOpen; },
     settingsClose: () => { settingsMenu.close(false); return settingsMenu.isOpen; },
     settingsRects: () => settingsMenu.rects(),

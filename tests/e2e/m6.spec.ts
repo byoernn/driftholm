@@ -34,6 +34,8 @@ async function walkAll(page: Page, k: { down: string; left: string; right: strin
       expect((await rects(page)).focusRow, `${TABS[t]} Fokus`).toBe(r.rows.indexOf(row));
       if (row.kind === 'bind') {
         // Belegungszeilen: Erreichbarkeit hier, Belegen selbst prüft m6-controls.spec.ts (T5)
+      } else if (row.id === 'diag') {
+        // Diagnose: kein Einstellungswert (eigener Speicher), Schalter prüft diag.spec.ts
       } else if (row.kind === 'button') {
         if (row.id === 'hintsReset') {
           await page.evaluate(() => localStorage.setItem('driftholm.hint.gliderPitch', '1'));
