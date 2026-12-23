@@ -32,3 +32,27 @@ export const M5 = (seed: number, rule: NonNullable<Scenario['carrierRule']>, ext
   wave: 1, seed, carrierRule: rule, builds: M5_ISLAND, manned: rule === 'passive' ? undefined : 0, aimGust: true, priorityRule: 'active', rebuildInCalm: true,
   repairHeartInCalm: true, kniffPolicy: 'afterHeart', kniffe: { ...M3_KNIFFE }, energy: 1e6, calmRules: true, ...extra,
 });
+
+/**
+ * M9 17.1 (Stufe 2): Inseln für Mission 6 „Schlotfeuer“. „M6-Insel“ = M5_ISLAND mit Kristall-Windrad auf Sockel 6 statt des
+ * Blitzfängers (im Glutriff fallen keine Blitze; die Spezifikation nennt „Windrad auf Sockel 6 bleibt“ – in M5_ISLAND steht dort
+ * seit M7 der Mast). „+ Schlot“ = Kristall-Schlot statt des Windrads auf 6; „Zwei Schlote“ = zusätzlich Glut-Schlot (Belohnung W2)
+ * statt des Hagelturms auf 7.
+ */
+export const M6_ISLAND: B = M5_ISLAND.map((b) => (b.socket === 6 ? { socket: 6, type: 'windmill', variant: 'crystal' } : b));
+export const M6_VENT: B = M6_ISLAND.map((b) => (b.socket === 6 ? { socket: 6, type: 'vent', variant: 'crystal' } : b));
+export const M6_TWO_VENTS: B = M6_VENT.map((b) => (b.socket === 7 ? { socket: 7, type: 'vent', variant: 'glut' } : b));
+export const M6 = (seed: number, builds: B = M6_VENT, extra: Partial<Scenario> = {}): Scenario => ({
+  wave: 1, seed, m6: true, builds, manned: 0, aimGust: true, priorityRule: 'active', rebuildInCalm: true,
+  repairHeartInCalm: true, kniffPolicy: 'afterHeart', kniffe: { ...M3_KNIFFE }, energy: 1e6, calmRules: true, reserveModel: true, slowGreedy: true, ...extra,
+});
+
+/**
+ * M9 17.1 (Stufe 3): „M7-Insel“ = M6-Insel + Schlot + Belohnungen M6 (Glut-Schlot und Glut-Kuppel bleiben im Gürtel: alle Sockel
+ * belegt, die Kuppel auf 3 ist seit M5 schon Glut) = M6_VENT.
+ */
+export const M7_ISLAND: B = M6_VENT;
+export const M7 = (seed: number, bot: NonNullable<Scenario['m7']> = 'mixed', extra: Partial<Scenario> = {}): Scenario => ({
+  wave: 1, seed, m7: bot, builds: M7_ISLAND, manned: 0, aimGust: true, priorityRule: 'active', rebuildInCalm: true,
+  repairHeartInCalm: true, kniffPolicy: 'afterHeart', kniffe: { ...M3_KNIFFE }, energy: 1e6, calmRules: true, reserveModel: true, slowGreedy: true, ...extra,
+});

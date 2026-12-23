@@ -411,6 +411,28 @@ export const R: Record<string, Recipe> = {
     tone(k, 0, 'sine', 880, 880, 1.0, 0.12, sw);
     tone(k, 0, 'sine', 440 * 3.01, 440 * 3.01, 0.7, 0.05, sw);
   }),
+  /**
+   * M9 13.1 Rohrblatt-Lead (Glutriff): Pulswelle (Tastgrad duty) durch einen Tiefpass, der beim Anblasen kurz aufgeht (lp → lpPeak),
+   * leiser Atem, Vibrato setzt verzögert ein; eine Oktave unter der Flöte (A3, Tonhöhe über die Abspielrate wie Flöte/Glas)
+   */
+  reedLead: r(3, 1.5, 0, 'mus', (k) => {
+    const R = TUNING.music.reed, c = k.c, t = k.t, f = 440 * Math.pow(2, R.octave);
+    const n = 24, re = new Float32Array(n + 1), im = new Float32Array(n + 1);
+    for (let h = 1; h <= n; h++) re[h] = (2 / (h * Math.PI)) * Math.sin(h * Math.PI * R.duty);
+    const o = c.createOscillator(); o.setPeriodicWave(c.createPeriodicWave(re, im)); o.frequency.value = f;
+    const lfo = c.createOscillator(), lg = c.createGain();
+    lfo.frequency.value = R.vibHz; lg.gain.setValueAtTime(0, t); lg.gain.setValueAtTime(0, t + R.vibDelay);
+    lg.gain.linearRampToValueAtTime(f * (Math.pow(2, R.vibCent / 1200) - 1), t + R.vibDelay + 0.25);
+    lfo.connect(lg).connect(o.frequency);
+    const lp = c.createBiquadFilter(); lp.type = 'lowpass'; lp.Q.value = 1.6;
+    lp.frequency.setValueAtTime(R.lp, t); lp.frequency.linearRampToValueAtTime(R.lpPeak, t + R.attack + 0.05); lp.frequency.linearRampToValueAtTime(R.lp, t + 0.8);
+    const env = c.createGain();
+    env.gain.setValueAtTime(0.0001, t); env.gain.linearRampToValueAtTime(0.5, t + R.attack); env.gain.setValueAtTime(0.4, t + 1.0);
+    env.gain.linearRampToValueAtTime(0.0001, t + 1.0 + R.decay);
+    o.connect(lp).connect(env).connect(k.o);
+    o.start(t); o.stop(t + 1.48); lfo.start(t); lfo.stop(t + 1.48);
+    noise(k, 0, 1.36, 'bandpass', R.breathHz, R.breathHz, 1.5, Math.pow(10, R.breathDb / 20), 0.06, env);
+  }),
   /** Sturmträger-Dröhnen: tiefer Puls mit Ringmodulation (Familie Feind, kalte Schwebung) */
   carrierHum: r(2, 1.3, 0, 'fx', (k) => {
     const c = k.c, t = k.t, o = c.createOscillator(), m = c.createOscillator(), rg = c.createGain(), g = c.createGain();
@@ -427,7 +449,48 @@ export const R: Record<string, Recipe> = {
     saw(k, 0.85, 175, 147, 650, 5, 0.34, 0.1, 1.0);
     saw(k, 0.85, 175, 147, 1050, 7, 0.17, 0.1, 1.0);
   }, 0.3),
-  /** Luke öffnet: Messing-Klack + Kettenrasseln */
+  // ---------- M9 Stufe 2: Steigschlot, Steigstoß (live, kein Back-Budget) ----------
+  /** Klappe des Steigschlots: Messing-Klack + Kettenrasseln; v 1 = auf (Klack zuletzt, heller), v 0 = zu (dumpfer Schlag) */
+  ventFlap: r(1, 0.9, 0, 'fx', (k, v) => {
+    for (let i = 0; i < 7; i++) noise(k, i * 0.06 + k.r() * 0.02, 0.022, 'bandpass', 3400 + 500 * k.r(), 2800, 6, 0.14);
+    brass(k, 0.45, v ? 1700 : 1100, 0.5);
+    tone(k, 0.45, 'sine', v ? 220 : 150, v ? 180 : 90, 0.3, 0.25, 0.004);
+  }),
+  /** Steigstoß-Vorwarnung: Fauchen schwillt 2 s an, Bandpass wandert 200 → 900 Hz */
+  pulseWarn: r(2, 2.1, 0, 'amb', (k) => {
+    noise(k, 0, 2.05, 'bandpass', 200, 900, 1.1, 0.42, 1.8);
+    crackle(k, 0.8, 1.2, 10, 0.06);
+  }),
+  /** Steigstoß: tiefes Wummern + Funkenknistern */
+  pulseBlow: r(2, 2.2, 0, 'amb', (k) => {
+    tone(k, 0, 'sine', 52, 38, 1.6, 0.5, 0.08);
+    noise(k, 0, 1.8, 'lowpass', 320, 120, 0.8, 0.45, 0.1);
+    crackle(k, 0.05, 1.8, 26, 0.14);
+  }),
+  // ---------- M9 Stufe 3: Aschesegler, Glutpfeil, Glutkern (live) ----------
+  /** Segler kippt in den Sturz: hohes Pfeifen, fällt 1,1 s (Segelhaut im Fahrtwind) + Luftrauschen */
+  soarerDive: r(2, 1.3, 0, 'fx', (k) => {
+    tone(k, 0, 'sine', 1900, 980, 1.1, 0.16, 0.05);
+    tone(k, 0.02, 'triangle', 2850, 1500, 1.0, 0.05, 0.05);
+    noise(k, 0, 1.2, 'bandpass', 2400, 900, 2.2, 0.22, 0.3);
+  }),
+  /** Segler gleitet/kreist: kurzes Segelflattern (leise, Klasse 3) */
+  soarerSail: r(2, 0.7, 0, 'amb', (k) => {
+    for (let i = 0; i < 5; i++) noise(k, i * 0.11 + k.r() * 0.03, 0.07, 'bandpass', 700 + 300 * k.r(), 450, 1.6, 0.16 * (1 - i / 6));
+  }),
+  /** Glutpfeil schlägt ein: trockener Knack + Zischen (heiß) */
+  dartImpact: r(2, 0.8, 0, 'fx', (k) => {
+    noise(k, 0, 0.05, 'highpass', 2600, 2600, 0.7, 0.55);
+    tone(k, 0, 'sine', 210, 80, 0.18, 0.35, 0.003);
+    noise(k, 0.03, 0.7, 'bandpass', 5200, 3000, 1.2, 0.2, 0.05);
+    crackle(k, 0.05, 0.6, 18, 0.1);
+  }),
+  /** Glutkern geborgen (v 1) bzw. geraubt (v 0): Glasglocke steigend bzw. fallend */
+  coreChime: r(1, 1.6, 0, 'fx', (k, v) => {
+    const b = v ? [784, 988, 1319] : [988, 784, 587];
+    b.forEach((f, i) => { tone(k, i * 0.11, 'sine', f, f, 1.2, 0.18, 0.004); tone(k, i * 0.11, 'sine', f * 2.76, f * 2.76, 0.5, 0.04, 0.003); });
+  }),
+
   hatchOpen: r(2, 0.9, 0, 'fx', (k) => {
     brass(k, 0, 1900, 0.5); brass(k, 0.05, 1400, 0.35);
     for (let i = 0; i < 9; i++) noise(k, 0.12 + i * 0.07 + k.r() * 0.02, 0.025, 'bandpass', 3800 + 400 * k.r(), 3000, 6, 0.18);

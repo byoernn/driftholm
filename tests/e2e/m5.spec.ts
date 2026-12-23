@@ -32,7 +32,10 @@ test.describe('M5 Reisen – Etappe 1 (Desktop/Gamepad)', () => {
     // R1: frischer Stand
     expect(s.voyage).toMatchObject({ seed: 1, node: 'A', visited: ['A'], legsDone: [], trip: null, drive: 'cruise' });
     // M7: der Plan enthält auch die Sturm-Teilstücke (dort zusätzlich „Sturmgut“ cargo); Wolkenmeer wie M5
-    expect(Object.entries(s.voyage.plan).every(([id, e]: [string, S]) => [...['wreck', 'trader', 'ambush', 'calm'], ...(['E-F', 'F-G', 'E-G'].includes(id) ? ['cargo'] : [])].includes(e.kind) && e.at >= 0.35 && e.at <= 0.65)).toBe(true);
+    // M9 3.3: und die Glut-Teilstücke (Blatt „ember“, dort statt cargo der Steigfund „updraft“)
+    const sheetOf = (id: string) => TUNING.travel.legs.find((l) => l.id === id)?.sheet ?? 'cloud';
+    const extra = (id: string) => (sheetOf(id) === 'storm' ? ['cargo'] : sheetOf(id) === 'ember' ? ['updraft'] : []);
+    expect(Object.entries(s.voyage.plan).every(([id, e]: [string, S]) => [...['wreck', 'trader', 'ambush', 'calm'], ...extra(id)].includes(e.kind) && e.at >= 0.35 && e.at <= 0.65)).toBe(true);
     expect(s.voyage.plan).toEqual(await call(page, 'voyagePlan', 1));
     expect(s.voyage.anchor).toMatchObject({ node: 'A', colliders: true, present: true });
     const nb = await call(page, 'neighborIsland');

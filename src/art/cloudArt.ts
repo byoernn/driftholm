@@ -91,12 +91,19 @@ export function cloudArt(sunDir?: THREE.Vector3) {
   m.colorNode = base.mul(core).add(silver).mul(mix(vec3(1, 1, 1), tint, tintK));
   // nahe Puffs sanft ausblenden (Abstand Kamera – Puffmitte, je Puff gleichmäßig)
   const dist = varying(Fn((_: unknown, b: any) => modelWorldMatrix.mul(vec4(col(b, 3).xyz, 1)).xyz.sub(cameraPosition).length())());
-  const nearK = smoothstep(float(C.nearFade[0]), float(C.nearFade[1]), dist);
+  // Ausblend-Strecke als Uniform: Regionen (M9 Glutriff) dürfen sie verlängern – nahe Bänke verdecken dort sonst das Motiv
+  const nearA = uniform(C.nearFade[0]), nearB = uniform(C.nearFade[1]);
+  const nearK = smoothstep(nearA, nearB, dist);
   // weiches Einblenden, wenn der Atlas erst nach dem Start eintrifft (Runde 14)
   const fadeIn = uniform(1).onRenderUpdate(() => (cloudShownAt === 0 ? 1 : cloudShownAt < 0 ? 0 : Math.min(1, (performance.now() - cloudShownAt) / C.fadeInMs)));
   m.opacityNode = tx.a.mul(C.opacity).mul(nearK).mul(fadeIn);
   m.name = 'art:cloud';
   /** Tönung der Wolken (Himmel/Region): Farbe multipliziert, k = 0 aus … 1 voll; für M9 (Glutriff warm) */
   const setTint = (c: THREE.ColorRepresentation, k: number) => { (tint.value as THREE.Color).set(c); tintK.value = Math.max(0, Math.min(1, k)); };
-  return { geometry: g, material: m, setTint };
+  /** Nah-Ausblenden (m, Kamera – Puffmitte): a = unsichtbar, b = voll, Anteil k (0 = CLOUD_ART.nearFade … 1 = a, b) */
+  const setNearFade = (a: number, b: number, k = 1) => {
+    const w = Math.max(0, Math.min(1, k)), a0 = C.nearFade[0], b0 = C.nearFade[1];
+    nearA.value = a0 + (a - a0) * w; nearB.value = Math.max(nearA.value + 1, b0 + (b - b0) * w);
+  };
+  return { geometry: g, material: m, setTint, setNearFade };
 }

@@ -48,7 +48,7 @@ export const yawToward = (dx: number, dz: number) => Math.atan2(-dx, -dz);
  * Ein Schritt des Arcade-Flugmodells (ohne Bewegung): Schub, Boost, Geschwindigkeit mit Schwerkraft-Tausch und
  * Mindestgeschwindigkeit, Nicken, Kurvenlage, Gieren, Auto-Level. Keine Allokation.
  */
-export function stepFlight(s: FlightState, inp: GliderInput, h: number, autoLevel: AutoLevel = TUNING.glider.autoLevel, invertPitch: boolean = TUNING.glider.invertPitch) {
+export function stepFlight(s: FlightState, inp: GliderInput, h: number, autoLevel: AutoLevel = TUNING.glider.autoLevel, invertPitch: boolean = TUNING.glider.invertPitch, regenMul = 1) {
   const G = TUNING.glider;
   let sx = clamp(inp.steerX, -1, 1), sy = clamp(inp.steerY, -1, 1), th = clamp(inp.throttle, -1, 1);
   if (s.damp > 0) {
@@ -67,7 +67,8 @@ export function stepFlight(s: FlightState, inp: GliderInput, h: number, autoLeve
   if (boosting) { s.boost -= h; if (s.boost < 1e-9) s.boost = 0; s.boostIdle = 0; }
   else {
     s.boostIdle += h;
-    if (s.boostIdle >= G.boostRegenDelay - 1e-9) s.boost = Math.min(G.boostTime, s.boost + G.boostRegen * h);
+    // M9 4.2: in einer Riffsäule lädt der Boost × boostRegenMul (regenMul 1 außerhalb – bitgleich)
+    if (s.boostIdle >= G.boostRegenDelay - 1e-9) s.boost = Math.min(G.boostTime, s.boost + (regenMul === 1 ? G.boostRegen : G.boostRegen * regenMul) * h);
   }
   s.boosting = boosting;
   // Geschwindigkeit: folgt dem Ziel, Steigen bremst, Sturzflug beschleunigt; nie unter speedMin
@@ -171,6 +172,12 @@ export class GliderSim implements GliderTarget {
    */
   gustAx = 0; gustAz = 0;
   driftX = 0; driftZ = 0;
+  /**
+   * M9 4.2: Thermik – Ziel-Steigrate (m/s, vom Spiel/Harness je Schritt aus der Glut gesetzt) und der daraus aufgebaute zusätzliche
+   * senkrechte Anteil (m/s), der sich mit τ thermal.glider.tau nähert. Kein Schwerkraft-Tausch: die Höhe ist geschenkt.
+   */
+  liftTarget = 0;
+  liftV = 0;
   events: GliderEvent[] = [];
   /** Schuss: Mündung + Richtung (normiert) – vom Spiel gesetzt (Zielhilfe, Kampf-Simulation) */
   onShot: ((ox: number, oy: number, oz: number, dx: number, dy: number, dz: number) => void) | null = null;
@@ -212,6 +219,7 @@ export class GliderSim implements GliderTarget {
     Object.assign(this.f, newFlight());
     Object.assign(this.gun, newGun());
     this.driftX = 0; this.driftZ = 0;
+    this.liftV = 0;
     this.f.yaw = this.yawOut;
     this.f.speed = 0; this.f.targetSpeed = G.speedCruise;
     this.vx = this.vy = this.vz = 0;
@@ -303,7 +311,7 @@ export class GliderSim implements GliderTarget {
       case 'launching': this.stepLaunch(h); break;
       case 'flying': {
         const inp = this.input;
-        stepFlight(this.f, inp, h, this.autoLevel, this.invertPitch);
+        stepFlight(this.f, inp, h, this.autoLevel, this.invertPitch, this.liftTarget > 0 ? TUNING.ember.thermal.glider.boostRegenMul : 1);
         this.bounds(h);
         this.move(h, true);
         break;
@@ -392,6 +400,14 @@ export class GliderSim implements GliderTarget {
     }
   }
 
+  /** M9 4.2: Thermik – zusätzliches Steigen nähert sich liftTarget (τ), gedeckelt auf maxClimb; außerhalb klingt es ab */
+  private stepLift(h: number) {
+    const T = TUNING.ember.thermal.glider;
+    if (this.liftTarget === 0 && this.liftV === 0) return;
+    this.liftV += (Math.min(T.maxClimb, this.liftTarget) - this.liftV) * (1 - Math.exp(-h / T.tau));
+    if (this.liftTarget === 0 && Math.abs(this.liftV) < 1e-4) this.liftV = 0;
+  }
+
   /** M7 4.2: Böe des Sturms übernehmen (je Schritt vor step): Querbeschleunigung, Rollimpuls beim Beginn der Böe */
   followStorm(st: { gliderAccel: number; ux: number; uz: number; blewNow: boolean }) {
     const a = st.gliderAccel;
@@ -413,7 +429,8 @@ export class GliderSim implements GliderTarget {
     forwardOf(f.yaw, f.pitch, fwd);
     // M7 4.2: Böen-Versatz (nur im freien Flug; Startlauf/Steg ohne)
     if (collide) this.stepDrift(h);
-    const dx = fwd.x * f.speed * h + (collide ? this.driftX * h : 0), dy = fwd.y * f.speed * h, dz = fwd.z * f.speed * h + (collide ? this.driftZ * h : 0);
+    if (collide) this.stepLift(h);
+    const dx = fwd.x * f.speed * h + (collide ? this.driftX * h : 0), dy = fwd.y * f.speed * h + (collide && this.liftV !== 0 ? this.liftV * h : 0), dz = fwd.z * f.speed * h + (collide ? this.driftZ * h : 0);
     const x0 = f.x, y0 = f.y, z0 = f.z;
     if (collide && (dx !== 0 || dy !== 0 || dz !== 0) && this.world.cast(f.x, f.y, f.z, dx, dy, dz, G.collisionRadius, hit)) {
       const len = Math.hypot(dx, dy, dz);

@@ -26,7 +26,7 @@ test('T2: Karte mit Tastatur – Reiter gesperrt bis M3, Q/Tab blättern, E legt
   await tap(page, 'Tab');
   let s: S = await st(page);
   expect(s.map.sheet, 'gesperrt: Tab blättert nicht').toBe('cloud');
-  expect(s.map.sheets).toEqual([{ id: 'cloud', open: true }, { id: 'storm', open: false }]);
+  expect(s.map.sheets).toEqual([{ id: 'cloud', open: true }, { id: 'storm', open: false }, { id: 'ember', open: false }]); // M9: dritter Reiter
   await tap(page, 'Escape');
   await call(page, 'winMission', 'm3');
   await adv(page, 30);

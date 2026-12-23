@@ -6,7 +6,9 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 export interface ArtHooks {
   /** nach createIsland: Darstellung der Insel ersetzen (Collider-Daten bleiben unverändert) */
-  island?: (data: any, seed: number) => void;
+  island?: (data: any, seed: number, opts?: { glut?: boolean }) => void;
+  /** M9 12.2: Glutriff – Basaltsäulen-Material (Kanten, Nadeln), Riffsäulen-Material, Glutgrund-Material, Glut-Leuchten (uniform) */
+  ember?: () => { basalt: any; /** Glut-Leuchten der Adern/Risse (uniform, .value 0..1 je Bild) */ glow?: { value: number } };
   /** statt decorateIsland: gleiche Plätze und Zufallsfolge, neue Modelle */
   decorate?: (data: any, seed: number, avoid: { x: number; z: number; r: number }[], opts: any) => { x: number; z: number }[];
   /** Geschützturm: Geometrien/Materialien je Teil (gleiche Knoten, gleiche Drehpunkte) */
@@ -15,7 +17,7 @@ export interface ArtHooks {
   /** Gleiter: Segel, Rahmen, Propeller */
   glider?: () => { canvas: any; frame: any; prop: any };
   /** Wolken: Puff-Geometrie und -Material (gleiche Instanzen, gleiche Bewegung) */
-  clouds?: (sunDir?: any) => { geometry: any; material: any; setTint?: (color: any, k: number) => void };
+  clouds?: (sunDir?: any) => { geometry: any; material: any; setTint?: (color: any, k: number) => void; setNearFade?: (a: number, b: number, k?: number) => void };
   /** Runde 4 – Bauwerke: Modell je Typ/Variante (gleiche Schnittstelle wie modelGeo), Materialsatz, Gerüst */
   buildingGeo?: (type: any, variant: any) => any;
   buildingMats?: () => any;
@@ -29,7 +31,7 @@ export interface ArtHooks {
   /** Wasserfall über die Kante: Objekte (lokal zur Insel) */
   waterfall?: (WF: any, a: number, e: number, top: number) => any[];
   /** Runde 5 – Gegner: je Typ Körper- und Leuchtgeometrie (Nase +X), gemeinsames Körpermaterial, Instanzfarben der Leuchtteile */
-  enemies?: () => { swarmer: { body: any; glow: any }; bomber: { body: any; glow: any }; bomb?: any; material: any; setStormRim?: (c: any, k: number) => void; stormRimLevel?: () => number; accent: { swarmer: string; bomber: string; bomberDim: string } };
+  enemies?: () => { swarmer: { body: any; glow: any }; bomber: { body: any; glow: any }; soarer?: { body: any; glow: any }; bomb?: any; bombMaterial?: any; material: any; setStormRim?: (c: any, k: number) => void; stormRimLevel?: () => number; accent: { swarmer: string; bomber: string; bomberDim: string } };
   /** Runde 5 – Spielfigur: Körper (Füße bei y = 0, Blick −Z), Flamme, optional Gelenke für Lauf-/Flugposen */
   player?: () => { body: any; flame: any; pose: (phase: number, move: number, grounded: boolean, jet: boolean, vy: number, dt: number) => void };
   /** Runde 5 – Steuerpult am Herz: Gruppe (lokal), Rad (dreht um z), Zugsegel (Stufe 1, 2) */

@@ -25,7 +25,7 @@ import { createLaunchPad } from './world/launchPad';
 import { GliderView } from './world/gliderView';
 import { GliderSim, forwardOf, type CastHit, type GliderInput } from './systems/glider';
 import { CombatSim, type CombatEvent } from './systems/combat';
-import { CARRIER_WAVE, finalEnergyForecast, gateGrowth, gateNextGrowth, gateSize, isCarrierMission, isLanternMission, isMissionId, isPassageMission, Mission, missionCalm, missionName, missionWaves, nextMission, type MissionEvent } from './systems/mission';
+import { CARRIER_WAVE, finalEnergyForecast, gateGrowth, gateNextGrowth, gateSize, isCarrierMission, isCoreMission, isLanternMission, isMissionId, isPassageMission, isVentMission, Mission, missionCalm, missionName, missionWaves, nextMission, type MissionEvent } from './systems/mission';
 import type { CarrierEvent } from './systems/carrier';
 import { kniffLevels } from './systems/progress';
 import { isKniffId, KNIFF_IDS, kniffCost, kniffName, kniffTime } from './systems/progress';
@@ -40,7 +40,11 @@ import { CrownFade } from './world/crownFade';
 import { KniffFindsView } from './world/kniffFinds';
 import { AnchorPlace, PassageScenery, TravelStreaks, type StreakStorm, apparentWindDeg, clampDir, tripHeading } from './world/voyageView';
 import { EventView } from './world/eventView';
-import { ambushSetup, plunderText, relicLabel, sellPay, sellPrice, traderOffer, traderRows, cheapestPart, WreckState, CargoState, cargoParts, type TraderRow } from './systems/travelEvents';
+import { ambushSetup, plunderText, relicLabel, sellPay, sellPrice, traderOffer, traderRows, cheapestPart, WreckState, CargoState, cargoParts, UpdraftState, updraftPart, updraftTopTime, type TraderRow } from './systems/travelEvents';
+import { EmberView, basaltMaterial, needleGeometry } from './world/emberView';
+import { CORE_NODE, coreSpots, needleSpots } from './systems/ember';
+import { CoreView } from './world/coreView';
+import { carriesCore, soarerPhase } from './systems/soarer';
 import { SkyMap, type MapInfo, type MapModel } from './ui/skyMap';
 import { SettingsMenu, TABS, type TabId } from './ui/settingsMenu';
 import { TEXT } from './ui/texts';
@@ -63,9 +67,9 @@ import { InteractHold, interactKind } from './systems/interact';
 import { edgeGap, neighborPlacement, onHomeIsland, pushOut, socketReach } from './systems/geometry';
 import { diagStored, loadDiag, type DiagBootInfo, type DiagRuntime } from './diag/gate';
 import { applyCheckpointHeartFloor, applySave, freshVoyageSeed, loadFrom, saveTo, snapshot } from './systems/save';
-import { DRIVE_STAGES, EVENT_KINDS, departBlock, legBetween, legOpen, legSheet, legUnlocked, nodeDef, nodeName, nodeSheet, NODE_IDS, sheetUnlocked, voyagePlan as computePlan, voyageRegion } from './systems/voyage';
+import { DRIVE_STAGES, EVENT_KINDS, departBlock, legBetween, legOpen, legSheet, legUnlocked, missionSheet, nodeDef, nodeName, nodeSheet, NODE_IDS, sheetUnlocked, voyagePlan as computePlan, voyageRegion } from './systems/voyage';
 import {
-  allowedOnSocket, BUILDING_NAMES, buildingStats, fmt, isBuildingType, isVariant, parseRelicKey, relicKey,
+  allowedOnSocket, BUILDING_NAMES, buildingStats, ventFullOutput, fmt, isBuildingType, isVariant, parseRelicKey, relicKey,
   VARIANT_NAMES, rodMaxCharges, rodRadius, type BuildingType, type Variant,
 } from './systems/types';
 
@@ -240,11 +244,18 @@ async function boot() {
   const lanternFar = new LanternFarBeam();
   scene.add(lanternFar.mesh);
   const lanternFarLeg = legBetween('F', 'G');
+  /** M9: Ankerplätze der Glutfels-Inseln (Säulen der Hochfund-Nadeln) – an sim.ember, sobald die Simulation steht */
+  const glutDocks: { id: NodeId; x: number; z: number }[] = [];
+  /** M9 7.3: Spitzen der Glutkern-Nadeln am Basaltwald (Weltlage, wandern mit der Ankerinsel) */
+  const corePoints: { x: number; y: number; z: number }[] = [];
   for (const nd of TUNING.travel.nodes) {
     const A = nd.anchor;
     if (!A || nd.id === 'A') continue;
-    const d = createIsland(A.seed, A.radius, { plateau: A.plateau, depth: A.depth });
+    // M9 12.2: Ankerinseln des Glutriffs aus Glutfels (Asche oben, Basalt mit Glutadern)
+    const glutIsland = !!nd.glut;
+    const d = createIsland(A.seed, A.radius, { plateau: A.plateau, depth: A.depth, glut: glutIsland });
     const pl = neighborPlacement(island.edge, d.edge, TUNING.travel.dock.angleDeg, A.edgeGap);
+    if (glutIsland) glutDocks.push({ id: nd.id, x: pl.x, z: pl.z });
     const pos = new THREE.Vector3(pl.x, A.yOffset, pl.z);
     d.group.position.copy(pos);
     scene.add(d.group);
@@ -261,11 +272,39 @@ async function boot() {
       d.group.add(lanternView.group);
       keep.push({ x: lx, z: lz, r: 4 });
     }
-    decorateIsland(d, A.seed + 5, keep, { count: Math.round(A.radius * 0.7), roots: 10, crowns: anchorCrowns });
+    // Glutfels: keine Bäume und Wurzeln (kahle Asche); stattdessen Basaltnadeln für die Hochfunde (5.2)
+    if (!glutIsland) decorateIsland(d, A.seed + 5, keep, { count: Math.round(A.radius * 0.7), roots: 10, crowns: anchorCrowns });
     d.group.children.forEach((c, i) => {
       if (i === 0 || c.position.y < -1) return;
       anchors.collider(an, world.createCollider(RAPIER.ColliderDesc.cylinder(1.0, 0.35 * c.scale.x + 0.15).setTranslation(c.position.x + pos.x, c.position.y + pos.y + 1, c.position.z + pos.z)), c.position.x, c.position.y + 1, c.position.z);
     });
+    if (glutIsland) {
+      for (const nn of needleSpots(nd.id)) {
+        const gy = d.heightAt(nn.lx, nn.lz);
+        const nm = new THREE.Mesh(needleGeometry(nn.height), basaltMaterial());
+        nm.position.set(nn.lx, gy, nn.lz);
+        nm.castShadow = true; nm.receiveShadow = true;
+        nm.name = `ember:needle ${nn.id}`;
+        d.group.add(nm);
+        // Collider: Sechskant als Zylinder (Spitze begehbar, Radius needleTop); Kante zum Festhalten wie jede Kante
+        const hh = (nn.height + 2) / 2, rr = TUNING.ember.view.needleTop;
+        anchors.collider(an, world.createCollider(RAPIER.ColliderDesc.cylinder(hh, rr).setTranslation(nn.lx + pos.x, gy - 2 + hh + pos.y, nn.lz + pos.z)), nn.lx, gy - 2 + hh, nn.lz);
+      }
+      // M9 7.3: vier Basaltnadeln mit Glutkern (Mission 7) – Spitze begehbar, Kern sitzt obenauf
+      for (const nn of coreSpots(nd.id)) {
+        const gy = d.heightAt(nn.lx, nn.lz);
+        const nm = new THREE.Mesh(needleGeometry(nn.height), basaltMaterial());
+        nm.position.set(nn.lx, gy, nn.lz);
+        nm.castShadow = true; nm.receiveShadow = true;
+        nm.name = `ember:coreNeedle ${nn.id}`;
+        d.group.add(nm);
+        const hh = (nn.height + 2) / 2, rr = TUNING.ember.view.needleTop;
+        anchors.collider(an, world.createCollider(RAPIER.ColliderDesc.cylinder(hh, rr).setTranslation(nn.lx + pos.x, gy - 2 + hh + pos.y, nn.lz + pos.z)), nn.lx, gy - 2 + hh, nn.lz);
+        const cp = { x: nn.lx + pos.x, y: gy + nn.height + 0.95 + pos.y, z: nn.lz + pos.z };
+        corePoints.push(cp);
+        anchors.attach(an, cp);
+      }
+    }
     if (nd.id === TUNING.travel.visual.waterfall.node) addWaterfall(d, pos);
   }
   /** Ankerinsel eines Fundorts ('neighbor' = Mooszahn) */
@@ -280,13 +319,16 @@ async function boot() {
       // M5: Rastplatz-Relikte (B1, C1) auf ihrer Ankerinsel
       const an = anchorOf(r.island);
       const x = lx + an.dock.x, z = lz + an.dock.z;
-      return { id: r.id, x, y: an.data.heightAt(lx, lz) + an.dock.y + TUNING.relics.floatHeight, z, type: r.building as BuildingType, variant: r.variant as Variant };
+      // M9 5.2: Hochfund auf der Nadelspitze (height m über dem Plateau)
+      return { id: r.id, x, y: an.data.heightAt(lx, lz) + an.dock.y + (r.height ?? 0) + TUNING.relics.floatHeight, z, type: r.building as BuildingType, variant: r.variant as Variant };
     }
     const x = home ? lx : lx + nbPos.x, z = home ? lz : lz + nbPos.z;
     const ground = home ? island.heightAt(x, z) : nbHeightAt(x, z);
     return { id: r.id, x, y: ground + TUNING.relics.floatHeight, z, type: r.building as BuildingType, variant: r.variant as Variant };
   });
   TUNING.relics.spawns.forEach((r, i) => { if (r.island !== 'home') anchors.attach(anchorOf(r.island), spawnPoints[i]); });
+  /** M9 5.2: Hochfunde (Fundorte mit Höhe über dem Plateau) – Fanghaken */
+  const highSpawns = spawnPoints.filter((_, i) => ((TUNING.relics.spawns[i] as { height?: number }).height ?? 0) > 0);
 
   // M4 2.5: Kniff-Funde – K1 auf einer Felsnase unter dem Inselrand, K2 im Schatten eines Moosfelsens auf Mooszahn
   const PF = TUNING.progress;
@@ -323,6 +365,7 @@ async function boot() {
   }
 
   const sim = new BaseSim();
+  for (const g of glutDocks) sim.ember.setDock(g.id, g.x, g.z);
   sim.groundAt = island.heightAt;
   sim.spawns = spawnPoints;
   sim.findPoints = findPoints;
@@ -874,7 +917,9 @@ async function boot() {
           // endStep hat den Nachbau dieses Schritts schon eingeordnet: wartet er (Kampf, kein Auftrag), folgt er nach der Welle
           hud.toast(sim.glider.held ? 'Gleiter zerstört – Nachbau nach der Welle' : `Gleiter zerstört – Nachbau am Steg (${GL.rebuildCost} E)`);
           // M5 6.2: Treibgut am Haken segelt an seinen Platz zurück
-          wreck.release(); cargo.release();
+          wreck.release(); cargo.release(); updraft.release();
+          // M9 7.3: Glutkerne am Haken sinken am Schirm ab
+          mission.cores.hookLost(e.x, e.y, e.z);
           saveDirty = true;
           break;
         }
@@ -1265,7 +1310,7 @@ async function boot() {
       case 'more': benchPage++; menu.hovered = 0; refreshBenchRows(true); sfx.paper(); break;
       case 'map': closeMenu(); openMap(); break;
       case 'enter': closeMenu(); enterTurret(id); break;
-      case 'toggle': sim.togglePylon(id); sfx.woodClick(); break;
+      case 'toggle': if (sim.sockets[id]?.type === 'vent') sim.toggleVent(id); else { sim.togglePylon(id); sfx.woodClick(); } break;
       case 'repair': if (id === HEART_MENU) sim.repairHeart(); else sim.repair(id); sfx.woodClick(); break;
       case 'auto': sim.setTurretAuto(id, !sim.sockets[id].auto); sfx.woodClick(); saveDirty = true; break;
       case 'demolish': case 'cancel': sim.demolish(id); closeMenu(); break;
@@ -1384,6 +1429,12 @@ async function boot() {
         const p = player.position;
         const out = pushOut(p.x, p.z, s.x, s.z, col.radius + P.radius, TUNING.build.pushOutMargin);
         if (out && mode === 'foot') player.setPosition({ x: out.x, y: Math.max(p.y, island.heightAt(out.x, out.z) + footOffset + 0.05), z: out.z });
+        saveDirty = true;
+        break;
+      }
+      case 'ventFlap': {
+        // M9 6.3/13.2: Messing-Klack + Kettenrasseln; gespeichert mit dem nächsten Autosave (15.2)
+        const b = socketPos(e.socket); const s = spatial(b.x, b.y, b.z); sfx.ventFlap(e.open, s.dist, s.pan);
         saveDirty = true;
         break;
       }
@@ -1570,7 +1621,7 @@ async function boot() {
   const strikeLog: { t: number; kind: string; socket: number; from: number; damage: number; nudge: boolean }[] = [];
   const combatPlayer = { x: 0, y: 0, z: 0 };
   let strikeHintShown = false;
-  const hitStats = { auto: { swarmer: 0, bomber: 0, carrier: 0 }, manned: { swarmer: 0, bomber: 0, carrier: 0 }, glider: { swarmer: 0, bomber: 0, carrier: 0 } };
+  const hitStats = { auto: { swarmer: 0, bomber: 0, carrier: 0, soarer: 0 }, manned: { swarmer: 0, bomber: 0, carrier: 0, soarer: 0 }, glider: { swarmer: 0, bomber: 0, carrier: 0, soarer: 0 } };
   const handleCombatEvent = (e: CombatEvent) => {
     switch (e.kind) {
       case 'hailFired': burstAt('smoke', e.x, e.y + 0.3, e.z, 3, 1.5); break;
@@ -1629,6 +1680,16 @@ async function boot() {
       }
       case 'emberThrown': stormView.ember(e.x, e.y, e.z, e.tx, e.ty, e.tz, e.time); break;
       case 'emberLand': burstAt(e.hit ? 'fire' : 'warm', e.x, e.y + 0.2, e.z, e.hit ? 8 : 4, 3); break;
+      // M9 7.2: Aschesegler – Sturz (Pfeifen), Glutpfeil (Einschlag), Taumeln (Funken)
+      case 'soarerDive': { const sp = spatial(e.x, e.y, e.z); sfx.soarerDive(sp.dist, sp.pan); break; }
+      case 'dartDropped': burstAt('warm', e.x, e.y, e.z, 3, 2); break;
+      case 'dartImpact': {
+        const sp = spatial(e.x, e.y, e.z); sfx.dartImpact(sp.dist, sp.pan);
+        burstAt(e.hit ? 'fire' : 'warm', e.x, e.y + 0.2, e.z, e.hit ? 10 : 5, 4);
+        break;
+      }
+      case 'soarerTumble': burstAt('spark', e.x, e.y, e.z, 6, 4); break;
+      case 'coreGrabbed': burstAt('warm', e.x, e.y, e.z, 8, 3); break;
       case 'hailBurst': {
         burstAt('brass', e.x, e.y, e.z, C.hail.burstParticles, 6);
         const sp = spatial(e.x, e.y, e.z); sfx.hailBurst(sp.dist, sp.pan);
@@ -1807,6 +1868,8 @@ async function boot() {
     sim.campaign.epilogSeen = false;
     if (first) sim.campaign.doneAt = Date.now();
     sim.campaign.stats.relics = sim.collected.size;
+    // M9 2.1: Kapitel 2 frei (Randknoten I pulsiert beim nächsten Öffnen der Karte einmal)
+    if (!sim.campaign.chapter2.unlocked) { sim.campaign.chapter2.unlocked = true; sim.campaign.chapter2.pulseSeen = false; }
     epilogT = TUNING.campaign.epilogDelay;
     sfx.setDrums(false);
     saveDirty = true;
@@ -1820,8 +1883,10 @@ async function boot() {
     const rt = rewardText(missionWaves('m5')[CARRIER_WAVE]?.rewards ?? []);
     return [
       ...C9.lines,
+      // M9 2.2: Glutriff frei – Zusatzzeile unter der glimmenden letzten Märchenzeile
+      ...(sim.campaign.chapter2.unlocked ? [C9.chapter2.epilogNew] : []),
       ...(rt ? [`Belohnung: <b>${rt}</b>`] : []),
-      `Spielzeit <b>${mss(Math.round(sim.time))}</b> · Missionen <b>${sim.missionsWon.length}/${TUNING.missions.order.length}</b> · Relikte <b>${Math.min(total, sim.collected.size)}/${total}</b>`,
+      `Spielzeit <b>${mss(Math.round(sim.time))}</b> · Missionen <b>${sim.missionsWon.filter((m) => (TUNING.missions.order as readonly string[]).indexOf(m) <= TUNING.missions.order.indexOf('m5')).length}/${TUNING.missions.order.indexOf('m5') + 1}</b> · Relikte <b>${Math.min(total, sim.collected.size)}/${total}</b>`,
       `Kniff-Stufen <b>${kn}/${knMax}</b> · Abschüsse <b>${sim.campaign.stats.kills}</b>${ct > 0 ? ` · Sturmträger <b>${mss(ct)}</b>` : ''}`,
     ];
   };
@@ -1907,7 +1972,7 @@ async function boot() {
         if (hud.toastVisible && toastShown.at === realClock && toastShown.calm) pending.unshift({ text: toastShown.text, time: toastShown.time, calm: true });
         // QA M7: Ende der Sturmträger-Welle = Absturz des Sturmträgers (eigener Text statt „Welle 2 überstanden“)
         const carrierEnd = isCarrierMission(mission.id) && e.wave === CARRIER_WAVE + 1;
-        hud.toast(carrierEnd ? 'Sturmträger besiegt' : mission.lantern?.final ? 'Schlusswelle überstanden' : `Welle ${e.wave} überstanden`);
+        hud.toast(carrierEnd ? 'Sturmträger besiegt' : mission.lantern?.final || (isCoreMission(mission.id) && sim.mission.cores?.final) ? 'Schlusswelle überstanden' : `Welle ${e.wave} überstanden`);
         const rt = rewardText(e.rewards);
         // QA M7: Belohnung der Sturmträger-Welle steht in der Epilog-Tafel (Toast wäre dort verdeckt bzw. gedrängt)
         if (rt && !carrierEnd) toastQueue.push({ text: `Belohnung: ${rt}`, time: TUNING.ui.toastTime });
@@ -1951,6 +2016,25 @@ async function boot() {
         queueToast('Für die Schlusswelle reicht die Energie absehbar nicht', TUNING.missions.m4.energyHint.toastTime, true, { tag: 'energyHint', when: () => mission.energyHint });
         break;
       case 'carrier': handleCarrierEvent(e.e); break;
+      case 'core': {
+        // M9 7.3: Glutkerne – geborgen (Glasglocke, +40 E, Reserve), geraubt (Marker), abgeschossen (Schirm), verloren, nachgewachsen
+        const M7 = TUNING.missions.m7, c = e.e;
+        if (c.kind === 'coreGot') {
+          sfx.coreChime(true);
+          timeCtl.configureReserve(sim.reserveMax, sim.reserveRegen);
+          queueToast(`Glutkern geborgen · Kerne ${c.got}/${M7.need} · +${M7.coreEnergy} E`, TUNING.ui.toastTime, true, { front: true });
+          const q = mission.cores.list[c.core];
+          burstAt('warm', q.x, q.y, q.z, 14, 5);
+          saveDirty = true;
+          if (store && saveEnabled) saveTo(store, sim, Date.now());
+        } else if (c.kind === 'coreHooked') { sfx.snagClack(); hud.toast(`Glutkern am Haken – landen zum Abliefern`); }
+        else if (c.kind === 'coreStolen') { sfx.coreChime(false); queueToast('Ein Segler raubt einen Glutkern!', TUNING.ui.toastTime, false, { front: true }); }
+        else if (c.kind === 'coreDropped') queueToast('Der Glutkern sinkt am Schirm – hol ihn!', TUNING.ui.toastTime, false);
+        else if (c.kind === 'coreLost') queueToast('Glutkern verloren – das Riff glüht nach', TUNING.ui.toastTime, true);
+        else if (c.kind === 'coreRegrown') queueToast('Ein Glutkern ist nachgewachsen', TUNING.ui.toastTime, true);
+        else if (c.kind === 'coresFull') queueToast('Drei Kerne! Die Räuber sammeln sich zur Schlusswelle', TUNING.ui.toastTime, true, { front: true });
+        break;
+      }
       case 'won':
         // M7 9: Sieg in Mission 5 – Absturz und Aufklaren, nach epilogDelay s die Epilog-Tafel
         if (isCarrierMission(mission.id)) { finishCampaign(); break; }
@@ -2167,7 +2251,12 @@ async function boot() {
     return n;
   };
   const round5 = (v: number) => Math.round(v / 5) * 5;
-  const missionWon = (m: string | undefined) => !!m && (TUNING.missions.order.indexOf(m as MissionId) < TUNING.missions.order.indexOf(mission.id as MissionId) || (m === mission.id && sim.mission.phase === 'won'));
+  // Q2: Missionen außerhalb von missions.order (z. B. m8, noch nicht gebaut) gelten als nicht gewonnen
+  const missionWon = (m: string | undefined) => {
+    if (!m) return false;
+    const i = TUNING.missions.order.indexOf(m as MissionId);
+    return i >= 0 && (i < TUNING.missions.order.indexOf(mission.id as MissionId) || (m === mission.id && sim.mission.phase === 'won'));
+  };
   const nodeKind = (id: NodeId) => {
     const d = nodeDef(id);
     if (d.kind === 'locked') return 'gesperrt';
@@ -2180,11 +2269,19 @@ async function boot() {
    * Passage noch zu (Nachlauf M5): Ein Teilstück mit Mission öffnet erst, wenn die Mission davor gewonnen ist – vorher zeigt die Karte
    * es gesperrt mit Grund (z. B. an der Sturmkante während Mission 2). '' = offen.
    */
+  /** Q2: Mission außerhalb von missions.order ⇒ „Mission N – folgt“, sonst '' */
+  const missionLater = (m: string): string => {
+    if ((TUNING.missions.order as readonly string[]).includes(m)) return '';
+    const n = /^m(\d+)$/.exec(m);
+    return n ? `Mission ${n[1]} – folgt` : '';
+  };
   const passageGate = (to: NodeId): string => {
     const l = legBetween(voyage.node, to);
     const m = l?.mission;
     if (!m || missionWon(m) || passageMission(to)) return '';
     const i = TUNING.missions.order.indexOf(m as MissionId);
+    // Q2: Mission noch nicht gebaut (nicht in missions.order) ⇒ „Mission 8 – folgt“
+    if (i < 0) return missionLater(m) || 'Passage noch gesperrt';
     return i > 0 ? `Öffnet nach dem Sieg in Mission ${i}` : 'Passage noch gesperrt';
   };
   /** Erreichbare Nachbarn für Karte und Auswahl: offene Teilstücke ohne gesperrte Passage */
@@ -2211,7 +2308,8 @@ async function boot() {
     m.trip = tr ? { from: tr.from, to: tr.to, frac: Math.round(tripFrac() * 50) / 50 } : null;
     m.sheetsOpen = {};
     for (const sh of TUNING.travel.sheets) m.sheetsOpen[sh.id] = sheetUnlocked(sh.id, sim.missionsWon);
-    m.teaser = sim.campaign.done;
+    // M9 2.2: Randknoten I pulsiert einmal (teaserPulseTime s) nach der Freischaltung
+    m.pulse = sim.campaign.chapter2.unlocked && !sim.campaign.chapter2.pulseSeen ? 'I' : null;
     return m;
   };
   /** M7 9: „Auge des Sturms erneut“ – Kampagne beendet, Insel an H, Mission 5 nicht im Kampf */
@@ -2247,9 +2345,13 @@ async function boot() {
     }
     // QA F9: nach dem Sieg ist die Passage eine gewöhnliche Fahrt („Passage: befahren · ruhige Fahrt“, ohne „Mission 3“)
     const reg = TUNING.travel.regions[l.mission && missionWon(l.mission) && TUNING.travel.regions[`${l.region}Done`] ? `${l.region}Done` : l.region];
-    if (!legOpen(l)) return { title, sub, lines: [`${reg?.label ?? ''}: ${reg?.hint ?? ''}`, 'Passage folgt'], warn: '', button: '', blocked: '', canGo: false };
+    if (!legOpen(l)) {
+      // Q2: Passage einer noch nicht gebauten Mission (z. B. L–M, Mission 8) ⇒ „Mission 8 – folgt“
+      const later = l.mission ? missionLater(l.mission) : '';
+      return { title, sub, lines: [`${reg?.label ?? ''}: ${reg?.hint ?? ''}`, later || 'Passage folgt'], warn: '', button: '', blocked: later, canGo: false };
+    }
     const gate = passageGate(sel);
-    if (gate) return { title, sub, lines: [`${l.length} m`, `${reg?.label ?? ''}: ${reg?.hint ?? ''}`], warn: '', button: 'Ablegen', blocked: `Gesperrt – ${gate}`, canGo: false };
+    if (gate) return { title, sub, lines: [`${l.length} m`, `${reg?.label ?? ''}: ${reg?.hint ?? ''}`], warn: '', button: 'Ablegen', blocked: gate.endsWith('folgt') ? gate : `Gesperrt – ${gate}`, canGo: false };
     const pm = passageMission(sel);
     if (pm) {
       // M5 9.1: Passage – die Mission beginnt mit dem Ablegen
@@ -2286,6 +2388,8 @@ async function boot() {
   const skyMap = new SkyMap(document.body);
   /** L1: Hinweisband im Infofeld (Restzeit s, Echtzeit) */
   let mapAlertT = 0;
+  /** M9 2.2: Sekunden, die der Randknoten I schon pulsiert hat */
+  let mapPulseT = 0;
   const mapAlert = (text: string) => { if (!skyMap.isOpen) return; skyMap.setAlert(text); mapAlertT = TUNING.travel.map.alertTime; };
   /** Wählbare Wegpunkte (Tastatur/Gamepad): erreichbare Nachbarn; unterwegs nur das Ziel */
   const mapCycle = (): NodeId[] => voyage.trip ? [voyage.trip.to] : mapReachable();
@@ -2439,6 +2543,16 @@ async function boot() {
   /** M7 6: Sturmgut (Bündel ruhen in der Welt, die Insel fährt vorbei) */
   const cargo = new CargoState();
   const cargoGust = { ux: 0, uz: 0, env: 0 };
+  /** M9 5.1: Steigfund (Bündel steigt in einer Riffsäule neben der Strecke) */
+  const updraft = new UpdraftState();
+  const ensureUpdraft = () => {
+    const tr = voyage.trip, ev = tr?.event;
+    if (!tr || !ev || ev.kind !== 'updraft' || ev.phase !== 'active') return;
+    if (updraft.seed !== ev.seed || updraft.taken !== ev.taken) {
+      // Startpunkt: Strecke beim Auslösen (eventAt bzw. Debug: jetzige Strecke − schon gestiegene Zeit × Fahrt ist nicht nötig – die Säule liegt weltfest bei at·Länge + ahead)
+      updraft.setup(ev.seed, updraftPart(ev.seed, ev.first, ev.at * tr.length, !sim.collected.has('I1')), ev.taken, ev.hooked, ev.gone);
+    }
+  };
   /** Sturmgut-Zustand an das Ereignis binden (Sturmgut voraus, Laden) */
   const ensureCargo = () => {
     const tr = voyage.trip, ev = tr?.event;
@@ -2507,6 +2621,14 @@ async function boot() {
   };
   /** Treibgut vom Haken abliefern (Landung am Steg) */
   const deliverHooked = () => {
+    // M9 7.3: Glutkerne am Haken
+    if (mission.cores.hooked > 0) mission.deliverCores();
+    // M9 5.1: Steigfund-Bündel am Haken – beide Relikte wie Treibgut (Gürtel ⇒ Truhe ⇒ Steg)
+    if (updraft.active && updraft.hooked.length > 0) {
+      const keys = updraft.deliver(), q = updraft.pos;
+      for (const k of keys) giveContent(k, q.x, q.y, q.z, true);
+      if (keys.length) { hud.toast('Steigfund abgeliefert'); doSave(); }
+    }
     // M7 6.2: Sturmgut-Bündel am Haken – Inhalt wie Treibgut (Gürtel ⇒ Truhe ⇒ Steg)
     if (cargo.active && cargo.hooked.length > 0) {
       const ids = cargo.deliver();
@@ -2560,6 +2682,32 @@ async function boot() {
       } else if (cargo.hooked.length === 0) cargo.clear();
       if (glider.airborne) cargo.carry(glider.x, glider.y, glider.z, wreck.hooked.length);
     }
+    // M9 5.1: Steigfund – Säule weltfest voraus, Bündel steigt; oben angekommen ist es weg
+    if (ev && ev.kind === 'updraft' && ev.phase === 'active') ensureUpdraft();
+    {
+      const ex = sim.emberCtx.extra!;
+      ex.on = false;
+      if (updraft.active) {
+        const tr = voyage.trip;
+        if (tr && ev && ev.kind === 'updraft') {
+          const gone = updraft.step(h, tr.dist, tripHeading(voyage), Math.min(ev.t, updraftTopTime()), gameTime * TUNING.travel.updraft.bobFreq * Math.PI * 2);
+          ex.on = true; ex.x = updraft.col.x; ex.z = updraft.col.z;
+          // Lage relativ zum Herzstein-Fuß → Welt
+          if (gone) { saveDirty = true; queueToast('Der Steigfund ist über das Riff gestiegen', TUNING.ui.toastTime, true); }
+          if (glider.airborne && updraft.snag(glider.x, glider.y - heartBase, glider.z, wreck.hooked.length + cargo.hooked.length)) { sfx.snagClack(); hud.toast('Steigfund am Haken'); }
+        } else if (updraft.hooked.length === 0) updraft.clear();
+        if (glider.airborne) updraft.carry(glider.x, glider.y - heartBase, glider.z, wreck.hooked.length + cargo.hooked.length);
+      }
+    }
+    // M9 5.2: Hochfunde auf Nadelspitzen auch mit dem Fanghaken (Radius wie Treibgut) – direkt in Gürtel/Truhe
+    if (glider.airborne && sim.ember.level > 0) {
+      for (const sp of highSpawns) {
+        if (sp.hidden || sim.collected.has(sp.id)) continue;
+        const dx = glider.x - sp.x, dy = glider.y - sp.y, dz = glider.z - sp.z;
+        if (dx * dx + dy * dy + dz * dz > GL.snag.radius * GL.snag.radius) continue;
+        if (sim.collect(sp.id, sp.type, sp.variant) === 'ok') { sfx.snagClack(); saveDirty = true; }
+      }
+    }
     if (!wreck.active) return;
     wreck.step(h);
     const live = !!activeEvent('wreck');
@@ -2584,6 +2732,31 @@ async function boot() {
         if (id) { sfx.snagClack(); hud.toast(`Treibgut am Haken (${wreck.hooked.length}/${GL.snag.max})`); }
       }
       wreck.carry(glider.x, glider.y, glider.z);
+    }
+  };
+  /**
+   * M9 7.3: Glutkerne bergen – Figur berührt den Kern (sofort geborgen, fliegt in die Wiege), Gleiter-Fanghaken (abgeliefert bei der
+   * Landung). Kerne am Haken folgen dem Gleiter.
+   */
+  const stepCores = () => {
+    const d = mission.coreData;
+    if (!d || sim.mission.phase === 'won' || sim.mission.phase === 'lost') return;
+    const L = mission.cores.list, R = TUNING.relics;
+    if (mode === 'foot' && !player.dead) {
+      const p = player.position;
+      for (let i = 0; i < L.length; i++) {
+        if (!mission.cores.open(i)) continue;
+        const q = L[i];
+        if (Math.hypot(p.x - q.x, p.z - q.z) <= R.pickupRadius && Math.abs(p.y + 0.9 - q.y) <= R.pickupHeight + 0.9) mission.takeCore(i, 'figure');
+      }
+    }
+    if (glider.airborne) {
+      for (let i = 0; i < L.length; i++) {
+        if (!mission.cores.open(i)) continue;
+        const q = L[i], dx = glider.x - q.x, dy = glider.y - q.y, dz = glider.z - q.z;
+        if (dx * dx + dy * dy + dz * dz <= GL.snag.radius * GL.snag.radius) mission.takeCore(i, 'hook');
+      }
+      mission.cores.carryHooked(glider.x, glider.y, glider.z);
     }
   };
   /** Figur steht nicht auf der eigenen Insel (z. B. auf dem Wrack) */
@@ -2631,7 +2804,7 @@ async function boot() {
     if (!sg.end() && !force) return;
     traderRowsCache = traderRows({
       stored: sim.stored, capacity: sim.capacity, relics: traderRelics(), canStore: (k) => { const p = parseRelicKey(k); return !!p && sim.canStore(relicKey(p.type, p.variant)); },
-      sold: ev.sold, bought: ev.bought, part: ev.part, buyKey: traderOffer(ev.seed, voyageRegion(voyage) === 'storm'), learned: sim.progress.learned, done: sim.progress.done,
+      sold: ev.sold, bought: ev.bought, part: ev.part, buyKey: traderOffer(ev.seed, voyageRegion(voyage)), learned: sim.progress.learned, done: sim.progress.done,
       giving: traderGiving, page: traderPage, leaveBlock: leave,
     });
     menuRowsCache = traderRowsCache.map((r) => ({ id: r.kind === 'close' ? 'close' : r.kind, label: r.label, sub: r.sub, enabled: r.enabled, reason: r.reason, glutLoss: false, key: r.key }));
@@ -2719,12 +2892,15 @@ async function boot() {
     if (!ev || ev.kind !== 'ambush' || ev.outcome) return;
     const tr = voyage.trip;
     const a = ambushSetup(ev.seed, { sockets: sim.sockets, headingDeg: tr ? tripHeading(voyage) : 0, legsDone: voyage.legsDone.length });
-    mission.startSide(a.dirOffset, a.reward, a.hpMul);
+    // M9 7.2: auf K–L ab Sieg in Mission 7 mit Aschesegler-Gruppe
+    const soar = tr && tr.leg === 'K-L' && sim.missionsWon.includes('m7') ? TUNING.travel.ambush.soarersKL : 0;
+    mission.startSide(a.dirOffset, a.reward, a.hpMul, soar || undefined);
   };
   /** Nach dem Laden: Ereignis-Zustand herstellen (Wrack anlegen, Hinterhalt ab der Vorwarnung) */
   const restoreEvent = () => {
     wreck.clear();
     cargo.clear();
+    updraft.clear();
     eventView.hideWreck();
     heartConfirm = false;
     const ev = tripEvent();
@@ -2741,18 +2917,46 @@ async function boot() {
       ensureCargo();
       if (cargo.hooked.length > 0) deliverHooked();
     }
+    // M9: Steigfund am Haken gilt nach dem Laden als abgeliefert
+    if (ev.kind === 'updraft' && ev.phase === 'active') {
+      ensureUpdraft();
+      if (updraft.hooked.length > 0) deliverHooked();
+    }
     if (ev.kind === 'ambush' && voyage.trip!.status === 'event' && !ev.outcome) {
       const sd = sim.mission.side;
-      if (sd) mission.startSide(sd.dirOffset, sd.reward, sd.hpMul); else startAmbush();
+      if (sd) mission.startSide(sd.dirOffset, sd.reward, sd.hpMul, sd.soarers); else startAmbush();
     }
   };
   // geladener Stand: Ereignis herstellen (Wrack liegt an, Hinterhalt beginnt ab der Vorwarnung)
   restoreEvent();
+  // M9 2.2.5: alter Stand mit beendeter Kampagne – einmal Hinweis auf das Glutriff
+  if (sim.campaign.chapter2.notice) {
+    sim.campaign.chapter2.notice = false;
+    queueToast(TUNING.campaign.chapter2.unlockText, TUNING.campaign.chapter2.unlockToast, true);
+    saveDirty = true;
+  }
+  /** M9 2.2.4: Kapitel-Tafel (Restzeit s Echtzeit, −1 = zu) */
+  let chapterT = -1;
+  const showChapter = () => {
+    const C = TUNING.campaign.chapter2;
+    sim.campaign.chapter2.titleSeen = true;
+    saveDirty = true;
+    chapterT = C.titleTime;
+    hud.chapter(C.chapterTitle, C.chapterLine);
+  };
+  const closeChapter = () => { if (chapterT < 0) return; chapterT = -1; hud.chapter(null); };
+  hud.onChapterClick(closeChapter);
+  /** M9: einmalige Hinweise (Flaute bei der ersten Ankunft an I, Aufwind unter einer Säule auf dem Ankerfels) – je Sitzung */
+  let calmHintShown = false, liftHintShown = false;
   /** Reise-Ereignisse (Ton, Toast, Speichern, Ankunft an einem Missions-Wegpunkt) */
   const handleVoyageEvents = () => {
     if (voyage.events.length === 0) return;
     for (const e of voyage.events) {
-      if (e.kind === 'undock' || e.kind === 'docking') sfx.ropeCreak();
+      if (e.kind === 'undock' || e.kind === 'docking') {
+        sfx.ropeCreak();
+        // M9 2.2.4: erste Abfahrt H → I – Kapitel-Tafel
+        if (e.kind === 'undock' && voyage.trip && voyage.trip.from === 'H' && voyage.trip.to === 'I' && !sim.campaign.chapter2.titleSeen) showChapter();
+      }
       else if (e.kind === 'heave') {
         // 5.3 Beidrehen: Glocke ×2, Toast mit Ereignisart, Speichern; der Hinterhalt beginnt sofort mit der Vorwarnung
         sfx.bell(); bellAgain = TUNING.travel.plan.bellGap;
@@ -2768,6 +2972,12 @@ async function boot() {
         sfx.bell();
         toastNow({ text: TUNING.travel.cargo.toast, time: TUNING.ui.toastTime, calm: true });
         ensureCargo();
+        saveDirty = true; doSave();
+      } else if (e.kind === 'updraft') {
+        // M9 5.1: Steigfund voraus – kein Beidrehen
+        sfx.bell();
+        toastNow({ text: TUNING.travel.updraft.toast, time: TUNING.ui.toastTime, calm: true });
+        ensureUpdraft();
         saveDirty = true; doSave();
       } else if (e.kind === 'eventReady') {
         sfx.ropeCreak();
@@ -2789,7 +2999,7 @@ async function boot() {
       } else if (e.kind === 'arrived') {
         // Treibgut, das noch am Haken hängt, wird spätestens jetzt abgeliefert
         deliverHooked();
-        wreck.clear(); cargo.clear(); eventView.hideWreck(); eventView.showRaft(false);
+        wreck.clear(); cargo.clear(); updraft.clear(); eventView.hideWreck(); eventView.showRaft(false);
         // M6 6.5: Ankunft spielt das Heimkehr-Motiv (mit Glocke)
         sfx.homecoming();
         saveDirty = true;
@@ -2797,7 +3007,17 @@ async function boot() {
         if (d.kind === 'mission' && d.mission && sim.mission.phase === 'won' && nextMission(mission.id) === d.mission) {
           startMission(d.mission as MissionId);
           hud.toast(`${d.name} erreicht – Räuber in ${mss(sim.mission.timer)}`);
+          // M9 6.4: Schlotfeuer – Einmal-Hinweis zur Flaute (mit Schlot-Relikt im Gürtel/in der Truhe: Bauhinweis)
+          if (isVentMission(d.mission)) {
+            const has = (['vent:crystal', 'vent:glut'] as const).some((k) => sim.belt.count(k) > 0 || sim.vault.count(k) > 0);
+            const M6 = TUNING.missions.m6;
+            queueToast(has ? M6.hintVent : M6.hintNoVent, M6.hintTime, true);
+          }
+          // M9 7.3: Hohe Kerne – Einmal-Hinweis zum Ziel
+          if (isCoreMission(d.mission)) queueToast(TUNING.missions.m7.hint, TUNING.missions.m7.hintTime, true);
         } else hud.toast(`${d.name} erreicht`);
+        // M9 4.5: Flaute – Hinweis bei der Ankunft an I (Q1: nach „… erreicht“, nicht davon überschrieben)
+        if (e.node === 'I' && !calmHintShown) { calmHintShown = true; queueToast(TUNING.ember.calmHint, TUNING.ember.calmHintTime, true); }
       }
     }
     voyage.events.length = 0;
@@ -2822,6 +3042,8 @@ async function boot() {
   const camSpace = new THREE.Vector3();
   let blockerRects: PxRect[] = [];
   let blockerTimer = 0;
+  /** Maus/Tastatur: unterste Marker-Lage (px; Oberkante der Gürtelleiste), Infinity = frei */
+  let markerBottom = Infinity;
   /** Touch: freie Randpunkte (Abstand ≥ markerTouchClear zu allen Bedienelementen), bei jeder Neuvermessung berechnet */
   const freeEdge: number[] = [];
   const EDGE_STEP = 8;
@@ -2857,12 +3079,19 @@ async function boot() {
         // M7 8.3: Sturmträger – ein Marker am Kiel, bei offener Luke ein Richtungsmarker an der Luke
         if (e.type === 'carrier' && e.carrierPart !== 'core' && e.carrierPart !== 'hatch') continue;
         const c = markerCand[n++];
-        c.x = e.x; c.y = e.y; c.z = e.z; c.kind = e.type === 'carrier' ? (e.carrierPart === 'hatch' ? 'hatch' : 'carrier') : e.type === 'bomber' ? 'bomber' : 'swarm';
+        c.x = e.x; c.y = e.y; c.z = e.z; c.kind = e.type === 'carrier' ? (e.carrierPart === 'hatch' ? 'hatch' : 'carrier') : e.type === 'bomber' ? 'bomber' : e.type === 'soarer' ? (carriesCore(e) ? 'core' : 'soarer') : 'swarm';
         c.d = Math.hypot(e.x - camera.position.x, e.y - camera.position.y, e.z - camera.position.z);
       }
     }
     // Bedienelemente (Touch) zwischenspeichern
     blockerTimer -= dt;
+    // M9 Q7: Maus/Tastatur – Randmarker nur über der Gürtelleiste (Segler kommen von unten; Pfeile lagen auf dem Gürtel)
+    if (!input.usingTouch && blockerTimer <= 0 && n > 0) {
+      blockerTimer = C.markerBlockerInterval;
+      const be = document.getElementById('belt');
+      const b = be && be.offsetParent !== null ? be.getBoundingClientRect() : null;
+      markerBottom = b && b.height > 0 ? b.y - C.markerMargin * 0.5 : Infinity;
+    }
     if (input.usingTouch && blockerTimer <= 0 && n > 0) {
       blockerTimer = C.markerBlockerInterval;
       blockerRects = [];
@@ -2893,7 +3122,9 @@ async function boot() {
       if (!front && Math.hypot(sx, sy) < 1e-3) sy = 1;
       const len = Math.hypot(sx, sy) || 1;
       sx /= len; sy /= len;
-      const kx = sx !== 0 ? (cx - mg) / Math.abs(sx) : Infinity, ky = sy !== 0 ? (cy - mg) / Math.abs(sy) : Infinity;
+      // nach unten höchstens bis über die Gürtelleiste (Maus/Tastatur; Touch: freie Randpunkte unten)
+      const yDown = input.usingTouch ? H - mg : Math.max(cy + mg, Math.min(H - mg, markerBottom));
+      const kx = sx !== 0 ? (cx - mg) / Math.abs(sx) : Infinity, ky = sy > 0 ? (yDown - cy) / sy : sy < 0 ? (cy - mg) / -sy : Infinity;
       const k = Math.min(kx, ky);
       let px = cx + sx * k, py = cy + sy * k;
       // Touch: Abstand zu Bedienelementen – nächster freier Randpunkt (der Pfeil zeigt weiter in die echte Richtung)
@@ -3239,6 +3470,7 @@ async function boot() {
           const s = sim.sockets[sock];
           if (s.state === 'ready' && s.type === 'turret') { enterTurret(sock); contextChanged = true; }
           else if (s.state === 'ready' && s.type === 'pylon') { sim.togglePylon(sock); sfx.woodClick(); }
+          else if (s.state === 'ready' && s.type === 'vent') sim.toggleVent(sock);
         } else if (r === 'openMenu') { openMenu(sock, true); contextChanged = true; }
         if (hold.active && (nearSocketNow !== hold.socket || mode !== 'foot')) hold.cancel();
       }
@@ -3303,6 +3535,16 @@ async function boot() {
       for (let i = 0; i < fs.steps; i++) {
         // M7 4.2: Böe des letzten Schritts auf Figur (nur in der Luft) und Gleiter
         { const st = sim.storm, a = st.airAccel; player.gustX = a > 0 ? st.ux * a : 0; player.gustZ = a > 0 ? st.uz * a : 0; glider.followStorm(st); }
+        // M9 4.2: Thermik der Riffsäulen (Höhen relativ zum Herzstein-Fuß) – Figur nur in der Luft, Gleiter nur im Flug
+        {
+          const em = sim.ember;
+          if (em.level > 0) {
+            const pp = player.position;
+            player.liftFrac = mode === 'foot' && !player.dead ? em.frac(pp.x, pp.y - heartBase, pp.z) : 0;
+            player.liftMul = em.mul;
+            glider.liftTarget = glider.airborne ? em.gliderLift(glider.x, glider.y - heartBase, glider.z) : 0;
+          } else { player.liftFrac = 0; glider.liftTarget = 0; }
+        }
         if (mode === 'foot') {
           if (footControl) player.fixedStep(h, input.move, rig.yaw, input.held('sprint'), jumpEdge, input.held('jump'));
           else player.fixedStep(h, ZERO, rig.yaw, false, false, false);
@@ -3316,12 +3558,15 @@ async function boot() {
         // M7 4.3: Blitze kennen die Figur (nie Ziel, Schubs bei Nähe)
         if (mode === 'foot' && !player.dead) { combatPlayer.x = player.position.x; combatPlayer.y = player.position.y; combatPlayer.z = player.position.z; combat.player = combatPlayer; }
         else combat.player = null;
+        // M9 7.3: Glutkern-Nadeln wandern mit der Ankerinsel
+        for (let k = 0; k < corePoints.length; k++) mission.cores.setSpot(k, corePoints[k].x, corePoints[k].y, corePoints[k].z);
         combat.step(h);
         mission.step(h);
         mission.reportThreat();
         sim.endStep(h);
         stepAnchors(h);
         stepEvents(h);
+        stepCores();
         player.beforePhysics();
         world.step();
         player.afterPhysics();
@@ -3411,11 +3656,17 @@ async function boot() {
           rig.yaw += angleDelta(rig.yaw, want) * Math.min(1, dt * TUNING.enemies.carrier.appearCam);
         } else carrierCam = 0;
       }
+      // M9 2.2.4: Kapitel-Tafel – 3,5 s Echtzeit, jede Aktion überspringt (nach kurzer Schonfrist gegen den Ablege-Druck)
+      if (chapterT >= 0) {
+        const skip = TUNING.campaign.chapter2.titleTime - chapterT > 0.3 && input.pressedCodes().size > 0;
+        if (chapterT - dt < 0 || skip) closeChapter(); else chapterT -= dt;
+      }
       if (epilogT >= 0 && !paused && panel === 'none') {
         epilogT -= dt;
         if (epilogT < 0) { openPanel('epilog'); sfx.epilog(); sim.campaign.epilogSeen = true; saveDirty = true; }
       }
-      sfx.setMusicRegion(sim.storm.region === 'storm' ? 'storm' : 'cloud', K.alive && K.phase === 3);
+      // M9 13.1: im Glutriff Rohrblatt-Lead (nach der Kapitel-Tafel)
+      sfx.setMusicRegion(sim.ember.region === 'ember' && chapterT < 0 ? 'ember' : sim.storm.region === 'storm' ? 'storm' : 'cloud', K.alive && K.phase === 3);
     }
     gliderView.sync(glider, paused ? 0 : dt, simDt, sim.glider.state === 'rebuilding' ? 1 - sim.glider.rebuildLeft / GL.rebuildTime : -1, camera);
     launchPad.lamp.visible = glider.state !== 'launching' || Math.floor(realClock * GL.padLampToggles) % 2 === 0;
@@ -3442,6 +3693,12 @@ async function boot() {
       sfx.setTravel(!!tr);
       if (anchorsDirty) { anchorsDirty = false; crownFade.recenter(); }
       if (skyMap.isOpen) {
+        // M9 2.2: Puls läuft, solange das Sturmgürtel-Blatt offen ist; danach gilt er als gesehen
+        const c2 = sim.campaign.chapter2;
+        if (c2.unlocked && !c2.pulseSeen && skyMap.sheet === 'storm') {
+          mapPulseT += dt;
+          if (mapPulseT >= TUNING.campaign.chapter2.teaserPulseTime) { c2.pulseSeen = true; saveDirty = true; mapUiTimer = 0; }
+        }
         if (mapAlertT > 0) { mapAlertT -= dt; if (mapAlertT <= 0) skyMap.setAlert(''); }
         mapUiTimer -= dt;
         if (mapUiTimer <= 0) { mapUiTimer = 0.2; skyMap.update(buildMapModel(), mapInfo(skyMap.selected)); }
@@ -3614,12 +3871,14 @@ async function boot() {
   /** Wind, Generator-Summen, Windrad-Knarzen, Feilen bei Reparatur. */
   const playAmbient = (simDt: number) => {
     sfx.setWind(sim.wind);
-    let hum = 0, nearestMill = Infinity, millPos: THREE.Vector3 | null = null;
+    let hum = 0, ventHum = 0, nearestMill = Infinity, millPos: THREE.Vector3 | null = null;
     for (const s of sim.sockets) {
       if (s.state !== 'ready') continue;
       const b = baseView.socketBottom(s.id);
       const d = Math.hypot(b.x - player.position.x, b.z - player.position.z);
       if (s.type === 'generator') hum = Math.max(hum, 1 - d / TUNING.audio.humRange);
+      // M9 13.2: Steigschlot faucht nach Erzeugung (offen im Glutriff voll, zu halb, außerhalb leise)
+      if (s.type === 'vent') ventHum = Math.max(ventHum, (1 - d / TUNING.audio.ventRange) * sim.ventOutput(s) / ventFullOutput(s.variant!));
       if (s.type === 'windmill' && d < nearestMill) { nearestMill = d; millPos = b; }
       if (s.repairing && !s.held) {
         const t = (repairTimers.get(s.id) ?? 0) - simDt;
@@ -3631,6 +3890,7 @@ async function boot() {
       }
     }
     sfx.setHum(Math.max(0, hum));
+    sfx.setVent(Math.max(0, ventHum));
     creakTimer += simDt * Math.max(TUNING.audio.creakMinSpeed, TUNING.build.buildings.windmill.rotorSpeed * sim.wind);
     if (creakTimer >= TUNING.audio.creakInterval) {
       creakTimer = 0;
@@ -3668,6 +3928,84 @@ async function boot() {
     return true;
   };
   const camDir = new THREE.Vector3();
+  /** M9 12.2: Glutriff-Darstellung je Bild – Säulen, Flocken, Glutgrund, Wolken-Spar-Hebel, Fernsäule an H, Steigfund-Bündel */
+  const emberView = new EmberView(input.usingTouch || touchDevice);
+  emberView.fogSrc = scene.fog instanceof THREE.Fog ? scene.fog : null;
+  scene.add(emberView.group);
+  /** M9 7.3: Glutkerne und Glutpfeile */
+  const coreView = new CoreView();
+  scene.add(coreView.group);
+  const carriedLeft = (i: number) => {
+    for (const e of combat.enemies) if (e.alive && e.type === 'soarer' && e.core === i && carriesCore(e)) return e.state === 'carry' ? Math.max(0, 1 - e.st / TUNING.enemies.soarer.coreCarry) : 0;
+    return 1;
+  };
+  let sailT = 0;
+  const hiLeg = legBetween('H', 'I');
+  /** M9 4.3: Stoß-Phase je Säule im letzten Bild (Klang beim Wechsel) */
+  const pulsePrev = new Uint8Array(64);
+  const clearX = new Float32Array(16), clearZ = new Float32Array(16), clearR = new Float32Array(16);
+  const emberVisuals = (_simDt: number, _realDt: number) => {
+    const em = sim.ember;
+    // Steigstoß: Vorwarnung (Fauchen) und Stoß (Wummern) hörbar an der Säule; im Gleiter weiche Vibration (Gamepad)
+    for (let i = 0; i < em.count && i < pulsePrev.length; i++) {
+      const c = em.columns[i], st = c.on ? (c.pulse === 'warn' ? 1 : c.pulse === 'blow' ? 2 : 0) : 0;
+      if (st !== pulsePrev[i] && st > 0) {
+        const sp = spatial(c.x, heartBase + Math.min(c.top, Math.max(c.bottom, camera.position.y - heartBase)), c.z);
+        sfx.emberPulse(st === 2, sp.dist, sp.pan);
+        if (st === 2 && mode === 'glider' && glider.airborne && em.frac(glider.x, glider.y - heartBase, glider.z) > 0) haptic('pulse');
+      }
+      pulsePrev[i] = st;
+    }
+    emberView.setView(camera.fov, innerHeight);
+    emberView.update(em, camera.position.x, camera.position.z, heartBase, realClock, true, dimFlashes);
+    // 4.4: Unterlicht pulsiert in Stufe 3 (fog[3].underPulse = [Hz, ±]); „Blitze dämpfen“ ⇒ ruhig
+    {
+      const up = em.level >= 3 ? TUNING.ember.fog[3].underPulse : undefined;
+      sky.setUnderPulse(up && !dimFlashes ? up[1] * Math.sin(realClock * Math.PI * 2 * up[0]) : 0);
+    }
+    sky.setCloudsThin(em.level > 0);
+    // Befund Stufe 1: nahe Wolken in/an Säulen verdeckten das halbe Bild – Lichtungen um die Säulen
+    let cn = 0;
+    for (let i = 0; i < em.count && cn < clearX.length; i++) {
+      const c = em.columns[i];
+      if (!c.on) continue;
+      clearX[cn] = c.x; clearZ[cn] = c.z; clearR[cn] = c.outer; cn++;
+    }
+    sky.setClearings(clearX, clearZ, clearR, em.level > 0 ? cn : 0);
+    // Fernsäule an H in Kursrichtung H → I (nach der Freischaltung, bis I besucht ist)
+    const c2 = sim.campaign.chapter2;
+    let beamDist = -1;
+    if (c2.unlocked && hiLeg && !voyage.visited.includes('I')) {
+      const tr = voyage.trip;
+      if (!tr) beamDist = voyage.node === 'H' ? hiLeg.length : -1;
+      else if (tr.leg === hiLeg.id) beamDist = tr.to === 'I' ? tr.length - tr.dist : -1;
+    }
+    emberView.setBeam(beamDist >= 0, hiLeg ? hiLeg.heading : 0, beamDist, heartBase, realClock);
+    coreView.update(mission.coreData ? mission.cores : null, carriedLeft, combat.darts, realClock, camera.quaternion, dimFlashes);
+    // M9 7.2: Segelflattern des nächsten kreisenden Seglers (höchstens alle 1,6 s)
+    sailT -= _realDt;
+    if (sailT <= 0) {
+      sailT = 1.6;
+      let best = -1, bd = Infinity;
+      for (const e of combat.enemies) {
+        if (!e.alive || e.type !== 'soarer' || e.state !== 'circle') continue;
+        const dd = Math.hypot(e.x - camera.position.x, e.y - camera.position.y, e.z - camera.position.z);
+        if (dd < bd) { bd = dd; best = e.id; }
+      }
+      if (best >= 0) { const e = combat.get(best)!; const sp = spatial(e.x, e.y, e.z); sfx.soarerSail(sp.dist, sp.pan); }
+    }
+    // Steigfund-Bündel (Lage relativ zum Herzstein-Fuß)
+    const show = updraft.active && (updraft.open || updraft.hooked.length > 0 || updraft.back.t >= 0);
+    emberView.setBundle(show, updraft.pos.x, updraft.pos.y + heartBase, updraft.pos.z, updraft.open);
+    // Hinweis: erstes Mal zu Fuß unter einer Säule auf einem Ankerfels
+    if (!liftHintShown && em.level > 0 && mode === 'foot' && !player.dead && player.state.grounded) {
+      const pp = player.position;
+      if (!onHomeIsland(pp.x, pp.z, island.edge) && em.columnAt(pp.x, pp.z, pp.y - heartBase) >= 0) {
+        liftHintShown = true;
+        queueToast(TUNING.ember.liftHint, TUNING.ember.liftHintTime, true);
+      }
+    }
+  };
   /** M7 4.2/4.4: Sturm-Darstellung je Bild – Sicht, Regen, Schlierenwand, Wimpel, Ton (nur lesen, keine Allokation) */
   const stormVisuals = (simDt: number, realDt: number) => {
     const st = sim.storm;
@@ -3714,8 +4052,11 @@ async function boot() {
         }
       }
     }
-    sky.setStorm(st.level, simDt);
-    combatView.setStormRim(st.level > 0);
+    sky.setStorm(st.level, simDt, sim.ember.level);
+    // M9 4.4: Gegner behalten im Glutriff den kalten Randglanz (Lesbarkeit)
+    combatView.setStormRim(st.level > 0 || sim.ember.level > 0);
+    combatView.setChalk(sim.ember.level > 0);
+    emberVisuals(simDt, realDt);
     const R = TUNING.storm.rain;
     streakStorm.rain = (input.usingTouch ? R.countTouch : R.count)[st.level];
     streakStorm.fromDeg = TUNING.storm.fromDeg;
@@ -3840,6 +4181,19 @@ async function boot() {
       else { const k = mission.enemiesLeft; waveOut[0] = `${L.final ? 'Schlusswelle' : `Welle ${d.wavesDone + 1}`} · ${k} Räuber · ${lan}`; waveOut[1] = ''; }
       return waveOut;
     }
+    const CD = mission.coreData;
+    if (CD && !d.side && (d.phase === 'calm' || d.phase === 'warning' || d.phase === 'attack')) {
+      // M9 7.3: Hohe Kerne – „Hohe Kerne · Kerne 1/3 · Welle 2 in 0:30“ (Touch: „Kerne 1/3 · W2 0:30“)
+      const kr = `Kerne ${CD.got.length}/${TUNING.missions.m7.need}`;
+      const fin = CD.final || CD.finalDue;
+      if (d.phase === 'calm') {
+        const next = fin ? 'Schlusswelle' : input.usingTouch ? `W${d.wavesDone + 1}` : `Welle ${d.wavesDone + 1}`;
+        waveOut[0] = `${named}${kr} · ${next}${input.usingTouch ? ' ' : ' in '}${mss(d.timer)}`;
+        waveOut[1] = '';
+      } else if (d.phase === 'warning') { waveOut[0] = `${CD.final ? 'Schlusswelle' : 'Räuber im Anflug'} · ${mss(d.timer)} · ${kr}`; waveOut[1] = 'warn'; }
+      else { const k = mission.enemiesLeft; waveOut[0] = `${CD.final ? 'Schlusswelle' : input.usingTouch ? `W${d.wavesDone + 1}` : `Welle ${d.wavesDone + 1}`} · ${k} Räuber · ${kr}`; waveOut[1] = ''; }
+      return waveOut;
+    }
     if (isCarrierMission(mission.id) && !d.side && (d.phase === 'calm' || d.phase === 'warning' || d.phase === 'attack')) {
       // M7 8.3: Auge des Sturms – Vorhut (Phase 1), dann der Sturmträger (Phase 2/3)
       const boss = d.wavesDone + 1 >= n, K = mission.carrier;
@@ -3857,6 +4211,8 @@ async function boot() {
     else if (d.phase === 'attack') { const k = mission.enemiesLeft; waveOut[0] = `Welle ${d.wavesDone + 1}/${n} · ${k} ${k === 1 ? 'Räuber' : 'Räuber'}`; waveOut[1] = ''; }
     else if (d.phase === 'won' && sim.voyage.trip?.status === 'event') { const ev = sim.voyage.trip.event!; waveOut[0] = ev.kind === 'wreck' ? 'Beigedreht · Wrack' : ev.kind === 'trader' ? 'Beigedreht · Krämerfloß' : ev.resume >= 0 ? `Weiterfahrt in ${Math.ceil(ev.resume)} s` : 'Beigedreht'; waveOut[1] = ''; }
     else if (d.phase === 'won' && sim.voyage.trip) { const tr = sim.voyage.trip; waveOut[0] = `Fahrt: ${nodeName(tr.to)} · ${Math.round(Math.min(1, tr.dist / tr.length) * 100)} %`; waveOut[1] = ''; }
+    // M9 (Befund Stufe 1): im Glutriff nicht „Auge des Sturms gehalten“ – die Region nennen, solange dort keine Mission gewonnen ist
+    else if (d.phase === 'won' && voyageRegion(sim.voyage) === 'ember' && missionSheet(mission.id) !== 'ember') { waveOut[0] = `Glutriff · ${nodeName(sim.voyage.node)}`; waveOut[1] = ''; }
     else if (d.phase === 'won') { waveOut[0] = mission.id === TUNING.missions.order[0] ? 'Insel gehalten' : isPassageMission(mission.id) ? `${mission.name} durchquert` : `${mission.name} gehalten`; waveOut[1] = 'won'; }
     else { waveOut[0] = 'Herzstein zerbrochen'; waveOut[1] = 'warn'; }
     return waveOut;
@@ -3878,11 +4234,11 @@ async function boot() {
     else if (ns && !player.dead && !view.open && !menu.open) {
       if (ns.state === 'empty') touchLabel = 'Bauen';
       else if (ns.state === 'building') touchLabel = '⚙ Baustelle';
-      else if (ns.state === 'ready') touchLabel = ns.type === 'turret' ? 'Turm besetzen' : ns.type === 'pylon' ? 'Schild an/aus' : '⚙ Gebäude';
+      else if (ns.state === 'ready') touchLabel = ns.type === 'turret' ? 'Turm besetzen' : ns.type === 'pylon' ? 'Schild an/aus' : ns.type === 'vent' ? 'Klappe' : '⚙ Gebäude';
     } else if (nearHeartNow && mode === 'foot' && !view.open && !menu.open) touchLabel = '⚙ Herzstein';
     else if (nearTraderNow && !view.open && !menu.open) touchLabel = 'Handeln';
     if (panel !== 'none' || defeatTimer >= 0) touchLabel = '';
-    const gear = !!ns && mode === 'foot' && !view.open && !menu.open && ns.state === 'ready' && (ns.type === 'turret' || ns.type === 'pylon');
+    const gear = !!ns && mode === 'foot' && !view.open && !menu.open && ns.state === 'ready' && (ns.type === 'turret' || ns.type === 'pylon' || ns.type === 'vent');
     // Kontextobjekte werden wiederverwendet (keine Speicheranlage je Bild, Review R7)
     const tc = touchCtx;
     tc.mode = view.open ? 'view' : menu.open || panel !== 'none' || skyMap.isOpen ? 'menu' : mode; tc.paused = paused; tc.interactLabel = touchLabel; tc.gear = gear;
@@ -3902,6 +4258,8 @@ async function boot() {
       else if (ns && ns.state === 'demolishing') h = 'Wird abgerissen';
       else if (ns && ns.type === 'turret') h = `${E} Turm besetzen · <span class="holdkey">${E}<i></i></span> halten: Gebäude`;
       else if (ns && ns.type === 'pylon') h = `${E} Schild an/aus · <span class="holdkey">${E}<i></i></span> halten: Gebäude`;
+      // M9 14.1: am Schlot „E Klappe · E halten Menü“
+      else if (ns && ns.type === 'vent') h = `${E} Klappe · <span class="holdkey">${E}<i></i></span> halten: Menü`;
       else if (ns) h = `${E} Gebäude`;
       else if (nearHeartNow) h = `${E} Herzstein`;
       else if (nearTraderNow) h = `${E} Handeln`;
@@ -4031,7 +4389,11 @@ async function boot() {
     updateMarkers(dt);
     hud.setPanel(panel === 'none' ? null : {
       title: panel === 'epilog' ? TUNING.campaign.title : panel === 'victory' ? (TUNING.missions[mission.id as MissionId]?.victoryTitle ?? 'Die Insel hält stand') : 'Der Herzstein ist zerbrochen',
-      stats: panel === 'epilog' ? epilogRows().map((r, i) => `<span class="${i < TUNING.campaign.lines.length ? 'ep-line' : 'ep-stat'}">${r}</span>`).join('') : panelStats(),
+      stats: panel === 'epilog' ? epilogRows().map((r, i) => {
+        const L = TUNING.campaign.lines.length, glow = sim.campaign.chapter2.unlocked;
+        const cls = i < L ? (glow && i === L - 1 ? 'ep-line ep-glow' : 'ep-line') : glow && i === L ? 'ep-new' : 'ep-stat';
+        return `<span class="${cls}">${r}</span>`;
+      }).join('') : panelStats(),
       cls: panel === 'epilog' ? 'epilog' : '',
       buttons: panelButtons(), selected: panelSel, armed: panelArmed,
       keys: `${keyHint('↑/↓', `${KL.pad('menuUp')}/${KL.pad('menuDown')}`)} Auswahl · ${keyHint('Enter', KL.pad('confirm'))} Bestätigen`,
@@ -4239,18 +4601,33 @@ async function boot() {
         trader: tripEvent()?.kind === 'trader' ? {
           open: menu.open && menu.socket === TRADER, near: nearTraderNow, giving: traderGiving,
           rows: menu.open && menu.socket === TRADER ? traderRowsCache.map((r) => ({ kind: r.kind, key: r.key ?? null, label: r.label, enabled: r.enabled, reason: r.reason })) : [],
-          sold: tripEvent()!.sold, bought: tripEvent()!.bought, part: tripEvent()!.part, offer: traderOffer(tripEvent()!.seed, voyageRegion(voyage) === 'storm'),
+          sold: tripEvent()!.sold, bought: tripEvent()!.bought, part: tripEvent()!.part, offer: traderOffer(tripEvent()!.seed, voyageRegion(voyage)),
           gap: eventView.raftGap, plank: { x: eventView.plankEnd.x, y: eventView.plankEnd.y, z: eventView.plankEnd.z }, raft: { x: eventView.raftPos.x, y: eventView.raftPos.y, z: eventView.raftPos.z, visible: eventView.raft.visible },
         } : null,
         map: {
           open: skyMap.isOpen, selected: skyMap.selected, reachable: voyage.reachable(), sheet: skyMap.sheet,
           sheets: TUNING.travel.sheets.map((q) => ({ id: q.id, open: sheetUnlocked(q.id, sim.missionsWon) })),
-          teaser: skyMap.teaserShown,
+          teaser: skyMap.teaserShown, pulse: skyMap.pulsing,
           nodes: rc ? Object.entries(rc.nodes).map(([id, r]) => ({ id, ...r })) : [],
           confirm: rc && info ? { ...rc.go, enabled: info.canGo, reason: info.blocked, label: info.button } : null,
           estimate: est ? { length: est.length, time: est.time, cost: est.cost, coverage: est.coverage } : null,
           info,
         },
+        ember: (() => {
+          const em = sim.ember, gl = glider.airborne ? em.frac(glider.x, glider.y - heartBase, glider.z) : 0;
+          return {
+            level: em.level, region: em.region, forced: em.forced, wind: sim.wind, mul: em.mul,
+            columns: em.columns.slice(0, em.count).map((c) => ({ id: c.id, kind: c.kind, x: c.x, z: c.z, core: c.core, outer: c.outer, bottom: c.bottom + heartBase, top: c.top + heartBase, on: c.on, pulse: c.pulse, next: c.next, pt: c.pt, mul: c.pmul, str: c.str })),
+            pulses: em.pulses, bombKicks: combat.bombKicks,
+            glider: { lift: glider.liftV, target: glider.liftTarget, inColumn: gl > 0, frac: gl },
+            figure: { lift: player.state.lift, frac: player.liftFrac },
+            bell: { active: em.bells.some((b) => b.on), radius: em.bells.reduce((m, b) => (b.on ? Math.max(m, b.r) : m), 0), bells: em.bells.filter((b) => b.on).map((b) => ({ ...b })) },
+            view: { ...emberView.shown, beam: emberView.beam.visible, bundle: emberView.bundle.visible, clouds: sky.cloudCount, chalk: combatView.chalkShown },
+            updraft: updraft.active ? { keys: updraft.part!.keys, x: updraft.pos.x, y: updraft.pos.y + heartBase, z: updraft.pos.z, col: { ...updraft.col }, open: updraft.open, hooked: updraft.hooked.length > 0, gone: updraft.gone.length > 0, taken: updraft.taken.length > 0 } : null,
+            chapter: { open: chapterT >= 0, left: chapterT, shown: hud.chapterOpen },
+            campaign: { ...sim.campaign.chapter2, stats: { ...sim.campaign.chapter2.stats } },
+          };
+        })(),
         storm: {
           level: sim.storm.level, region: sim.storm.region, forced: sim.storm.forced,
           gust: { phase: sim.storm.phase, t: sim.storm.t, dir: sim.storm.dir, ux: sim.storm.ux, uz: sim.storm.uz, accel: sim.storm.gliderAccel, air: sim.storm.airAccel, env: sim.storm.env, next: sim.storm.phase === 'idle' ? sim.storm.next : 0, level: sim.storm.gustLevel, count: sim.storm.gusts },
@@ -4260,8 +4637,9 @@ async function boot() {
             // Glanz wirkt (level) und färbt nur die Gegner-Rümpfe (andere Netze mit demselben Material zählen)
             const r = combatView.stormRimInfo();
             let others = 0;
-            scene.traverse((o) => { if ((o as THREE.Mesh).isMesh && (o as THREE.Mesh).material === r.material && !r.hulls.includes(o)) others++; });
-            return { level: r.level, others, art: !!art };
+            const otherNames: string[] = [];
+            scene.traverse((o) => { if ((o as THREE.Mesh).isMesh && (o as THREE.Mesh).material === r.material && !r.hulls.includes(o)) { others++; otherNames.push(o.name || o.parent?.name || '?'); } });
+            return { level: r.level, others, otherNames, art: !!art };
           })(),
           pennant: { phase: hudCtx.gust!.phase, screenDeg: hudCtx.gust!.screenDeg },
           glider: { driftX: glider.driftX, driftZ: glider.driftZ, gustAx: glider.gustAx, gustAz: glider.gustAz },
@@ -4295,6 +4673,8 @@ async function boot() {
         score: targets.score, shots: combat.shotCount, shotsFired,
         nearTurret: near >= 0 && isReadyTurret(near) ? near : -1,
         nearSocket: near,
+        // M9 18: Steigschlote (Klappe, Stellung, Erzeugung jetzt)
+        vents: sim.sockets.filter((q) => q.state === 'ready' && q.type === 'vent').map((q) => ({ socket: q.id, variant: q.variant, open: q.open, flap: q.flap, output: sim.ventOutput(q), x: q.x, z: q.z })),
         energy: {
           stored: e.stored, capacity: e.capacity, income: e.income, drain: e.drain, net: e.net, netSmoothed: e.netSmoothed, wind: e.wind, starved: e.starved,
           // M3.1 10
@@ -4349,7 +4729,17 @@ async function boot() {
           side: sim.mission.side ? { ...sim.mission.side } : null,
           passage: sim.mission.passage ? { ...sim.mission.passage, skipped: [...sim.mission.passage.skipped] } : null,
           lantern: mission.lantern ? { ...mission.lantern, need: TUNING.missions.m4.lanternNeed, open: mission.lanternOpen, energyHint: mission.energyHint, forecast: finalEnergyForecast(sim) } : null,
+          // M9 7.3: Glutkerne (gespeichert + Laufzeit je Kern)
+          cores: mission.coreData ? {
+            got: [...mission.coreData.got], regrow: { ...mission.coreData.regrow }, finalDue: mission.coreData.finalDue, final: mission.coreData.final, need: TUNING.missions.m7.need,
+            list: mission.cores.list.map((q) => ({ id: q.id, st: q.st, x: q.x, y: q.y, z: q.z, by: q.by, t: q.t })), stats: { ...mission.cores.stats },
+          } : null,
         },
+        // M9 7.2: Aschesegler (Phase, Säule, Kipphöhe, Kern), Glutpfeile und Zähler
+        soarers: combat.enemies.filter((q) => q.alive && q.type === 'soarer').map((q) => ({
+          id: q.id, phase: soarerPhase(q), x: q.x, y: q.y, z: q.z, hp: q.hp, maxHp: q.maxHp, col: q.col >= 0 ? sim.ember.columns[q.col].id : null, tipY: q.tipY, core: q.core, target: q.target, tumble: q.tumble,
+        })),
+        darts: { alive: combat.darts.filter((q) => q.alive).length, ...combat.soarerStats, spawned: combat.soarerSpawned },
         // M7 16: Sturmträger, Kampagne, Epilog
         carrier: (() => {
           const K = mission.carrier;
@@ -4434,6 +4824,8 @@ async function boot() {
     press: (code: string) => input.simulate(code, true),
     release: (code: string) => input.simulate(code, false),
     look: (dx: number, dy: number) => input.simulateLook(dx, dy),
+    /** M9 Tests: Blickrichtung (rad) setzen – vorwärts = (−sin, −cos) */
+    setYaw: (y: number) => { rig.yaw = y; return rig.yaw; },
     /** Simuliert n Frames mit festem Echtzeit-dt; rendert nur den letzten. */
     advance: (frames: number, dt = 1 / 60) => { for (let i = 0; i < frames; i++) tick(dt, i === frames - 1); },
     /** wie advance, aber ohne Zeichnen (schnelle Mess-Schleifen in Tests) */
@@ -4514,6 +4906,8 @@ async function boot() {
     homeEdge: (a: number) => island.edge(a),
     /** M8: Bodenhöhe der Heimatinsel (lokal = Welt) */
     homeGround: (x: number, z: number) => island.heightAt(x, z),
+    /** M9: Bodenhöhe Heimat- oder Ankerinsel (null = Leere) */
+    groundAt: (x: number, z: number) => insideEdge(x, z, island.edge) ? island.heightAt(x, z) : anchors.groundAt(x, z),
     build: (socket: number, type: string, variant = 'crystal', opts: { instant?: boolean; free?: boolean } = {}) => {
       if (!isBuildingType(type) || !isVariant(variant)) return false;
       const p = player.position;
@@ -4636,6 +5030,40 @@ async function boot() {
       const y = opts.y ?? (type === 'bomber' ? combat.heartTop + TUNING.enemies.bomber.altitude : 30);
       // im Angriff zählen Debug-Gegner zur laufenden Welle (sonst endet sie sofort)
       return combat.spawn(type, x, y, z, { target: opts.target, yaw: opts.yaw, wave: sim.mission.phase === 'attack' ? mission.wave : 0 });
+    },
+    /**
+     * M9 T6: n Aschesegler erscheinen lassen – an einer Säule (Säulen-ID; Standard: unter der Inselkante wie in den Wellen) bzw. auf
+     * Höhe y; phase 'circle' setzt sie gleich ins Kreisen (Aufnahmen), 'dive' in den Sturz auf das Ziel. Rückgabe: IDs.
+     */
+    spawnSoarers: (n: number, opts: { column?: string; y?: number; phase?: 'glide' | 'circle' | 'dive'; tipY?: number } = {}) => {
+      const out: number[] = [];
+      const em = sim.ember, ci = opts.column ? em.columns.findIndex((c, i) => i < em.count && c.id === opts.column) : -1;
+      const Q = TUNING.enemies.soarer;
+      for (let i = 0; i < n; i++) {
+        const a = (i / Math.max(1, n)) * Math.PI * 2;
+        const cx = ci >= 0 ? em.columns[ci].x : 0, cz = ci >= 0 ? em.columns[ci].z : 0;
+        const r = ci >= 0 ? Q.circleR : Q.spawnR[0] + (Q.spawnR[1] - Q.spawnR[0]) * (i / Math.max(1, n));
+        const y = opts.y ?? (ci >= 0 ? heartBase + 10 : heartBase - Q.spawnBelow[0]);
+        const id = combat.spawn('soarer', cx + Math.cos(a) * r, y, cz + Math.sin(a) * r, { yaw: a + Math.PI / 2, wave: sim.mission.phase === 'attack' ? mission.wave : 0 });
+        if (id < 0) continue;
+        const e = combat.get(id)!;
+        if (opts.tipY !== undefined) e.tipY = opts.tipY;
+        if (ci >= 0 && opts.phase === 'circle') { e.state = 'circle'; e.col = ci; }
+        if (opts.phase === 'dive') { e.y = e.tipY; e.state = 'circle'; e.col = ci >= 0 ? ci : e.col; }
+        out.push(id);
+      }
+      return out;
+    },
+    /** M9 T6: n Glutkerne als geborgen setzen (Mission 7) */
+    setCores: (n: number) => { const ok = mission.setCores(n); if (ok) timeCtl.configureReserve(sim.reserveMax, sim.reserveRegen); return ok; },
+    /** M9 T6: Kern i bergen ('figure' sofort, 'hook' bei der Landung) */
+    takeCore: (i: number, how: 'figure' | 'hook' = 'figure') => mission.takeCore(i, how),
+    /** M9 (Aufnahmen): Segler id packt Kern i (wie nach dem Sturz) */
+    stealCore: (id: number, i: number) => {
+      const e = combat.get(id);
+      if (!e || e.type !== 'soarer' || !mission.cores.grab(i, id)) return false;
+      e.state = 'carry'; e.core = i; e.st = 0;
+      return true;
     },
     killEnemy: (id: number) => combat.killEnemy(id),
     killAllEnemies: () => combat.killAll(),
@@ -4846,6 +5274,32 @@ async function boot() {
       saveDirty = true;
       return true;
     },
+    /** M9 18: Glutstufe erzwingen (0–3) bzw. null = wieder aus der Region */
+    setEmber: (level: number | null) => {
+      if (level === null) { sim.ember.forced = null; return true; }
+      if (![0, 1, 2, 3].includes(level)) return false;
+      sim.ember.forced = level as 0 | 1 | 2 | 3;
+      return true;
+    },
+    /** M9 18: Steigschlot-Klappe setzen (true = offen); false = kein fertiger Schlot */
+    setVent: (socket: number, open: boolean) => sim.toggleVent(socket, open),
+    /** M9 18: Steigstoß jetzt (Vorwarnung läuft) an Säule id bzw. der ersten ruhenden; Rückgabe = Säulen-ID ('' = keine) */
+    forcePulse: (id?: string) => sim.ember.forcePulse(id),
+    /** M9 18: Steigfund jetzt (laufende Fahrt) */
+    spawnUpdraft: () => {
+      if (!voyage.forceEvent('updraft')) return false;
+      handleVoyageEvents();
+      return true;
+    },
+    /** M9 18: Steigfund-Bündel an den Haken (ohne Flug) */
+    hookUpdraft: () => {
+      ensureUpdraft();
+      if (!updraft.active || !updraft.open) return false;
+      updraft.hooked.push(updraft.part!.id);
+      return true;
+    },
+    /** M9: Musik – aktuelle Lead-Stimme */
+    musicLead: () => sfx.musicLead,
     /** M7 16: Sturmgut jetzt (laufende Fahrt) */
     spawnCargo: () => {
       if (!voyage.forceEvent('cargo')) return false;
@@ -4915,7 +5369,14 @@ async function boot() {
     vaultTap: (slot: number) => { const c = TOUCH_CODES.belt + (slot + 1); input.simulate(c, true); releaseNext.push(c); },
     findKniff: (id: string) => { const f = PF.finds.find((q) => q.id === id || q.kniff === id); return f ? sim.collectFind(f.id) : false; },
     finds: () => findPoints.map((f) => ({ ...f, found: sim.progress.found.includes(f.id) })),
-    startMission: (id: string) => { if (!isMissionId(id)) return false; startMission(id); return true; },
+    startMission: (id: string) => {
+      if (!isMissionId(id)) return false;
+      // R2: wie im Spiel beginnt eine Mission erst nach dem Sieg in den Missionen davor (sonst fällt der Speicherstand beim Laden zurück)
+      const order = TUNING.missions.order, k = order.indexOf(id as MissionId);
+      for (let i = 0; i < k; i++) if (!sim.missionsWon.includes(order[i])) sim.missionsWon.push(order[i]);
+      startMission(id);
+      return true;
+    },
     /**
      * M7 (Tests T2/TT1): Mission per Debug gewonnen – alle Missionen bis id in missionsWon, Mission id im Zustand „gewonnen“, Insel liegt am
      * Ziel-Wegpunkt der Mission (m3: Stille Bucht), besucht; Fahrthebel ab Mission 3. Keine Fahrt.
@@ -4930,7 +5391,9 @@ async function boot() {
       for (const m of order.slice(0, k + 1)) if (!sim.missionsWon.includes(m)) sim.missionsWon.push(m);
       const leg = TUNING.travel.legs.find((q) => q.mission === id);
       const node = (leg ? leg.b : TUNING.travel.nodes.find((n) => n.mission === id)!.id) as NodeId;
-      const path: NodeId[] = id === 'm1' ? ['A'] : id === 'm2' ? ['A', 'B', 'D'] : ['A', 'B', 'D', 'E'];
+      const path: NodeId[] = id === 'm1' ? ['A'] : id === 'm2' ? ['A', 'B', 'D'] : id === 'm6' ? ['A', 'B', 'D', 'E', 'G', 'H', 'I', 'J'] : id === 'm7' ? ['A', 'B', 'D', 'E', 'G', 'H', 'I', 'J', 'K', 'L'] : ['A', 'B', 'D', 'E'];
+      // M9 2.1: Sieg in Mission 5 schaltet Kapitel 2 frei
+      if (sim.missionsWon.includes('m5') && !sim.campaign.chapter2.unlocked) { sim.campaign.chapter2.unlocked = true; sim.campaign.chapter2.pulseSeen = false; }
       for (const n of path) if (!voyage.visited.includes(n)) voyage.visited.push(n);
       voyage.node = node;
       if (k >= order.indexOf('m3')) voyage.driveUnlocked = true;

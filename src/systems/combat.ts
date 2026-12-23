@@ -4,6 +4,7 @@ import type { BaseSim } from './base';
 import { newEnemy, stepBomber, stepSwarmer, type Enemy, type EnemyCtx, type EnemyType, type GliderTarget, type TargetGeo, type TargetRef } from './enemies';
 import { chainHitDamage, chainTargets, pickWeighted, redirectToRod, type StrikeTarget } from './storm';
 import { buildingStats, rodRadius } from './types';
+import { stepSoarer, type CoreHook, type SoarerCtx } from './soarer';
 
 /**
  * Kampf-Simulation (M3 3, 5, 12) – rein logisch: Gegner-Pool, Feindbolzen, Bomben, Spielergeschosse, Schadensregeln
@@ -29,6 +30,8 @@ export type ShotSource = 'manned' | 'auto' | 'glider' | 'hail' | 'chain';
 /** M4 5: Hagel-Geschoss mit Zeitzünder (fliegt gerade, platzt nach fuse s) */
 /** M7 Stufe 3 (V3): Funkenflug – Glut einer Bombe, die in einer Böe nach Lee getragen wird und dort landet */
 export interface Ember { alive: boolean; x: number; y: number; z: number; tx: number; ty: number; tz: number; t: number; time: number; wave: number }
+/** M9 7.2: Glutpfeil eines Seglers (fliegt geradlinig zum Zielpunkt, Einschlag nach time s) */
+export interface Dart { alive: boolean; x: number; y: number; z: number; vx: number; vy: number; vz: number; t: number; time: number; damage: number; wave: number; serial: number }
 export interface HailShell { alive: boolean; x: number; y: number; z: number; vx: number; vy: number; vz: number; fuse: number; socket: number; serial: number }
 export interface Shot {
   alive: boolean; x: number; y: number; z: number; vx: number; vy: number; vz: number; life: number; gravity: number;
@@ -39,7 +42,7 @@ export interface Shot {
 
 export type DamageTarget = { kind: 'heart' } | { kind: 'socket'; id: number } | { kind: 'glider' };
 /** M7 Stufe 3: Herkunft eines Schadens (V3 misst nur Bomben- und Funkenflug-Treffer, nicht Blitze) */
-export type DamageSource = 'bomb' | 'bolt' | 'strike' | 'ember' | 'debug';
+export type DamageSource = 'bomb' | 'bolt' | 'strike' | 'ember' | 'dart' | 'debug';
 
 export type CombatEvent =
   | { kind: 'enemyHit'; id: number; type: EnemyType; x: number; y: number; z: number; source: ShotSource | 'debug'; kill: boolean }
@@ -70,7 +73,13 @@ export type CombatEvent =
   | { kind: 'lanternSpark'; socket: number; x: number; y: number; z: number }
   /** M7 Stufe 3: Funkenflug – Glut fliegt von (x,y,z) nach (tx,ty,tz) in time s; landet (hit = Gebäude getroffen) */
   | { kind: 'emberThrown'; x: number; y: number; z: number; tx: number; ty: number; tz: number; time: number }
-  | { kind: 'emberLand'; x: number; y: number; z: number; hit: boolean };
+  | { kind: 'emberLand'; x: number; y: number; z: number; hit: boolean }
+  /** M9 7.2: Segler – Glutpfeil abgeworfen / eingeschlagen (hit = Gebäude getroffen), Sturz beginnt, Taumeln, Kern gepackt */
+  | { kind: 'dartDropped'; id: number; x: number; y: number; z: number }
+  | { kind: 'dartImpact'; x: number; y: number; z: number; hit: boolean }
+  | { kind: 'soarerDive'; id: number; x: number; y: number; z: number; core: boolean }
+  | { kind: 'soarerTumble'; id: number; x: number; y: number; z: number }
+  | { kind: 'coreGrabbed'; id: number; core: number; x: number; y: number; z: number };
 
 /** Abstand eines Punkts zur Oberfläche eines senkrechten Zylinders (0 im Inneren). */
 export function distToCylinder(px: number, py: number, pz: number, c: TargetGeo): number {
@@ -128,6 +137,15 @@ export class CombatSim {
   readonly hailShells: HailShell[] = [];
   /** M7 Stufe 3: Funkenflug (Pool storm.gust.embers.pool) */
   readonly embers: Ember[] = [];
+  /** M9 7.2: Glutpfeile der Segler (Pool render.ember.dartPool) */
+  readonly darts: Dart[] = [];
+  /** M9 7.3: Glutkerne der Mission 7 (von der Mission gesetzt; sonst null) */
+  cores: CoreHook | null = null;
+  /** M9 V10: Zähler – Glutpfeile, Taumeln */
+  readonly soarerStats = { darts: 0, dartHits: 0, tumbles: 0, dives: 0, grabs: 0 };
+  /** Zahl der erschienenen Segler (Messung) */
+  soarerSpawned = 0;
+  private soarerCtx!: SoarerCtx;
   /** M4 5: abgefangene Bomben, Salven-Treffer je Sockel (Debug state().hail) */
   readonly hailBombs: number[] = [];
   readonly hailHits: number[] = [];
@@ -169,6 +187,7 @@ export class CombatSim {
     for (let i = 0; i < C.maxEnemyShots; i++) this.bolts.push({ alive: false, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, life: 0, damage: 0, serial: 0, wave: 0 });
     for (let i = 0; i < C.maxBombs; i++) this.bombs.push({ alive: false, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, age: 0, damage: 0, serial: 0, fallTime: 0, wave: 0 });
     for (let i = 0; i < TUNING.storm.gust.embers.pool; i++) this.embers.push({ alive: false, x: 0, y: 0, z: 0, tx: 0, ty: 0, tz: 0, t: 0, time: 0, wave: 0 });
+    for (let i = 0; i < TUNING.render.ember.dartPool; i++) this.darts.push({ alive: false, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, t: 0, time: 0, damage: 0, wave: 0, serial: 0 });
     for (let i = 0; i < C.hail.maxShells; i++) this.hailShells.push({ alive: false, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, fuse: 0, socket: -1, serial: 0 });
     for (let i = 0; i < sim.sockets.length; i++) { this.hailBombs.push(0); this.hailHits.push(0); this.heights.push(0); this.rodSpots.push({ x: 0, z: 0, r: 0 }); }
     // M7 4.3: Blitz-Zielwahl und -Einschlag liefert der Kampf (Sturm plant nur die Zeit)
@@ -189,6 +208,73 @@ export class CombatSim {
       dropBomb: (e) => this.dropBomb(e),
       escaped: (e) => this.escape(e),
     };
+    this.soarerCtx = {
+      get ember() { return self.sim.ember; },
+      get base() { return self.world.heartBase; },
+      get heartTop() { return self.world.heartBase + TUNING.heart.height; },
+      groundAt: (x, z) => this.world.groundAt(x, z),
+      pickTarget: (e) => this.pickSoarerTarget(e),
+      targetGeo: (id, out) => this.targetGeo(id, out),
+      get cores() { return self.cores; },
+      dropDart: (e, tx, ty, tz) => this.dropDart(e, tx, ty, tz),
+      escaped: (e) => this.escape(e),
+    };
+  }
+
+  /** M9 7.2: Schritt eines Seglers (KI in soarer.ts) mit Ereignissen beim Zustandswechsel */
+  private stepSoarerOne(e: Enemy, h: number) {
+    const st0 = e.state, tu0 = e.tumble;
+    stepSoarer(e, h, this.soarerCtx);
+    if (e.state === 'dive' && st0 !== 'dive') { this.soarerStats.dives++; this.events.push({ kind: 'soarerDive', id: e.id, x: e.x, y: e.y, z: e.z, core: e.core >= 0 }); }
+    if (e.tumble > tu0) { this.soarerStats.tumbles++; this.events.push({ kind: 'soarerTumble', id: e.id, x: e.x, y: e.y, z: e.z }); }
+    if (e.state === 'carry' && st0 !== 'carry') { this.soarerStats.grabs++; this.events.push({ kind: 'coreGrabbed', id: e.id, core: e.core, x: e.x, y: e.y, z: e.z }); }
+  }
+
+  /** M9 7.2: Sturzziel eines Seglers – Steigschlot > Generator > Windrad > anderes Gebäude (je das nächste), nie Herzstein; −1 = keins */
+  pickSoarerTarget(e: { x: number; z: number }): number {
+    const order = TUNING.enemies.soarer.targetOrder;
+    let best = -1, bestRank = Infinity, bestD = Infinity;
+    for (const s of this.sim.sockets) {
+      if ((s.state !== 'ready' && s.state !== 'building') || !s.type) continue;
+      const k = order.indexOf(s.type), rank = k < 0 ? order.length : k;
+      const d = Math.hypot(s.x - e.x, s.z - e.z);
+      if (rank < bestRank || (rank === bestRank && d < bestD)) { bestRank = rank; bestD = d; best = s.id; }
+    }
+    return best;
+  }
+
+  /** M9 7.2: Glutpfeil von der Lage des Seglers zum Zielpunkt (geradlinig, Flugzeit dartTime s) */
+  private dropDart(e: Enemy, tx: number, ty: number, tz: number) {
+    const Q = TUNING.enemies.soarer;
+    const d = this.oldestOrFree(this.darts);
+    d.alive = true; d.x = e.x; d.y = e.y; d.z = e.z; d.t = 0; d.time = Q.dartTime;
+    d.vx = (tx - e.x) / Q.dartTime; d.vy = (ty - e.y) / Q.dartTime; d.vz = (tz - e.z) / Q.dartTime;
+    d.damage = Q.dartDamage * TUNING.mission.difficulty.enemyDamage;
+    d.wave = e.wave; d.serial = this.serial++;
+    this.soarerStats.darts++;
+    this.events.push({ kind: 'dartDropped', id: e.id, x: e.x, y: e.y, z: e.z });
+  }
+
+  /** Glutpfeile fliegen; Einschlag: Splitter an Gebäuden (Abstand zur Collider-Oberfläche ≤ dartSplash), Kuppeln dämpfen wie immer */
+  private stepDarts(h: number) {
+    const Q = TUNING.enemies.soarer, g = tmpGeo;
+    for (const d of this.darts) {
+      if (!d.alive) continue;
+      const dt = Math.min(h, d.time - d.t);
+      d.x += d.vx * dt; d.y += d.vy * dt; d.z += d.vz * dt;
+      d.t += h;
+      if (d.t < d.time - 1e-9) continue;
+      d.alive = false;
+      let hit = false;
+      for (const s of this.sim.sockets) {
+        if (!this.targetGeo(s.id, g)) continue;
+        if (distToCylinder(d.x, d.y, d.z, g) > Q.dartSplash) continue;
+        hit = true;
+        this.applyDamage({ kind: 'socket', id: s.id }, d.damage, 'dart');
+      }
+      if (hit) this.soarerStats.dartHits++;
+      this.events.push({ kind: 'dartImpact', x: d.x, y: d.y, z: d.z, hit });
+    }
   }
 
   // ---------- Abfragen ----------
@@ -250,6 +336,7 @@ export class CombatSim {
     for (const b of this.bolts) if (b.alive && b.wave === wave) n++;
     for (const b of this.bombs) if (b.alive && b.wave === wave) n++;
     for (const e of this.embers) if (e.alive && e.wave === wave) n++;
+    for (const d of this.darts) if (d.alive && d.wave === wave) n++;
     return n;
   }
 
@@ -293,8 +380,15 @@ export class CombatSim {
     e.groundMin = -Infinity;
     e.fireTimer = 0;
     e.bombsLeft = T.bomber.bombsTotal;
-    const v = type === 'bomber' ? T.bomber.speed : S.speed;
+    const v = type === 'bomber' ? T.bomber.speed : type === 'soarer' ? T.soarer.glide : S.speed;
     e.vx = Math.cos(e.yaw) * v; e.vz = Math.sin(e.yaw) * v;
+    if (type === 'soarer') {
+      // M9 7.2: Kipphöhe je Segler (Herzstein-Oberkante + tipAbove ± tipJitter), Gleitflug zur Säule
+      const Q = T.soarer;
+      this.soarerSpawned++;
+      e.tipY = this.heartTop + Q.tipAbove + this.rng.range(-Q.tipJitter, Q.tipJitter);
+      e.target = -1; e.col = -1; e.core = -1; e.vy = -Q.sink;
+    }
     return e.id;
   }
 
@@ -308,6 +402,7 @@ export class CombatSim {
     for (const s of this.shots) s.alive = false;
     for (const s of this.hailShells) s.alive = false;
     for (const e of this.embers) e.alive = false;
+    for (const d of this.darts) d.alive = false;
   }
 
   /** Treffer auf den Herzstein seit Beginn (Schaden nach Schild > 0), auch wenn er unten begrenzt wurde */
@@ -336,6 +431,8 @@ export class CombatSim {
     let n = 0;
     for (const e of this.enemies) {
       if (!e.alive || e.countedOut || e.carrierPart) continue;
+      // M9 R1: ein Segler im Sturz auf einen Kern gibt ihn auf; ein tragender behält seinen Kern (e.core) bis Entkommen/Abschuss
+      if (e.type === 'soarer' && e.state !== 'carry') e.core = -1;
       e.state = 'leave'; e.countedOut = true; n++;
     }
     return n;
@@ -343,6 +440,7 @@ export class CombatSim {
 
   private escape(e: Enemy) {
     e.alive = false;
+    if (e.type === 'soarer' && e.core >= 0) { this.cores?.lost(e.core); e.core = -1; }
     if (!e.countedOut) this.events.push({ kind: 'escaped', id: e.id, type: e.type, wave: e.wave });
   }
 
@@ -385,7 +483,9 @@ export class CombatSim {
     b.vx = vx; b.vy = 0; b.vz = vz; b.age = 0; b.wave = wave;
     b.damage = TUNING.enemies.bomb.damage * TUNING.mission.difficulty.enemyDamage * dmgMul;
     b.serial = this.serial++;
-    b.fallTime = Math.sqrt(Math.max(0, 2 * (b.y - this.world.heartBase) / TUNING.enemies.bomb.gravity));
+    // M9 4.2: über warmer Luft zeigt der Bombenkreis die längere Fallzeit
+    const gm = this.sim.ember.level > 0 ? this.sim.ember.bombGravMul(x, y - this.world.heartBase, z) : 1;
+    b.fallTime = Math.sqrt(Math.max(0, 2 * (b.y - this.world.heartBase) / (TUNING.enemies.bomb.gravity * gm)));
     this.events.push({ kind: 'bombDropped', x: b.x, y: b.y, z: b.z, fallTime: b.fallTime });
     return true;
   }
@@ -574,6 +674,8 @@ export class CombatSim {
 
   private kill(e: Enemy, source: ShotSource | 'debug' | 'script') {
     e.alive = false;
+    // M9 7.3: Segler mit Kern abgeschossen ⇒ der Kern sinkt an einem Ascheschirm ab
+    if (e.type === 'soarer' && e.core >= 0) { this.cores?.dropped(e.core, e.x, e.y, e.z); e.core = -1; }
     const loot = this.sim.credit(TUNING.enemies[e.type].loot);
     this.events.push({ kind: 'kill', id: e.id, type: e.type, x: e.x, y: e.y, z: e.z, source, loot, wave: e.wave });
   }
@@ -849,6 +951,7 @@ export class CombatSim {
         // M7 8.2: Teile des Sturmträgers bewegt carrier.ts
         if (e.carrierPart) continue;
         if (e.type === 'swarmer') stepSwarmer(e, h, this.ctx);
+        else if (e.type === 'soarer') this.stepSoarerOne(e, h);
         else stepBomber(e, h, this.ctx);
         if (e.alive && Math.hypot(e.x, e.z) > TUNING.enemies.despawnRange) this.escape(e);
       }
@@ -860,6 +963,7 @@ export class CombatSim {
     this.stepShots(h);
     this.stepHail(h);
     this.stepEmbers(h);
+    this.stepDarts(h);
     this.stepRods();
     // M5 QA F1: Untergrenze nach der Plünderung endet, sobald die Räuber fort und ihre Geschosse weg sind
     if (this.heartFloor > 0 && this.count(this.heartFloorWave) === 0 && this.projectiles(this.heartFloorWave) === 0) { this.heartFloor = 0; this.heartFloorWave = -1; }
@@ -901,6 +1005,8 @@ export class CombatSim {
     }
   }
 
+  /** M9 4.3: Bomben, die ein Steigstoß zurückgeworfen hat (Zähler) */
+  bombKicks = 0;
   private stepBombs(h: number) {
     const B = TUNING.enemies.bomb;
     const g = tmpGeo;
@@ -908,7 +1014,12 @@ export class CombatSim {
     const gb = this.sim.storm.bombAccel * h;
     for (const b of this.bombs) {
       if (!b.alive) continue;
-      b.vy -= B.gravity * h;
+      // M9 4.2: über warmer Luft (innerhalb des Säulenrands) fällt die Bombe langsamer – nur im Glutriff (Stufe ≥ 1, sonst bitgleich)
+      if (this.sim.ember.level > 0) {
+        // M9 4.3: Steigstoß setzt ein – die Glut wirft die Bombe zurück (+bombKick m/s, einmal je Stoß)
+        if (this.sim.ember.kicked(b.x, b.y - this.world.heartBase, b.z)) { b.vy += TUNING.ember.pulse.bombKick; this.bombKicks++; }
+        b.vy -= B.gravity * this.sim.ember.bombGravMul(b.x, b.y - this.world.heartBase, b.z) * h;
+      } else b.vy -= B.gravity * h;
       if (gb > 0) { b.vx += this.sim.storm.ux * gb; b.vz += this.sim.storm.uz * gb; }
       const ax = b.x, ay = b.y, az = b.z;
       b.x += b.vx * h; b.y += b.vy * h; b.z += b.vz * h;
@@ -974,8 +1085,13 @@ export class CombatSim {
 }
 
 /** M7 8.2: Trefferkugel eines Gegners (Teile des Sturmträgers je Teil) */
-export function enemyHitRadius(e: Pick<Enemy, 'type' | 'carrierPart'>): number {
-  return e.carrierPart ? TUNING.enemies.carrier.parts[e.carrierPart].r : TUNING.enemies[e.type].hitRadius;
+export function enemyHitRadius(e: Pick<Enemy, 'type' | 'carrierPart' | 'tumble' | 'state'>): number {
+  if (e.carrierPart) return TUNING.enemies.carrier.parts[e.carrierPart].r;
+  // M9 V10: Sturz in Pfeilform – angelegte Schwinge
+  if (e.type === 'soarer' && e.state === 'dive') return TUNING.enemies.soarer.hitRadius * TUNING.enemies.soarer.diveHitMul;
+  // M9 7.2: taumelnder Segler – Trefferkugel × tumbleHitMul
+  if (e.type === 'soarer' && e.tumble > 0) return TUNING.enemies.soarer.hitRadius * TUNING.ember.pulse.tumbleHitMul;
+  return TUNING.enemies[e.type].hitRadius;
 }
 
 const leadTmp = { x: 0, y: 0, z: 0, t: 0 };

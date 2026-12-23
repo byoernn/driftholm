@@ -32,6 +32,9 @@ async function rects(page: Page, eta: string) {
   return page.evaluate((eta) => {
     const pe = document.querySelector('#prio .peta') as HTMLElement;
     pe.textContent = eta;
+    // M9 Q6: Kontextknopf (Touch) mit „Klappe“ am Steigschlot – darf die Warnzeile nicht überdecken
+    const ib = document.querySelector('.tbtn-interact') as HTMLElement | null;
+    if (ib && document.body.classList.contains('touch-mode')) { ib.textContent = 'Klappe'; ib.style.display = ''; }
     // ungünstigster Fall wie im QA-Bild: Energie fließt ab (Kreis-Symbol vor der Bilanz, zweistellig negativ)
     const flow = document.getElementById('energy-flow')!, net = document.getElementById('energy-net')!;
     flow.innerHTML = document.querySelector('#prio .pc .pi')?.innerHTML ?? '';
@@ -49,6 +52,7 @@ async function rects(page: Page, eta: string) {
       wave: text(document.getElementById('wave-line')), waveText: document.getElementById('wave-line')!.textContent,
       eta: text(pe), threat: one('#threat'), bar: one('#energy-barwrap'), net: one('#energy-net'), energy: one('#energy'),
       timeSwitch: one('.time-switch'), heart: one('#heart-medal'), prio: many('#prio .pc'), belt: one('#belt'), pause: one('.tbtn-pause'),
+      ctxBtn: one('.tbtn-interact'),
     };
   }, eta);
 }
@@ -72,7 +76,9 @@ async function check(page: Page, label: string) {
       ['Warnzeile', r.eta, 'Herz', r.heart], ['Warnzeile', r.eta, 'Gürtel', r.belt], ['Wellenzeile', r.wave, 'Gürtel', r.belt], ['Warnzeile', r.eta, 'Pause', r.pause],
       ['Wellenzeile', r.wave, 'Pause', r.pause], ['Bedrohungs-Leiste', r.threat, 'Zeitschalter', r.timeSwitch], ['Bedrohungs-Leiste', r.threat, 'Herz', r.heart],
       ['Bedrohungs-Leiste', r.threat, 'Pause', r.pause], ['Bedrohungs-Leiste', r.threat, 'Gürtel', r.belt],
+      ['Warnzeile', r.eta, 'Kontextknopf', r.ctxBtn], ['Wellenzeile', r.wave, 'Kontextknopf', r.ctxBtn], ['Bedrohungs-Leiste', r.threat, 'Kontextknopf', r.ctxBtn],
     ];
+    for (const p of r.prio) pairs.push(['Kontextknopf', r.ctxBtn, `Vorrang ${p.id}`, p]);
     for (const p of r.prio) pairs.push(['Bedrohungs-Leiste', r.threat, `Vorrang ${p.id}`, p]);
     for (const p of r.prio) pairs.push(['Warnzeile', r.eta, `Vorrang ${p.id}`, p], ['Wellenzeile', r.wave, `Vorrang ${p.id}`, p]);
     for (const [an, a, bn, b] of pairs) if (a && b) expect(overlap(a, b), `${label} (${eta}): ${an} überlappt ${bn} ${JSON.stringify([a, b])}`).toBe(false);

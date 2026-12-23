@@ -32,12 +32,21 @@ const DIRT = new THREE.Color('#9a7448');
 const ROCK_A = new THREE.Color('#8a6f5c');
 const ROCK_B = new THREE.Color('#5e4a40');
 const ROCK_C = new THREE.Color('#b08a68');
+// M9 12.2: Glutfels (Glutriff) – Asche oben (grau-ocker), Basalt unten mit warmen Glutadern
+const ASH_A = new THREE.Color('#8f857a');
+const ASH_B = new THREE.Color('#a89a86');
+const ASH_RIM = new THREE.Color('#4a4244');
+const BASALT_A = new THREE.Color('#4a4446');
+const BASALT_B = new THREE.Color('#2c2729');
+const BASALT_VEIN = new THREE.Color('#a0482a');
 
 /**
  * Prozedurale schwebende Insel: welliges Plateau oben, zerklüfteter Felskegel unten.
  * Flat Shading + Vertex-Farben für einen handgemachten, stilisierten Look.
  */
-export function createIsland(seed: number, radius: number, opts: { plateau?: number; depth?: number; notches?: readonly { deg: number; halfDeg: number }[] } = {}): IslandData {
+export function createIsland(seed: number, radius: number, opts: { plateau?: number; depth?: number; notches?: readonly { deg: number; halfDeg: number }[]; glut?: boolean } = {}): IslandData {
+  const glut = !!opts.glut;
+  const GA = glut ? ASH_A : GRASS_A, GB = glut ? ASH_B : GRASS_B, GD = glut ? ASH_RIM : DIRT;
   const noise = makeNoise2D(seed);
   const r = rng(seed + 7);
   const plateau = opts.plateau ?? 1.4;
@@ -58,7 +67,7 @@ export function createIsland(seed: number, radius: number, opts: { plateau?: num
   const c = new THREE.Color();
 
   // Oberseite: Ringe von innen nach außen
-  pos.push(0, heightAt(0, 0), 0); col.push(GRASS_A.r, GRASS_A.g, GRASS_A.b);
+  pos.push(0, heightAt(0, 0), 0); col.push(GA.r, GA.g, GA.b);
   for (let i = 1; i <= rings; i++) {
     for (let j = 0; j < segs; j++) {
       const a = (j / segs) * Math.PI * 2;
@@ -67,8 +76,8 @@ export function createIsland(seed: number, radius: number, opts: { plateau?: num
       const y = i === rings ? ISLAND_RIM_Y : heightAt(x, z);
       pos.push(x, y, z);
       const t = fbm(noise, x * 0.15 + 50, z * 0.15, 2);
-      c.copy(GRASS_A).lerp(GRASS_B, t);
-      if (i >= rings - 1) c.lerp(DIRT, i === rings ? 0.85 : 0.35);
+      c.copy(GA).lerp(GB, t);
+      if (i >= rings - 1) c.lerp(GD, i === rings ? 0.85 : 0.35);
       col.push(c.r, c.g, c.b);
     }
   }
@@ -106,7 +115,11 @@ export function createIsland(seed: number, radius: number, opts: { plateau?: num
       const y = -depth * t - (r() * 0.6) * depth * 0.08;
       pos.push(Math.cos(a) * rr, y, Math.sin(a) * rr);
       const band = (Math.sin(y * 1.6) * 0.5 + 0.5);
-      c.copy(ROCK_A).lerp(ROCK_C, band * 0.6).lerp(ROCK_B, t * 0.8);
+      if (glut) {
+        // Basalt, dunkler nach unten; schmale Glutadern in einzelnen Fugen
+        c.copy(BASALT_A).lerp(BASALT_B, t * 0.9);
+        if (band > 0.93 && (j + L) % 3 === 0) c.lerp(BASALT_VEIN, 0.75);
+      } else c.copy(ROCK_A).lerp(ROCK_C, band * 0.6).lerp(ROCK_B, t * 0.8);
       col.push(c.r, c.g, c.b);
     }
     for (let j = 0; j < segs; j++) {
@@ -157,8 +170,8 @@ export function createIsland(seed: number, radius: number, opts: { plateau?: num
   };
 
   const data: IslandData = { group, colliderVertices, colliderIndices, rockVertices, rockIndices, heightAt, edge, radius, rimReach };
-  // M8 ?art=neu: neue Darstellung, gleiche Collider-Daten
-  artHooks.island?.(data, seed);
+  // M8 ?art=neu: neue Darstellung, gleiche Collider-Daten (M9: Glutfels mit eigenen Werkstoffen)
+  artHooks.island?.(data, seed, glut ? { glut: true } : undefined);
   return data;
 }
 

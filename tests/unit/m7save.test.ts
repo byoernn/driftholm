@@ -59,7 +59,7 @@ describe('M7 V14/A7: Sturm-Plan', () => {
 
 describe('M7 Speicher v6', () => {
   it('Version 6; rund: Plan beider Blätter, cargoSeen, Kampagne, Wegpunkt auf Blatt 2', () => {
-    expect(TUNING.save.version).toBe(6);
+    expect(TUNING.save.version).toBe(7); // M9: Version 7 (v6-Inhalt unverändert)
     const sim = wonSim(['m1', 'm2', 'm3']);
     sim.voyage.setSeed(4242);
     sim.voyage.node = 'E'; sim.voyage.visited.push('B', 'D', 'E');
@@ -69,13 +69,13 @@ describe('M7 Speicher v6', () => {
     sim.voyage.cargoSeen = 2;
     sim.campaign.stats.kills = 17;
     const d = json(serialize(sim, 0));
-    expect(d.version).toBe(6);
+    expect(d.version).toBe(7);
     const { ok, f } = load(d);
     expect(ok).toBe(true);
     expect(f.voyage.node).toBe('F');
     expect(f.voyage.plan).toEqual(voyagePlan(4242));
     expect(f.voyage.cargoSeen).toBe(2);
-    expect(f.campaign).toEqual({ done: false, doneAt: 0, epilogSeen: false, stats: { kills: 17, relics: 0 } });
+    expect(f.campaign).toMatchObject({ done: false, doneAt: 0, epilogSeen: false, stats: { kills: 17, relics: 0 } });
     expect(sheetUnlocked('storm', f.missionsWon)).toBe(true);
     // Sturmstufe ist abgeleitet (nicht gespeichert): an F wieder 1
     steps(f, 1);

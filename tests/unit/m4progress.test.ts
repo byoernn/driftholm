@@ -356,7 +356,7 @@ describe('M4 Speicherstand v4 (G41–G43)', () => {
     a.build(2, 'vault', 'crystal', { free: true, instant: true });
     for (const k of ['generator:crystal', 'turret:crystal', 'pylon:crystal', 'windmill:glut'] as const) a.belt.add(k, 1);
     expect(a.belt.canAdd('hailTower:glut')).toBe(false);
-    const sp = TUNING.relics.spawns.find((q) => q.id === 'N2')!;
+    const sp = TUNING.relics.spawns.find((q) => q.id === 'N2')! as { id: string; building: 'turret'; variant: 'glut' };
     a.spawns = [{ id: sp.id, x: 40, y: 2, z: 0, type: sp.building, variant: sp.variant }];
     expect(a.belt.canAdd(`${sp.building}:${sp.variant}`)).toBe(false);
     expect(a.collect(sp.id, sp.building, sp.variant)).toBe('ok');

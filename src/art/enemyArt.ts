@@ -240,6 +240,53 @@ function bomberGlow() {
   return g.finish('feind:bomber-glimmen');
 }
 
+// ---------------------------------------------------------------------------------------------------------------
+// M9 12.4 Aschesegler – „Fächerschwinge“: kein Antrieb, breite gespannte Schwinge (Spannweite 7 m) aus türkiser Segelhaut auf
+// gebogenen Schieferspanten, kurzer Kielrumpf mit Pfeilspitze, Fächerschwanz. Unter dem Kiel der Glutpfeil-Köcher (warm).
+// Im Sturz legt er die Schwinge an (Instanz-Skala quer, combatView) – Silhouette Pfeil statt Fächer.
+// ---------------------------------------------------------------------------------------------------------------
+const SOA = { skin: '#3f8f92', skinDark: '#2b5f68', spar: '#4a5468' };
+function soarerBody() {
+  const k = new Kit(77);
+  // Q7 Lesbarkeit: dickerer Kielrumpf (von der Seite kein Strich) und Rückenfinne aus dunkler Segelhaut als Seitenprofil
+  spindle(k, [[0, -1.5], [0.22, -1.15], [0.42, -0.4], [0.46, 0.3], [0.3, 1.0], [0, 1.6]], { sides: 6, squash: 0.85 });
+  rib(k, -0.1, 0.46, { sides: 6, squash: 0.85, w: 0.12, t: 0.05 });
+  membrane(k, [[-1.3, 0.25, 0], [0.3, 0.3, 0], [-0.3, 1.05, 0], [-1.1, 0.85, 0]], { tint: SOA.skinDark });
+  spike(k, [0.3, 0.3, 0], [-0.3, 1.05, 0], 0.05, { sides: 3, tint: SOA.spar });
+  for (const s of [-1, 1]) {
+    // drei Spanten je Seite, nach hinten geschwungen, leicht nach oben (V-Stellung)
+    blade(k, [[0.4, 0.05, s * 0.2], [0.25, 0.25, s * 1.4], [-0.15, 0.42, s * 2.6], [-0.75, 0.55, s * 3.5]], [0.2, 0.17, 0.12, 0.03], { flat: 0.25, tint: SOA.spar });
+    blade(k, [[0.0, 0.05, s * 0.25], [-0.6, 0.2, s * 1.3], [-1.25, 0.32, s * 2.3]], [0.16, 0.12, 0.03], { flat: 0.25, tint: SOA.spar });
+    blade(k, [[-0.5, 0.03, s * 0.2], [-1.25, 0.1, s * 0.9], [-1.75, 0.15, s * 1.3]], [0.13, 0.1, 0.03], { flat: 0.25, tint: SOA.spar });
+    // Segelhaut zwischen den Spanten (Fächer vom Rumpf aus)
+    membrane(k, [[-0.2, 0.05, s * 0.22], [0.4, 0.05, s * 0.2], [0.25, 0.25, s * 1.4], [-0.15, 0.42, s * 2.6], [-0.75, 0.55, s * 3.5], [-1.25, 0.32, s * 2.3], [-1.75, 0.15, s * 1.3], [-1.6, 0.03, s * 0.3]], { tint: SOA.skin });
+  }
+  // Fächerschwanz
+  membrane(k, [[-1.3, 0.05, 0], [-1.4, 0.05, 0.25], [-2.3, 0.12, 0.6], [-2.5, 0.12, 0], [-2.3, 0.12, -0.6], [-1.4, 0.05, -0.25]], { tint: SOA.skinDark });
+  spike(k, [-1.4, 0, 0], [-2.5, 0.08, 0], 0.08, { sides: 3 });
+  // Köcher unter dem Kiel
+  spike(k, [0.4, -0.25, 0], [-0.6, -0.42, 0], 0.13, { sides: 5, tint: FOE.slateDark });
+  return finishFoe(k, 'feind:segler');
+}
+function soarerGlow() {
+  const g = new GlowParts();
+  g.eye([1.55, 0.04, 0], 0.24, FOE.white, [1.4, 0.8, 1]);
+  for (const s of [-1, 1]) {
+    // Leuchtnaht an der Schwingen-Vorderkante (türkis über Instanzfarbe) – Q7: kräftiger (helle Kante auch von weitem)
+    g.seam([0.4, 0.1, s * 0.3], [0.25, 0.3, s * 1.4], 0.08);
+    g.seam([0.25, 0.3, s * 1.4], [-0.15, 0.47, s * 2.6], 0.07);
+    g.seam([-0.15, 0.47, s * 2.6], [-0.75, 0.6, s * 3.45], 0.055);
+    // Q7: Leuchtnaht an der Rumpfflanke – von der Seite lesbar (Instanzfarbe wie die Kanten)
+    g.seam([0.95, 0.08, s * 0.3], [-0.9, 0.1, s * 0.36], 0.06);
+  }
+  // Q7: helle Kante der Rückenfinne
+  g.seam([0.3, 0.32, 0], [-0.3, 1.08, 0], 0.06);
+  g.seam([-0.3, 1.08, 0], [-1.1, 0.88, 0], 0.05);
+  // glimmende Pfeilspitzen im Köcher (warm, feste Vertexfarbe)
+  g.eye([-0.6, -0.44, 0], 0.12, '#ffb35c');
+  return g.finish('feind:segler-glimmen');
+}
+
 export interface FoeSet { body: THREE.BufferGeometry; glow: THREE.BufferGeometry }
 let stormMat: { material: THREE.MeshStandardNodeMaterial; storm: { value: THREE.Color } } | null = null;
 /** M7 4.4 Sturm-Glanz: eigenes Material (der Atlas-Speicher teilt Materialien nach Parametern), Glanz als Uniform zum Randglanz
@@ -257,8 +304,12 @@ export function enemyArt() {
   return {
     swarmer: { body: swarmerBody(), glow: swarmerGlow() } as FoeSet,
     bomber: { body: bomberBody(), glow: bomberGlow() } as FoeSet,
+    /** M9 Stufe 3: Aschesegler */
+    soarer: { body: soarerBody(), glow: soarerGlow() } as FoeSet,
     /** Runde 11: Bombe aus dem Bausatz (beleuchtet statt einfarbig flach) */
     bomb: bombArt(),
+    /** Bombe: Grund-Material ohne Sturm-Glanz (der Glanz färbt nur die Rümpfe, Review 2 M7) */
+    bombMaterial: foeMaterial(),
     material,
     /** Sturm-Glanz setzen (Farbe × Stärke; 0 = aus) – nur Uniform, keine Neuübersetzung des Shaders */
     setStormRim: (c: THREE.Color, k: number) => { storm.value.copy(c).multiplyScalar(k); },

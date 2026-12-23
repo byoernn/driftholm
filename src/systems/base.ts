@@ -7,7 +7,9 @@ import { Progress, kniffCost, kniffTime, recordFindIn } from './progress';
 import { Vault } from './vault';
 import { Voyage, legDef, voyageRegion } from './voyage';
 import { Storm, stormWind, type StormContext } from './storm';
-import { allowedOnSocket, atMaxCount, buildingStats, relicKey, rodMaxCharges, typeCount, type BuildingType, type RelicKey, type Variant } from './types';
+import { Ember, emberWind, isVentMission, m6WindMean, newVentSlots, VENT_SLOTS, type EmberContext } from './ember';
+import type { CoreData } from './cores';
+import { allowedOnSocket, atMaxCount, buildingStats, relicKey, rodMaxCharges, typeCount, ventFullOutput, type BuildingType, type RelicKey, type Variant } from './types';
 
 /**
  * Aufbau-Simulation (M2): Sockel, Bauzustände, Energie, Gürtel, abgelegte Relikte, Reparatur, Relikt-Rückkehr.
@@ -52,6 +54,9 @@ export interface SocketSim {
   spin: number;
   /** M7 5.3: Blitzfänger – gespeicherte Ladungen (0 … rodMaxCharges) */
   charges: number;
+  /** M9 6.3: Steigschlot – Klappe offen (Spieler) und Stellung 0 (zu) … 1 (offen), läuft in toggleTime s nach */
+  open: boolean;
+  flap: number;
 }
 
 /** Missionsphasen (M3 4.1). */
@@ -84,10 +89,12 @@ export interface MissionData {
   lantern?: LanternData | null;
   /** M7 8.3: Sturmträger-Stand ab Phase 3 (Checkpoint „Stand beim Unterschreiten“); fehlt = frisch beim Angriff der Welle 2 */
   carrier?: CarrierData | null;
+  /** M9 7.3: Glutkerne der Mission 7 (geborgen, Nachwachsen, Schlusswelle) */
+  cores?: CoreData | null;
 }
 export interface LanternData { sparks: number; auto: number; finalDue: boolean; final: boolean }
 
-export interface SideWave { kind: 'ambush'; dirOffset: number; reward: string; prev: MissionPhase; /** Etappe 3: Härte nach Streckenfortschritt (fehlt = travel.ambush.hpMul) */ hpMul?: number }
+export interface SideWave { kind: 'ambush'; dirOffset: number; reward: string; prev: MissionPhase; /** Etappe 3: Härte nach Streckenfortschritt (fehlt = travel.ambush.hpMul) */ hpMul?: number; /** M9 7.2: Aschesegler-Gruppe (Hinterhalt K–L ab Sieg in Mission 7) */ soarers?: number }
 
 /** Gleiter-Zustand im Speicherstand (M3 6/10) – die Flug-Logik liefert ein eigenes Arbeitspaket. */
 export interface GliderData {
@@ -162,6 +169,8 @@ export function freshMission(): MissionData {
 export type SimEvent =
   | { kind: 'buildStart'; socket: number; type: BuildingType; variant: Variant }
   | { kind: 'buildDone'; socket: number; type: BuildingType; variant: Variant }
+  /** M9 6.3: Klappe des Steigschlots umgeschaltet */
+  | { kind: 'ventFlap'; socket: number; open: boolean }
   | { kind: 'demolishStart'; socket: number; type: BuildingType; variant: Variant }
   | { kind: 'demolishDone'; socket: number; type: BuildingType; variant: Variant; refund: number; relicBack: boolean }
   | { kind: 'cancel'; socket: number; type: BuildingType; variant: Variant; refund: number }
@@ -201,6 +210,18 @@ export type SimEvent =
   | { kind: 'vaultSpilled'; socket: number; n: number }
   | { kind: 'stored'; key: RelicKey }
   | { kind: 'unstored'; key: RelicKey };
+
+/**
+ * M9 15.1: Kapitel 2 (Glutriff). unlocked = Blatt 3 frei (Sieg M5), titleSeen = Kapitel-Tafel gezeigt, pulseSeen = Randknoten I hat
+ * einmal pulsiert, notice = Toast „Hinter dem Sturmauge glimmt ein Weg“ steht aus (Migration v6). done/epilogSeen/stats ab Stufe 5.
+ */
+export interface Chapter2Data {
+  unlocked: boolean; done: boolean; doneAt: number; epilogSeen: boolean; titleSeen: boolean; pulseSeen: boolean; notice: boolean;
+  stats: { kills: number; soarers: number; clampsFreed: number };
+}
+export interface CampaignData { done: boolean; doneAt: number; epilogSeen: boolean; stats: { kills: number; relics: number }; chapter2: Chapter2Data }
+export const freshChapter2 = (): Chapter2Data => ({ unlocked: false, done: false, doneAt: 0, epilogSeen: false, titleSeen: false, pulseSeen: false, notice: false, stats: { kills: 0, soarers: 0, clampsFreed: 0 } });
+export const freshCampaignData = (): CampaignData => ({ done: false, doneAt: 0, epilogSeen: false, stats: { kills: 0, relics: 0 }, chapter2: freshChapter2() });
 
 export interface CrystalReturn { key: RelicKey; remaining: number; socket: number }
 
@@ -264,17 +285,26 @@ export class BaseSim {
   readonly voyage = new Voyage();
   /** M7 4: Sturm (Stufe, Böen) – abgeleitet, nicht gespeichert; Schritt in endStep */
   readonly storm = new Storm();
+  /** M9 4: Glut (Glutstufe, Riffsäulen, Flaute) */
+  readonly ember = new Ember();
+  /** M9 5.1: Steigfund-Säule (vom Spiel/Harness je Schritt gesetzt) */
+  readonly emberCtx: EmberContext = { fighting: false, final: false, extra: { on: false, x: 0, z: 0 }, vents: newVentSlots(), seed: 0, wave: 0 };
   /** Debug setStorm: wiederverwendeter Kontext (keine Allokation je Schritt) */
   private readonly stormCtx: StormContext = { region: 'cloud', fighting: false, legLevel: 0, gustMul: 1, place: '', wave: 0, seed: 0, cell: false, damageMul: 1, firstGround: 0, strikeOk: false };
   /** M4 8.3: gewonnene Missionen und Missions-Startstand (vollständiger Stand ohne missionStart/checkpoint) */
   missionsWon: string[] = [];
   missionStart: Record<string, unknown> | null = null;
   /** M7 9: Kampagnenstand (gespeichert; der Epilog folgt in Stufe 4) */
-  campaign: { done: boolean; doneAt: number; epilogSeen: boolean; stats: { kills: number; relics: number } } = { done: false, doneAt: 0, epilogSeen: false, stats: { kills: 0, relics: 0 } };
+  campaign: CampaignData = freshCampaignData();
   /** Debug setReserve({ max, regenPerSec }): überschreibt die abgeleiteten Werte (nicht gespeichert) */
   reserveOverride: { max: number | null; regen: number | null } = { max: null, regen: null };
   /** Zeitreserve (M4 6): Kapazität (s) und Aufladerate (s/s) – abgeleitet aus den Kniffen */
-  get reserveMax(): number { return this.reserveOverride.max ?? this.progress.reserveMax; }
+  /** M9 7.3: Zeitreserve-Kapazität + coreReserveCap s je geborgenem Kern, nur solange Mission 7 läuft (nicht dauerhaft) */
+  get reserveMax(): number {
+    const m = this.mission, c = m.cores;
+    const bonus = m.id === 'm7' && c && m.phase !== 'won' ? c.got.length * TUNING.missions.m7.coreReserveCap : 0;
+    return (this.reserveOverride.max ?? this.progress.reserveMax) + bonus;
+  }
   set reserveMax(v: number) { this.reserveOverride.max = v; }
   get reserveRegen(): number { return this.reserveOverride.regen ?? this.progress.reserveRegen; }
   set reserveRegen(v: number) { this.reserveOverride.regen = v; }
@@ -369,7 +399,7 @@ export class BaseSim {
     this.sockets = TUNING.build.sockets.map((s) => ({
       id: s.id, x: s.x, z: s.z, state: 'empty' as SocketState, type: null, variant: null,
       progress: 0, drawn: 0, hp: 0, repairing: false, on: false, powered: false, free: false, waiting: false, stalled: false, auto: true, siteDamage: 0,
-      repairAuto: false, held: false, supply: 1, spin: 1, charges: 0,
+      repairAuto: false, held: false, supply: 1, spin: 1, charges: 0, open: false, flap: 0,
     }));
     for (const s of TUNING.build.sockets) {
       if (s.prebuilt) this.finishBuild(this.sockets[s.id], s.prebuilt as BuildingType, 'crystal', false, false);
@@ -378,8 +408,9 @@ export class BaseSim {
     this.progress.reset();
     this.vault.reset();
     this.voyage.reset();
-    this.campaign = { done: false, doneAt: 0, epilogSeen: false, stats: { kills: 0, relics: 0 } };
+    this.campaign = freshCampaignData();
     this.storm.reset();
+    this.ember.reset();
     this.missionsWon = [];
     this.missionStart = null;
     this.reserveOverride = { max: null, regen: null };
@@ -648,7 +679,12 @@ export class BaseSim {
   }
 
   /** M7 4.1: im Sturmgürtel weht es stärker (storm.windMean); sonst unverändert */
-  get wind(): number { return this.windOverride ?? (this.storm.region === 'storm' ? stormWind(this.time) : windAt(this.time)); }
+  get wind(): number {
+    if (this.windOverride !== null) return this.windOverride;
+    // M9 4.5: Flaute im Glutriff
+    if (this.ember.region === 'ember') return emberWind(this.time, this.emberCtx.windMean);
+    return this.storm.region === 'storm' ? stormWind(this.time) : windAt(this.time);
+  }
 
   get capacity(): number {
     let c: number = TUNING.energy.baseCapacity;
@@ -945,6 +981,41 @@ export class BaseSim {
     this.storm.step(h, c);
   }
 
+  /**
+   * M9 6.2: Erzeugung eines fertigen Steigschlots (E/s): im Glutriff output × (closedMul … 1 nach Klappen-Stellung), außerhalb
+   * outsideOutput (Glut × ventOutputMul, keine Säule).
+   */
+  ventOutput(s: SocketSim): number {
+    const V = TUNING.build.buildings.vent, glut = s.variant === 'glut' ? TUNING.build.glut.ventOutputMul : 1;
+    if (this.ember.region !== 'ember') return V.outsideOutput * glut;
+    return ventFullOutput(s.variant!) * (V.closedMul + (1 - V.closedMul) * s.flap);
+  }
+
+  /** M9 4.1: Glut-Schritt – Region aus der Reise, Kampf = Vorwarnung/Angriff (Mission oder Hinterhalt) */
+  stepEmber(h: number) {
+    const c = this.emberCtx, m = this.mission;
+    c.fighting = m.phase === 'warning' || m.phase === 'attack';
+    // M9 6.4: Schlotfeuer – Flaute je Welle, Schlusswelle Glutstufe 3 (nicht im Hinterhalt)
+    const m6 = isVentMission(m.id) && !m.side && m.phase !== 'won';
+    c.final = (m6 && c.fighting && m.wavesDone >= TUNING.missions.m6.finalWave) || (m.id === 'm7' && !m.side && c.fighting && !!m.cores?.final);
+    c.windMean = m6 ? m6WindMean(m.wavesDone) : undefined;
+    c.seed = this.voyage.seed;
+    c.wave = m.side ? TUNING.travel.ambush.wave : m.wavesDone;
+    // M9 6.2/6.3: Schlote der Heimatinsel – Klappe läuft nach, Säule und Glocke nur im Glutriff (Stufe ≥ 1)
+    const V = TUNING.build.buildings.vent, G = TUNING.build.glut;
+    let k = 0;
+    for (const s of this.sockets) {
+      if (s.state !== 'ready' || s.type !== 'vent') continue;
+      s.flap = s.open ? Math.min(1, s.flap + h / V.toggleTime) : Math.max(0, s.flap - h / V.toggleTime);
+      if (k >= VENT_SLOTS) continue;
+      const vs = c.vents![k++], mul = s.variant === 'glut' ? G.pylonRadiusMul : 1;
+      vs.on = true; vs.x = s.x; vs.z = s.z; vs.core = V.column.core * mul; vs.outer = V.column.outer * mul; vs.bell = V.bell * mul; vs.str = s.flap;
+    }
+    for (; k < VENT_SLOTS; k++) c.vents![k].on = false;
+    this.ember.step(h, this.voyage, c);
+    this.ember.stepPulse(h, c);
+  }
+
   // ---------- M7 5: Blitzfänger ----------
 
   /** Fertige Blitzfänger (Sockel-IDs) – Schleife ohne Allokation über die Sockel ist dem Aufrufer überlassen */
@@ -977,6 +1048,7 @@ export class BaseSim {
       if (s.state !== 'ready') continue;
       if (s.type === 'windmill') inc += buildingStats('windmill', s.variant!).output * w * this.progress.windmillMul * this.storm.millMul;
       else if (s.type === 'generator') inc += buildingStats('generator', s.variant!).output + this.progress.generatorIncome;
+      else if (s.type === 'vent') inc += this.ventOutput(s);
     }
     return inc;
   }
@@ -1161,6 +1233,7 @@ export class BaseSim {
   /** Schritt 4 + 5: Bau und Reparatur (Kreis Wartung, automatische Aufträge im Kampf wartend), Abriss, Relikt-Rückkehr, Zeit, Bilanz, Kreise. */
   endStep(h: number) {
     this.stepStorm(h);
+    this.stepEmber(h);
     if (this.rodHold > 0) this.rodHold = Math.max(0, this.rodHold - h);
     if (this.chargeBind > 0) this.chargeBind = this.inCombat ? Math.max(0, this.chargeBind - h) : 0;
     // M5 5.4: Zugsegel senkt den Antriebs-Bedarf (exakt 1 ohne Ausbau)
@@ -1224,6 +1297,8 @@ export class BaseSim {
     const paid = want > 0 ? this.draw('maintenance', want) : 0;
     const ratio = want > 0 ? paid / want : 0;
     if (this.voyage.trip) { this.voyage.feed(driveWant * ratio, driveWant, h); this.voyage.step(h); }
+    // M9: Säulen-Lagen nach dem Fahrtschritt fortschreiben (gleicher Stand wie die Ankerinseln in diesem Schritt)
+    if (this.ember.count > 0 && this.voyage.trip) this.ember.step(h, this.voyage, this.emberCtx);
     if (this.heartRepairing) {
       const got = heartWant * ratio;
       this.heartWaiting = got < heartWant - EPS;
@@ -1587,6 +1662,20 @@ export class BaseSim {
     return buildingStats(type, variant).cost * TUNING.build.demolishRefund;
   }
 
+  /** M9 6.3: Klappe des Steigschlots umschalten (E tippen) – die Stellung läuft in toggleTime s nach. false = kein fertiger Schlot. */
+  toggleVent(id: number, open?: boolean): boolean {
+    const s = this.sockets[id];
+    if (!s || s.state !== 'ready' || s.type !== 'vent') return false;
+    const want = open ?? !s.open;
+    if (want === s.open) return true;
+    s.open = want;
+    this.ventToggles++;
+    this.events.push({ kind: 'ventFlap', socket: id, open: want });
+    return true;
+  }
+  /** Zähler: Klappen-Umschaltungen (Harness `vent.toggles`) */
+  ventToggles = 0;
+
   togglePylon(id: number): boolean {
     const s = this.sockets[id];
     if (!s || s.state !== 'ready' || s.type !== 'pylon') return false;
@@ -1764,6 +1853,8 @@ export class BaseSim {
     s.hp = Math.max(1, st.hp - s.siteDamage); s.siteDamage = 0;
     s.on = type === 'pylon'; s.powered = type === 'pylon'; s.repairAuto = false; s.held = false;
     s.supply = 1; s.spin = this.calmRules && !this.inCombat ? 0 : 1; s.charges = 0;
+    // M9 6.3: neuer Steigschlot steht offen; die Säule baut sich in toggleTime s auf
+    s.open = type === 'vent'; s.flap = 0;
     if (emit) this.events.push({ kind: 'buildDone', socket: s.id, type, variant });
   }
 
@@ -1798,7 +1889,7 @@ export class BaseSim {
   private clear(s: SocketSim) {
     s.state = 'empty'; s.type = null; s.variant = null; s.progress = 0; s.drawn = 0; s.hp = 0;
     s.repairing = false; s.on = false; s.powered = false; s.free = false; s.waiting = false; s.stalled = false; s.auto = true; s.siteDamage = 0;
-    s.repairAuto = false; s.held = false; s.supply = 1; s.spin = 1; s.charges = 0;
+    s.repairAuto = false; s.held = false; s.supply = 1; s.spin = 1; s.charges = 0; s.open = false; s.flap = 0;
   }
 
   /** Abriss im Gange sofort abschließen (beim Laden). */

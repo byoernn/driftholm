@@ -1,10 +1,13 @@
-import { TUNING, type KniffId, type MissionId, type WaveDef, type WaveReward } from '../config/tuning';
+import { TUNING, type KniffId, type MissionId, type WaveDef, type WaveGroupDef, type WaveReward } from '../config/tuning';
 import { DEG } from '../core/math';
 import type { BaseSim, LanternData, MissionData, MissionPhase, SideWave } from './base';
 import { parseRelicKey, type RelicKey } from './types';
 import type { CombatSim } from './combat';
 import type { EnemyType } from './enemies';
 import { Carrier, type CarrierEvent } from './carrier';
+import { Cores, freshCores, type CoreData, type CoreEvent } from './cores';
+import { coreSpots, CORE_NODE } from './ember';
+import { nodeDef } from './voyage';
 
 /**
  * Mission „Erste Wacht“ (M3 4): Phasen calm → warning → attack → … → won bzw. lost, Wellen-Gruppen mit Zeitversatz,
@@ -31,9 +34,12 @@ export type MissionEvent =
   /** Kap. 26.1 Nachtrag: Energiebilanz reicht absehbar nicht für die Schlusswelle (Hinweis, nennt keine Lösung) */
   | { kind: 'energyHint' }
   /** M7 8: Ereignis des Sturmträgers (Auftauchen, Phase 3, Teile, Luke, Teppich, Blitzruf, Absturz) */
-  | { kind: 'carrier'; e: CarrierEvent };
+  | { kind: 'carrier'; e: CarrierEvent }
+  /** M9 7.3: Ereignis der Glutkerne (geborgen, am Haken, geraubt, abgeworfen, verloren, nachgewachsen, alle beisammen) */
+  | { kind: 'core'; e: CoreEvent };
 
 interface PendingSpawn { t: number; type: EnemyType; x: number; y: number; z: number; lateral: number; yaw: number; group: number }
+const corePos = { x: 0, y: 0, z: 0 };
 
 /** Wellen von Mission 1 „Erste Wacht“ (M3 4.2) */
 export const WAVES: readonly WaveDef[] = TUNING.waves.list;
@@ -134,6 +140,34 @@ export function lanternFinal(waves: number): WaveDef {
   return finalCache;
 }
 
+export { isVentMission, m6WindMean } from './ember';
+
+/** M9 7.3: Hohe Kerne – Mission mit Glutkernen (Wellen bis need Kerne geborgen, dann Schlusswelle) */
+export const isCoreMission = (id: string) => id === 'm7';
+
+let m7Cache: WaveDef[] = [];
+/** Cache-Schlüssel ohne Zeichenkette (R6): Wellenzahl, Härte-Schritt, Liste, Schlusswelle, Härte der letzten Welle */
+const m7Key = { maxWaves: -1, step: NaN, list: null as readonly WaveDef[] | null, len: -1, lastHp: NaN as number | undefined, final: null as WaveDef | null };
+/**
+ * M9 7.3: Wellenliste der Hohen Kerne – W1–W3, danach Wiederholungen von W3 (Härte + repeatHpStep je weiterer) bis maxWaves, zuletzt
+ * die Schlusswelle (nur über den Index am Listenende; sonst liefert Mission.def sie über cores.final). Gecacht.
+ */
+export function coreWaves(): readonly WaveDef[] {
+  const M = TUNING.missions.m7;
+  const K = m7Key, lastHp = M.list[M.list.length - 1].hpMul;
+  if (K.maxWaves === M.maxWaves && K.step === M.repeatHpStep && K.list === M.list && K.len === M.list.length && K.lastHp === lastHp && K.final === M.final) return m7Cache;
+  const out: WaveDef[] = [];
+  const last = M.list[M.list.length - 1];
+  for (let i = 0; i < Math.max(M.list.length, M.maxWaves); i++) {
+    if (i < M.list.length) out.push(M.list[i]);
+    else out.push({ ...last, hpMul: (last.hpMul ?? 1) + (i - M.list.length + 1) * M.repeatHpStep });
+  }
+  out.push(M.final);
+  m7Cache = out;
+  K.maxWaves = M.maxWaves; K.step = M.repeatHpStep; K.list = M.list; K.len = M.list.length; K.lastHp = lastHp; K.final = M.final;
+  return out;
+}
+
 /** M7 8: Mission mit Sturmträger (Welle 2 = Sturmträger + Begleitung) */
 export const isCarrierMission = (id: string) => id === 'm5';
 /** Index der Sturmträger-Welle (0-basiert) */
@@ -141,7 +175,7 @@ export const CARRIER_WAVE = 1;
 
 /** M4 8: Wellenliste einer Mission */
 export function missionWaves(id: string): readonly WaveDef[] {
-  return id === 'm2' ? TUNING.missions.m2.list : id === 'm3' ? PASSAGE_WAVES : id === 'm4' ? lanternWaves() : id === 'm5' ? TUNING.missions.m5.list : WAVES;
+  return id === 'm2' ? TUNING.missions.m2.list : id === 'm3' ? PASSAGE_WAVES : id === 'm4' ? lanternWaves() : id === 'm5' ? TUNING.missions.m5.list : id === 'm6' ? TUNING.missions.m6.list : id === 'm7' ? coreWaves() : WAVES;
 }
 
 /** M7 7.2: frische Laterne (0 Funken) */
@@ -170,7 +204,7 @@ export function missionCalm(id: string, wavesDone: number): number {
   if (id === 'm3') { const M = TUNING.missions.m3; return Math.max(0, (M.list[0].at ?? 0) - M.warningTime); }
   // M7 8.3: Sturmträger carrierDelay s nach dem Ende der Vorhut (Ruhe + Vorwarnung)
   if (id === 'm5') return wavesDone === 0 ? TUNING.missions.m5.calmFirst * TUNING.mission.difficulty.calmMul : Math.max(0, TUNING.missions.m5.carrierDelay - TUNING.waves.warningTime);
-  const c = id === 'm2' ? TUNING.missions.m2 : id === 'm4' ? TUNING.missions.m4 : TUNING.waves;
+  const c = id === 'm2' ? TUNING.missions.m2 : id === 'm4' ? TUNING.missions.m4 : id === 'm6' ? TUNING.missions.m6 : id === 'm7' ? TUNING.missions.m7 : TUNING.waves;
   return (wavesDone === 0 ? c.calmFirst : c.calmBetween) * TUNING.mission.difficulty.calmMul;
 }
 /** Vorwarnung und Angriffs-Höchstdauer einer Mission (s) */
@@ -189,17 +223,20 @@ export function passageWarnAt(i: number, lastEnd: number): number {
 }
 
 /** M5 8.1: Wellendefinition des Hinterhalts (Richtungen + dirOffset, Belohnung +E und Relikt aus dem Ereignis-Seed) */
-export function ambushWave(side: Pick<SideWave, 'dirOffset' | 'reward' | 'hpMul'>): WaveDef {
+export function ambushWave(side: Pick<SideWave, 'dirOffset' | 'reward' | 'hpMul' | 'soarers'>): WaveDef {
   const A = TUNING.travel.ambush;
+  const groups: WaveGroupDef[] = A.groups.map((g) => ({ ...g, dir: (((g.dir + side.dirOffset) % 360) + 360) % 360 }));
+  // M9 7.2: Segler steigen von unten (nach soarerAt s, Richtung der Hauptgruppe)
+  if (side.soarers) groups.push({ t: A.soarerAt, dir: groups[0].dir, swarmers: 0, bombers: 0, soarers: side.soarers });
   return {
-    groups: A.groups.map((g) => ({ ...g, dir: (((g.dir + side.dirOffset) % 360) + 360) % 360 })),
+    groups,
     rewards: [...A.rewards, { kind: 'relic', key: side.reward }],
     hpMul: side.hpMul ?? A.hpMul,
   };
 }
 
 export function missionName(id: string): string {
-  return id === 'm2' ? TUNING.missions.m2.name : id === 'm3' ? TUNING.missions.m3.name : id === 'm4' ? TUNING.missions.m4.name : id === 'm5' ? TUNING.missions.m5.name : TUNING.missions.m1.name;
+  return id === 'm2' ? TUNING.missions.m2.name : id === 'm3' ? TUNING.missions.m3.name : id === 'm4' ? TUNING.missions.m4.name : id === 'm5' ? TUNING.missions.m5.name : id === 'm6' ? TUNING.missions.m6.name : id === 'm7' ? TUNING.missions.m7.name : TUNING.missions.m1.name;
 }
 
 /** Nächste Mission in der Folge oder null */
@@ -218,6 +255,13 @@ export class Mission {
   events: MissionEvent[] = [];
   /** M7 8: Sturmträger (läuft im Angriff der Sturmträger-Welle) */
   readonly carrier: Carrier;
+  /** M9 7.3: Glutkerne (Laufzeit; der gespeicherte Teil liegt in sim.mission.cores) */
+  readonly cores = new Cores();
+  /** Nadel-Spitzen setzt das Spiel aus der echten Ankerinsel (sonst Schätzung aus Ankerplatz und Nadelhöhe) */
+  coreSpotsFixed = false;
+  /** Segler der laufenden Welle schon mit der Vorwarnung erschienen (7.3) */
+  private earlySoarers = false;
+  private coresRef: CoreData | null = null;
 
   constructor(private sim: BaseSim, private combat: CombatSim) {
     this.carrier = new Carrier(sim, combat);
@@ -280,6 +324,8 @@ export class Mission {
     const d = this.sim.mission, w = this.waves;
     // M7 7.3: Schlusswelle der Gewitterwacht (nach dem Füllen der Laterne, unabhängig von der Wellenzahl)
     if (d.lantern?.final && isLanternMission(d.id)) return lanternFinal(d.wavesDone);
+    // M9 7.3: Schlusswelle der Hohen Kerne
+    if (d.cores?.final && isCoreMission(d.id)) return TUNING.missions.m7.final;
     if (d.passage && isPassageMission(d.id) && i === w.length - 1) {
       const t = d.passage.gateT ?? d.passage.time;
       if (!this.gateWave || this.gateWaveT !== t) { this.gateWave = passageGateWave(t); this.gateWaveT = t; }
@@ -321,7 +367,7 @@ export class Mission {
     if (ph === 'warning') {
       const w = this.waveDef();
       const hm = w?.hpMul ?? 1;
-      for (const g of w?.groups ?? []) all += (g.swarmers * E.swarmer.hp + g.bombers * E.bomber.hp) * mul * hm;
+      for (const g of w?.groups ?? []) all += (g.swarmers * E.swarmer.hp + g.bombers * E.bomber.hp + (g.soarers ?? 0) * E.soarer.hp) * mul * hm;
     } else if (ph === 'attack') {
       for (const e of this.combat.enemies) if (e.alive && e.wave === this.wave && !e.countedOut) near += e.hp;
       all = near;
@@ -342,8 +388,73 @@ export class Mission {
     d.passage = isPassageMission(d.id) ? { time: 0, lastEnd: -1, skipped: [] } : null;
     d.lantern = isLanternMission(d.id) ? freshLantern() : null;
     d.carrier = null;
+    d.cores = isCoreMission(d.id) ? freshCores() : null;
     this.energyHint = false;
     this.clearRun();
+    this.coresRef = d.cores;
+    this.syncCores();
+    // V8: spätere Kerne schlummern, bis ihre Welle vorbei ist (wachsen dann in der Ruhe nach)
+    if (d.cores) this.cores.dormant(d.cores);
+  }
+
+  /** M9 7.3: Laufzeit der Kerne aus dem gespeicherten Stand (Beginn, Laden, Checkpoint) und Haken an den Kampf */
+  syncCores() {
+    const d = this.sim.mission;
+    this.placeCores();
+    if (d.cores && isCoreMission(d.id)) this.cores.load(d.cores);
+    this.combat.cores = d.cores && isCoreMission(d.id) ? this.cores : null;
+  }
+  /** Schätzung der Nadel-Spitzen (Harness; im Spiel überschreibt setSpot sie je Schritt) */
+  private placeCores() {
+    this.cores.base = this.combat.world.heartBase;
+    this.cores.groundAt = (x, z) => this.combat.world.groundAt(x, z);
+    if (this.coreSpotsFixed) return;
+    const dk = this.sim.ember.dockOf(CORE_NODE), A = nodeDef(CORE_NODE).anchor!;
+    coreSpots(CORE_NODE).forEach((q, i) => this.cores.setSpot(i, dk.x + q.lx, this.combat.world.heartBase + A.yOffset + q.height + 1, dk.z + q.lz));
+  }
+  /** Glutkerne der laufenden Mission 7 (oder null) */
+  get coreData() { const d = this.sim.mission; return d.cores && isCoreMission(d.id) ? d.cores : null; }
+  /** Kern i bergen (Figur: sofort; Haken: bei der Landung). false = nicht bergbar */
+  takeCore(i: number, how: 'figure' | 'hook'): boolean {
+    const d = this.coreData;
+    if (!d || this.phase === 'won' || this.phase === 'lost') return false;
+    const ok = this.cores.take(i, how, d);
+    this.flushCores();
+    return ok;
+  }
+  /** Landung: Kerne am Haken abliefern */
+  deliverCores(): number {
+    const d = this.coreData;
+    if (!d) return 0;
+    const n = this.cores.deliver(d);
+    this.flushCores();
+    return n;
+  }
+  /** Kern-Ereignisse übernehmen; geborgen ⇒ +coreEnergy E; alle beisammen in der Ruhe ⇒ Schlusswelle nach finalDelay s */
+  private flushCores() {
+    const d = this.sim.mission, M = TUNING.missions.m7;
+    for (const e of this.cores.events) {
+      if (e.kind === 'coreGot') {
+        this.sim.credit(M.coreEnergy);
+        if (d.phase === 'calm') this.cores.calmTaken = true;
+      }
+      if (e.kind === 'coresFull' && d.phase === 'calm') d.timer = Math.min(d.timer, M.finalDelay);
+      // V8: in der Ruhe nachgewachsen ⇒ geplante Segler steigen aus der Glut zu diesem Kern (Wettlauf in der Ruhe)
+      if (e.kind === 'coreRegrown' && d.phase === 'calm' && !d.cores?.finalDue) this.spawnRipeSoarers(e.core);
+      this.events.push({ kind: 'core', e });
+    }
+    this.cores.events.length = 0;
+  }
+  /** Debug setCores(n): n Kerne als geborgen setzen (in fester Reihenfolge), Rest auf die Nadeln */
+  setCores(n: number) {
+    const d = this.coreData;
+    if (!d) return false;
+    const M = TUNING.missions.m7, k = Math.max(0, Math.min(M.cores.length, Math.floor(n)));
+    d.got = M.cores.slice(0, k).map((c) => c.id);
+    d.regrow = {};
+    if (!d.final) d.finalDue = k >= M.need;
+    this.cores.load(d);
+    return true;
   }
 
   calmTime(wavesDone: number): number { return missionCalm(this.sim.mission.id, wavesDone); }
@@ -355,7 +466,7 @@ export class Mission {
     this.paused = false;
   }
 
-  private clearRun() { this.attackTime = 0; this.pending = []; this.carrier.reset(); }
+  private clearRun() { this.attackTime = 0; this.pending = []; this.carrier.reset(); this.earlySoarers = false; }
   /** M7 9: Kampfzeit gegen den Sturmträger (s, Auftauchen bis Absturz) – Epilog-Statistik */
   carrierTime = 0;
 
@@ -369,10 +480,10 @@ export class Mission {
    * M5 8.1: Hinterhalt als Nebenwelle beginnen (Vorwarnung warningTime s, dann Angriff). Missionsdaten (wavesDone, Statistik,
    * gewonnene Missionen) bleiben unberührt; nach dem Ende kehrt die Phase nach `prev` zurück. Läuft auch bei angehaltener Mission.
    */
-  startSide(dirOffset: number, reward: string, hpMul?: number) {
+  startSide(dirOffset: number, reward: string, hpMul?: number, soarers?: number) {
     const d = this.sim.mission;
     const prev: MissionPhase = d.side ? d.side.prev : d.phase === 'warning' || d.phase === 'attack' || d.phase === 'lost' ? 'won' : d.phase;
-    d.side = { kind: 'ambush', dirOffset, reward, prev, ...(hpMul !== undefined ? { hpMul } : {}) };
+    d.side = { kind: 'ambush', dirOffset, reward, prev, ...(hpMul !== undefined ? { hpMul } : {}), ...(soarers ? { soarers } : {}) };
     d.phase = 'warning';
     d.timer = TUNING.travel.ambush.warningTime;
     this.clearRun();
@@ -433,10 +544,15 @@ export class Mission {
     d.side = null;
     // M7 7.3: Laterne voll ⇒ diese Welle ist die Schlusswelle
     if (d.lantern && isLanternMission(d.id) && d.lantern.finalDue) { d.lantern.finalDue = false; d.lantern.final = true; }
+    // M9 7.3: alle Kerne beisammen ⇒ diese Welle ist die Schlusswelle
+    if (d.cores && isCoreMission(d.id) && d.cores.finalDue) { d.cores.finalDue = false; d.cores.final = true; }
     d.phase = 'warning';
     d.timer = missionWarning(d.id);
     this.clearRun();
     this.events.push({ kind: 'warning', wave: d.wavesDone + 1 });
+    // M9 7.3: in der Ruhe geborgen ⇒ die Segler dieser Welle erscheinen schon mit der Vorwarnung an den Nadeln
+    if (d.cores && isCoreMission(d.id) && this.cores.calmTaken && TUNING.missions.m7.earlySoarers) this.spawnEarlySoarers();
+    this.cores.calmTaken = false;
   }
 
   /** Angriff der Welle n beginnen (Gruppen nach Zeitplan). */
@@ -446,9 +562,12 @@ export class Mission {
     d.side = null;
     d.phase = 'attack';
     d.timer = missionTimeout(d.id);
+    const early = this.earlySoarers;
     this.clearRun();
     const w = this.def(d.wavesDone)!;
     this.pending = this.buildSpawns(w);
+    // M9 7.3: Segler, die schon mit der Vorwarnung erschienen sind, kommen nicht ein zweites Mal
+    if (early) this.pending = this.pending.filter((p) => p.type !== 'soarer');
     if (this.carrierWave) {
       // M7 8.3: Sturmträger taucht auf (frisch bzw. mit dem Stand des Phase-3-Checkpoints)
       d.timer = 0;
@@ -506,6 +625,13 @@ export class Mission {
           z: uz * D + pz * lat, lateral: lat, yaw, group: gi,
         });
       }
+      // M9 7.3: Aschesegler erscheinen von unten – spawnBelow m unter der Inselkante, spawnR m vom Herzstein, gefächert um die Richtung
+      const Q = TUNING.enemies.soarer;
+      for (let i = 0; i < (g.soarers ?? 0); i++) {
+        const sa = a + (i - ((g.soarers ?? 1) - 1) / 2) * Q.spawnFan;
+        const r = rng.range(Q.spawnR[0], Q.spawnR[1]);
+        out.push({ t: g.t, type: 'soarer', x: Math.cos(sa) * r, y: this.combat.world.heartBase - rng.range(Q.spawnBelow[0], Q.spawnBelow[1]), z: Math.sin(sa) * r, lateral: 0, yaw: sa + Math.PI / 2, group: gi });
+      }
       // Bomber neben der Schwärmer-Reihe (abwechselnd links/rechts)
       const edge = half * S.formation + S.formation * 2;
       for (let i = 0; i < g.bombers; i++) {
@@ -517,6 +643,45 @@ export class Mission {
     });
     out.sort((p, q) => p.t - q.t);
     return out;
+  }
+
+  /**
+   * M9 7.3: Segler der nächsten Welle erscheinen schon mit der Vorwarnung an den Nadeln (in der Ruhe wurde ein Kern geborgen): je Segler
+   * über der Ankerinsel der Nadeln, knapp über ihrer Oberkante, gleich in den Nadelsäulen.
+   */
+  private spawnEarlySoarers() {
+    const d = this.sim.mission, w = this.def(d.wavesDone);
+    if (!w) return;
+    let n = 0;
+    for (const g of w.groups) n += g.soarers ?? 0;
+    if (n === 0) return;
+    const rng = this.combat.rng, A = nodeDef(CORE_NODE).anchor!, base = this.combat.world.heartBase, Q = TUNING.enemies.soarer;
+    const wave = d.wavesDone + 1;
+    for (let i = 0; i < n; i++) {
+      this.cores.pos(i % this.cores.list.length, corePos);
+      const sx = this.cores.list[i % this.cores.list.length].sx, sz = this.cores.list[i % this.cores.list.length].sz;
+      const a = rng.range(0, Math.PI * 2), r = rng.range(Q.needleR[0], Q.needleR[1]);
+      const id = this.combat.spawn('soarer', sx + Math.cos(a) * r, base + A.yOffset + rng.range(Q.earlyAbove[0], Q.earlyAbove[1]), sz + Math.sin(a) * r, { wave, yaw: a + Math.PI / 2, hpMul: w.hpMul });
+      if (id >= 0) this.events.push({ kind: 'spawn', wave, type: 'soarer', id, group: -1 });
+    }
+    this.earlySoarers = true;
+  }
+
+  /**
+   * V8 (Lead-Entscheidung): ein in der Ruhe nachgewachsener Kern lockt ripeSoarers Segler, die an der Nadel aus dem Glutdunst kommen
+   * (ripeSoarerDepth m unter der Plateau-Oberkante der Ankerinsel, um die Nadel verteilt) – Wettlauf: die Steigzeit ist der Vorsprung.
+   */
+  private spawnRipeSoarers(core: number) {
+    const M = TUNING.missions.m7, d = this.sim.mission, Q = TUNING.enemies.soarer;
+    if (M.ripeSoarers <= 0) return;
+    const w = this.def(Math.min(this.waves.length - 1, d.wavesDone));
+    const c = this.cores.list[core], rng = this.combat.rng, top = this.combat.world.heartBase + nodeDef(CORE_NODE).anchor!.yOffset;
+    const wave = d.wavesDone + 1;
+    for (let i = 0; i < M.ripeSoarers; i++) {
+      const a = rng.range(0, Math.PI * 2), r = rng.range(Q.needleR[0], Q.needleR[1]);
+      const id = this.combat.spawn('soarer', c.sx + Math.cos(a) * r, top - M.ripeSoarerDepth - rng.range(0, Q.ripeJitter), c.sz + Math.sin(a) * r, { wave, yaw: a + Math.PI / 2, hpMul: w?.hpMul });
+      if (id >= 0) this.events.push({ kind: 'spawn', wave, type: 'soarer', id, group: -1 });
+    }
   }
 
   /**
@@ -541,6 +706,16 @@ export class Mission {
   countEscaped(n = 1, wave = 0) { if (this.phase !== 'lost' && !this.sim.mission.side && wave !== TUNING.travel.ambush.wave) this.sim.mission.stats.escaped += n; }
 
   step(h: number) {
+    // M9 7.3: Stand geladen (neues cores-Objekt) ⇒ Laufzeit der Kerne neu aufsetzen
+    if ((this.sim.mission.cores ?? null) !== this.coresRef) { this.coresRef = this.sim.mission.cores ?? null; this.syncCores(); }
+    const cd = this.coreData;
+    this.combat.cores = cd ? this.cores : null;
+    if (cd && this.sim.mission.phase !== 'lost') {
+      this.placeCores();
+      for (const e of this.combat.enemies) if (e.alive && e.type === 'soarer' && e.core >= 0 && this.cores.list[e.core].by === e.id) this.cores.follow(e.core, e.x, e.y, e.z);
+      if (this.sim.mission.phase !== 'won') this.cores.step(h, cd);
+      this.flushCores();
+    }
     if (this.sim.mission.side) { this.stepSide(h); return; }
     if (this.checkLoss()) return;
     const d = this.sim.mission;
@@ -717,6 +892,18 @@ export class Mission {
       this.addSpark(-1, true);
       d.phase = 'calm';
       d.timer = L.finalDue ? TUNING.missions.m4.finalDelay : this.calmTime(d.wavesDone);
+      return;
+    }
+    const C = isCoreMission(d.id) ? d.cores : null;
+    if (C) {
+      // M9 7.3: Schlusswelle überstanden ⇒ Sieg; sonst Ruhe (alle Kerne beisammen ⇒ finalDelay s, dann Schlusswelle)
+      if (C.final) { this.win(); return; }
+      // ohne drei Kerne nach maxWaves: die letzte Wiederholung kehrt wieder (Index bleibt vor der Schlusswelle der Liste)
+      d.wavesDone = Math.min(d.wavesDone, TUNING.missions.m7.maxWaves - 1);
+      d.phase = 'calm';
+      d.timer = C.finalDue ? TUNING.missions.m7.finalDelay : this.calmTime(d.wavesDone);
+      // V8: Kerne dieser Welle wachsen in der Ruhe nach (ripeDelay s)
+      if (!C.finalDue) this.cores.ripen(wave);
       return;
     }
     const pass = d.passage && isPassageMission(d.id) ? d.passage : null;

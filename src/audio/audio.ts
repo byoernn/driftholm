@@ -1,7 +1,7 @@
 import { TUNING } from '../config/tuning';
 import { Baker, R, makeNoise, type Baked, type Bus, type Kit } from './bake';
 import { DROP, MERGE, VoicePool, dbToGain, duckTargets, pickVariant, type DuckIn, type DuckOut } from './mix';
-import { BELL, BLOCK, CHIME, DRUM, FLUTE, GLASS, HEART, PAD, PLUCK, PULSE, SHAKER, STEP, Sequencer, type MusicState } from './music';
+import { BELL, BLOCK, CHIME, DRUM, FLUTE, GLASS, HEART, PAD, PLUCK, PULSE, REED, SHAKER, STEP, Sequencer, type MusicState } from './music';
 
 /**
  * Prozeduraler Klang mit WebAudio (keine Audiodateien). M1–M5: Wind, Kampf, Bau, UI. M6 Stufe 1: Busse und Lautstärken.
@@ -20,8 +20,8 @@ type Vol = { master: number; fx: number; music: number; ambience: number };
 const LP_OPEN = 22050;
 /** Musik-Pegel je Instrument (Sequenzer-Index) */
 const MG = TUNING.music.gain;
-const NOTE_GAIN = [MG.pluck, MG.flute, MG.drum, MG.block, MG.shaker, MG.chime, MG.bell, 0, MG.drum, MG.glass, MG.pulse];
-const NOTE_ID = ['pluck', 'flute', 'drum', 'block', 'shaker', 'chime', 'bell', '', 'drum', 'glassLead', 'drum'];
+const NOTE_GAIN = [MG.pluck, MG.flute, MG.drum, MG.block, MG.shaker, MG.chime, MG.bell, 0, MG.drum, MG.glass, MG.pulse, MG.reed];
+const NOTE_ID = ['pluck', 'flute', 'drum', 'block', 'shaker', 'chime', 'bell', '', 'drum', 'glassLead', 'drum', 'reedLead'];
 const SCATTER = ['rope', 'flap', 'chirp', 'chime'];
 
 export class Sfx {
@@ -55,6 +55,8 @@ export class Sfx {
   private loops: Loop[] = [];
   private jet!: Loop;
   private hum!: Loop;
+  /** M9 13.2: Steigschlot läuft (tiefes Fauchen) */
+  private vent!: Loop;
   private edge!: Loop;
   private height!: Loop;
   private pad!: Loop;
@@ -244,6 +246,11 @@ export class Sfx {
     // Generator-Summen
     this.hum = loop(G(0), this.ambIn, 4);
     O('sine', 58, this.hum.g); O('triangle', 116.5).connect(G(0.25, this.hum.g));
+    // M9 13.2: Steigschlot – tiefes Fauchen (Rauschen durch Tiefpass, langsames Wogen)
+    this.vent = loop(G(0), this.ambIn, 3);
+    const vlp = F('lowpass', 240, 0.9);
+    O('sine', 0.3).connect(G(70, vlp.frequency));
+    src().connect(vlp).connect(this.vent.g);
 
     // Gegner (Feind = kalt): je Typ zwei Schleifen für die zwei nächsten, zweite leicht verstimmt
     const mk = (freqs: number[], type: OscillatorType, hz: number, depth: number, amp: boolean, lp: number) => {
@@ -557,6 +564,20 @@ export class Sfx {
 
   /** Generator-Summen 0..1 (Nähe). */
   setHum(level: number) { if (this.hum) this.lv(this.hum, TUNING.audio.humGain * level, 0.3); }
+  /** M9 13.2: Steigschlot läuft – Pegel 0..1 (Nähe × Erzeugungs-Anteil) */
+  setVent(level: number) { if (this.vent) this.lv(this.vent, TUNING.audio.ventGain * level, 0.4); }
+  /** M9 6.3: Klappe auf/zu */
+  ventFlap(open: boolean, dist: number, pan: number) { const a = this.att(dist, TUNING.audio.hammerRange * 2); if (a >= 0) this.play('ventFlap', a, pan, 0, 1, -1, open ? 1 : 0); }
+  /** M9 4.3: Steigstoß – Vorwarnung (Fauchen) bzw. Stoß (Wummern) an der nächsten Säule */
+  emberPulse(blow: boolean, dist: number, pan: number) { this.at(blow ? 'pulseBlow' : 'pulseWarn', dist, pan, TUNING.audio.pulseRange); }
+  /** M9 7.2: Aschesegler kippt in den Sturz (Pfeifen) */
+  soarerDive(dist: number, pan: number) { if (this.gate('soarerDive')) this.at('soarerDive', dist, pan, TUNING.audio.bomberRange); }
+  /** M9 7.2: Segelflattern eines kreisenden Seglers in der Nähe */
+  soarerSail(dist: number, pan: number) { if (this.gate('soarerSail')) this.at('soarerSail', dist, pan, TUNING.audio.boltRange); }
+  /** M9 7.2: Glutpfeil schlägt ein */
+  dartImpact(dist: number, pan: number) { if (this.gate('dart')) this.at('dartImpact', dist, pan, TUNING.audio.explosionRange); }
+  /** M9 7.3: Glutkern geborgen (true) bzw. geraubt (false) */
+  coreChime(got: boolean) { this.play('coreChime', 1, 0, 0, 1, -1, got ? 1 : 0); }
 
   // ---------- M1/M2 ----------
 
@@ -720,7 +741,7 @@ export class Sfx {
     const id = NOTE_ID[inst];
     let v = 0, rate = 1;
     if (inst === PLUCK) { v = a > 1 ? 1 : 0; rate = Math.pow(2, (a - (v ? 7 : -5)) / 12); }
-    else if (inst === FLUTE || inst === GLASS) rate = Math.pow(2, (a - 7) / 12);
+    else if (inst === FLUTE || inst === GLASS || inst === REED) rate = Math.pow(2, (a - 7) / 12);
     else if (inst === PULSE) rate = 0.7;
     else if (inst === CHIME) rate = Math.pow(2, (a - 31) / 12);
     else if (inst === HEART) rate = 0.6;
@@ -963,6 +984,8 @@ export class Sfx {
   // ---------- M7 Stufe 4: Sturmträger, Region, Epilog ----------
   /** Region (Lead-Stimme und Sturm-Puls) und Endkampf-Flag (Phase 3) für den Sequenzer */
   setMusicRegion(region: string, boss: boolean) { this.seq.region = region; this.seq.boss = boss; }
+  /** M9 13.1: aktuelle Lead-Stimme (flute | glass | reed) */
+  get musicLead(): string { return this.seq.leadName; }
   carrierHum(dist: number, pan: number) { this.at('carrierHum', dist, pan, TUNING.audio.carrierRange); }
   carrierCall() { this.play('carrierCall'); }
   hatchOpen(dist: number, pan: number) { this.at('hatchOpen', dist, pan, TUNING.audio.carrierRange); }

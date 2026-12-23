@@ -57,6 +57,7 @@ function stats(name: string, g: ModelGeo) {
   if (g.head) { add(g.head.matte); add(g.head.metal); }
   if (g.boiler) { add(g.boiler.matte); add(g.boiler.metal); }
   g.banner?.forEach(add);
+  if (g.flap) { add(g.flap.matte); add(g.flap.metal); }
   ART_STATS[name] = n;
 }
 
@@ -554,6 +555,63 @@ function lightningRod(v: Variant): ModelGeo {
   return g;
 }
 
+// =====================================================================================================================
+// M9 Steigschlot: gedrungener Feldsteinschlot, der „nach oben atmet“ – breite Kehle, schräg aufklappende Messingklappe mit
+// Gegengewicht; Eisenbänder, Glutfenster, Holzleiter, Ascheschütte. Gleiche Drehpunkte wie das einfache Modell.
+// =====================================================================================================================
+function vent(v: Variant): ModelGeo {
+  const base = modelGeo('vent', v);
+  const H = TUNING.build.buildings.vent.collider.height;
+  const top = H - 0.35, rTop = 0.55, rBot = 1.05;
+  const lo = ART_RUNTIME.touch;
+  // Stufe 0: Fundament aus Feldsteinen, Ascheschütte mit Rußfleck
+  const k0 = new Kit(281);
+  k0.add(lathe([[0, 0], [1.55, 0], [1.45, 0.42], [0, 0.42]], 12), 'stone', { uv: 'cyl', tint: '#e6dccd' });
+  for (let i = 0; i < 9; i++) { const a = (i / 9) * Math.PI * 2 + 0.3; fieldstone(k0, Math.cos(a) * 1.5, 0.2, Math.sin(a) * 1.5, 0.48, 0.34, 0.4, -a); }
+  k0.add(chamferBox(0.62, 0.3, 0.72, 0.06), 'stoneRough', { pos: [0, 0.52, 1.22], rot: [-0.35, 0, 0], tint: T.soot });
+  k0.add(chamferBox(0.5, 0.05, 0.56, 0.01), 'iron', { pos: [0, 0.66, 1.28], rot: [-0.35, 0, 0], tint: '#6a625c' });
+  // Stufe 1: verjüngter Schlotkörper (Mauerwerk trägt die Textur), Glutfenster mit Messingrahmen
+  const k1 = new Kit(282);
+  const prof: [number, number][] = [[rBot, 0.42], [rBot * 0.98, 0.9], [(rBot + rTop) / 2, 0.42 + (top - 0.42) / 2], [rTop + 0.02, top - 0.2], [rTop, top]];
+  k1.add(lathe(prof, lo ? 9 : 12), 'stone', { uv: 'cyl', tint: '#efe4d4' });
+  const wy = 0.45 + (top - 0.45) * 0.35, wr = rBot + (rTop - rBot) * 0.35;
+  k1.add(band(0.2, 0.08, 0.05, 12), 'brass', { pos: [wr + 0.02, wy, 0], rot: [0, 0, Math.PI / 2] });
+  // Stufe 2: drei Eisenbänder mit Nieten, Messingkragen, Holzleiter
+  const k2 = new Kit(283);
+  for (const t of [0.2, 0.55, 0.9]) {
+    const y = 0.45 + (top - 0.45) * t, r = rBot + (rTop - rBot) * t;
+    k2.add(band(r + 0.01, 0.12, 0.04, lo ? 10 : 14), 'iron', { pos: [0, y, 0], uv: 'cyl' });
+    if (!lo) for (let i = 0; i < 4; i++) { const a = (i / 4) * Math.PI * 2 + 0.4; k2.add(rivet(0.035), 'iron', { pos: [Math.cos(a) * (r + 0.05), y, Math.sin(a) * (r + 0.05)], rot: [0, Math.PI / 2 - a, 0] }); }
+  }
+  k2.add(lathe([[rTop - 0.05, top - 0.12], [rTop + 0.14, top - 0.1], [rTop + 0.16, top + 0.1], [rTop - 0.02, top + 0.12]], 12), 'brass', { uv: 'cyl' });
+  for (const x of [-0.22, 0.22]) beam(k2, [x, 0.42, -(rBot + 0.12)], [x, top - 0.2, -(rTop + 0.12)], 0.07, 0.06, 'wood', { tint: T.mid });
+  for (let i = 1; i < 7; i++) {
+    const t = i / 7, z = -((rBot + 0.12) + (rTop - rBot) * t), y = 0.42 + (top - 0.62) * t;
+    k2.add(chamferBox(0.52, 0.05, 0.06, 0.01), 'wood', { pos: [0, y, z], tint: i % 2 ? T.light : T.dark });
+  }
+  // Stufe 3: Scharnierböcke, Achse, Gegengewicht (Stein an Kette)
+  const k3 = new Kit(284);
+  const hinge: V3 = [0, top + 0.12, rTop + 0.08];
+  for (const x of [-0.45, 0.45]) k3.add(chamferBox(0.09, 0.32, 0.14, 0.02), 'brass', { pos: [x, top + 0.05, hinge[2]] });
+  k3.add(lathe([[0.04, -0.52], [0.04, 0.52]], 6), 'brass', { pos: hinge, rot: [0, 0, Math.PI / 2], uv: 'cyl' });
+  rodBetween(k3, [0.62, top + 0.1, hinge[2]], [0.62, top - 1.0, hinge[2] + 0.2], 0.02, 'iron', { occlude: false }, 3);
+  fieldstone(k3, 0.62, top - 1.15, hinge[2] + 0.22, 0.32, 0.36, 0.3, 0.4);
+  // Klappe (eigener Knoten am Scharnier): Messingplatte mit Rippen, Griffring in Variantenfarbe
+  const kf = new Kit(285);
+  const fr = rTop + 0.16, fz = -(rTop + 0.08);
+  kf.add(lathe([[0, -0.03], [fr, -0.03], [fr, 0.04], [0, 0.06]], lo ? 10 : 14), 'brass', { pos: [0, 0.02, fz], uv: 'cyl' });
+  for (const x of [-0.25, 0.25]) kf.add(chamferBox(0.06, 0.06, fr * 1.8, 0.01), 'iron', { pos: [x, 0.08, fz] });
+  kf.add(band(0.1, 0.04, 0.03, 10), 'glow', glowOpts(v, { pos: [0, 0.09, fz * 2 + 0.06] }));
+  const flap = { matte: null, metal: atl(kf, null) };
+  const g: ModelGeo = {
+    stages: [st(atl(k0)), st(atl(k1)), st(atl(k2)), st(atl(k3))],
+    flap, flapAt: hinge, mouth: base.mouth, glowWindow: base.glowWindow,
+    ghost: base.ghost, ghostEdges: base.ghostEdges,
+  };
+  stats('steigschlot', g);
+  return g;
+}
+
 function emptyGeo() {
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.Float32BufferAttribute([], 3));
@@ -565,7 +623,7 @@ export function artModelGeo(type: Exclude<BuildingType, 'turret'>, variant: Vari
   const key = `${type}:${variant}`;
   let m = cache.get(key);
   if (!m) {
-    m = type === 'windmill' ? windmill(variant) : type === 'generator' ? generator(variant) : type === 'vault' ? vault(variant) : type === 'hailTower' ? hailTower(variant) : type === 'lightningRod' ? lightningRod(variant) : pylon(variant);
+    m = type === 'windmill' ? windmill(variant) : type === 'generator' ? generator(variant) : type === 'vault' ? vault(variant) : type === 'hailTower' ? hailTower(variant) : type === 'lightningRod' ? lightningRod(variant) : type === 'vent' ? vent(variant) : pylon(variant);
     // Runde 5: Geister-Vorschau aus dem neuen Modell (Lage der Teile wie im BaseView), ohne Kantenlinien
     const gh = ghostGeo(type, m);
     m.ghost.dispose(); m.ghostEdges.dispose();
@@ -601,7 +659,7 @@ function ghostGeo(type: BuildingType, g: ModelGeo): THREE.BufferGeometry {
   } else if (type === 'generator') put(g.flywheel, 0, g.flywheelY!);
   else if (type === 'hailTower') { put(g.head!.matte, 0, g.headY!); put(g.head!.metal, 0, g.headY!); }
   else if (type === 'pylon') put(g.crystal, 0, g.crystalY!);
-  else { put(S[3].matte); put(S[3].metal); if (type === 'lightningRod') put(g.orb, 0, g.orbY!); }
+  else { put(S[3].matte); put(S[3].metal); if (type === 'lightningRod') put(g.orb, 0, g.orbY!); if (g.flap && g.flapAt) put(g.flap.metal, ...g.flapAt); }
   const out = new THREE.BufferGeometry();
   out.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
   out.setAttribute('normal', new THREE.Float32BufferAttribute(nrm, 3));

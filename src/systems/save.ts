@@ -1,9 +1,10 @@
-import { TUNING, type KniffId } from '../config/tuning';
-import { BaseSim, freshMission, type CrystalReturn, type LanternData, type MissionData, type SideWave, type SocketSim } from './base';
-import { CARRIER_WAVE, freshLantern, isCarrierMission, isLanternMission, isMissionId, isPassageMission, missionCalm, missionWarning, missionWaves } from './mission';
+import { TUNING, type KniffId, type MissionId } from '../config/tuning';
+import { BaseSim, freshChapter2, freshMission, type Chapter2Data, type CrystalReturn, type LanternData, type MissionData, type SideWave, type SocketSim } from './base';
+import { CARRIER_WAVE, freshLantern, isCarrierMission, isCoreMission, isLanternMission, isMissionId, isPassageMission, missionCalm, missionWarning, missionWaves } from './mission';
+import { freshCores, type CoreData } from './cores';
 import { CARRIER_PARTS, freshCarrierData, partMax, type CarrierData } from './carrier';
 import { buildingStats, isBuildingType, isVariant, parseRelicKey, rodMaxCharges, type RelicKey } from './types';
-import { migrateVoyage, stormPlan, type VoyageSave } from './voyage';
+import { emberPlan, migrateVoyage, stormPlan, type VoyageSave } from './voyage';
 
 /** Spielstand (M2 Spezifikation 9, M3 10, M4 12, M5 11), Format-Version 5. */
 export interface SaveSocket {
@@ -17,6 +18,8 @@ export interface SaveSocket {
   repairAuto?: boolean;
   /** M7 5.3: Ladungen eines Blitzfängers */
   charges?: number;
+  /** M9 15.1: Klappe des Steigschlots (fehlt ⇒ offen) */
+  open?: boolean;
 }
 export interface SaveData {
   version: number;
@@ -35,7 +38,7 @@ export interface SaveData {
   crystalReturns: CrystalReturn[];
   sockets: SaveSocket[];
   /** M3: Missionsstand (gespeichert nur in calm/won; im Checkpoint warning) */
-  mission?: { id: string; wavesDone: number; phase: string; calmLeft: number; heartHp: number; heartRepairing?: boolean; stats: MissionData['stats']; side?: SideWave; passage?: NonNullable<MissionData['passage']>; lantern?: LanternData; carrier?: CarrierData };
+  mission?: { id: string; wavesDone: number; phase: string; calmLeft: number; heartHp: number; heartRepairing?: boolean; stats: MissionData['stats']; side?: SideWave; passage?: NonNullable<MissionData['passage']>; lantern?: LanternData; carrier?: CarrierData; cores?: CoreData };
   /** M3: Turm-Automatik je Sockel */
   turretAuto?: Record<string, boolean>;
   /** M3: Gleiter (steht nach dem Laden am Steg oder wird nachgebaut) */
@@ -63,6 +66,8 @@ export interface CampaignSave {
   /** Epilog-Tafel gesehen (fehlt in älteren v6-Ständen: bei done wird der Epilog nachgeholt) */
   epilogSeen: boolean;
   stats: { kills: number; relics: number };
+  /** M9 15.1 (v7): Kapitel 2 */
+  chapter2?: Chapter2Data;
 }
 
 /** Stand ohne Checkpoint (für den Checkpoint selbst). */
@@ -72,7 +77,7 @@ export function snapshot(sim: BaseSim, savedAt: number): SaveData {
   for (const s of sim.sockets) if (s.type === 'turret' || s.type === 'hailTower') turretAuto[String(s.id)] = s.auto;
   return {
     ...serializeBase(sim, savedAt),
-    mission: { id: m.id, wavesDone: m.wavesDone, phase: m.phase, calmLeft: m.timer, heartHp: sim.heartHp, heartRepairing: sim.heartRepairing, stats: { ...m.stats }, ...(m.side ? { side: { ...m.side } } : {}), ...(m.passage ? { passage: { time: m.passage.time, lastEnd: m.passage.lastEnd, skipped: [...m.passage.skipped], ...(m.passage.gateT !== undefined ? { gateT: m.passage.gateT } : {}) } } : {}), ...(m.lantern ? { lantern: { ...m.lantern } } : {}), ...(m.carrier ? { carrier: { phase: m.carrier.phase, hp: { ...m.carrier.hp }, hatchDown: m.carrier.hatchDown } } : {}) },
+    mission: { id: m.id, wavesDone: m.wavesDone, phase: m.phase, calmLeft: m.timer, heartHp: sim.heartHp, heartRepairing: sim.heartRepairing, stats: { ...m.stats }, ...(m.side ? { side: { ...m.side } } : {}), ...(m.passage ? { passage: { time: m.passage.time, lastEnd: m.passage.lastEnd, skipped: [...m.passage.skipped], ...(m.passage.gateT !== undefined ? { gateT: m.passage.gateT } : {}) } } : {}), ...(m.lantern ? { lantern: { ...m.lantern } } : {}), ...(m.carrier ? { carrier: { phase: m.carrier.phase, hp: { ...m.carrier.hp }, hatchDown: m.carrier.hatchDown } } : {}), ...(m.cores ? { cores: { got: [...m.cores.got], regrow: { ...m.cores.regrow }, finalDue: m.cores.finalDue, final: m.cores.final } } : {}) },
     turretAuto,
     glider: { state: sim.glider.state, hp: sim.glider.hp, rebuildLeft: sim.glider.rebuildLeft, held: !!sim.glider.held },
     priority: sim.priority,
@@ -112,6 +117,7 @@ function serializeBase(sim: BaseSim, savedAt: number): SaveData {
       if (s.repairing && s.repairAuto) o.repairAuto = true;
       if (s.free) o.free = true;
       if (s.type === 'lightningRod' && s.state === 'ready' && s.charges > 0) o.charges = s.charges;
+      if (s.type === 'vent' && s.state === 'ready') o.open = s.open;
       return o;
     }),
     progress: (() => { const p = sim.progress.snapshot(); return { learned: p.learned, done: p.done, job: p.job, found: p.found }; })(),
@@ -119,7 +125,7 @@ function serializeBase(sim: BaseSim, savedAt: number): SaveData {
     missionId: sim.mission.id,
     missionsWon: [...sim.missionsWon],
     voyage: sim.voyage.snapshot(),
-    campaign: { ...sim.campaign, stats: { ...sim.campaign.stats } },
+    campaign: { ...sim.campaign, stats: { ...sim.campaign.stats }, chapter2: { ...sim.campaign.chapter2, stats: { ...sim.campaign.chapter2.stats } } },
   };
 }
 
@@ -239,7 +245,34 @@ export function migrateV5(raw: Record<string, unknown>): Record<string, unknown>
   const voyage = vy ? { ...vy, cargoSeen: 0, ...(seed !== null ? { plan: { ...(vy.plan && typeof vy.plan === 'object' ? vy.plan as object : {}), ...stormPlan(seed) } } : {}) } : vy;
   return { ...raw, version: 6, voyage, campaign: freshCampaign(), checkpoint: sub(raw.checkpoint) ?? null, missionStart: sub(raw.missionStart) ?? null };
 }
-export const freshCampaign = (): CampaignSave => ({ done: false, doneAt: 0, epilogSeen: false, stats: { kills: 0, relics: 0 } });
+export const freshCampaign = (): CampaignSave & { chapter2: Chapter2Data } => ({ done: false, doneAt: 0, epilogSeen: false, stats: { kills: 0, relics: 0 }, chapter2: freshChapter2() });
+
+/** M9 15.4: Relikt-Arten, die es in v6 nicht gab (in v6-Dateien verworfen) */
+const V7_ONLY = (k: unknown) => typeof k === 'string' && (k.startsWith('vent:') || k.startsWith('hangar:'));
+
+/**
+ * M9 15.3: Migration v6 → v7 – Glut-Plan für die Glut-Teilstücke aus dem vorhandenen Seed (eigener Strom; Wolkenmeer- und Sturm-Plan
+ * unverändert), updraftSeen 0, Kapitel 2 frei mit m5 (Toast einmal: notice), Checkpoint und Missions-Startstand rekursiv.
+ * Härtung 15.4: in v6 unbekannte Arten (vent/hangar) aus Gürtel, Truhe, Ablage und Sockeln verworfen.
+ */
+export function migrateV6(raw: Record<string, unknown>, nested = false): Record<string, unknown> {
+  const sub = (v: unknown) => (v && typeof v === 'object' && (v as Record<string, unknown>).version === 6 ? migrateV6(v as Record<string, unknown>, true) : v);
+  const vy = raw.voyage && typeof raw.voyage === 'object' ? raw.voyage as Record<string, unknown> : null;
+  const seed = vy && num(vy.seed) ? Math.floor(Math.abs(vy.seed)) >>> 0 : null;
+  const voyage = vy ? { ...vy, updraftSeen: 0, ...(seed !== null ? { plan: { ...(vy.plan && typeof vy.plan === 'object' ? vy.plan as object : {}), ...emberPlan(seed) } } : {}) } : vy;
+  const won = Array.isArray(raw.missionsWon) && raw.missionsWon.includes('m5');
+  const camp = raw.campaign && typeof raw.campaign === 'object' ? raw.campaign as Record<string, unknown> : {};
+  const chapter2: Chapter2Data = { ...freshChapter2(), unlocked: won, notice: won && !nested };
+  const slots = (v: unknown) => Array.isArray(v) ? v.map((q) => (q && typeof q === 'object' && V7_ONLY((q as { key?: unknown }).key) ? null : q)) : v;
+  const out: Record<string, unknown> = {
+    ...raw, version: 7, voyage, campaign: { ...camp, chapter2 },
+    belt: slots(raw.belt), vault: slots(raw.vault),
+    dropped: Array.isArray(raw.dropped) ? raw.dropped.filter((q) => !(q && typeof q === 'object' && V7_ONLY((q as { key?: unknown }).key))) : raw.dropped,
+    sockets: Array.isArray(raw.sockets) ? raw.sockets.map((q) => (q && typeof q === 'object' && ((q as { type?: unknown }).type === 'vent' || (q as { type?: unknown }).type === 'hangar') ? { id: (q as { id?: unknown }).id, state: 'empty' } : q)) : raw.sockets,
+    checkpoint: sub(raw.checkpoint) ?? null, missionStart: sub(raw.missionStart) ?? null,
+  };
+  return out;
+}
 /**
  * Lead-Entscheidung M7: Wiederholung ab dem Phase-3-Checkpoint des Sturmträgers mit Herzstein ≥ checkpointHeartFloor (nur anheben).
  * Nach applySave(…, inCheckpoint) aufrufen; true = angehoben.
@@ -253,7 +286,7 @@ export function applyCheckpointHeartFloor(sim: BaseSim): boolean {
 }
 
 /** M7 13.4: Kampagne geprüft – done nur mit m5 in missionsWon; Zahlen ≥ 0 und gedeckelt */
-export function parseCampaign(raw: unknown, won: readonly string[]): CampaignSave {
+export function parseCampaign(raw: unknown, won: readonly string[]): CampaignSave & { chapter2: Chapter2Data } {
   const c = freshCampaign();
   if (!raw || typeof raw !== 'object') return c;
   const r = raw as Record<string, unknown>;
@@ -263,6 +296,18 @@ export function parseCampaign(raw: unknown, won: readonly string[]): CampaignSav
   c.doneAt = c.done && num(r.doneAt) ? Math.max(0, r.doneAt) : 0;
   c.epilogSeen = c.done && r.epilogSeen === true;
   c.stats = { kills: cap(st.kills), relics: cap(st.relics) };
+  // M9 15.4: Kapitel 2 – unlocked nur mit m5, done nur mit m10 in missionsWon
+  const r2 = (r.chapter2 && typeof r.chapter2 === 'object' ? r.chapter2 : {}) as Record<string, unknown>;
+  const s2 = (r2.stats && typeof r2.stats === 'object' ? r2.stats : {}) as Record<string, unknown>;
+  const ch = c.chapter2;
+  ch.unlocked = won.includes('m5');
+  ch.done = r2.done === true && won.includes('m10');
+  ch.doneAt = ch.done && num(r2.doneAt) ? Math.max(0, r2.doneAt) : 0;
+  ch.epilogSeen = ch.done && r2.epilogSeen === true;
+  ch.titleSeen = ch.unlocked && r2.titleSeen === true;
+  ch.pulseSeen = ch.unlocked && r2.pulseSeen === true;
+  ch.notice = ch.unlocked && r2.notice === true;
+  ch.stats = { kills: cap(s2.kills), soarers: cap(s2.soarers), clampsFreed: cap(s2.clampsFreed) };
   return c;
 }
 
@@ -314,6 +359,28 @@ function parseCarrier(raw: unknown): CarrierData | null {
   return d;
 }
 
+/**
+ * M9 15.1: Glutkerne (Mission 7) geprüft – got ⊆ Kern-IDs, ohne Doppel, höchstens need; regrow nur für nicht geborgene Kerne, in
+ * [0, regrow] oder dormant (später reifender Kern); finalDue bei need Kernen; final (Schlusswelle läuft) nur im Checkpoint einer Vorwarnung mit need Kernen.
+ */
+function parseCores(raw: unknown, warning: boolean): CoreData {
+  const d = freshCores(), M = TUNING.missions.m7, ids = M.cores.map((c) => c.id);
+  if (!raw || typeof raw !== 'object') return d;
+  const r = raw as Record<string, unknown>;
+  if (Array.isArray(r.got)) for (const g of r.got) if (typeof g === 'string' && ids.includes(g) && !d.got.includes(g) && d.got.length < M.need) d.got.push(g);
+  const rg = (r.regrow && typeof r.regrow === 'object' ? r.regrow : {}) as Record<string, unknown>;
+  // V8: ein später reifender Kern (ripe > 0) darf „schlummern“ (Wert über regrow ⇒ dormant); sonst auf [0, regrow] begrenzt
+  for (const [i, id] of ids.entries()) {
+    const v = rg[id];
+    if (!num(v) || d.got.includes(id)) continue;
+    d.regrow[id] = v > M.regrow && M.cores[i].ripe > 0 ? M.dormant : Math.max(0, Math.min(M.regrow, v));
+  }
+  const full = d.got.length >= M.need;
+  d.final = warning && r.final === true && full;
+  d.finalDue = !d.final && full;
+  return d;
+}
+
 /** Missionsdaten prüfen (Härtung M3 10). allowWarning: nur im Checkpoint ist die Phase `warning` erlaubt. */
 function parseMission(raw: unknown, allowWarning: boolean, id: string = TUNING.mission.id): { mission: MissionData; heartHp: number; heartRepairing: boolean } | null {
   const fresh = freshMission();
@@ -334,6 +401,8 @@ function parseMission(raw: unknown, allowWarning: boolean, id: string = TUNING.m
     const prev = sd.prev === 'calm' ? 'calm' : 'won';
     const hpMax = A.hpMul + A.hpPerLeg * A.hpLegs;
     const hpMul = num(sd.hpMul) ? Math.max(A.hpMul, Math.min(hpMax, sd.hpMul)) : undefined;
+    // M9: Segler im Hinterhalt nur als ganze Zahl bis soarersKL
+    const soarers = num(sd.soarers) ? Math.max(0, Math.min(A.soarersKL, Math.floor(sd.soarers))) : 0;
     if (prev === 'won') waves = total;
     let hp = num(m.heartHp) ? Math.min(H.hp, m.heartHp) : H.hp;
     if (hp < 1) hp = H.hp;
@@ -341,7 +410,7 @@ function parseMission(raw: unknown, allowWarning: boolean, id: string = TUNING.m
     const c0 = (v: unknown) => (num(v) ? Math.max(0, Math.min(TUNING.save.maxStat, Math.floor(v))) : 0);
     return {
       mission: {
-        id, wavesDone: waves, phase: 'warning', timer: A.warningTime, side: { kind: 'ambush', dirOffset, reward, prev, ...(hpMul !== undefined ? { hpMul } : {}) },
+        id, wavesDone: waves, phase: 'warning', timer: A.warningTime, side: { kind: 'ambush', dirOffset, reward, prev, ...(hpMul !== undefined ? { hpMul } : {}), ...(soarers ? { soarers } : {}) },
         stats: { kills: c0(st0.kills), escaped: c0(st0.escaped), lost: c0(st0.lost), time: num(st0.time) ? Math.max(0, st0.time) : 0 },
       },
       heartHp: hp, heartRepairing: false,
@@ -368,6 +437,7 @@ function parseMission(raw: unknown, allowWarning: boolean, id: string = TUNING.m
     stats: { kills: cnt(st.kills), escaped: cnt(st.escaped), lost: cnt(st.lost), time: num(st.time) ? Math.max(0, st.time) : 0 },
     ...(pass && phase !== 'won' ? { passage: pass } : {}),
     ...(isLanternMission(id) ? { lantern: parseLantern(m.lantern, phase === 'warning') } : {}),
+    ...(isCoreMission(id) && phase !== 'won' ? { cores: parseCores(m.cores, phase === 'warning') } : {}),
   };
   if (isCarrierMission(id) && waves === CARRIER_WAVE && phase !== 'won') { const c = parseCarrier(m.carrier); if (c) mission.carrier = c; }
   return { mission, heartHp, heartRepairing: !!m.heartRepairing && heartHp < H.hp };
@@ -384,6 +454,7 @@ export function applySave(sim: BaseSim, raw: unknown, inCheckpoint = false, inSt
   if (d && typeof d === 'object' && d.version === 3) d = migrateV3(d as Record<string, unknown>, sim.groundAt, inCheckpoint) as Partial<SaveData>;
   if (d && typeof d === 'object' && d.version === 4) d = migrateV4(d as Record<string, unknown>) as Partial<SaveData>;
   if (d && typeof d === 'object' && d.version === 5) d = migrateV5(d as Record<string, unknown>) as Partial<SaveData>;
+  if (d && typeof d === 'object' && d.version === 6) d = migrateV6(d as Record<string, unknown>, inCheckpoint) as Partial<SaveData>;
   if (!d || typeof d !== 'object' || d.version !== TUNING.save.version) return false;
   // M4 12: Missions-Startstand – ohne Verschachtelung, rekursiv geprüft, sonst verworfen
   let missionStart: Record<string, unknown> | null = null;
@@ -411,10 +482,17 @@ export function applySave(sim: BaseSim, raw: unknown, inCheckpoint = false, inSt
   const fresh = new BaseSim();
   fresh.groundAt = sim.groundAt;
   // Sockel
+  // M9 15.4: höchstens maxCount Steigschlote – Überzählige werden zu Relikten (Truhe bzw. abgelegt)
+  const excess: RelicKey[] = [];
+  let vents = 0;
   for (const so of d.sockets) {
     if (!so || !num(so.id)) return false;
     const s = fresh.sockets[so.id];
     if (!s) return false;
+    if (so.type === 'vent' && so.state !== 'empty' && isVariant(so.variant) && ++vents > TUNING.build.buildings.vent.maxCount) {
+      excess.push(`vent:${so.variant}`);
+      continue;
+    }
     if (so.state === 'empty') { Object.assign(s, { state: 'empty', type: null, variant: null, progress: 0, drawn: 0, hp: 0, repairing: false, on: false, powered: false, free: false }); continue; }
     if (!['building', 'ready', 'demolishing'].includes(so.state) || !isBuildingType(so.type) || !isVariant(so.variant)) return false;
     const st = buildingStats(so.type, so.variant);
@@ -428,6 +506,9 @@ export function applySave(sim: BaseSim, raw: unknown, inCheckpoint = false, inSt
     // M7 A26: Ladungen nur am fertigen Blitzfänger, geklemmt auf 0 … Höchstzahl der Variante
     s.charges = so.type === 'lightningRod' && so.state === 'ready' && num(so.charges) ? Math.max(0, Math.min(rodMaxCharges(s.variant!), Math.floor(so.charges))) : 0;
     s.on = so.type === 'pylon' && so.state !== 'building' ? so.on !== false : false;
+    // M9 15.4: Klappe boolesch, sonst offen; die Stellung steht beim Laden fest (keine Aufbauzeit)
+    s.open = so.type === 'vent' && so.state === 'ready' ? (so as { open?: unknown }).open !== false : false;
+    s.flap = s.open ? 1 : 0;
     s.powered = s.on;
     s.waiting = false;
     // Baustellen-Schaden (M3 3.4): auf [0, max HP] geklemmt
@@ -453,6 +534,7 @@ export function applySave(sim: BaseSim, raw: unknown, inCheckpoint = false, inSt
   // Truhe ohne Truhenhaus (fremder Stand): Inhalt liegt nahe dem Spawn; was nicht in den Gürtel passt, geht in die Truhe
   // (mit fertigem Truhenhaus) bzw. liegt nahe dem Spawn – nie verloren, Grenze maxDropped
   const lost: RelicKey[] = [...vaultSpill];
+  for (const k of excess) if (!(fresh.vaultSocket() >= 0 && fresh.vault.canAccept(k) && fresh.vault.add(k, 1) === 1)) lost.push(k);
   if (!fresh.hasVaultSite()) lost.push(...fresh.vault.takeAll());
   const vaultReady = fresh.vaultSocket() >= 0;
   for (const k of spill) if (!(vaultReady && fresh.vault.canAccept(k) && fresh.vault.add(k, 1) === 1)) lost.push(k);
@@ -483,11 +565,14 @@ export function applySave(sim: BaseSim, raw: unknown, inCheckpoint = false, inSt
     s.auto = (s.type === 'turret' || s.type === 'hailTower') && typeof v === 'boolean' ? v : true;
   }
   fresh.mission = ms.mission;
-  // M7 13.4: Mission 4 nur nach dem Sieg in Mission 3 – sonst Rückfall auf „Mission 3 gewonnen“ (Ruhe, kein Kampf)
-  if (isLanternMission(fresh.mission.id) && !fresh.missionsWon.includes('m3')) {
+  // M7 13.4 / M9 15.4 (R2): Mission mN nur nach dem Sieg im Vorgänger laut missions.order – sonst Rückfall auf den
+  // Vorgänger „gewonnen“ (Ruhe, kein Kampf – wie bisher m4 → m3 und m6 → m5); im Checkpoint ist der Stand ungültig
+  const order = TUNING.missions.order;
+  const k = order.indexOf(fresh.mission.id as MissionId);
+  if (k > 0 && !fresh.missionsWon.includes(order[k - 1])) {
     if (inCheckpoint) return false;
-    const fm = freshMission();
-    fm.id = 'm3'; fm.phase = 'won'; fm.wavesDone = missionWaves('m3').length; fm.timer = 0;
+    const fm = freshMission(), id = order[k - 1];
+    fm.id = id; fm.phase = 'won'; fm.wavesDone = missionWaves(id).length; fm.timer = 0;
     fresh.mission = fm;
   }
   fresh.heartHp = ms.heartHp;
@@ -575,7 +660,7 @@ export function loadFrom(store: KeyValueStore, sim: BaseSim, warn: (msg: string)
     if (raw && typeof raw === 'object' && raw.version === 1) {
       const m = migrateV1(raw, sim.groundAt);
       if (m && applySave(sim, m)) return 'migrated';
-    } else if (raw && typeof raw === 'object' && (raw.version === 2 || raw.version === 3 || raw.version === 4 || raw.version === 5)) {
+    } else if (raw && typeof raw === 'object' && (raw.version === 2 || raw.version === 3 || raw.version === 4 || raw.version === 5 || raw.version === 6)) {
       if (applySave(sim, raw)) return 'migrated';
     } else if (applySave(sim, raw)) return 'loaded';
   } catch { /* unten */ }

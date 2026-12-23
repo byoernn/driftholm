@@ -27,7 +27,9 @@ describe('M5 Reise (Etappe 1)', () => {
     expect(planValid(v.plan)).toBe(true);
     // M7: Sturmgut ('cargo') gibt es nur auf dem Sturmblatt
     for (const [id, e] of Object.entries(v.plan)) {
-      expect(TUNING.travel.legs.find((l) => l.id === id)!.sheet === 'storm' ? ['trader', 'ambush', 'calm', 'cargo'] : ['wreck', 'trader', 'ambush', 'calm']).toContain(e!.kind);
+      // M9: Steigfund ('updraft') nur auf dem Glutblatt
+      const sh = TUNING.travel.legs.find((l) => l.id === id)!.sheet;
+      expect(sh === 'storm' ? ['trader', 'ambush', 'calm', 'cargo'] : sh === 'ember' ? ['wreck', 'trader', 'ambush', 'calm', 'updraft'] : ['wreck', 'trader', 'ambush', 'calm']).toContain(e!.kind);
       expect(e!.at).toBeGreaterThanOrEqual(TUNING.travel.plan.eventAtMin);
       expect(e!.at).toBeLessThanOrEqual(TUNING.travel.plan.eventAtMax);
     }

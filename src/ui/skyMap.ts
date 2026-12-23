@@ -24,8 +24,8 @@ export interface MapModel {
   trip: { from: NodeId; to: NodeId; frac: number } | null;
   /** M7 3.2: freigeschaltete Blätter (gesperrter Reiter/Randknoten mit Schloss) */
   sheetsOpen: Partial<Record<SheetId, boolean>>;
-  /** M7 9: Kampagne beendet – Ausblick „Glutriff – folgt“ am rechten Rand des Sturmgürtel-Blatts */
-  teaser?: boolean;
+  /** M9 2.2: Randknoten, der (einmal, teaserPulseTime s) in Glutfarbe pulsiert – ersetzt den Ausblick „Glutriff – folgt“ aus M7 */
+  pulse?: NodeId | null;
 }
 
 /** M7 3.2: ein Punkt der Karte – Wegpunkt des Blatts oder Randknoten (Wegpunkt des Nachbarblatts am Rand) */
@@ -54,6 +54,10 @@ const ICONS: Record<string, string> = {
   arrow: 'M5 12h12M13 7l5 5-5 5',
   trader: 'M12 3a5 5 0 0 1 5 5c0 3-3 5-5 6-2-1-5-3-5-6a5 5 0 0 1 5-5zM10 14l-1 3h6l-1-3M9 17h6v3H9z',
   ambush: 'M5 5l14 14M19 5L5 19M5 5h4M5 5v4M19 5h-4M19 5v4',
+  /** M9: Aufwind (nach oben offene Spirale), Glocke (Esse), Steigfund (Bündel unter Schirm) */
+  spiral: 'M12 20c-3 0-5-2-5-4.5S9 11 12 11s4 2 4 4-1.6 3-3 3-2-1-2-2M12 11V3M9 6l3-3 3 3',
+  bell: 'M6 5h12l-2 4v5a4 4 0 0 1-8 0V9zM10 20h4',
+  updraft: 'M5 10a7 5 0 0 1 14 0zM12 10v4M8 14h8v6H8zM12 3v2',
 };
 
 function svgIcon(name: string, size: number): SVGSVGElement {
@@ -95,8 +99,8 @@ export class SkyMap {
   onTab: (id: SheetId) => void = () => {};
   onGo: () => void = () => {};
   onClose: () => void = () => {};
-  private teaserEl: HTMLDivElement;
-  private teaserOn = false;
+  /** M9 2.2: pulsierender Randknoten (Glutfarbe) */
+  private pulseNode: NodeId | null = null;
   /** Layout-Messwerte (Debug-API, Tests) */
   layout = { frameW: 0, frameH: 0, mapW: 0, mapH: 0, infoW: 0, minGap: 0, nodeHit: 0, goH: 0, closeW: 0, closeH: 0, portrait: false, sheet: 'cloud' as SheetId };
 
@@ -128,11 +132,6 @@ export class SkyMap {
     }
     // Knoten ohne Blatt-Eintrag (Sicherheitsnetz) liegen auf dem Wolkenmeer
     for (const id of NODE_IDS) if (!this.spots.some((q) => q.node === id && !q.edge)) { const m = nodeDef(id).map; spot(id, false, 'cloud', m.x, m.y); }
-    // M7 9: Ausblick nach dem Kampagnenende (nicht wählbar)
-    this.teaserEl = el('div', 'sm-teaser', this.mapEl) as HTMLDivElement;
-    this.teaserEl.style.display = 'none';
-    el('span', 'sm-rivet', this.teaserEl).appendChild(svgIcon('lock', 12));
-    el('span', 'sm-label', this.teaserEl).textContent = `${TUNING.campaign.teaser} – folgt`;
     // M7 3.2: Reiter aus Segeltuch oben auf der Kartenfläche
     const tabs = el('div', 'sm-tabs', this.mapEl);
     for (const sh of TUNING.travel.sheets) {
@@ -246,7 +245,6 @@ export class SkyMap {
       const p = this.pos.get(vis[i].node)!, q = this.pos.get(vis[j].node)!;
       minGap = Math.min(minGap, Math.hypot(p.x - q.x, p.y - q.y));
     }
-    this.placeTeaser(mapW, mapH);
     for (const [id, t] of this.tabEls) t.classList.toggle('on', id === this.sheet);
     this.root.style.setProperty('--sm-tab-w', `${M.tabPx}px`);
     this.root.style.setProperty('--sm-tab-h', `${M.tabH}px`);
@@ -287,20 +285,24 @@ export class SkyMap {
     }
   }
 
-  /** Karte zeichnen (nur bei Änderung) und Infofeld setzen. */
-  private placeTeaser(mapW: number, mapH: number) {
-    const on = this.teaserOn && this.sheet === 'storm';
-    this.teaserEl.style.display = on ? '' : 'none';
-    if (!on) return;
-    const M = TUNING.travel.map, T = TUNING.campaign.teaserMap;
-    this.teaserEl.style.left = `${M.padPx + (T.x / M.spanX) * (mapW - 2 * M.padPx)}px`;
-    this.teaserEl.style.top = `${M.padPx + (T.y / M.spanY) * (mapH - 2 * M.padPx)}px`;
+  /**
+   * M7 9 / M9 2.1: Ausblick zum Glutriff sichtbar und offen (Debug/Tests) – seit M9 der Randknoten I auf dem Sturmgürtel-Blatt ohne
+   * Schloss (vorher eigener „Glutriff – folgt“-Stempel)
+   */
+  get teaserShown(): boolean {
+    const q = this.spots.find((p) => p.edge && p.sheet === 'storm' && p.node === 'I');
+    return !!q && this.isOpen && this.sheet === 'storm' && !q.btn.classList.contains('locked');
   }
-  /** M7 9: Ausblick sichtbar (Debug/Tests) */
-  get teaserShown(): boolean { return this.teaserEl.style.display !== 'none'; }
+  /** M9 2.2: Randknoten, der gerade pulsiert (Debug/Tests) */
+  get pulsing(): NodeId | null { return this.pulseNode; }
 
+  /** Karte zeichnen (nur bei Änderung) und Infofeld setzen. */
   update(model: MapModel, info: MapInfo | null) {
-    if (!!model.teaser !== this.teaserOn) { this.teaserOn = !!model.teaser; this.placeTeaser(this.layout.mapW, this.layout.mapH); }
+    const pn = model.pulse ?? null;
+    if (pn !== this.pulseNode) {
+      this.pulseNode = pn;
+      for (const q of this.spots) q.btn.classList.toggle('pulse', q.edge && q.node === pn);
+    }
     const key = JSON.stringify([model, this.selected, this.layout.mapW, this.layout.mapH]);
     if (key !== this.lastKey) { this.lastKey = key; this.draw(model); }
     const ik = info ? JSON.stringify(info) : '';
@@ -327,9 +329,26 @@ export class SkyMap {
       return e;
     };
     const W = this.layout.mapW, H = this.layout.mapH;
-    const storm = this.sheet === 'storm';
+    const storm = this.sheet === 'storm', ember = this.sheet === 'ember';
     this.mapEl.classList.toggle('storm', storm);
-    if (storm) {
+    this.mapEl.classList.toggle('ember', ember);
+    if (ember) {
+      // M9 3.1: Blatt 3 eigen gezeichnet – Riff als Kette schwarzer Tintenflecken mit glutroten Rissen, Aufwinde als kleine, nach oben
+      // offene Spiralen, die Esse als umgedrehte Glocke unten rechts; zum unteren Rand angesengt (Verlauf in CSS)
+      const blots: [number, number, number][] = [[0.12, 0.62, 13], [0.3, 0.78, 10], [0.5, 0.62, 15], [0.66, 0.84, 11], [0.84, 0.7, 13], [0.4, 0.3, 9], [0.72, 0.42, 8]];
+      for (const [fx, fy, r] of blots) {
+        const x = W * fx, y = H * fy;
+        mk('path', { class: 'sm-blot', d: `M${x - r} ${y} q ${r * 0.3} ${-r * 1.1} ${r} ${-r * 0.8} q ${r * 0.9} ${-r * 0.2} ${r} ${r * 0.6} q ${-r * 0.1} ${r * 0.9} ${-r * 0.9} ${r * 0.8} q ${-r * 0.9} ${0} ${-r * 1.1} ${-r * 0.6} z` });
+        mk('path', { class: 'sm-crack', d: `M${x - r * 0.5} ${y + r * 0.1} l ${r * 0.35} ${-r * 0.3} l ${r * 0.2} ${r * 0.25} l ${r * 0.45} ${-r * 0.35}` });
+      }
+      for (const [fx, fy] of [[0.2, 0.42], [0.56, 0.46], [0.9, 0.5], [0.36, 0.56]]) {
+        const x = W * fx, y = H * fy;
+        mk('path', { class: 'sm-spiral', d: `M${x} ${y + 9} c -4 0 -6 -3 -4 -5 s 6 -1 5 2 s -3 2 -3 0 M${x} ${y + 4} v -11 m -3 3 l 3 -3 l 3 3` });
+      }
+      // Q8: links neben der Windrose (Mitte W − 34, Arme 26) statt anteilig – auf schmalen Karten (Pixel 7 hoch) lag sie darauf
+      const bx = W - 34 - 26 - 30, by = H - 36;
+      mk('path', { class: 'sm-bell', d: `M${bx - 12} ${by - 10} h 24 l -5 8 v 6 a 7 7 0 0 1 -14 0 v -6 z M${bx - 4} ${by + 10} h 8` });
+    } else if (storm) {
       // M7 3.2: Blatt 2 eigen gezeichnet – Sturmbänder (graublaue Schraffur), Blitzfedern, das Auge als Spirale rechts der Mitte
       for (let i = 0; i < 6; i++) mk('path', { class: 'sm-hatch storm', d: `M${W * (0.04 + i * 0.16)} ${H * (0.9 - (i % 3) * 0.3)} l ${W * 0.12} ${-H * 0.12} m ${-W * 0.09} ${H * 0.05} l ${W * 0.12} ${-H * 0.12}` });
       for (const [fx, fy] of [[0.18, 0.7], [0.44, 0.18], [0.72, 0.72]]) mk('path', { class: 'sm-bolt', d: `M${W * fx} ${H * fy} l -5 9 h 5 l -4 9 l 10 -12 h -5 l 4 -6 z` });
@@ -404,7 +423,10 @@ export class SkyMap {
     const tabs: Record<string, { x: number; y: number; w: number; h: number }> = {};
     for (const [id, t] of this.tabEls) tabs[id] = r(t);
     const edges = this.visibleSpots().filter((q) => q.edge).map((q) => q.node);
-    return { frame: r(this.frame), map: r(this.mapEl), info: r(this.frame.querySelector('.sm-info')!), go: r(this.go), close: r(this.closeBtn), nodes, labels, tabs, edges, sheet: this.sheet, vw: window.innerWidth, vh: window.innerHeight };
+    // Q8: Zeichen der Karte (Windrose, Esse) für Bounding-Box-Tests
+    const rose = this.svg.querySelector('path.sm-rose'), bell = this.svg.querySelector('.sm-bell');
+    const deco = { rose: rose ? r(rose) : null, bell: bell ? r(bell) : null };
+    return { frame: r(this.frame), map: r(this.mapEl), info: r(this.frame.querySelector('.sm-info')!), go: r(this.go), close: r(this.closeBtn), nodes, labels, tabs, edges, deco, sheet: this.sheet, vw: window.innerWidth, vh: window.innerHeight };
   }
 
   /** M7 3.2: Blatt wechseln (Lage neu, Zeichnung im nächsten update) */

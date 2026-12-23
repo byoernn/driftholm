@@ -4,7 +4,7 @@ import type { IslandData } from '../world/island';
 import { buildTerrain, terrainCollider, terrainRes, terrainSpec } from './terrain';
 import { ART, ART_RUNTIME, ART_STATS, tris } from './config';
 import { Kit, chamferBox, taperTube, type MatKey } from './kit';
-import { artMaterial, artMaterials, streamMaterial } from './materials';
+import { artMaterial, artMaterials, glutRockMaterial, glutTerrainMaterial, streamMaterial } from './materials';
 import { hash2, mixn, smooth } from './noise';
 
 
@@ -45,8 +45,10 @@ function stratum(y: number) {
 interface Body { profile: (a: number, d: number) => number; rimY: (a: number) => number }
 const UNDER = new WeakMap<IslandData, Body>();
 
-export function artIsland(data: IslandData, seed: number) {
+export function artIsland(data: IslandData, seed: number, opts?: { glut?: boolean }) {
   const far = seed >= 1000;
+  // M9 12.2: Glutfels – Asche oben, Basalt mit Glutadern unten; ohne Felsblöcke und Trümmer-Graskappen
+  const glut = !!opts?.glut;
   const A = ART.island;
   const noise = makeNoise2D(seed + 101);
   const mesh = data.group.children[0] as THREE.Mesh;
@@ -110,7 +112,7 @@ export function artIsland(data: IslandData, seed: number) {
   top.computeVertexNormals();
   mesh.geometry.dispose();
   mesh.geometry = top;
-  mesh.material = artMaterial('terrain');
+  mesh.material = glut ? glutTerrainMaterial() : artMaterial('terrain');
 
   // ---------- Gesteinskörper ----------
   const size = Math.min(1, Math.max(0.35, data.radius / 30));
@@ -310,7 +312,7 @@ export function artIsland(data: IslandData, seed: number) {
     mesh.geometry = f.top; underG = f.under;
     data.group.rotation.set(f.tilt[0], 0, f.tilt[1]);
   }
-  const underMesh = new THREE.Mesh(underG, artMaterial('rock'));
+  const underMesh = new THREE.Mesh(underG, glut ? glutRockMaterial() : artMaterial('rock'));
   underMesh.receiveShadow = true;
   underMesh.castShadow = false;
   underMesh.name = 'art:under';
@@ -362,10 +364,10 @@ export function artIsland(data: IslandData, seed: number) {
   if (seed === 3) addStream(data, T, spec, bodyAt);
 
   // ---------- Felsblöcke an den Felsrücken (mit Collider: grobe Hülle im Trimesh der Oberseite) ----------
-  if (!far) addBoulders(data, seed, T);
+  if (!far && !glut) addBoulders(data, seed, T);
 
   // ---------- Trümmer: schwebende Brocken an den Abbrüchen und unter dem Rand ----------
-  if (!far) addDebris(data, seed, spec.facing, T.rimY, UNDER.get(data)!.profile);
+  if (!far && !glut) addDebris(data, seed, spec.facing, T.rimY, UNDER.get(data)!.profile);
 
   ART_STATS[`insel ${seed} oben`] = tris(mesh.geometry);
   ART_STATS[`insel ${seed} unten`] = tris(underG);

@@ -68,7 +68,7 @@ test.describe('M2 Aufbau (E2E)', () => {
     const relics = all.filter((r: S) => !r.hidden);
     expect(relics).toHaveLength(6);
     // M7 Stufe 2: E1 (Blitzfänger an der Stillen Bucht) ebenso verborgen
-    expect(all.filter((r: S) => r.hidden).map((r: S) => r.id).sort()).toEqual(['B1', 'C1', 'E1', 'F1']);
+    expect(all.filter((r: S) => r.hidden).map((r: S) => r.id).sort()).toEqual(['B1', 'C1', 'E1', 'F1', 'I1', 'I2', 'K1']); // M9: Glutriff-Fundorte ebenso verborgen
     expect(all.every((r: S) => !r.collected)).toBe(true);
     expect(await call(page, 'dropped')).toEqual([]);
     // B53: Energietext und Bilanz

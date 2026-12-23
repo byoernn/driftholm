@@ -14,6 +14,7 @@ import { benchArt, helmArt } from './helmArt';
 import { findMossRock, findRock } from './findArt';
 import { padArt, waterfallArt } from './padArt';
 import { ART_RUNTIME, ART_STATS } from './config';
+import { emberGlow, glutRockNeedle } from './materials';
 import { geoHits, geoMisses } from './geoCache';
 export { createReveal } from './reveal';
 import { isTouchDevice } from '../input/touch';
@@ -50,6 +51,8 @@ export function installArt() {
   artHooks.heartStoneMaterial = heartStoneMaterial;
   artHooks.findRock = findRock;
   artHooks.findMossRock = findMossRock;
+  // M9 12.2: Glutriff – Basalt der Nadeln und Glut-Leuchten der Adern (Säulen und Glutgrund: emberShaders, beide Stile)
+  artHooks.ember = () => ({ basalt: glutRockNeedle(), glow: emberGlow });
   // Runde 11: Bauzeit je Hook messen (Startzeit-Arbeit; artInfo().hookMs) – nur beim Aufruf, nichts pro Bild
   const h = artHooks as unknown as Record<string, unknown>;
   for (const k of Object.keys(h)) {

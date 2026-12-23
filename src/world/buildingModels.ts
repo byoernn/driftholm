@@ -143,6 +143,14 @@ export interface ModelGeo {
   orb?: THREE.BufferGeometry;
   orbY?: number;
   tips?: [number, number, number][];
+  /**
+   * M9 Steigschlot: Messingklappe (lokal, Drehpunkt = Scharnier, Drehung um x: 0 = zu, −flapOpenDeg = offen), Scharnierhöhe/-lage,
+   * Glutfenster (leuchtet nach Erzeugung) und Mündung (Mitte der Kehle; Funken, Wabern)
+   */
+  flap?: { matte: THREE.BufferGeometry | null; metal: THREE.BufferGeometry };
+  flapAt?: [number, number, number];
+  glowWindow?: { geo: THREE.BufferGeometry; pos: [number, number, number]; rotY: number };
+  mouth?: [number, number, number];
   /** alles zusammen (Geister-Vorschau + Kanten) */
   ghost: THREE.BufferGeometry;
   ghostEdges: THREE.BufferGeometry;
@@ -154,7 +162,7 @@ export function modelGeo(type: Exclude<BuildingType, 'turret'>, variant: Variant
   const k = `${type}:${variant}`;
   let m = cache.get(k);
   if (!m) {
-    m = type === 'windmill' ? windmill(variant) : type === 'generator' ? generator(variant) : type === 'vault' ? vault(variant) : type === 'hailTower' ? hailTower(variant) : type === 'lightningRod' ? lightningRod(variant) : pylon(variant);
+    m = type === 'windmill' ? windmill(variant) : type === 'generator' ? generator(variant) : type === 'vault' ? vault(variant) : type === 'hailTower' ? hailTower(variant) : type === 'lightningRod' ? lightningRod(variant) : type === 'vent' ? vent(variant) : pylon(variant);
     cache.set(k, m);
   }
   return m;
@@ -510,6 +518,69 @@ function lightningRod(v: Variant): ModelGeo {
   return { stages: st, orb, orbY, tips, ...finishGhost([g]) };
 }
 
+/**
+ * M9 Steigschlot (Kap. 17): gedrungener, nach oben verjüngter Feldsteinschlot auf breitem Fundament, drei Eisenbänder, oben eine
+ * schräg aufklappende Messingklappe an Scharnieren mit Gegengewicht (Stein an Kette), seitlich ein Glutfenster (Variantenfarbe),
+ * Holzleiter, Ascheschütte am Fuß. Offen/zu ist an der Klappe von weitem lesbar.
+ */
+function vent(v: Variant): ModelGeo {
+  const C = COLORS, acc = variantColor(v);
+  const H = TUNING.build.buildings.vent.collider.height;
+  const top = H - 0.35, rTop = 0.55, rBot = 1.05;
+  // Stufe 0: breites Fundament aus Feldsteinen, Ascheschütte
+  const s0m = new PartList(), s0x = new PartList();
+  s0m.add(new THREE.CylinderGeometry(1.45, 1.6, 0.45, 9), C.stoneDark, [0, 0.22, 0]);
+  for (let i = 0; i < 7; i++) {
+    const a = (i / 7) * Math.PI * 2 + 0.2;
+    s0m.add(new THREE.DodecahedronGeometry(0.26, 0), i % 2 ? C.stone : C.stoneDark, [Math.cos(a) * 1.5, 0.18, Math.sin(a) * 1.5]);
+  }
+  s0m.add(new THREE.BoxGeometry(0.6, 0.35, 0.7), C.stoneDark, [0, 0.5, 1.2], [-0.35, 0, 0]);
+  s0m.add(new THREE.BoxGeometry(0.5, 0.06, 0.55), C.ink, [0, 0.6, 1.3], [-0.35, 0, 0]);
+  // Stufe 1: verjüngter Schlotkörper in zwei Lagen
+  const s1m = new PartList(), s1x = new PartList();
+  const mid = rBot + (rTop - rBot) * 0.5;
+  s1m.add(new THREE.CylinderGeometry(mid, rBot, (top - 0.45) / 2, 8), C.stone, [0, 0.45 + (top - 0.45) / 4, 0]);
+  s1m.add(new THREE.CylinderGeometry(rTop, mid, (top - 0.45) / 2, 8), C.stoneLight, [0, 0.45 + (top - 0.45) * 3 / 4, 0], [0, 0.39, 0]);
+  // Stufe 2: drei Eisenbänder, Kragen, Holzleiter
+  const s2m = new PartList(), s2x = new PartList();
+  for (const t of [0.2, 0.55, 0.9]) {
+    const y = 0.45 + (top - 0.45) * t, r = rBot + (rTop - rBot) * t;
+    s2x.add(new THREE.TorusGeometry(r + 0.03, 0.05, 4, 16), C.ink, [0, y, 0], [Math.PI / 2, 0, 0]);
+  }
+  s2x.add(new THREE.CylinderGeometry(rTop + 0.12, rTop + 0.08, 0.22, 10), C.brassDark, [0, top, 0]);
+  for (const x of [-0.22, 0.22]) s2m.rod([x, 0.45, -(rBot + 0.12)], [x, top - 0.2, -(rTop + 0.12)], 0.04, C.wood, 4);
+  for (let i = 1; i < 7; i++) {
+    const t = i / 7, z = -((rBot + 0.12) + (rTop - rBot) * t), y = 0.45 + (top - 0.65) * t;
+    s2m.add(new THREE.BoxGeometry(0.5, 0.05, 0.05), C.woodLight, [0, y, z]);
+  }
+  // Stufe 3: Scharnierbock und Gegengewicht (Stein an Kette) – die Klappe selbst ist ein eigenes Teil
+  const s3m = new PartList(), s3x = new PartList();
+  const hinge: [number, number, number] = [0, top + 0.12, rTop + 0.08];
+  for (const x of [-0.45, 0.45]) s3x.add(new THREE.BoxGeometry(0.08, 0.3, 0.12), C.brassDark, [x, top + 0.05, hinge[2]]);
+  s3x.add(new THREE.CylinderGeometry(0.04, 0.04, 1.0, 6), C.brass, hinge, [0, 0, Math.PI / 2]);
+  s3x.rod([0.62, top + 0.1, hinge[2]], [0.62, top - 1.0, hinge[2] + 0.2], 0.018, C.ink, 3);
+  s3m.add(new THREE.DodecahedronGeometry(0.2, 0), C.stoneDark, [0.62, top - 1.15, hinge[2] + 0.22]);
+  // Klappe: Messingplatte (Drehpunkt am hinteren Rand, Platte nach −z über der Kehle), Rippen, Griffring in Variantenfarbe
+  const fm = new PartList(), fx = new PartList();
+  fx.add(new THREE.CylinderGeometry(rTop + 0.16, rTop + 0.16, 0.07, 12), C.brass, [0, 0.02, -(rTop + 0.08)]);
+  for (const x of [-0.25, 0.25]) fx.add(new THREE.BoxGeometry(0.06, 0.06, (rTop + 0.16) * 1.8), C.brassDark, [x, 0.07, -(rTop + 0.08)]);
+  fx.add(new THREE.TorusGeometry(0.12, 0.03, 4, 10), acc, [0, 0.08, -(rTop * 2 + 0.1)], [Math.PI / 2, 0, 0]);
+  const flap = { matte: fm.empty ? null : fm.merge(), metal: fx.merge() };
+  // Glutfenster seitlich (Variantenfarbe, leuchtet)
+  const win = new THREE.CircleGeometry(0.2, 10);
+  const wy = 0.45 + (top - 0.45) * 0.35, wr = rBot + (rTop - rBot) * 0.35;
+  s1x.add(new THREE.TorusGeometry(0.24, 0.05, 5, 12), C.brass, [wr + 0.02, wy, 0], [0, Math.PI / 2, 0]);
+  const st = [stage(s0m, s0x), stage(s1m, s1x), stage(s2m, s2x), stage(s3m, s3x)];
+  const g = new PartList();
+  for (const x of st) { cloneParts(x.matte, g); cloneParts(x.metal, g); }
+  g.add(flap.metal.clone(), '#fff', hinge);
+  return {
+    stages: st, flap, flapAt: hinge, mouth: [0, top + 0.1, 0],
+    glowWindow: { geo: win, pos: [wr + 0.04, wy, 0], rotY: Math.PI / 2 },
+    ...finishGhost([g]),
+  };
+}
+
 // ---------- Gerüst, Kuppel, Sockel, Symbole ----------
 
 const scaffoldCache = new Map<BuildingType, THREE.BufferGeometry>();
@@ -642,6 +713,12 @@ export function symbolGeo(type: BuildingType): THREE.BufferGeometry {
       p.add(new THREE.BoxGeometry(0.08, 0.7, 0.08), c, [0, -0.1, 0]);
       for (const s of [-1, 1]) p.add(new THREE.BoxGeometry(0.07, 0.45, 0.07), c, [s * 0.14, -0.32, 0], [0, 0, s * 0.5]);
       p.add(new THREE.OctahedronGeometry(0.17, 0), c, [0, 0.36, 0]);
+      break;
+    case 'vent':
+      // M9: Steigschlot – nach oben verjüngter Schlot, schräge Klappe, zwei Aufwind-Bögen
+      p.add(new THREE.CylinderGeometry(0.16, 0.28, 0.55, 6), c, [0, -0.2, 0]);
+      p.add(new THREE.BoxGeometry(0.34, 0.06, 0.1), c, [0.1, 0.14, 0], [0, 0, 0.6]);
+      for (const x of [-0.2, 0.2]) p.add(new THREE.TorusGeometry(0.1, 0.035, 4, 8, Math.PI), c, [x, 0.34, 0]);
       break;
   }
   g = p.merge();

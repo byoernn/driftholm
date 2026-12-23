@@ -229,7 +229,9 @@ const sum0 = (a: number[]) => a.reduce((x, y) => x + y, 0);
 
 it('M7 V16: Relikt-Angebot bis H (Fundorte, Wellen-Belohnungen, Wracks, Händler, Sturmgut, Seeds 1–100)', () => {
   const fixed = new Set<string>();
-  for (const r of TUNING.relics.spawns) fixed.add(`${r.building}:${r.variant}`);
+  // M9: Fundorte im Glutriff (I–N) liegen hinter H – nicht „bis H“
+  const glut = new Set<string>(TUNING.travel.nodes.filter((q) => (q as { glut?: boolean }).glut).map((q) => q.id));
+  for (const r of TUNING.relics.spawns) if (!glut.has(r.island)) fixed.add(`${r.building}:${r.variant}`);
   for (const id of ['m1', 'm2', 'm3'] as const) {
     const m = TUNING.missions[id] as { waves?: readonly { rewards?: readonly { kind: string; key?: string }[] }[] };
     for (const w of m.waves ?? []) for (const rw of w.rewards ?? []) if (rw.kind === 'relic' && rw.key) fixed.add(rw.key);

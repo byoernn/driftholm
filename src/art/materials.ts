@@ -1,5 +1,5 @@
 import * as THREE from 'three/webgpu';
-import { positionWorld, mix, normalWorld, smoothstep, texture, uv, vec2, vec3, float, positionLocal, attribute, time, sin, cos, fract, hash, floor } from 'three/tsl';
+import { positionWorld, mix, normalWorld, smoothstep, texture, uv, vec2, vec3, float, positionLocal, attribute, time, sin, cos, fract, hash, floor, uniform, abs } from 'three/tsl';
 import { ART } from './config';
 import { tex, type TexKey } from './textures';
 import type { MatKey } from './kit';
@@ -124,4 +124,72 @@ export function streamMaterial() {
   m.name = 'art:stream';
   stream = m;
   return m;
+}
+
+// ---------- M9 12.2: Glutriff ----------
+const emberCache = new Map<string, THREE.Material>();
+/** Glut-Leuchten der Adern (0..1, vom Spiel je Bild aus der Glutstufe gesetzt; Stufe 3 pulsiert) */
+export const emberGlow = uniform(0.6);
+
+/** Aderung im Fels: schmale, unregelmäßige Fugen (aus der Weltlage), leuchten in Glutfarbe */
+function veins(scale: number) {
+  const p = positionWorld.mul(scale);
+  const w = sin(p.x.add(sin(p.z.mul(1.7)).mul(1.3))).mul(sin(p.z.mul(0.8).add(p.y.mul(1.9)))).add(sin(p.y.mul(2.3).add(p.x.mul(0.6))).mul(0.35));
+  return smoothstep(float(0.08), float(0.0), abs(w));
+}
+
+/** Oberseite der Glutfels-Inseln: Asche (grau-ocker, feine Rippen) statt Gras, an steilen Stellen Basalt */
+export function glutTerrainMaterial(): THREE.Material {
+  let m = emberCache.get('terrain');
+  if (m) return m;
+  const s = tex('soil'), r = tex('rock');
+  const n = new THREE.MeshStandardNodeMaterial({ vertexColors: true, roughness: 1, metalness: 0 });
+  const steep = float(1).sub(smoothstep(float(0.8), float(0.93), normalWorld.y)).max(attribute('rocky', 'float'));
+  const p = positionLocal;
+  const ash = texture(s.map, uv()).rgb.dot(vec3(0.33, 0.33, 0.33)).mul(vec3(1.12, 1.04, 0.92)).add(vec3(0.08, 0.06, 0.04));
+  // feine Rippen (vom Wind gezogene Asche)
+  const rib = sin(p.x.mul(2.1).add(p.z.mul(0.7)).add(sin(p.z.mul(0.5)).mul(2))).mul(0.06).add(1);
+  const basalt = texture(r.map, vec2(p.x.add(p.z).mul(1 / ART.tile.rock), p.y.mul(1 / ART.tile.rock))).rgb.dot(vec3(0.3, 0.33, 0.37)).mul(vec3(0.62, 0.58, 0.6));
+  n.colorNode = mix(ash.mul(rib), basalt, steep);
+  n.emissiveNode = vec3(1.0, 0.42, 0.16).mul(veins(0.9).mul(steep).mul(emberGlow));
+  n.normalMap = s.normal;
+  n.roughnessMap = s.orm;
+  n.aoMap = s.orm;
+  n.name = 'art:glutTerrain';
+  emberCache.set('terrain', n);
+  return n;
+}
+
+/** Unterseite/Säulen der Glutfels-Inseln: Basalt (kühl-dunkel) mit Glutadern in den Fugen; unten wärmer (Licht von unten) */
+export function glutRockMaterial(): THREE.Material {
+  let m = emberCache.get('rock');
+  if (m) return m;
+  const r = tex('rock');
+  const n = new THREE.MeshStandardNodeMaterial({ vertexColors: true, roughness: 0.95, metalness: 0 });
+  const c = texture(r.map, uv()).rgb;
+  const g = c.dot(vec3(0.3, 0.33, 0.37));
+  n.colorNode = vec3(g, g, g).mul(vec3(0.52, 0.5, 0.54));
+  const under = smoothstep(float(0.1), float(-0.7), normalWorld.y);
+  n.emissiveNode = vec3(1.0, 0.42, 0.16).mul(veins(0.7).mul(emberGlow).add(under.mul(0.05)));
+  n.normalMap = r.normal;
+  n.roughnessMap = r.orm;
+  n.aoMap = r.orm;
+  n.name = 'art:glutRock';
+  emberCache.set('rock', n);
+  return n;
+}
+
+/** Basaltnadeln: Glutfels mit Vertex-Farben ohne UV – Weltlage als Kachel */
+export function glutRockNeedle(): THREE.Material {
+  let m = emberCache.get('needle');
+  if (m) return m;
+  const r = tex('rock');
+  const n = new THREE.MeshStandardNodeMaterial({ vertexColors: true, roughness: 0.95, metalness: 0, flatShading: true });
+  const p = positionWorld;
+  const g = texture(r.map, vec2(p.x.add(p.z).mul(0.35), p.y.mul(0.35))).rgb.dot(vec3(0.3, 0.33, 0.37));
+  n.colorNode = vec3(g, g, g).mul(vec3(0.95, 0.9, 0.95));
+  n.emissiveNode = vec3(1.0, 0.42, 0.16).mul(veins(0.8).mul(emberGlow).mul(0.8));
+  n.name = 'art:glutNeedle';
+  emberCache.set('needle', n);
+  return n;
 }

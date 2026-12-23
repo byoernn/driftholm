@@ -80,8 +80,8 @@ async function mapSheets(page: Page, label: string) {
   // Reiter antippen → Blatt 2
   await tapEl(page, '#skymap .sm-tab[data-sheet="storm"]');
   ms = await check('storm');
-  expect(ms.rects.edges).toEqual(['E']);
-  expect(Object.keys(ms.rects.nodes).sort()).toEqual(['E', 'F', 'G', 'H']);
+  expect([...ms.rects.edges].sort()).toEqual(['E', 'I']); // M9: Randknoten I zum Glutriff (gesperrt bis M5)
+  expect(Object.keys(ms.rects.nodes).sort()).toEqual(['E', 'F', 'G', 'H', 'I']); // M9: Randknoten I (Schloss bis M5)
   await page.screenshot({ path: `${SHOTS}/m7-map-storm-${label}.png` });
   // zurück zu Blatt 1 über den Reiter; A6: Randknoten F – 1. Tipp wählt, 2. Tipp blättert; dann „Ablegen“ = 2 Tipps bis zur Abfahrt
   await tapEl(page, '#skymap .sm-tab[data-sheet="cloud"]');

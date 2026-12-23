@@ -312,6 +312,9 @@ body.touch-mode #wave-line { margin-top: 1px; font-size: 11px; }
 body.touch-mode #threat { margin-top: 16px; width: 240px; height: 10px; gap: 3px; }
 body.touch-mode #threat .th { width: 12px; height: 6px; margin-left: -6px; margin-top: 2px; }
 #markers .mk.hatch i { left: -15px; top: -12px; width: 30px; height: 24px; background: #ffd166; animation: blink .35s infinite alternate; }
+/* M9 7.2/7.3: Segler (breiter Fächer, türkis) und Segler mit geraubtem Glutkern (warm, blinkt) */
+#markers .mk.soarer i { left: -13px; top: -11px; width: 26px; height: 22px; background: #6fd6c8; clip-path: polygon(0 0, 100% 50%, 0 100%, 40% 50%); }
+#markers .mk.core i { left: -15px; top: -13px; width: 30px; height: 26px; background: #ffb347; animation: blink .3s infinite alternate; }
 #markers .mk.carrier i { left: -20px; top: -16px; width: 40px; height: 32px; background: #8fd8ff; }
 #markers .mk { position: absolute; left: 0; top: 0; width: 0; height: 0; display: none; }
 #markers .mk i { position: absolute; left: -11px; top: -9px; width: 22px; height: 18px; background: #5ff0e0; clip-path: polygon(0 0, 100% 50%, 0 100%, 28% 50%); filter: drop-shadow(0 0 3px #000); }
@@ -692,17 +695,22 @@ body.left-handed.touch-mode #belt .belt-tab span { border-radius: 10px 0 0 10px;
   body.touch-mode #energy-net { min-width: 40px; font-size: 11px; }
   body.touch-mode #wave-line { white-space: normal; line-height: 1.25; }
   /* M7 Stufe 2 (Lead-Punkt 2): „Räuber besiegt:“ ist breiter als „Treffer“ – unter den Gürtel statt daneben */
-  body.touch-mode #score-box { right: auto; left: calc(14px + env(safe-area-inset-left)); top: calc(var(--belt-top-portrait, 112px) + 56px + env(safe-area-inset-top)); }
-  body.touch-mode #fps { right: auto; left: calc(14px + env(safe-area-inset-left)); top: calc(var(--belt-top-portrait, 112px) + 76px + env(safe-area-inset-top)); }
-  body.touch-mode #belt { top: calc(var(--belt-top-portrait, 112px) + env(safe-area-inset-top)); }
+  body.touch-mode #score-box { right: auto; left: calc(14px + env(safe-area-inset-left)); top: calc(var(--belt-top-portrait, 128px) + 56px + env(safe-area-inset-top)); }
+  body.touch-mode #fps { right: auto; left: calc(14px + env(safe-area-inset-left)); top: calc(var(--belt-top-portrait, 128px) + 76px + env(safe-area-inset-top)); }
+  body.touch-mode #belt { top: calc(var(--belt-top-portrait, 128px) + env(safe-area-inset-top)); }
   body.left-handed.touch-mode #energy { right: auto; left: calc(14px + env(safe-area-inset-left)); }
   body.left-handed.touch-mode #heart-medal { right: auto; left: 100%; margin: 0 0 0 6px; }
   body.left-handed.touch-mode #score-box, body.left-handed.touch-mode #fps { left: auto; right: calc(14px + env(safe-area-inset-right)); }
   /* M6 Stufe 4: aufgeklappte Vorrang-Liste und Warnzeile neben den Vorrang-Knöpfen statt darunter (sonst über Gürtel und Treffern) */
   body.touch-mode #prio .plist { top: -12px; left: 100%; margin: 0 0 0 6px; padding: 2px 6px; }
-  body.touch-mode #prio .peta { top: 12px; left: 100%; margin: 0 0 0 6px; }
+  /* M9 Q6: Warnzeile unter die Vorrang-Knöpfe (zwischen Knöpfe und Gürtel) – rechts daneben lag sie unter dem Kontextknopf („Klappe“) */
+  body.touch-mode #prio .peta { top: 100%; left: 0; margin: 4px 0 0 0; }
   body.touch-mode #prio .pl, body.touch-mode #prio .pdrive, body.touch-mode #prio .pspark { line-height: 1.2; }
-  body.left-handed.touch-mode #prio .plist, body.left-handed.touch-mode #prio .peta { left: auto; right: 100%; margin: 0 6px 0 0; }
+  body.left-handed.touch-mode #prio .plist { left: auto; right: 100%; margin: 0 6px 0 0; }
+  body.left-handed.touch-mode #prio .peta { left: auto; right: 0; margin: 4px 0 0 0; }
+  /* M9 Q6: Kontextknopf (und Zahnrad/Heimkehr/Abbruch darunter) unter die Bedrohungs-Leiste (y 52–62) statt darauf */
+  .tbtn-interact, .tbtn-cancel { top: calc(68px + env(safe-area-inset-top)); }
+  .tbtn-gear, .tbtn-home { top: calc(74px + 48px * var(--tz, 1) + env(safe-area-inset-top)); }
 }
 
 /* Vorschau „Layout ansehen“: Pause-Tafel ausblenden, nur Szene + Knöpfe */
@@ -744,6 +752,17 @@ body.at-start #hud, body.at-start #touch, body.at-start #toast { visibility: hid
 #skymap .sm-hatch.storm { stroke: #5d6a80; opacity: .5; stroke-dasharray: none; stroke-width: 1.6; }
 #skymap .sm-bolt { fill: #f3e6c8; stroke: #5d6a80; stroke-width: 1.4; stroke-linejoin: round; }
 #skymap .sm-eye { fill: none; stroke: #4c5870; stroke-width: 1.6; opacity: .7; }
+/* M9 3.1: Blatt 3 „Glutriff“ – Segeltuch zum unteren Rand angesengt, Tintenflecken mit Glutrissen, Aufwind-Spiralen, Esse als Glocke */
+#skymap .sm-map.ember { background: linear-gradient(175deg, #e6dcc6 0%, #ddcdb0 55%, #c9a27e 82%, #8c5a3c 100%); }
+#skymap .sm-blot { fill: #2b2220; opacity: .62; }
+#skymap .sm-crack { fill: none; stroke: #e8682e; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; opacity: .9; }
+#skymap .sm-spiral { fill: none; stroke: #7a3f22; stroke-width: 1.5; stroke-linecap: round; opacity: .75; }
+#skymap .sm-bell { fill: #3a2e2a; stroke: #e8682e; stroke-width: 1.4; opacity: .7; }
+#skymap .sm-edge[data-sheet="storm"][data-edge="I"] .sm-rivet { border-radius: 50% 0 0 50%; }
+#skymap .sm-edge[data-sheet="ember"] .sm-rivet { border-radius: 0 50% 50% 0; }
+/* M9 2.2: Randknoten I pulsiert nach der Freischaltung einmal in Glutfarbe (1,2 Hz) */
+#skymap .sm-edge.pulse .sm-rivet { animation: sm-glow-pulse calc(1s / 1.2) ease-in-out infinite; }
+@keyframes sm-glow-pulse { 0%, 100% { box-shadow: 0 0 0 0 #ff8a3c00; background: #f3d9b0; } 50% { box-shadow: 0 0 0 7px #ff8a3c99; background: #ff8a3c; } }
 
 /* M7 4.2: Böen-Vorwarnung am Wimpel – Messingpfeil in Schubrichtung (gedreht im Bild), Rand pulsiert zweimal in der Vorwarnung */
 #wind-pennant { position: relative; border-radius: 8px; }
@@ -764,3 +783,19 @@ body.left-handed.touch-mode #gust-touch { right: auto; left: calc(18px + env(saf
 @media (orientation: portrait) and (max-width: 520px) {
   body.touch-mode #gust-touch { top: calc(64px + env(safe-area-inset-top)); }
 }
+
+/* M9 2.2: Kapitel-Tafel (Holztafel wie die Sieg-Tafel, 3,5 s, mit jeder Aktion überspringbar) */
+#chapter { position: absolute; left: 50%; top: 38%; transform: translate(-50%, -50%); min-width: 300px; max-width: min(560px, calc(100vw - 32px)); box-sizing: border-box;
+  padding: 16px 22px 14px; border-radius: 14px; background: linear-gradient(#7b5434, #5a3a24); border: 3px solid #c9a24a; box-shadow: 0 8px 26px #000c, inset 0 1px 0 #9a6d44, 0 0 24px #ff8a3c55;
+  color: #fff3dc; text-align: center; display: none; z-index: 31; pointer-events: auto; opacity: 0; transition: opacity .35s; }
+#chapter.open { display: block; }
+#chapter.shown { opacity: 1; }
+#chapter .ch-title { font-size: 26px; font-weight: bold; letter-spacing: .02em; text-shadow: 0 2px 4px #000a; color: #ffd9a8; }
+#chapter .ch-line { margin-top: 8px; font-size: 15px; font-style: italic; line-height: 1.45; opacity: .95; }
+@media (max-height: 430px) { #chapter { top: 34%; padding: 10px 16px; } #chapter .ch-title { font-size: 21px; } #chapter .ch-line { font-size: 13px; } }
+/* Befund Stufe 1 (Pixel 7 quer): der Gürtel steht auf Touch oben (ab 50 px, zweireihig bis ≈ 140 px) – Tafel darunter, über den Daumenknöpfen */
+body.touch-mode #chapter { top: 57%; }
+/* M9 2.2: letzte Epilog-Zeile glimmt (Tinte → Glut in glowTime s), darunter „Neu auf der Himmelskarte“ */
+#panel.epilog .ep-glow { animation: ep-glow 2s ease-in forwards; }
+@keyframes ep-glow { from { color: inherit; } to { color: #ff8a3c; text-shadow: 0 0 8px #ff8a3c88; } }
+#panel.epilog .ep-new { display: block; font-size: 12px; margin-top: 6px; color: #ffc98e; }
