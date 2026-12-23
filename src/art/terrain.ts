@@ -6,7 +6,8 @@ import { TUNING } from '../config/tuning';
  *
  * - Umriss: Bruchkanten (gerade Abbrüche zwischen Eckpunkten), Buchten, gezackte Feinkante. Immer innerhalb des alten Umrisses,
  *   nie enger als die Schutzzonen (Bauplätze, Herzstein, Steg, Fundorte) es erlauben.
- * - Oberseite: Hügel, Mulden, weiche Terrassen, Felsrippen, ein Randprofil, das an Abbruchkanten hoch steht.
+ * - Oberseite: Hügel, Mulden, weiche Terrassen, Felsrippen, ein Randprofil, das an Abbruchkanten hoch steht; dazu Großformen
+ *   (Felsrücken/Kuppen mit einer steilen Seite). Eine Steigungsbegrenzung auf den Netzkanten hält alles laufbar.
  * - Schutzzonen behalten exakt die bisherige Höhe (Bauplätze eben, Herzstein/Steg unverändert); dazwischen weicher Übergang.
  * - `heightAt` liest das Dreiecksnetz der Oberseite (dieselben Punkte wie der Collider) – Optik, Collider und Platzierung stimmen.
  */
@@ -75,6 +76,10 @@ export interface Terrain {
   rimY: (a: number) => number;
   /** Höhe auf dem Dreiecksnetz (wie der Collider) */
   heightAt: (x: number, z: number) => number;
+  /** freiliegender Fels der Großformen 0..1 (für Material und Felsblöcke) */
+  rockAt: (x: number, z: number) => number;
+  /** Großformen (Felsrücken): Mitte, Richtung, halbe Länge, Höhe, Breite der steilen Seite */
+  forms: { x: number; z: number; ux: number; uz: number; len: number; h: number; ws: number; wg: number }[];
   rings: number;
   segs: number;
   /** Höhen des Netzes: Mitte, dann Ring 1..rings je segs Punkte */
@@ -172,9 +177,37 @@ export function buildTerrain(seed: number, radius: number, oldEdge: (a: number) 
     const rn = 1 - Math.abs(fbm(nB, x * 0.07 * sc, z * 0.07 * sc, 2) * 2 - 1);
     return 0.45 + mixn(base, terr, 0.5) + Math.pow(rn, 5) * 0.75 * spec.relief;
   };
+  // ---------- Großformen: Felsrücken und Kuppen mit einer steilen Seite (aus der Ferne lesbar) ----------
+  const forms: { x: number; z: number; ux: number; uz: number; len: number; h: number; ws: number; wg: number }[] = [];
+  const nForms = seed >= 1000 ? 2 : radius > 20 ? 4 : radius > 10 ? 2 : 1;
+  for (let tries = 0; forms.length < nForms && tries < 80; tries++) {
+    const a = r() * TAU, d = 0.3 + r() * 0.42;
+    const x = Math.cos(a) * d * oldEdge(a), z = Math.sin(a) * d * oldEdge(a);
+    if (mask(x, z) < (tries < 50 ? 0.9 : 0.5) || forms.some((f) => Math.hypot(f.x - x, f.z - z) < radius * 0.4)) continue;
+    const th = r() * Math.PI, h = (2.6 + r() * 2.2) * Math.max(0.55, spec.relief);
+    forms.push({ x, z, ux: Math.cos(th), uz: Math.sin(th), len: radius * (0.1 + r() * 0.18), h, ws: h * 2.1, wg: h * 3.8 });
+  }
+  let rockOut = 0;
+  const formH = (x: number, z: number) => {
+    let out = 0;
+    rockOut = 0;
+    for (const f of forms) {
+      const dx = x - f.x, dz = z - f.z;
+      const t = dx * f.ux + dz * f.uz, s = -dx * f.uz + dz * f.ux;
+      const along = smooth(f.len + f.wg * 0.6, f.len * 0.3, Math.abs(t));
+      const across = s >= 0 ? smooth(f.ws, 0, s) : smooth(-f.wg, 0, s);
+      const crest = Math.min(1, across * 1.3) * (0.85 + 0.3 * nR(x * 0.3, z * 0.3));
+      out = Math.max(out, f.h * along * crest);
+      // freiliegender Fels: steile Seite und Grat, mit ausgefranstem Rand
+      const rk = (s >= 0 ? smooth(f.ws * 1.05, f.ws * 0.5, s) : smooth(-f.wg * 0.3, -f.wg * 0.05, s) * 0.8) * smooth(f.len + f.wg * 0.3, f.len * 0.5, Math.abs(t));
+      rockOut = Math.max(rockOut, smooth(0.3, 0.6, rk + (nR(x * 0.5 + 9, z * 0.5) - 0.5) * 0.5));
+    }
+    return out;
+  };
+  const rockAt = (x: number, z: number) => { formH(x, z); return rockOut * mask(x, z); };
   const hA = (x: number, z: number) => {
     const a = Math.atan2(z, x), d = Math.hypot(x, z) / edge(a);
-    const hn = mixn(relief(x, z), rimY(a), smooth(0.7, 1, d));
+    const hn = mixn(relief(x, z) + formH(x, z), rimY(a), smooth(0.7, 1, d));
     const m = mask(x, z);
     return m >= 1 ? hn : mixn(oldHeight(x, z), hn, m);
   };
@@ -186,6 +219,62 @@ export function buildTerrain(seed: number, radius: number, oldEdge: (a: number) 
   for (let i = 1; i <= R; i++) for (let j = 0; j < S; j++) {
     const a = (j / S) * TAU, e = edge(a), rr = (i / R) * e;
     H[(i - 1) * S + j] = i === R ? rimY(a) : hA(Math.cos(a) * rr, Math.sin(a) * rr);
+  }
+  // Steigungsbegrenzung auf den Netzkanten (laufbar bleibt laufbar): Schutzzonen und Rand stehen fest, der Rest gibt nach
+  const fixed = new Uint8Array(R * S);
+  const PX = new Float32Array(R * S), PZ = new Float32Array(R * S);
+  for (let i = 1; i <= R; i++) for (let j = 0; j < S; j++) {
+    const a = (j / S) * TAU, rr = (i / R) * edge(a), k = (i - 1) * S + j;
+    PX[k] = Math.cos(a) * rr; PZ[k] = Math.sin(a) * rr;
+    fixed[k] = i === R || mask(PX[k], PZ[k]) <= 0 ? 1 : 0;
+  }
+  const maxT = Math.tan(27 * DEG);
+  const lim = (k1: number, k2: number) => {
+    const dh = H[k1] - H[k2], cap = maxT * Math.hypot(PX[k1] - PX[k2], PZ[k1] - PZ[k2]);
+    if (Math.abs(dh) <= cap) return;
+    const ex = Math.abs(dh) - cap, sg = Math.sign(dh);
+    if (fixed[k1] && fixed[k2]) return;
+    // der höhere Punkt gibt nach (nur absenken, sonst wandern Hügel in die Schutzzonen); ist er fest, hebt sich der tiefere
+    const hi = sg > 0 ? k1 : k2, lo = sg > 0 ? k2 : k1;
+    if (!fixed[hi]) H[hi] -= ex; else H[lo] += ex;
+  };
+  // zweiter Durchgang je Dreieck (schiefe Dreiecke am Rand): Gefälle der Ebene begrenzen, feste Punkte bleiben
+  const maxG = Math.tan(34 * DEG);
+  const tri = (k0: number, k1: number, k2: number) => {
+    const x0 = PX[k0], z0 = PZ[k0], ax = PX[k1] - x0, az = PZ[k1] - z0, bx = PX[k2] - x0, bz = PZ[k2] - z0;
+    const det = ax * bz - az * bx;
+    if (Math.abs(det) < 1e-6) return;
+    // Gradient der Ebenen-Basisfunktion je Ecke
+    const g1x = bz / det, g1z = -bx / det, g2x = -az / det, g2z = ax / det;
+    const basis = [[-g1x - g2x, -g1z - g2z], [g1x, g1z], [g2x, g2z]];
+    const ks = [k0, k1, k2];
+    for (let q = 0; q < 3; q++) {
+      const k = ks[q];
+      if (fixed[k]) continue;
+      const dh1 = H[k1] - H[k0], dh2 = H[k2] - H[k0];
+      const gx = dh1 * g1x + dh2 * g2x, gz = dh1 * g1z + dh2 * g2z;
+      const gg = gx * gx + gz * gz;
+      if (gg <= maxG * maxG) return;
+      // H[k] um t verschieben: g(t) = g + t·basis; kleinstes |t| mit |g(t)| = maxG (sonst bis zum Minimum)
+      const [dx, dz] = basis[q], dd = dx * dx + dz * dz, gd = gx * dx + gz * dz;
+      const tMin = -gd / dd;
+      const disc = gd * gd - dd * (gg - maxG * maxG);
+      let t = tMin;
+      if (disc > 0) { const r1 = (-gd - Math.sqrt(disc)) / dd, r2 = (-gd + Math.sqrt(disc)) / dd; t = Math.abs(r1) < Math.abs(r2) ? r1 : r2; }
+      H[k] += Math.max(-0.04, Math.min(0.04, t));
+    }
+  };
+  for (let it = 0; it < 160; it++) {
+    for (let i = 1; i <= R; i++) for (let j = 0; j < S; j++) {
+      const k = (i - 1) * S + j, kj = (i - 1) * S + ((j + 1) % S);
+      lim(k, kj);
+      if (i < R) { lim(k, k + S); lim(kj, k + S); }
+    }
+    if (it < 40) continue;
+    for (let i = 1; i < R; i++) for (let j = 0; j < S; j++) {
+      const a = (i - 1) * S + j, b2 = (i - 1) * S + ((j + 1) % S), c = a + S, d = b2 + S;
+      tri(a, b2, c); tri(b2, d, c);
+    }
   }
   const v = (i: number, j: number) => (i === 0 ? center : H[(i - 1) * S + (j % S)]);
   /** Höhe im Dreieck des Netzes (gleiche Teilung wie die Indizes a,b,c / b,d,c) */
@@ -199,7 +288,7 @@ export function buildTerrain(seed: number, radius: number, oldEdge: (a: number) 
     const a00 = v(i0, j0), b = v(i0, j1), c = v(i0 + 1, j0), d = v(i0 + 1, j1);
     return ti + tj <= 1 ? a00 + (b - a00) * tj + (c - a00) * ti : d + (c - d) * (1 - tj) + (b - d) * (1 - ti);
   };
-  return { edge, rimY, heightAt, rings: R, segs: S, center, H };
+  return { edge, rimY, heightAt, rockAt, forms, rings: R, segs: S, center, H };
 }
 
 /** Netzauflösung der Oberseite je Inselgröße (Ferninseln grob) */

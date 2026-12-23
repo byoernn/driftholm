@@ -4,7 +4,8 @@ import { artIsland, artDecorate } from './islandArt';
 import { turretArtGeos, turretArtMats } from './turretArt';
 import { gliderArt } from './gliderArt';
 import { cloudArt } from './cloudArt';
-import { ART_STATS } from './config';
+import { ART_RUNTIME, ART_STATS } from './config';
+import { isTouchDevice } from '../input/touch';
 import { bakeEach, bakeMode, bakeMs, cacheHits, prebakeTextures } from './textures';
 
 /**
@@ -12,6 +13,7 @@ import { bakeEach, bakeMode, bakeMs, cacheHits, prebakeTextures } from './textur
  * damit das Hauptpaket ohne Schalter unverändert bleibt.
  */
 export function installArt() {
+  ART_RUNTIME.touch = isTouchDevice();
   artHooks.island = artIsland;
   artHooks.decorate = artDecorate;
   artHooks.turretGeos = turretArtGeos;

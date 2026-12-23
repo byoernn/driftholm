@@ -1,5 +1,5 @@
 import * as THREE from 'three/webgpu';
-import { mix, normalWorld, smoothstep, texture, uv, vec2, vec3, float, positionLocal } from 'three/tsl';
+import { mix, normalWorld, smoothstep, texture, uv, vec2, vec3, float, positionLocal, attribute, time, sin, cos } from 'three/tsl';
 import { ART } from './config';
 import { tex, type TexKey } from './textures';
 import type { MatKey } from './kit';
@@ -39,14 +39,17 @@ function rockMaterial() {
   return m;
 }
 
-/** Oberseite der Insel: Wiese, an steilen Hängen und Rippen tritt der Fels hervor (Steigung aus der Normalen). */
+/** Oberseite der Insel: Wiese, an steilen Hängen und Rippen tritt der Fels hervor (Steigung aus der Normalen, Felsrücken über das Attribut `rocky`). */
 function terrainMaterial() {
   const g = tex('grass'), r = tex('rock');
   const m = new THREE.MeshStandardNodeMaterial({ vertexColors: true, roughness: 1, metalness: 0 });
-  const steep = float(1).sub(smoothstep(float(0.82), float(0.93), normalWorld.y));
+  const steep = float(1).sub(smoothstep(float(0.82), float(0.93), normalWorld.y)).max(attribute('rocky', 'float'));
   const grassC = texture(g.map, uv()).rgb;
   const p = positionLocal;
-  const rockC = texture(r.map, vec2(p.x.add(p.z).mul(1 / ART.tile.rock), p.y.mul(1 / ART.tile.rock))).rgb.mul(vec3(1.05, 0.92, 0.78));
+  // Fels: an Wänden seitlich projiziert, auf flachen Rücken von oben (zwei Abtastungen statt verzerrter Streifen)
+  const rockSide = texture(r.map, vec2(p.x.add(p.z).mul(1 / ART.tile.rock), p.y.mul(1 / ART.tile.rock))).rgb;
+  const rockTop = texture(r.map, p.xz.mul(1 / ART.tile.rock)).rgb;
+  const rockC = mix(rockSide, rockTop, smoothstep(float(0.7), float(0.92), normalWorld.y)).mul(vec3(0.98, 0.9, 0.8));
   m.colorNode = mix(grassC, rockC, steep);
   m.normalMap = g.normal;
   m.roughnessMap = g.orm;
@@ -55,10 +58,31 @@ function terrainMaterial() {
   return m;
 }
 
-export function artMaterial(key: MatKey, variant: 'crystal' | 'glut' = 'crystal'): THREE.Material {
-  const id = key === 'glow' ? `glow:${variant}` : key;
+/**
+ * Schwebende Trümmer: Wippen und langsames Drehen um den eigenen Drehpunkt im Vertex-Shader. Attribut `bob` = (Drehpunkt x, z,
+ * Phase 0..1, Hub in m). Normalen werden nicht mitgedreht (Winkel < 5°).
+ */
+function bobbing(m: THREE.NodeMaterial) {
+  const b = attribute('bob', 'vec4');
+  const t = time.add(b.z.mul(6.283));
+  const ang = sin(t.mul(0.31)).mul(b.w.mul(0.35));
+  const p = positionLocal;
+  const dx = p.x.sub(b.x), dz = p.z.sub(b.y);
+  const c = cos(ang), s = sin(ang);
+  m.positionNode = vec3(b.x.add(dx.mul(c).sub(dz.mul(s))), p.y.add(sin(t.mul(0.57)).mul(b.w)), b.y.add(dx.mul(s).add(dz.mul(c))));
+  m.name += ':bob';
+  return m;
+}
+
+export function artMaterial(key: MatKey, variant: 'crystal' | 'glut' = 'crystal', bob = false): THREE.Material {
+  const id = (key === 'glow' ? `glow:${variant}` : key) + (bob ? ':bob' : '');
   let m = cache.get(id);
   if (m) return m;
+  if (bob) {
+    m = bobbing((key === 'rock' ? rockMaterial() : terrainMaterial()) as THREE.NodeMaterial);
+    cache.set(id, m);
+    return m;
+  }
   switch (key) {
     case 'brass': m = standard('brass', { metal: true, normalScale: 0.8 }); break;
     case 'iron': m = standard('iron', { metal: true }); break;

@@ -28,6 +28,8 @@ const SCENES: Record<string, number[]> = {
   himmel: [0, 6, 18, -40, 30, -60],
   boden: [-1, 2.2, -5, -6, 0.4, -12],
   wurzeln: [12, -9, 40, 4, -13, 20],
+  saum: [31, -7, 33, 20, -1, 20],
+  truemmer: [-8, -3, 44, -27, -5, 27],
 };
 
 async function prepare(page: Page) {
