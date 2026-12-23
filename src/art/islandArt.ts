@@ -214,6 +214,28 @@ export function artIsland(data: IslandData, seed: number) {
       into.push(a, b, c2, b, d, c2);
     }
   };
+  // Runde 7: spielbare Ankerinseln – rein sichtbare Bruchflächen im Wandband unter dem Rand (Erdkante bleibt stehen → Überhang)
+  const anchor = !far;
+  const facets: { a0: number; w: number; R0: number }[] = [];
+  if (anchor) {
+    const rf = rng(seed + 4242), nF = data.radius > 14 ? 3 : 2;
+    for (let i = 0; i < nF; i++) {
+      const a0 = (i / nF) * TAU + rf() * 1.2, w = 0.22 + rf() * 0.2;
+      facets.push({ a0, w, R0: T.edge(a0) * (0.86 - rf() * 0.05) });
+    }
+  }
+  const facetClamp = (p: number[], u: number) => {
+    if (!facets.length || u > 0.5) return;
+    const a = Math.atan2(p[2], p[0]), rad = Math.hypot(p[0], p[2]);
+    for (const f of facets) {
+      let da = a - f.a0; da = Math.atan2(Math.sin(da), Math.cos(da));
+      if (Math.abs(da) > f.w) continue;
+      const fade = smooth(f.w, f.w * 0.75, Math.abs(da)) * smooth(0.5, 0.3, u);
+      const target = Math.max(rad - Math.max(1.8, data.radius * 0.09), Math.min(rad, f.R0 / Math.cos(da)));
+      const nr = mixn(rad, target, fade);
+      p[0] *= nr / rad; p[2] *= nr / rad;
+    }
+  };
   // Erdkante unter dem Grasüberhang und darunter Bruchwand + Körper in EINEM Gitter (gemeinsame Normalen, keine Naht)
   const nS = soilRows.length;
   grid(nS + rows.length, (r, c, a) => {
@@ -233,6 +255,7 @@ export function artIsland(data: IslandData, seed: number) {
     rockVert(tmp[0], tmp[1], tmp[2], tipX * cxz, tipZ * cxz, u > 0.97 ? 0 : 1, tmp, cc);
     const e = T.edge(a), rad = Math.hypot(tmp[0], tmp[2]);
     if (rad > e - 0.06) { tmp[0] *= (e - 0.06) / rad; tmp[2] *= (e - 0.06) / rad; }
+    facetClamp(tmp, u);
     up.push(tmp[0], tmp[1], tmp[2]);
     uuv.push((a / TAU) * nU, tmp[1] / tR);
     ucol.push(cc[0], cc[1], cc[2]);
@@ -267,6 +290,7 @@ export function artIsland(data: IslandData, seed: number) {
       uidx.push(a, bb, c2, bb, dd, c2);
     }
   }
+  if (anchor) addAnchorBreaks(up, uuv, ucol, uidx, seed, data.radius, T.edge, T.rimY, facets, size);
   const under = new THREE.BufferGeometry();
   under.setAttribute('position', new THREE.Float32BufferAttribute(up, 3));
   under.setAttribute('uv', new THREE.Float32BufferAttribute(uuv, 2));
@@ -387,32 +411,112 @@ function fractureFar(top: THREE.BufferGeometry, under: THREE.BufferGeometry, see
     return ng;
   };
   const roots = (pos: number[], col: number[], uv: number[]) => {
-    // abgerissene Wurzeln aus der Bruchwand des Hauptteils (3-kantig, nach unten durchhängend)
+    // abgerissene Wurzeln aus der Bruchwand des Hauptteils, dazu Moosbärte (auf Distanz lesbar: dick und hell)
     const tx = -nz, tz = nx;
-    const nR = 8;
-    for (let i = 0; i < nR; i++) {
+    for (let i = 0; i < 8; i++) {
       const along = (r() - 0.5) * radius * 1.2;
-      const bx = nx * (d0 + 0.15) + tx * along, bz = nz * (d0 + 0.15) + tz * along;
-      const by = rimY(Math.atan2(bz, bx)) - 0.6 - r() * 2.5 * size;
-      const len = (4 + r() * 8) * Math.max(0.6, size), rad0 = (0.18 + r() * 0.2) * Math.max(0.7, size);
-      const segs = 4, sides = 3;
-      const ring = (u: number) => {
-        const px = bx + nx * (0.5 + u * 1.2) * len * 0.15, pz = bz + nz * (0.5 + u * 1.2) * len * 0.15, py = by - u * len;
-        const rr2 = rad0 * (1 - u * 0.85);
-        const pts: number[][] = [];
-        for (let k = 0; k < sides; k++) { const a = (k / sides) * TAU; pts.push([px + (Math.cos(a) * tx) * rr2 + Math.sin(a) * nx * rr2, py + Math.sin(a) * rr2 * 0.3, pz + (Math.cos(a) * tz) * rr2 + Math.sin(a) * nz * rr2]); }
-        return pts;
-      };
-      for (let sgi = 0; sgi < segs; sgi++) {
-        const A = ring(sgi / segs), B = ring((sgi + 1) / segs);
-        for (let k = 0; k < sides; k++) {
-          const k2 = (k + 1) % sides;
-          for (const p of [A[k], B[k], A[k2], A[k2], B[k], B[k2]]) { pos.push(p[0], p[1], p[2]); col.push(0.36, 0.25, 0.16); uv.push(k, p[1]); }
-        }
-      }
+      const bx = nx * (d0 + 0.1) + tx * along, bz = nz * (d0 + 0.1) + tz * along;
+      const by = rimY(Math.atan2(bz, bx)) - 0.5 - r() * 2.5 * size;
+      const k = Math.max(0.8, size);
+      strand(pos, col, uv, [bx, by, bz], [nx, nz], (6 + r() * 9) * k, (0.45 + r() * 0.3) * k, [0.95, 0.74, 0.5], r);
+      if (i % 2 === 0) strand(pos, col, uv, [bx + tx * 0.5, by - 0.2, bz + tz * 0.5], [nx, nz], (4 + r() * 5) * k, 0.4 * k, [0.72, 0.92, 0.42], r);
+    }
+    // weitere Wurzeln und Moosbärte rundum unter dem Rand (aus jeder Blickrichtung sichtbar)
+    for (let i = 0; i < 6; i++) {
+      const a = (i / 6) * TAU + r() * 0.8, ca = Math.cos(a), sa = Math.sin(a);
+      if (ca * nx + sa * nz > 0.5) continue; // nicht im abgetrennten Teil
+      const R = radius * (0.62 + r() * 0.12), k = Math.max(0.8, size);
+      strand(pos, col, uv, [ca * R, rimY(a) - 1.0 - r() * 1.5 * size, sa * R], [ca, sa], (5 + r() * 7) * k, (0.4 + r() * 0.25) * k, i % 2 ? [0.95, 0.74, 0.5] : [0.72, 0.92, 0.42], r);
     }
   };
   return { top: cut(top), under: cut(under, roots), tilt: [(r() - 0.5) * 0.2, (r() - 0.5) * 0.2] as [number, number] };
+}
+
+/**
+ * Runde 7 – hängender Strang (Wurzel, Moosbart): 4-kantig, 5 Abschnitte, hängt von base nach unten und leicht nach außen (out),
+ * schwingt seitlich. Nicht-indiziert in pos/col/uv; Rückgabe = Anzahl Ecken.
+ */
+function strand(pos: number[], col: number[], uv: number[], base: number[], out: [number, number], len: number, rad: number, c: number[], r: () => number) {
+  const sides = 4, segs = 5, ox = out[0], oz = out[1], tx = -oz, tz = ox;
+  const sway = (r() - 0.5) * 0.3 * len, curl = 0.12 + r() * 0.12;
+  const ring = (u: number) => {
+    const px = base[0] + ox * curl * len * Math.sin(u * 1.4) + tx * sway * u * u;
+    const pz = base[2] + oz * curl * len * Math.sin(u * 1.4) + tz * sway * u * u;
+    const py = base[1] - u * len, rr = rad * (1 - u * 0.8);
+    const pts: number[][] = [];
+    for (let k = 0; k < sides; k++) { const a = (k / sides) * TAU; pts.push([px + (Math.cos(a) * tx + Math.sin(a) * ox) * rr, py, pz + (Math.cos(a) * tz + Math.sin(a) * oz) * rr]); }
+    return pts;
+  };
+  let n = 0;
+  for (let sg = 0; sg < segs; sg++) {
+    const A = ring(sg / segs), B = ring((sg + 1) / segs);
+    const sh = 0.9 + 0.2 * (sg / segs);
+    for (let k = 0; k < sides; k++) {
+      const k2 = (k + 1) % sides;
+      for (const p of [A[k], B[k], A[k2], A[k2], B[k], B[k2]]) { pos.push(p[0], p[1], p[2]); col.push(c[0] * sh, c[1] * sh, c[2] * sh); uv.push(k * 0.5, p[1] * 0.3); n++; }
+    }
+  }
+  return n;
+}
+
+/**
+ * Runde 7 – Ankerinseln: abgeplatzte Schollen direkt unter dem begehbaren Rand (kippen nach außen, Moos auf der Oberseite) und
+ * abgerissene Wurzeln an den Bruchflächen. Nur Darstellung (in der Unterseiten-Geometrie, kein Collider, kein Draw-Call).
+ */
+function addAnchorBreaks(up: number[], uuv: number[], ucol: number[], uidx: number[], seed: number, radius: number, edge: (a: number) => number, rimY: (a: number) => number,
+  facets: { a0: number; w: number; R0: number }[], size: number) {
+  const r = rng(seed + 777);
+  const pushTri = (pos: number[], col: number[], uv: number[]) => {
+    const base = up.length / 3;
+    for (let i = 0; i < pos.length / 3; i++) { up.push(pos[i * 3], pos[i * 3 + 1], pos[i * 3 + 2]); ucol.push(col[i * 3], col[i * 3 + 1], col[i * 3 + 2]); uuv.push(uv[i * 2], uv[i * 2 + 1]); uidx.push(base + i); }
+  };
+  // Schollen: abgeplatzte, nach außen gekippte Bruchstücke – unregelmäßiges Vieleck oben (Moos), darunter spitz zulaufender Fels
+  const nS = Math.round(3 + radius * 0.2), K = Math.max(0.8, radius / 14);
+  for (let i = 0; i < nS; i++) {
+    const a = r() * TAU, e = edge(a), ca = Math.cos(a), sa = Math.sin(a);
+    const S = (0.8 + r() * 0.9) * K, H = S * (0.9 + r() * 0.6);
+    const cx = ca * (e - S * 0.1), cz = sa * (e - S * 0.1), cy = rimY(a) - 0.9 - S * 0.5 - r() * 1.2;
+    const tilt = 0.3 + r() * 0.35, n = 5 + Math.floor(r() * 2);
+    // lokales Gerüst: out (nach außen), tan, up; Kippung um tan nach außen-unten
+    const ct = Math.cos(tilt), st = Math.sin(tilt);
+    const W = (lx: number, ly: number, lt: number): number[] => {
+      const o = lx * ct + ly * st, y = -lx * st + ly * ct;
+      return [cx + ca * o - sa * lt, cy + y, cz + sa * o + ca * lt];
+    };
+    const ring: number[][] = [], low: number[][] = [];
+    for (let j = 0; j < n; j++) {
+      const t = (j / n) * TAU + (r() - 0.5) * 0.6, rr = S * (0.65 + r() * 0.45);
+      ring.push(W(Math.cos(t) * rr, (r() - 0.5) * 0.15 * S, Math.sin(t) * rr * 1.3));
+      low.push(W(Math.cos(t) * rr * 0.55, -H * (0.4 + r() * 0.25), Math.sin(t) * rr * 0.7));
+    }
+    const top = W(0, 0.05 * S, 0), tip = W(S * 0.1, -H * (1.1 + r() * 0.5), 0);
+    const pos: number[] = [], col: number[] = [], uv: number[] = [];
+    const tri = (A: number[], B: number[], C: number[], c: number[]) => {
+      // Normale nach außen (weg von der Schollenmitte)
+      const ax = B[0] - A[0], ay = B[1] - A[1], az = B[2] - A[2], bx = C[0] - A[0], by = C[1] - A[1], bz = C[2] - A[2];
+      const nx = ay * bz - az * by, ny = az * bx - ax * bz, nz = ax * by - ay * bx;
+      const mx = (A[0] + B[0] + C[0]) / 3 - cx, my = (A[1] + B[1] + C[1]) / 3 - (cy - H * 0.3), mz = (A[2] + B[2] + C[2]) / 3 - cz;
+      const pts = nx * mx + ny * my + nz * mz < 0 ? [A, C, B] : [A, B, C];
+      for (const p of pts) { pos.push(p[0], p[1], p[2]); col.push(c[0], c[1], c[2]); uv.push((p[0] + p[2]) * 0.35, p[1] * 0.4); }
+    };
+    for (let j = 0; j < n; j++) {
+      const j2 = (j + 1) % n, sh = 0.85 + r() * 0.3;
+      tri(top, ring[j], ring[j2], [0.6, 0.7, 0.38]);
+      const side = [0.92 * sh, 0.78 * sh, 0.6 * sh];
+      tri(ring[j], low[j], ring[j2], side);
+      tri(ring[j2], low[j], low[j2], side);
+      tri(low[j], tip, low[j2], [0.7 * sh, 0.58 * sh, 0.45 * sh]);
+    }
+    pushTri(pos, col, uv);
+  }
+  // Wurzeln an den Bruchflächen (und einzelne am übrigen Rand)
+  const pos: number[] = [], col: number[] = [], uv: number[] = [];
+  for (const f of facets) for (let i = 0; i < 4; i++) {
+    const a = f.a0 + (r() - 0.5) * f.w * 1.6, ca = Math.cos(a), sa = Math.sin(a);
+    const R = Math.min(edge(a) - 0.3, f.R0 / Math.cos(a - f.a0));
+    strand(pos, col, uv, [ca * R, rimY(a) - 0.5 - r() * 0.8, sa * R], [ca, sa], (3 + r() * 5) * K, (0.16 + r() * 0.14) * K, i % 3 === 2 ? [0.72, 0.9, 0.42] : [0.95, 0.74, 0.5], r);
+  }
+  pushTri(pos, col, uv);
 }
 
 /**

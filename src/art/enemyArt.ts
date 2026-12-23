@@ -103,7 +103,7 @@ export class GlowParts {
 }
 
 /** Material der Feindkörper: Atlas mit kaltem Randglanz (Silhouette vor hellem Himmel und dunkler Insel) */
-export const foeMaterial = () => atlasMaterial({ rim: FOE.rim });
+export const foeMaterial = () => atlasMaterial({ rim: FOE.rim, rimPow: 4, rimK: 0.7, lift: 1.0, metal: 0.2 });
 
 // ---------------------------------------------------------------------------------------------------------------
 // Schwärmer – „Sichelspindel“: schlanke Sechskant-Spindel mit zwei nach hinten geschwungenen Sichelklingen, Rückendorn
@@ -148,43 +148,66 @@ function swarmerGlow() {
 const bomberWing = (s: number) => new THREE.Matrix4().makeTranslation(-0.6, -0.25, s * 1.0).multiply(new THREE.Matrix4().makeRotationX(s * R(13)));
 const onWing = (s: number, p: V3): V3 => { const v = new THREE.Vector3(...p).applyMatrix4(bomberWing(s)); return [v.x, v.y, v.z]; };
 
+/** Runde 7: Bomber-eigene, hellere Töne – der große Körper soff im Gegenlicht zur schwarzen Fläche ab */
+const BOM = { hull: '#5e6a84', hullDark: '#46506a', wing: '#7e8aa4', plate: '#6c54a2', plateDark: '#52407e' };
+
 function bomberBody() {
   const k = new Kit(77);
   const sq = 0.82;
-  spindle(k, [[0, -3.9], [0.55, -3.6], [0.95, -2.4], [1.12, -0.6], [1.08, 1.4], [0.86, 2.9], [0.42, 3.75], [0, 3.95]], { sides: 6, squash: sq });
-  for (const x of [-2.5, -1.2, 0.1, 1.4, 2.6]) rib(k, x, x > 2 ? 0.9 : 1.1, { squash: sq, w: 0.2, t: 0.07 });
+  spindle(k, [[0, -3.9], [0.55, -3.6], [0.95, -2.4], [1.12, -0.6], [1.08, 1.4], [0.86, 2.9], [0.42, 3.75], [0, 3.95]], { sides: 6, squash: sq, tint: BOM.hull });
+  for (const x of [-2.5, -1.2, 0.1, 1.4, 2.6]) rib(k, x, x > 2 ? 0.9 : 1.1, { squash: sq, w: 0.2, t: 0.07, tint: BOM.hullDark });
   // Panzerschuppen (vorn klein, hinten groß, überlappend)
-  scale(k, [1.55, 0.62, 0], [1.55, 0.72, 1.05], { tilt: R(6), tint: FOE.plate });
-  scale(k, [0.0, 0.72, 0], [1.9, 0.95, 1.3], { tilt: R(8), tint: FOE.plateDark });
-  scale(k, [-1.8, 0.66, 0], [2.0, 1.05, 1.25], { tilt: R(10), tint: FOE.plate });
+  scale(k, [1.55, 0.62, 0], [1.55, 0.72, 1.05], { tilt: R(6), tint: BOM.plate });
+  scale(k, [0.0, 0.72, 0], [1.9, 0.95, 1.3], { tilt: R(8), tint: BOM.plateDark });
+  scale(k, [-1.8, 0.66, 0], [2.0, 1.05, 1.25], { tilt: R(10), tint: BOM.plate });
   for (const s of [-1, 1]) {
-    // hängende Stummelflügel mit Endscheiben
+    // Runde 7: gepfeilter Stummelflügel statt Kiste – flache Grundplatte, Spanten-Rippen unten, Schuppenreihe oben, Endflosse
     const wm = bomberWing(s);
-    plate(k, [2.6, 0.2, 3.2], { pos: [0, 0, s * 1.55], m: wm, tint: FOE.slate });
-    plate(k, [1.9, 0.75, 0.14], { pos: [-0.5, 0.05, s * 3.15], rot: [0, 0, R(-24)], m: wm, tint: FOE.slateDark });
-    spike(k, [0.5, 0, s * 3.1], [1.9, -0.1, s * 3.0], 0.1, { m: wm });
+    const sh = new THREE.Shape();
+    const P: [number, number][] = [[1.35, 0.25], [0.55, 2.2], [0.05, 3.05], [-0.75, 3.1], [-0.95, 2.3], [-1.45, 1.6], [-1.25, 0.9], [-1.7, 0.25]];
+    sh.moveTo(P[0][0], P[0][1] * s);
+    for (const [x, z] of P.slice(1)) sh.lineTo(x, z * s);
+    const wg = new THREE.ExtrudeGeometry(sh, { depth: 0.16, bevelEnabled: false });
+    wg.rotateX(Math.PI / 2); // Form-y → z, Extrusion → -y
+    wg.translate(0, 0.08, 0);
+    k.add(wg, 'iron', { m: wm, tint: BOM.wing, uv: 'box', wear: 1 });
+    // Spanten unter dem Flügel: fächern von der Wurzel zur Hinterkante (von der Seite als Rippen lesbar)
+    for (const [ex, ez] of [[0.5, 2.3], [-0.2, 3.0], [-0.95, 2.35], [-1.4, 1.5]] as [number, number][]) {
+      blade(k, [[0.35, -0.08, s * 0.35], [(0.35 + ex) / 2, -0.16, s * (0.35 + ez) / 2], [ex, -0.1, s * ez]], [0.16, 0.12, 0.04], { flat: 0.7, tint: BOM.hull, m: wm });
+    }
+    // Bauchschuppen unter der Flügelwurzel (hängende Kuppeln, violett) – Fläche statt schwarzer Platte
+    scale(k, [0.1, -0.06, s * 0.9], [1.1, 0.32, 0.6], { tilt: Math.PI, tint: BOM.plate, m: wm, segs: 5 });
+    scale(k, [-0.3, -0.06, s * 1.75], [0.9, 0.26, 0.5], { tilt: Math.PI, tint: BOM.plate, m: wm, segs: 5 });
+    // Schuppenreihe oben entlang der Spannweite (hinten überlappend)
+    for (let i = 0; i < 3; i++) scale(k, [0.45 - i * 0.35, 0.08, s * (0.8 + i * 0.75)], [0.8 - i * 0.12, 0.22, 0.55], { tilt: R(8), tint: i === 1 ? BOM.plateDark : BOM.plate, m: wm, segs: 5 });
+    // Endflosse: Sichel statt Brett
+    blade(k, [[0.2, -0.55, s * 3.05], [-0.2, 0.05, s * 3.08], [-0.75, 0.55, s * 3.08], [-1.35, 0.75, s * 3.0]], [0.36, 0.42, 0.3, 0.02], { flat: 0.18, tint: BOM.wing, m: wm });
+    spike(k, [0.5, 0, s * 2.8], [1.7, -0.1, s * 2.75], 0.1, { m: wm, tint: BOM.hullDark });
     // Bugzangen
-    blade(k, [[2.7, -0.55, s * 0.35], [3.6, -0.7, s * 0.55], [4.5, -0.6, s * 0.38], [4.95, -0.35, s * 0.12]], [0.2, 0.16, 0.1, 0.02], { flat: 0.5, tint: FOE.slateLight });
+    blade(k, [[2.7, -0.55, s * 0.35], [3.6, -0.7, s * 0.55], [4.5, -0.6, s * 0.38], [4.95, -0.35, s * 0.12]], [0.2, 0.16, 0.1, 0.02], { flat: 0.5, tint: BOM.wing });
   }
   // Heck-Schubkragen mit drei Leitdornen
-  k.add(new THREE.TorusGeometry(0.85, 0.2, 4, 10), 'iron', { pos: [-3.7, 0, 0], rot: [0, Math.PI / 2, 0], scale: [1, sq, 1], tint: FOE.slateDark, uv: 'cyl', wear: 1 });
+  k.add(new THREE.TorusGeometry(0.85, 0.2, 4, 10), 'iron', { pos: [-3.7, 0, 0], rot: [0, Math.PI / 2, 0], scale: [1, sq, 1], tint: BOM.hullDark, uv: 'cyl', wear: 1 });
   for (let i = 0; i < 3; i++) {
     const a = R(90 + i * 120);
-    spike(k, [-3.6, Math.sin(a) * 0.9 * sq, Math.cos(a) * 0.9], [-4.9, Math.sin(a) * 1.5 * sq, Math.cos(a) * 1.5], 0.14, { sides: 3 });
+    spike(k, [-3.6, Math.sin(a) * 0.9 * sq, Math.cos(a) * 0.9], [-4.9, Math.sin(a) * 1.5 * sq, Math.cos(a) * 1.5], 0.14, { sides: 3, tint: BOM.hullDark });
   }
-  // Bombenschacht-Rahmen
-  plate(k, [2.4, 0.3, 1.2], { pos: [0.3, -0.92, 0], tint: FOE.slateDark });
+  // Runde 7: Bauchkiel statt Schacht-Kiste – flache Spindel mit Spanten, der Schacht ist ein Leuchtschlitz in ihrer Unterseite
+  spindle(k, [[0, -1.6], [0.32, -1.2], [0.5, -0.2], [0.48, 0.9], [0.3, 1.7], [0, 2.1]], { sides: 6, squash: 0.55, at: [0.3, -0.92, 0], tint: BOM.hull });
+  for (const x of [-0.6, 0.3, 1.2]) rib(k, x, 0.48, { squash: 0.55, w: 0.14, t: 0.05, m: new THREE.Matrix4().makeTranslation(0.3, -0.92, 0) });
+  scale(k, [-1.0, -1.02, 0], [0.9, 0.28, 0.75], { tilt: Math.PI - R(6), tint: BOM.plate, segs: 5 });
   return finishFoe(k, 'feind:bomber');
 }
 function bomberGlow() {
   const g = new GlowParts();
   // Schacht (türkis, wie die Bomben), Auge und Rückennähte (violett), Glut im Schubkragen
-  g.box([0.3, -1.1, 0], [2.1, 0.1, 0.95], FOE.turquoise);
+  g.box([0.55, -1.2, 0], [1.6, 0.08, 0.36], FOE.turquoise);
   g.eye([3.9, 0.05, 0], 0.36, FOE.violet, [1.2, 0.75, 1.1]);
   for (const s of [-1, 1]) {
     g.seam([2.2, 0.6, s * 0.95], [-3.0, 0.68, s * 1.22], 0.1, FOE.violet);
     // Leuchtnaht an der Flügelvorderkante (folgt dem Flügel)
-    g.seam(onWing(s, [1.32, 0.12, s * 0.3]), onWing(s, [1.32, 0.12, s * 3.05]), 0.08, FOE.violet);
+    g.seam(onWing(s, [1.32, 0.12, s * 0.3]), onWing(s, [0.55, 0.12, s * 2.2]), 0.08, FOE.violet);
+    g.seam(onWing(s, [0.55, 0.12, s * 2.2]), onWing(s, [0.05, 0.12, s * 3.0]), 0.07, FOE.violet);
   }
   g.ring([-3.75, 0, 0], 0.66, 0.14, FOE.violet);
   // Runde 6: leuchtender Rückenkamm über den Panzerschuppen (violetter Akzent auch auf Distanz)

@@ -58,8 +58,8 @@ const mats = new Map<string, THREE.MeshStandardNodeMaterial>();
  * Das eine Material aller Bauwerke (Stufen, Sockel, Gerüst, Steg, Herz-Fassung, Figur). `rim` (Runde 5): kalter Randglanz für die
  * Gegner (Silhouette auf große Distanz), `side` für doppelseitige Tuchflächen.
  */
-export function atlasMaterial(o: { rim?: string; side?: THREE.Side } = {}): THREE.MeshStandardNodeMaterial {
-  const key = `${o.rim ?? ''}:${o.side ?? 0}`;
+export function atlasMaterial(o: { rim?: string; side?: THREE.Side; rimPow?: number; rimK?: number; lift?: number; metal?: number } = {}): THREE.MeshStandardNodeMaterial {
+  const key = `${o.rim ?? ''}:${o.side ?? 0}:${o.rimPow ?? 5}:${o.rimK ?? 0.6}:${o.lift ?? 0}:${o.metal ?? 0.55}`;
   const have = mats.get(key);
   if (have) return have;
   atlas ??= buildAtlas();
@@ -92,13 +92,15 @@ export function atlasMaterial(o: { rim?: string; side?: THREE.Side } = {}): THRE
   m.normalNode = normalMap(mix(texture(atlas.normal, auv).grad(gx, gy).rgb, vec3(0.5, 0.5, 1), flat));
   m.roughnessNode = mix(mix(orm.g, float(1), moss), mix(float(0.35), float(0.62), plain), flat);
   // ohne Umgebungsbild wirken volle Metalle im Schatten schwarz – Messing/Eisen bleiben halb matt
-  m.metalnessNode = orm.b.mul(float(1).sub(flat)).mul(0.55);
+  m.metalnessNode = orm.b.mul(float(1).sub(flat)).mul(o.metal ?? 0.55);
   m.aoNode = mix(orm.r, float(1), flat);
   let em = vertexColor().rgb.mul(glow).mul(1.3);
   if (o.rim) {
     const ndv = normalView.dot(positionViewDirection).abs();
-    em = em.add(color(o.rim).mul(pow(float(1).sub(ndv), 5).mul(0.6)));
+    em = em.add(color(o.rim).mul(pow(float(1).sub(ndv), o.rimPow ?? 5).mul(o.rimK ?? 0.6)));
   }
+  // Runde 7: Fülllicht (Eigenhelligkeit aus der Albedo) – Figur bleibt im Gegenlicht lesbar
+  if (o.lift) em = em.add(m.colorNode.mul(vertexColor().rgb).mul(o.lift));
   m.emissiveNode = em;
   m.name = 'art:atlas' + (o.rim ? ':rim' : '');
   mats.set(key, m);
