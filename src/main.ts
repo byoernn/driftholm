@@ -24,7 +24,7 @@ import { createLaunchPad } from './world/launchPad';
 import { GliderView } from './world/gliderView';
 import { GliderSim, forwardOf, type CastHit, type GliderInput } from './systems/glider';
 import { CombatSim, type CombatEvent } from './systems/combat';
-import { gateGrowth, gateNextGrowth, gateSize, isLanternMission, isMissionId, isPassageMission, Mission, missionCalm, missionName, nextMission, type MissionEvent } from './systems/mission';
+import { finalEnergyForecast, gateGrowth, gateNextGrowth, gateSize, isLanternMission, isMissionId, isPassageMission, Mission, missionCalm, missionName, nextMission, type MissionEvent } from './systems/mission';
 import { isKniffId, KNIFF_IDS, kniffCost, kniffName, kniffTime } from './systems/progress';
 import { crackStage, heartPercent, mss } from './systems/heart';
 import { CIRCLE_NAMES, Hud, newWorldLabel, type DriveHud, type EdgeMarker, type EnemyBar, type HudState, type PrioHud, type WorldLabel } from './ui/hud';
@@ -1745,6 +1745,10 @@ async function boot() {
       }
       case 'lanternFull':
         queueToast('Die Laterne brennt – die Räuber kommen, um sie zu löschen!', TUNING.ui.toastTime, true, { front: true });
+        break;
+      case 'energyHint':
+        // Kap. 26.1 Nachtrag: Energiebilanz reicht absehbar nicht – nennt das Problem, keine Lösung
+        queueToast('Für die Schlusswelle reicht die Energie absehbar nicht', TUNING.missions.m4.energyHint.toastTime, true, { tag: 'energyHint', when: () => mission.energyHint });
         break;
       case 'won': openPanel('victory'); sfx.victory(); saveDirty = true; break;
       case 'lost': startDefeat(); break;
@@ -4017,7 +4021,7 @@ async function boot() {
           id: mission.id, name: mission.name, missionStart: !!sim.missionStart, missionsWon: [...sim.missionsWon],
           side: sim.mission.side ? { ...sim.mission.side } : null,
           passage: sim.mission.passage ? { ...sim.mission.passage, skipped: [...sim.mission.passage.skipped] } : null,
-          lantern: mission.lantern ? { ...mission.lantern, need: TUNING.missions.m4.lanternNeed, open: mission.lanternOpen } : null,
+          lantern: mission.lantern ? { ...mission.lantern, need: TUNING.missions.m4.lanternNeed, open: mission.lanternOpen, energyHint: mission.energyHint, forecast: finalEnergyForecast(sim) } : null,
         },
         lantern: (() => { lanternView.top(lanternTop); return { x: lanternTop.x, y: lanternTop.y, z: lanternTop.z, visible: !!lanternView.group.parent?.visible }; })(),
         lanternFar: { visible: lanternFar.visible, x: lanternFar.mesh.position.x, z: lanternFar.mesh.position.z },

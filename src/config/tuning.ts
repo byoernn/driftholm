@@ -1434,7 +1434,18 @@ export const TUNING = {
     m4: {
       name: 'Gewitterwacht',
       victoryTitle: 'Das Licht hält',
-      calmFirst: 75, calmBetween: 35, lanternNeed: 6, autoSpark: 1, finalDelay: 12, repeatHpStep: 0.05, hintTime: 5,
+      calmFirst: 75, calmBetween: 35, lanternNeed: 6, autoSpark: 1, repeatHpStep: 0.05, hintTime: 5,
+      /**
+       * Kap. 26.1 Nachtrag (V9): Pause vor der Schlusswelle (s). 11,5 s liegt mitten in der ruhigen Lage 10–12,25 s (lanternFirst
+       * 11–14 von 20 Seeds); ab ≈ 12,4 s springt lanternFirst auf 17–20/20 (Messung im Nachtrag).
+       */
+      finalDelay: 11.5,
+      /**
+       * Kap. 26.1 Nachtrag (V6): Energie-Hinweis vor der Schlusswelle. Ab `from` Funken (oder Laterne voll, bis zum Angriff der
+       * Schlusswelle) prüft die Mission die Energiebilanz: Speicher-Kapazität + Erzeugung × horizon s < need E ⇒ einmaliger Hinweis
+       * (toastTime s Echtzeit), der keine Lösung nennt. Er erlischt erst über need × (1 + hysteresis) und kann dann erneut kommen.
+       */
+      energyHint: { from: 3, horizon: 60, need: 550, hysteresis: 0.05, toastTime: 6 },
       /**
        * Lead-Entscheidung Kap. 26 (a) „Ladungsbindung“: gibt ein Mast im Kampf (Vorwarnung/Angriff) bei Vorrang Wartung einen Funken
        * in die Laterne, hält der Vorrang chargeBind s auf Wartung fest (Umschalten wird abgewiesen; jeder weitere Funke erneuert sie).

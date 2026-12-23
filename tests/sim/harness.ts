@@ -146,6 +146,12 @@ export interface Scenario {
   lantern?: 'lanternFirst' | 'defense' | 'rhythm';
   /** Abbruch nach so vielen s Simulationszeit (Standard 1500) */
   lanternMaxTime?: number;
+  /**
+   * Kap. 26.1 Nachtrag (V6, Abriss-Szenario): Reaktion auf den Energie-Hinweis – in der ersten Ruhe mit aktivem Hinweis reißt der Bot
+   * das Gebäude auf `socket` ab und baut dort `type`/`variant` (Relikt aus dem Gürtel, Energie bezahlt), z. B. den abgerissenen
+   * Kristall-Generator wieder auf. Fehlt: keine Reaktion.
+   */
+  hintSwap?: { socket: number; type: BuildingType; variant: Variant };
 }
 /** M7 15.1: Schwellen der Ladungs-Regel rhythm (Anteile; keine Spielwerte) */
 export const RHYTHM_CHARGE = { stored: 0.5, heart: 0.6, bomberRange: 120 };
@@ -236,7 +242,11 @@ export interface Result {
   /** M7: Böen und Bombentreffer an Gebäuden nach Lage (Lee = Seite in Schubrichtung der Hauptrichtung fromDeg + 180°) */
   storm: { gusts: number; leeHits: number; luvHits: number; heartBombHits: number; emberHits: number; strikeHits: number };
   /** M7 Stufe 3: Laterne (Funken aus Ladungen / Selbst-Funken, Wellen bis zur Schlusswelle, Dauer s) und Blitzfänger-Statistik */
-  lantern: { sparks: number; auto: number; rodSparks: number; wavesBeforeFinal: number; time: number; won: boolean; finalReached: boolean } | null;
+  lantern: {
+    sparks: number; auto: number; rodSparks: number; wavesBeforeFinal: number; time: number; won: boolean; finalReached: boolean;
+    /** Kap. 26.1: Energie-Hinweis gezeigt (Missionszeit des ersten Aufleuchtens, −1 = nie) und Reaktion (hintSwap) begonnen */
+    hintAt: number; swapped: boolean;
+  } | null;
   rod: { strikes: number; caught: number; chains: number; chainKills: number; domes: number; energy: number; buildingDmg: number; destroyed: number } | null;
   passage: { arriveTime: number; gateTime: number; wavesFaced: number; wavesSkipped: number; lootE: number; rewardsTaken: number; supplyCalm: number; supplyCombat: number; storedAtGate: number; heartEnd: number; heartGate: number; heartMin: number; won: boolean; /** Stufe und Räuber der Torwache (gateGrow) */ gateGrown: number; gateSize: number; /** QA-Nachbesserung: Fahrzeit bei Vorwarnung/Ende je Welle (Torwelle zuletzt) */ waveTimes: { wave: number; warn: number; end: number }[] } | null;
 }
@@ -503,7 +513,23 @@ export async function runScenario(sc: Scenario): Promise<Result> {
     if (!bomb && sim.inCombat) for (const e of combat.enemies) if (e.alive && e.type === 'bomber' && Math.hypot(e.x, e.z) <= RHYTHM_CHARGE.bomberRange) { bomb = true; break; }
     return !bomb && sim.stored > RHYTHM_CHARGE.stored * sim.capacity && sim.heartHp > RHYTHM_CHARGE.heart * TUNING.heart.hp;
   };
+  /** Kap. 26.1: Reaktion auf den Energie-Hinweis (hintSwap) – 0 wartet, 1 Abriss läuft, 2 Bau begonnen */
+  let swapSt = 0, hintAt = -1;
+  const hintBot = () => {
+    if (!sc.lantern) return;
+    if (hintAt < 0 && mission.energyHint) hintAt = sim.mission.stats.time;
+    const W = sc.hintSwap;
+    if (!W) return;
+    const so = sim.sockets[W.socket];
+    if (swapSt === 0 && mission.energyHint && mission.phase === 'calm' && so.state === 'ready') { if (sim.demolish(W.socket)) swapSt = 1; }
+    else if (swapSt === 1 && so.state === 'empty') {
+      const key = `${W.type}:${W.variant}` as const;
+      if (sim.belt.count(key) <= 0) sim.belt.add(key, 1);
+      if (sim.build(W.socket, W.type, W.variant)) swapSt = 2;
+    }
+  };
   const bot = () => {
+    hintBot();
     kniffBot();
     rebuildBot();
     reserveBot();
@@ -752,7 +778,7 @@ export async function runScenario(sc: Scenario): Promise<Result> {
     if (mission.phase === 'lost') res.lostWave = sim.mission.wavesDone + 1;
     const L = sim.mission.lantern;
     const cs = combat.strikeStats;
-    res.lantern = { sparks: L?.sparks ?? 0, auto: L?.auto ?? 0, rodSparks: cs.sparks - st0.sparks, wavesBeforeFinal: before, time: sim.mission.stats.time, won: mission.phase === 'won', finalReached: before >= 0 };
+    res.lantern = { sparks: L?.sparks ?? 0, auto: L?.auto ?? 0, rodSparks: cs.sparks - st0.sparks, wavesBeforeFinal: before, time: sim.mission.stats.time, won: mission.phase === 'won', finalReached: before >= 0, hintAt, swapped: swapSt > 0 };
     res.rod = { strikes: cs.ground + cs.building + cs.rod, caught: cs.caught, chains: cs.chains, chainKills: cs.chainKills, domes: cs.domes, energy: cs.energy, buildingDmg: cs.damage, destroyed: destroyedN };
     t = sim.mission.stats.time;
   } else if (sc.ambush) {

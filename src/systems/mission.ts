@@ -26,7 +26,9 @@ export type MissionEvent =
   | { kind: 'gateGrow'; grown: number; size: number }
   /** M7 7.2: Funke in der Sturmlaterne (auto = Selbst-Funke am Wellenende, sonst Ladung eines Masts), Laterne voll */
   | { kind: 'spark'; sparks: number; auto: boolean; socket: number }
-  | { kind: 'lanternFull' };
+  | { kind: 'lanternFull' }
+  /** Kap. 26.1 Nachtrag: Energiebilanz reicht absehbar nicht für die Schlusswelle (Hinweis, nennt keine Lösung) */
+  | { kind: 'energyHint' };
 
 interface PendingSpawn { t: number; type: EnemyType; x: number; y: number; z: number; lateral: number; yaw: number; group: number }
 
@@ -137,6 +139,24 @@ export function missionWaves(id: string): readonly WaveDef[] {
 /** M7 7.2: frische Laterne (0 Funken) */
 export const freshLantern = (): LanternData => ({ sparks: 0, auto: 0, finalDue: false, final: false });
 
+/**
+ * Kap. 26.1 Nachtrag (V6): Energie-Prognose für die Schlusswelle der Gewitterwacht – Kapazität des Speichers + Erzeugung ×
+ * energyHint.horizon s (E). Kapazität statt Füllstand: Bis zur Schlusswelle kann der Speicher volllaufen, die Bilanz nicht.
+ */
+export function finalEnergyForecast(sim: Pick<BaseSim, 'capacity' | 'productionRate'>): number {
+  return sim.capacity + sim.productionRate() * TUNING.missions.m4.energyHint.horizon;
+}
+/**
+ * Prüfzeitraum des Energie-Hinweises: Gewitterwacht läuft, Laterne hat ≥ energyHint.from Funken (oder ist voll), und die
+ * Schlusswelle hat noch nicht angegriffen.
+ */
+export function energyHintWindow(d: MissionData): boolean {
+  const L = d.lantern;
+  if (!L || !isLanternMission(d.id) || d.side || d.phase === 'won' || d.phase === 'lost') return false;
+  if (L.final) return d.phase !== 'attack';
+  return L.finalDue || L.sparks >= TUNING.missions.m4.energyHint.from;
+}
+
 /** Ruhezeit vor der ersten bzw. zwischen den Wellen einer Mission (s); Passage: bis zur ersten Vorwarnung (danach nach Fahrzeit) */
 export function missionCalm(id: string, wavesDone: number): number {
   if (id === 'm3') { const M = TUNING.missions.m3; return Math.max(0, (M.list[0].at ?? 0) - M.warningTime); }
@@ -221,6 +241,19 @@ export class Mission {
     L.finalDue = L.sparks >= M.lanternNeed;
   }
 
+  /**
+   * Kap. 26.1 Nachtrag: Energie-Hinweis aktiv (Laufzeit, nicht gespeichert). Steigt die Prognose über need × (1 + hysteresis) oder
+   * endet der Prüfzeitraum, erlischt er; das Ereignis 'energyHint' kommt bei jedem neuen Aufleuchten.
+   */
+  energyHint = false;
+  private updateEnergyHint() {
+    const H = TUNING.missions.m4.energyHint;
+    if (!energyHintWindow(this.sim.mission)) { this.energyHint = false; return; }
+    const f = finalEnergyForecast(this.sim);
+    if (!this.energyHint && f < H.need) { this.energyHint = true; this.events.push({ kind: 'energyHint' }); }
+    else if (this.energyHint && f > H.need * (1 + H.hysteresis)) this.energyHint = false;
+  }
+
   get data() { return this.sim.mission; }
   /** M5 8: Nebenwelle (Hinterhalt) läuft */
   get side(): SideWave | null { return this.sim.mission.side ?? null; }
@@ -295,6 +328,7 @@ export class Mission {
     d.side = null;
     d.passage = isPassageMission(d.id) ? { time: 0, lastEnd: -1, skipped: [] } : null;
     d.lantern = isLanternMission(d.id) ? freshLantern() : null;
+    this.energyHint = false;
     this.clearRun();
   }
 
@@ -481,6 +515,7 @@ export class Mission {
     const d = this.sim.mission;
     if (d.phase !== 'lost' && d.phase !== 'won') d.stats.time += h;
     if (this.paused) return;
+    if (d.lantern) this.updateEnergyHint();
     const pass = d.passage && isPassageMission(d.id) ? d.passage : null;
     // Fahrzeit läuft nur unterwegs (Stand „angelegt an D“ aus missionStart wartet auf das Ablegen)
     if (pass && d.phase !== 'won' && this.sim.voyage.trip) {

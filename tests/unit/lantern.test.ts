@@ -3,7 +3,7 @@ import { TUNING } from '../../src/config/tuning';
 import { BaseSim } from '../../src/systems/base';
 import { CombatSim, type CombatWorld } from '../../src/systems/combat';
 import { newEnemy } from '../../src/systems/enemies';
-import { lanternFinal, lanternWaves, Mission, missionWaves, type MissionEvent } from '../../src/systems/mission';
+import { energyHintWindow, finalEnergyForecast, lanternFinal, lanternWaves, Mission, missionWaves, type MissionEvent } from '../../src/systems/mission';
 import { applySave, serialize, snapshot } from '../../src/systems/save';
 import { chainDamage, chainHitDamage } from '../../src/systems/storm';
 
@@ -266,5 +266,41 @@ describe('M7 Stufe 3 – Funkenflug und Kettenblitz-Vorbereitung', () => {
     e.carrierPart = 'podL';
     expect(chainHitDamage(0, e)).toBeCloseTo(chainDamage(0) * C.carrierMul);
     expect(chainHitDamage(2, e)).toBeCloseTo(chainDamage(2) * C.carrierMul);
+  });
+  it('Kap. 26.1: Energie-Hinweis vor der Schlusswelle – nur bei knapper Bilanz, ab energyHint.from Funken, einmal je Aufleuchten', () => {
+    const EH = M4.energyHint;
+    // M4-Insel-artig: genug Erzeugung ⇒ kein Hinweis
+    const s = setup();
+    for (const [id, type] of [[2, 'generator'], [3, 'generator'], [4, 'generator'], [5, 'generator'], [6, 'lightningRod']] as const) s.sim.build(id, type, 'crystal', { instant: true, free: true });
+    s.mission.setLantern(EH.from);
+    expect(energyHintWindow(s.sim.mission)).toBe(true);
+    expect(finalEnergyForecast(s.sim)).toBeGreaterThanOrEqual(EH.need);
+    step(s, 1);
+    expect(s.mission.energyHint).toBe(false);
+    expect(s.ev.some((e) => e.kind === 'energyHint')).toBe(false);
+    // Generatoren abgerissen ⇒ Prognose unter need ⇒ Hinweis genau einmal
+    for (const id of [2, 3, 4, 5]) s.sim.demolish(id, { instant: true });
+    expect(finalEnergyForecast(s.sim)).toBeLessThan(EH.need);
+    step(s, 2);
+    expect(s.mission.energyHint).toBe(true);
+    expect(s.ev.filter((e) => e.kind === 'energyHint').length).toBe(1);
+    // zurückgebaut ⇒ erlischt (Hysterese) und kommt beim nächsten Abriss erneut
+    for (const id of [2, 3, 4, 5]) s.sim.build(id, 'generator', 'crystal', { instant: true, free: true });
+    step(s, 1);
+    expect(s.mission.energyHint).toBe(false);
+    for (const id of [2, 3, 4, 5]) s.sim.demolish(id, { instant: true });
+    step(s, 1);
+    expect(s.ev.filter((e) => e.kind === 'energyHint').length).toBe(2);
+    // unter from Funken (und nicht voll) prüft die Mission nicht
+    const t = setup();
+    t.mission.setLantern(EH.from - 1);
+    expect(energyHintWindow(t.sim.mission)).toBe(false);
+    step(t, 1);
+    expect(t.mission.energyHint).toBe(false);
+    // Schlusswelle im Angriff: Hinweis aus (zu spät für eine Reaktion)
+    t.mission.setLantern(M4.lanternNeed);
+    t.sim.mission.lantern!.final = true; t.sim.mission.lantern!.finalDue = false;
+    t.sim.mission.phase = 'attack';
+    expect(energyHintWindow(t.sim.mission)).toBe(false);
   });
 });
