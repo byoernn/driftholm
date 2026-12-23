@@ -58,7 +58,11 @@ export async function gustWarning(page: Page, label: string) {
   }
   log(`Wimpel ${label}`, pen);
   expect(pen.cls).toContain('gust-warn');
-  if (pen.shown) expect(Number(pen.arrow)).toBeGreaterThan(0.5);
+  // Pfeil: Klasse sofort, Deckkraft erst nach der CSS-Überblendung (Echtzeit) – auf das Ende warten statt einmal zu lesen
+  if (pen.shown) {
+    await expect.poll(() => page.evaluate(() => Number(getComputedStyle(document.getElementById('gust-arrow')!).opacity)), { timeout: 5000 })
+      .toBeGreaterThan(0.5);
+  }
   await page.screenshot({ path: `${SHOTS}/m7-gust-${label}.png` });
   return pen;
 }
