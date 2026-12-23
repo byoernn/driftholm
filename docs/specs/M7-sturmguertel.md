@@ -351,10 +351,10 @@ Schild fehlen. Jede überstandene Welle gibt außerdem **1 Funke von selbst**. I
   „Die Laterne brennt – die Räuber kommen, um sie zu löschen!“.
 
 ### 7.3 Ablauf
-1. Erste Ankunft an G (M3 gewonnen): Mission 4 beginnt mit **Ruhe 150 s** (Stufe 1, keine Blitze), `missionStart` = Stand bei
+1. Erste Ankunft an G (M3 gewonnen): Mission 4 beginnt mit **Ruhe 150 s** (Kap. 26 Nachtrag: **75 s**) (Stufe 1, keine Blitze), `missionStart` = Stand bei
    Ankunft. Einmaliger Hinweis-Toast (5 s Echtzeit): „Ladungen folgen dem Vorrang – Wartung füllt die Laterne“.
-2. Wellen W1… mit Ruhe `calmBetween` **75 s** dazwischen; in Vorwarnung und Angriff herrscht Gewitter (Stufe 2).
-3. Funken 6/6 erreicht ⇒ die laufende Welle läuft zu Ende, dann 20 s Ruhe, dann die **Schlusswelle** (Stufe 3). Ist die Laterne
+2. Wellen W1… mit Ruhe `calmBetween` **75 s** (Kap. 26 Nachtrag: **35 s**) dazwischen; in Vorwarnung und Angriff herrscht Gewitter (Stufe 2).
+3. Funken 6/6 erreicht ⇒ die laufende Welle läuft zu Ende, dann 20 s (Kap. 26 Nachtrag: **12 s**) Ruhe, dann die **Schlusswelle** (Stufe 3); sie wächst mit der Zahl der überstandenen Wellen (Kap. 26 Nachtrag). Ist die Laterne
    schon in der Ruhe voll, beginnt die Schlusswelle nach dieser Ruhe.
 4. Schlusswelle überstanden ⇒ **Sieg** „Das Licht hält“. G–H wird frei (Kartenzeichen: Lichtstrahl durch die Augenwand).
 5. Herzstein 0 ⇒ Niederlage wie M3 (Welle wiederholen = Checkpoint **mit Funkenstand**, Mission neu = `missionStart`).
@@ -645,7 +645,7 @@ Typen: `BuildingType` + `'lightningRod'` (inkl. `BUILDING_TYPES`, `BUILDING_NAME
 | V2 | Trefferquote in Böen (Stufe 2) gegen ohne, Welle M4/W3 | Automatik −20 … −40 %; bemannter Bot mit `aimGust` ≤ −10 % (Lead-Entscheidung Stufe 2: eigene Turmgeschosse × `storm.gust.turretShotMul` 7, siehe 25) |
 | V3 | Bomben in Böen | Herz-Treffer je Bombe ≥ 60 % des Werts ohne Böen; Lee-Gebäude bekommen ≥ 1,5 × so viele Streutreffer wie Luv-Gebäude |
 | V4 | Gewitterzelle F–G bei „Fahrt“, M3-Insel **ohne** Mast, keine Kuppel aktiv | Gebäudeschaden Ø 120–260 HP, zerstört ≤ 1 Gebäude in 10/10, Herz unverändert |
-| V5 | Fang-Anteil (1000 Einschläge, Sockel-Varianten) | 1 Mast 45–65 % der Gebäude-Einschläge; 2 gegenüberliegende 85–100 % |
+| V5 | Fang-Anteil (1000 Einschläge, Sockel-Varianten) | 1 Mast 45–65 % der Gebäude-Einschläge (Spec-Lage; Einzelmast auf günstigen Sockeln bis ≈ 75 % akzeptiert – ein guter Standort wird belohnt, Kap. 26 Nachtrag); 2 gegenüberliegende 85–100 % |
 | V6 | Mast-Energie: M4 mit „Zwei Masten“ gegen M4-Insel | Siege nicht mehr als **+1** von 10, Herz Ø ≤ +8 Pp (lohnend, nicht dominant) |
 | V7 | **M4 `rhythm`** (M4-Insel) | Sieg **10/10**, Herz am Ende Ø **45–75 %**, Wellen bis Schluss 3–5, Dauer Ø 7–10 min |
 | V8 | M4 `defense` und M4 ohne Mast (nur Selbst-Funken) | `defense` Sieg ≥ 8/10, Wellen = 6, Herz ≤ `rhythm` − 10 Pp **oder** ≥ 2 Siege weniger; ohne Mast Sieg ≥ 6/10 (keine Sackgasse) |
@@ -1139,3 +1139,72 @@ Blitz 1,5; Schlusswelle `hpMul` **3,2**, `strikeMul` **0,6**; `storm.gust.embers
 **Offene Punkte:** V7 (Herz +0,8 Pp, Dauer), V8 (Herzabstand defense, ohne Mast 4/10), V9 – Entscheidung zu Gegenvorschlag 4;
 V5-Einzelmast-Grenze (Abweichung 2); Lantern-Modell und Lichtsäule sind Blockformen (Detailmodelle M8); Playtest Pixel 7 für die
 Lesbarkeit (Abdunkeln 28 % – ggf. stärker/schwächer).
+
+### 26.1 Nachtrag: Lead-Entscheidungen zu Kap. 26 und Umsetzung
+
+**Entscheidungen des Leads**
+1. **V7–V9:** Gegenvorschlag 4 angenommen – (a) Ladungsbindung, (b) Schlusswelle wächst mit den überstandenen Wellen, (c) kürzere
+   Ruhe in M4 (Zeitziele bleiben), (d) gedeckelte Herz-Reparatur nur, falls (a)–(c) nicht reichen.
+2. **V8 ohne Mast:** 4/10 ist zu hart – eigener Faktor für Blitzschaden auf Gebäude in M4 ohne Mast, Ziel ≥ 6/10; mit Mast klar besser.
+3. **V5:** Einzelmast 75 % (Sockel 1) bzw. 72 % (Sockel 5) über 65 % ist akzeptiert – **ein guter Standort wird belohnt**. Die
+   Spec-Lage (Sockel 2, 56,5 %) bleibt im Zielband; V5 in 15.2 entsprechend ergänzt.
+4. **7.5 Laterne von F aus sichtbar:** jetzt umsetzen (im Budget).
+5. **HUD-Warnzeilen:** mehr Kontrast vor weißen Wolken, einheitlich, im HUD-Stil.
+
+**Umgesetzt**
+| Bereich | Wo | Stand |
+|---|---|---|
+| (a) **Ladungsbindung** `missions.m4.chargeBind` **12 s**: gibt ein Mast im Kampf (Vorwarnung/Angriff) bei Vorrang Wartung einen Funken in die Laterne, sitzt der Vorrang 12 s auf Wartung fest (jeder weitere Funke erneuert sie). Umschalten (Taste, Gamepad, Antippen, Weiterschalten) wird abgewiesen: Abweis-Klang und Toast „Ladungsbindung – Wartung hält noch n s“; beim ersten Funken einer Bindung Toast „Ladung gebunden – Vorrang Wartung für 12 s“. In der Ruhe bindet nichts; Kampfende und Laden eines Stands lösen die Bindung (nicht gespeichert). | `src/systems/base.ts` (`chargeBind`, `setPriority`), `src/systems/combat.ts` (`stepRods`), `src/main.ts`, `src/systems/save.ts` | ✓ |
+| (b) **Schlusswelle wächst** `missions.m4.finalGrow` { from 4, bomberPer 1, hpPer 0, energyPer 10, max 6 }: ab der 5. überstandenen Welle wird je Welle ein Schwärmer zum Bomber (reihum über die Gruppen, weiter genau 24 Räuber) und die Belohnung steigt um 10 E je Stufe. Gecacht je Stufe (`lanternFinal`). | `src/systems/mission.ts` | ✓ |
+| (c) **Ruhe M4** `calmFirst` 150 → **75 s**, `calmBetween` 75 → **35 s**, `finalDelay` 20 → **12 s** (kurze Atempause vor der Schlusswelle – wer im Kampf voll macht, geht mit unreparierter Insel hinein). | `src/config/tuning.ts` | ✓ |
+| Wellen: **W2 8 S + 4 B** (statt 2 B) – die Welle, in der `lanternFirst` füllt; Ladungsbindung kostet hier spürbar. **Schlusswelle Grundbesetzung** 3 S + 6 B (160 m, 135°) · 3 S + 6 B (315°) · 4 S + 2 B (45°) = 10 S + 14 B, Härte 3,2 → **3,0**, Blitz 0,6. | `src/config/tuning.ts` | ✓ |
+| (d) gedeckelte Herz-Reparatur: **nicht nötig** (a–c erreichen V7–V9), nicht umgesetzt. Probelauf (Reparatur je Ruhe ≤ 0/100/200 HP) änderte `lanternFirst` um ≤ 2 Pp. | – | – |
+| V8: **`missions.m4.noRodStrikeMul` 0,75** – Mission 4, im Kampf, kein fertiger Blitzfänger ⇒ Blitzschaden auf Gebäude × 0,75 (Herz unberührt; mit Mast unverändert; nicht Hinterhalt). | `src/systems/base.ts` (`stepStorm`) | ✓ |
+| 7.5 **Fernlicht**: nach dem Sieg steht eine nebelfreie, additive Lichtsäule (1 Mesh, 1 Draw Call, Radius 14 m, 360 m hoch, Fuß −60 m) am Himmel in Kursrichtung F → G, Abstand = Weg bis G (mind. 260 m) – am Funkenriff F und auf der Fahrt F–G (in beide Richtungen); aus, sobald die Ankerinsel G selbst zu sehen ist (dort die echte Säule). `missions.m4.lantern.far`. Debug `state().lanternFar {visible, x, z}`. | `src/world/lanternView.ts` (`LanternFarBeam`), `src/main.ts` | ✓ |
+| **HUD-Warnzeilen** einheitlich (`#wave-line.warn`, `#prio .peta`, `#prio .pl.warn/.throttled`): dunkle Kontur (vier Richtungen + Schein) und Lederplatte im HUD-Ton (#2b1d12, Wellenzeile als ausgeblendetes Band, „drosselt in“ als Plakette); Puls über die Farbe statt über die Deckkraft (Text immer voll deckend). Geprüft per Screenshot vor Himmel und vor reinem Weiß (ungünstigster Fall). | `src/style.css` | ✓ |
+| Harness: `rhythm` lädt im Kampf zusätzlich nur, wenn kein Bomber ≤ 120 m vom Herz ist („Welle beherrscht“, `RHYTHM_CHARGE.bomberRange`); die Ladungsbindung gilt auch für den Bot (abgewiesenes Umschalten zählt nicht als Wechsel). | `tests/sim/harness.ts` | ✓ |
+
+**Messwerte** (Seeds 1–10, `npm run balance`)
+| # | vorher (Kap. 26) | jetzt |
+|---|---|---|
+| V1 | bitgleich | m31/m4/m5-Messungen Stand e6c9aaf gegen jetzt: 199 Ausgabezeilen gleich (sortiert, ohne Laufzeiten) – **bitgleich** ✓ |
+| V5 | 56,5 %; Einzelmast bis 75,4 % | unverändert; Einzelmast-Grenze per Lead-Entscheidung akzeptiert ✓ |
+| V6 | Siege −1, Herz −63 Pp | Zwei Masten (Glut-Mast statt Kristall-Generator): Siege **0/10** (−10), Herz −60 Pp – formal ✓ (nicht dominant), aber siehe offene Punkte |
+| V7 `rhythm` | 10/10, Herz 75,8 %, 3 Wellen, 10,7 min | **10/10**, Herz Ø **60,4 %**, Wellen **3–4** (Ø 3,6), Dauer Ø **9,6 min** ✓ |
+| V8 `defense` | 10/10, Herz 80,8 % | **9/10**, Wellen 6, Herz Ø **40,6 %** (rhythm − 19,8 Pp) ✓ |
+| V8 ohne Mast | 4/10 | **9/10**, Herz Ø 47,4 %, 15,1 min, zerstört Ø 2,8, Blitzschaden Ø 1118 HP ✓ |
+| V9 `lanternFirst` | 10/10, 8,2 min | **5/10**, 2 Wellen, Dauer Ø **6,25 min** ✓ (Herz der Sieger Ø 11,7 %) |
+| V12 | max 14,6 % | Ø 11,2 %, max **13,4 %** ✓ |
+| V2–V4, V13, V16, V17 | ✓ | unverändert ✓ |
+
+Robustheit (Seeds 1–20, Sweep): `rhythm` 20/20, Herz Ø 57,6 %; `lanternFirst` 12/20; `defense` 16/20, Herz Ø 38,4 %; ohne Mast
+(Faktor 0,75) 19/20. **Mit Mast klar besser:** `rhythm` mit Mast 10/10 in 9,6 min ohne zerstörtes Gebäude gegen ohne Mast 9/10 in
+15,1 min mit Ø 2,8 zerstörten Gebäuden und 8 × so viel Blitzschaden. Hinweis: `defense` *mit* Mast hat weniger Herz als ohne Mast
+(40,6 % gegen 47,4 %), weil auf der M4-Insel der Mast das Kristall-Windrad ersetzt (weniger Energie in der Schlusswelle, die den
+Speicher leert) – der Mast lohnt sich über Funken und Gebäudeschutz, nicht als reiner Abwehrbau.
+
+**Warum gerade diese Stellschrauben (Messung):** Ohne Druck vor der Schlusswelle waren `rhythm` und `lanternFirst` gleich (beide
+füllen in W1/W2, die Insel verliert dort ≤ 20 HP): Ladungsbindung allein (6 … 1000 s) änderte `lanternFirst` nicht, Härte der
+Schlusswelle (3,2 … 4,5) wirkt kaum (die Welle endet über `attackTimeout`, Schaden kommt von den Bombern). Wirksam sind (1) Bomber
+in W2, die die gebundene Insel treffen, (2) die kurze Pause `finalDelay` danach, in der Gebäude und Speicher nicht nachkommen, und
+(3) mehr Bomber in der Schlusswelle. Die Insel wird mit jeder Ruhe stärker (Kniffe, Speicher), darum wächst die Schlusswelle erst ab
+der 5. Welle (`from` 4) – sonst träfe sie `rhythm` härter als `lanternFirst`. Die Ergebnisse reagieren stufig auf `finalDelay`
+(12 s: 5/10, 14 s: 8/10, 16 s: 8/10); 12 s liegt am unteren Rand von V9, 20 Seeds bestätigen 12/20.
+
+**Tests:** Unit `tests/unit/lantern.test.ts` +3 (Ladungsbindung, Schlusswelle wächst, Faktor ohne Mast), `tests/unit/m7balance.test.ts`
+V7-Auszug neu (45–75 %) und V9-Auszug (Seeds 1–4: 1–3 Siege, 2 Wellen, ≤ 7 min). E2E `tests/e2e/m7-s3b.spec.ts` (4 Tests:
+Ladungsbindung mit Toast, Fernlicht von F und aus an G, Warnzeile 1280 × 720 und Pixel 7 quer). Screenshots
+`tests/e2e/screenshots/m7-s3b-{ladungsbindung,fernlicht}-1280x720.png`, `m7-s3b-warnzeile{,-nah,-weiss}-{1280x720,pixel7-quer}.png`.
+
+**Abgleich mit dem Original (Ergänzung)**
+| Mechanik (allgemein) | Vorbild / Genre | Driftholm übernimmt | Driftholm ändert – warum |
+|---|---|---|---|
+| Fortschritt bindet Ressourcen (Kanalisieren) | genre-üblich (Aufladen bindet den Spieler/Turm); Vorbild **unbekannt** | Wer Fortschritt macht, kann kurz nicht umschalten | Bindung trifft den Vorrang (eine Insel-Entscheidung), nicht die Figur; feste, angezeigte Dauer |
+| Endwelle skaliert mit Spieldauer | genre-üblich; Vorbild **unbekannt** | Längeres Zögern ⇒ härteres Finale | Wachstum als Bomber statt mehr Gegner (Pool 24 bleibt), Belohnung wächst mit |
+| Fernsichtbares Ziel-Leuchtfeuer | genre-üblich (Landmarke); Vorbild **unbekannt** | Fortschritt am Himmel sichtbar | eigene Form: kalte Säule in Kursrichtung, nur nach dem Sieg |
+
+**Offene Punkte:** V6 „Zwei Masten“ verliert jetzt 0/10 (Glut-Mast ersetzt den Kristall-Generator; die härtere Schlusswelle leert den
+Speicher) – keine Dominanz, aber eine Falle für Spieler, die den Generator abreißen; Vorschlag: V6-Szenario mit Mast statt Windrad
+messen oder in M8 Energie-Hinweis vor der Schlusswelle. V9 liegt mit 5/10 am Rand des Zielbands (stufige Reaktion auf `finalDelay`).
+Fernlicht und Lichtsäule bleiben Blockformen (M8); Playtest Pixel 7 für Ladungsbindung (12 s fühlbar, nicht frustrierend?) und
+Warnzeilen-Kontrast.
