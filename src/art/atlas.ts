@@ -1,5 +1,5 @@
 import * as THREE from 'three/webgpu';
-import { attribute, dFdx, dFdy, float, floor, fract, mix, normalMap, normalWorld, smoothstep, step, texture, uv, vec2, vec3, vertexColor } from 'three/tsl';
+import { attribute, color, dFdx, dFdy, float, floor, fract, mix, normalMap, normalView, normalWorld, positionViewDirection, positionWorld, pow, sin, smoothstep, step, texture, uv, vec2, vec3, vertexColor } from 'three/tsl';
 import { ART } from './config';
 import { tex, type TexKey } from './textures';
 import type { MatKey } from './kit';
@@ -13,7 +13,7 @@ import type { MatKey } from './kit';
 
 const CELLS: TexKey[] = ['wood', 'stone', 'brass', 'iron', 'rock', 'rope', 'canvas'];
 /** Zellen-Nummer je Werkstoff des Baukastens */
-export const CELL: Partial<Record<MatKey, number>> = { wood: 0, bark: 0, stone: 1, brass: 2, iron: 3, rock: 4, stoneRough: 4, terrain: 4, soil: 4, rope: 5, canvas: 6, glow: 7, grass: 4, leaves: 0 };
+export const CELL: Partial<Record<MatKey, number>> = { wood: 0, bark: 0, stone: 1, brass: 2, iron: 3, rock: 4, stoneRough: 4, terrain: 4, soil: 4, rope: 5, canvas: 6, glow: 7, plain: 8, grass: 4, leaves: 0 };
 const COLS = 4, ROWS = 2, INSET = 0.02;
 
 let atlas: { map: THREE.DataTexture; normal: THREE.DataTexture; orm: THREE.DataTexture } | null = null;
@@ -52,39 +52,56 @@ function buildAtlas() {
   return { map: mk(out.map, true), normal: mk(out.normal, false), orm: mk(out.orm, false) };
 }
 
-let mat: THREE.MeshStandardNodeMaterial | null = null;
+const mats = new Map<string, THREE.MeshStandardNodeMaterial>();
 
-/** das eine Material aller Bauwerke (Stufen, Sockel, Gerüst, Steg, Herz-Fassung) */
-export function atlasMaterial(): THREE.MeshStandardNodeMaterial {
-  if (mat) return mat;
+/**
+ * Das eine Material aller Bauwerke (Stufen, Sockel, Gerüst, Steg, Herz-Fassung, Figur). `rim` (Runde 5): kalter Randglanz für die
+ * Gegner (Silhouette auf große Distanz), `side` für doppelseitige Tuchflächen.
+ */
+export function atlasMaterial(o: { rim?: string; side?: THREE.Side } = {}): THREE.MeshStandardNodeMaterial {
+  const key = `${o.rim ?? ''}:${o.side ?? 0}`;
+  const have = mats.get(key);
+  if (have) return have;
   atlas ??= buildAtlas();
-  const m = new THREE.MeshStandardNodeMaterial({ vertexColors: true, roughness: 1, metalness: 1 });
+  const m = new THREE.MeshStandardNodeMaterial({ vertexColors: true, roughness: 1, metalness: 1, side: o.side ?? THREE.FrontSide });
   const cell = attribute('cell', 'float');
   const raw = uv();
   const scale = vec2(1 / COLS, 1 / ROWS).mul(1 - 2 * INSET);
   const cxy = vec2(cell.sub(floor(cell.mul(1 / COLS)).mul(COLS)), floor(cell.mul(1 / COLS)));
-  const auv = cxy.add(fract(raw).mul(1 - 2 * INSET).add(INSET)).mul(vec2(1 / COLS, 1 / ROWS));
+  const auv = cxy.add(fract(raw).mul(1 - 2 * INSET).add(INSET)).mul(vec2(1 / COLS, 1 / ROWS)).min(vec2(1, 1));
   const gx = dFdx(raw).mul(scale), gy = dFdy(raw).mul(scale);
-  const glow = step(float(6.5), cell);
+  // Zelle 7 = Glimmen (leuchtet), Zelle 8 = schlicht (nur Vertex-Farbe, z. B. Haut, Glas)
+  const glow = step(float(6.5), cell).mul(float(1).sub(step(float(7.5), cell)));
+  const plain = step(float(7.5), cell);
+  const flat = glow.add(plain);
   const alb = texture(atlas.map, auv).grad(gx, gy);
   const orm = texture(atlas.orm, auv).grad(gx, gy);
   // Holz: verwittert – etwas heller und grauer als die Grundtextur (Sonne, Wind, Alter)
   const isWood = float(1).sub(step(float(0.5), cell));
   const lum = alb.r.mul(0.3).add(alb.g.mul(0.55)).add(alb.b.mul(0.15));
   const weathered = mix(alb.rgb, vec3(lum.mul(1.04), lum, lum.mul(0.9)), 0.3).mul(1.32);
-  // Stein und Fels: Moos in den Fugen nach oben zeigender Flächen (dunkle Stellen der Textur), nicht auf Kanten
+  // Stein und Fels: Moos auf nach oben zeigenden Flächen – fleckig in großen Flächen (aus der Ferne lesbar), dazu in den Fugen
   const isStone = step(float(0.5), cell).mul(float(1).sub(step(float(1.5), cell))).add(step(float(3.5), cell).mul(float(1).sub(step(float(4.5), cell))));
-  const moss = smoothstep(float(0.62), float(0.92), normalWorld.y).mul(smoothstep(float(0.5), float(0.28), lum)).mul(isStone).mul(0.75);
-  const base = mix(mix(alb.rgb, weathered, isWood), vec3(0.3, 0.36, 0.16), moss);
-  m.colorNode = mix(base, vec3(1, 1, 1), glow);
-  m.normalNode = normalMap(texture(atlas.normal, auv).grad(gx, gy));
-  m.roughnessNode = mix(orm.g, float(0.35), glow);
+  const pw = positionWorld;
+  const patch = sin(pw.x.mul(1.3).add(sin(pw.z.mul(0.9)).mul(1.7))).mul(sin(pw.z.mul(1.1).add(pw.y.mul(2.3)))).mul(0.5).add(0.5);
+  const up = smoothstep(float(0.45), float(0.85), normalWorld.y);
+  const moss = up.mul(smoothstep(float(0.35), float(0.65), patch).mul(0.8).add(smoothstep(float(0.5), float(0.28), lum).mul(0.6))).min(0.9).mul(isStone);
+  const mossC = mix(vec3(0.22, 0.34, 0.1), vec3(0.38, 0.48, 0.16), patch);
+  const base = mix(mix(alb.rgb, weathered, isWood), mossC, moss);
+  m.colorNode = mix(base, vec3(1, 1, 1), flat);
+  m.normalNode = normalMap(mix(texture(atlas.normal, auv).grad(gx, gy).rgb, vec3(0.5, 0.5, 1), flat));
+  m.roughnessNode = mix(mix(orm.g, float(1), moss), mix(float(0.35), float(0.62), plain), flat);
   // ohne Umgebungsbild wirken volle Metalle im Schatten schwarz – Messing/Eisen bleiben halb matt
-  m.metalnessNode = orm.b.mul(float(1).sub(glow)).mul(0.55);
-  m.aoNode = mix(orm.r, float(1), glow);
-  m.emissiveNode = vertexColor().rgb.mul(glow).mul(1.3);
-  m.name = 'art:atlas';
-  mat = m;
+  m.metalnessNode = orm.b.mul(float(1).sub(flat)).mul(0.55);
+  m.aoNode = mix(orm.r, float(1), flat);
+  let em = vertexColor().rgb.mul(glow).mul(1.3);
+  if (o.rim) {
+    const ndv = normalView.dot(positionViewDirection).abs();
+    em = em.add(color(o.rim).mul(pow(float(1).sub(ndv), 5).mul(0.6)));
+  }
+  m.emissiveNode = em;
+  m.name = 'art:atlas' + (o.rim ? ':rim' : '');
+  mats.set(key, m);
   return m;
 }
 

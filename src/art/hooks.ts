@@ -28,6 +28,16 @@ export interface ArtHooks {
   launchPad?: (L: number, Wd: number, dock: number, mast: [number, number, number]) => { geometry: any; material: any; sock: any };
   /** Wasserfall über die Kante: Objekte (lokal zur Insel) */
   waterfall?: (WF: any, a: number, e: number, top: number) => any[];
+  /** Runde 5 – Gegner: je Typ Körper- und Leuchtgeometrie (Nase +X), gemeinsames Körpermaterial, Instanzfarben der Leuchtteile */
+  enemies?: () => { swarmer: { body: any; glow: any }; bomber: { body: any; glow: any }; material: any; accent: { swarmer: string; bomber: string; bomberDim: string } };
+  /** Runde 5 – Spielfigur: Körper (Füße bei y = 0, Blick −Z), Flamme, optional Gelenke für Lauf-/Flugposen */
+  player?: () => { body: any; flame: any; pose: (phase: number, move: number, grounded: boolean, jet: boolean, vy: number, dt: number) => void };
+  /** Runde 5 – Steuerpult am Herz: Gruppe (lokal), Rad (dreht um z), Zugsegel (Stufe 1, 2) */
+  helm?: (mastHeight: number) => { root: any; wheel: any; sails: any[] };
+  /** Runde 5 – Werkbock (Werkbank-Auftrag) */
+  bench?: () => any;
+  /** Runde 5 – Herzkristall-Material (liest emissive/emissiveIntensity wie das alte) */
+  heartStoneMaterial?: () => any;
 }
 
 export const artHooks: ArtHooks = {};

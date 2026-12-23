@@ -3,6 +3,11 @@
  * Budgets siehe docs/specs/M8-grafik-neubau.md, Abschnitt „Budgets“.
  */
 export const ART = {
+  /** Runde 5 – Spielfigur: Gelenkpunkte (m, Füße bei 0) und Posen (rad) */
+  figure: {
+    hipX: 0.11, hipY: 0.84, shoulderX: 0.29, shoulderY: 1.4, armOut: 0.12,
+    legSwing: 0.6, armSwing: 0.45, jumpLegs: -0.5, fallLegs: 0.25, jumpArms: 0.35, jetLegs: 0.35, jetArms: 0.55,
+  },
   /** Kantenlänge großer Flächentexturen (Wiese, Fels) bzw. kleiner Materialtexturen (px) */
   texBig: 512,
   texSmall: 256,

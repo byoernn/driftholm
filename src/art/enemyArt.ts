@@ -1,0 +1,202 @@
+import * as THREE from 'three/webgpu';
+import { PartList } from '../world/buildingModels';
+import { Kit, chamferBox, lathe, taperTube, type MatKey, type PartOpts, type V3 } from './kit';
+import { atlasMaterial, toAtlas } from './atlas';
+import { ART_STATS, tris } from './config';
+
+/**
+ * M8 Runde 5 – Gegner-Bausatz. Formensprache der Feindseite: kalt, fremd, mechanisch – Schieferblech mit Nietnähten, gewölbte
+ * Panzerschuppen, Sichelklingen, leuchtende Nähte in einer Akzentfarbe je Typ. Keine Kanzel, keine Piloten (USK 6).
+ *
+ * Jeder Gegnertyp = zwei Geometrien für je ein InstancedMesh: `body` (Atlas-Material mit kaltem Randglanz) und `glow`
+ * (Leuchtteile, weiße bzw. Akzent-Vertexfarbe × Instanzfarbe für das Treffer-Aufblitzen). Die Teile-Funktionen sind
+ * exportiert, damit größere Feindmaschinen (z. B. der Boss aus M7) aus denselben Bausteinen gebaut werden können.
+ * Achsen: Nase in +X, oben +Y.
+ */
+
+/** Feind-Palette (Tönung auf den Atlas-Zellen) */
+export const FOE = {
+  slate: '#4a5468', slateDark: '#30374a', slateLight: '#6c7890', plate: '#56447e', plateDark: '#3a2e5c',
+  membrane: '#3a3058', glass: '#141a26', rim: '#7fd8ff',
+  /** Leuchtakzente je Typ */
+  turquoise: '#5ff0e0', violet: '#c58cff', white: '#ffffff',
+};
+
+const R = (deg: number) => (deg * Math.PI) / 180;
+const toX = new THREE.Matrix4().makeRotationZ(-Math.PI / 2);
+
+/** Spindelrumpf: Drehkörper um die Längsachse (Profil von hinten nach vorn als [Radius, x]), Querschnitt `sides`-eckig */
+export function spindle(k: Kit, profile: [number, number][], o: { sides?: number; mat?: MatKey; tint?: string; squash?: number; at?: V3; m?: THREE.Matrix4 } = {}) {
+  const m = new THREE.Matrix4().makeTranslation(...(o.at ?? [0, 0, 0])).multiply(toX);
+  if (o.m) m.premultiply(o.m);
+  k.add(lathe(profile, o.sides ?? 6, Math.PI / (o.sides ?? 6)), o.mat ?? 'iron', { scale: [o.squash ?? 1, 1, 1], m, tint: o.tint ?? FOE.slate, uv: 'cyl', grain: 1 });
+}
+
+/** Spant/Nietband um den Rumpf bei x (Radius r), Querschnitt wie der Rumpf */
+export function rib(k: Kit, x: number, r: number, o: { sides?: number; w?: number; t?: number; squash?: number; tint?: string; m?: THREE.Matrix4 } = {}) {
+  const w = o.w ?? 0.16, t = o.t ?? 0.06, s = o.sides ?? 6;
+  const m = new THREE.Matrix4().makeTranslation(x, 0, 0).multiply(toX);
+  if (o.m) m.premultiply(o.m);
+  k.add(lathe([[r - 0.02, -w / 2], [r + t, -w / 2], [r + t, w / 2], [r - 0.02, w / 2]], s, Math.PI / s), 'iron', { scale: [o.squash ?? 1, 1, 1], m, tint: o.tint ?? FOE.slateDark, uv: 'cyl', wear: 1 });
+}
+
+/** gewölbte Panzerschuppe (halbe Kuppel), Mitte at, Größe [Länge, Höhe, Breite], nach hinten gekippt um tilt */
+export function scale(k: Kit, at: V3, size: V3, o: { tilt?: number; tint?: string; m?: THREE.Matrix4; segs?: number } = {}) {
+  const n = o.segs ?? 6;
+  const g = new THREE.SphereGeometry(1, n, 3, 0, Math.PI * 2, 0, Math.PI / 2);
+  k.add(g, 'iron', { pos: at, rot: [0, 0, o.tilt ?? 0], scale: size, m: o.m, tint: o.tint ?? FOE.plate, uv: 'box', wear: 0.9 });
+}
+
+/** Sichelklinge entlang eines Pfads (flacher Rautenquerschnitt), Dicke = Breite × flat */
+export function blade(k: Kit, path: V3[], widths: number[], o: { flat?: number; tint?: string; mat?: MatKey; m?: THREE.Matrix4 } = {}) {
+  const pts = path.map((p) => new THREE.Vector3(p[0], p[1] / (o.flat ?? 0.22), p[2]));
+  k.add(taperTube(pts, widths, 4), o.mat ?? 'iron', { scale: [1, o.flat ?? 0.22, 1], m: o.m, tint: o.tint ?? FOE.slateLight, uv: 'box', wear: 1 });
+}
+
+/** Stachel/Dorn: Kegel von a nach b (Fuß a, Spitze b) */
+export function spike(k: Kit, a: V3, b: V3, r: number, o: { sides?: number; tint?: string; m?: THREE.Matrix4 } = {}) {
+  const va = new THREE.Vector3(...a), vb = new THREE.Vector3(...b);
+  const len = va.distanceTo(vb);
+  const g = new THREE.ConeGeometry(r, len, o.sides ?? 4);
+  g.translate(0, len / 2, 0);
+  const q = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), vb.clone().sub(va).normalize());
+  const m = new THREE.Matrix4().compose(va, q, new THREE.Vector3(1, 1, 1));
+  if (o.m) m.premultiply(o.m);
+  k.add(g, 'iron', { m, tint: o.tint ?? FOE.slateDark, uv: 'box', wear: 1 });
+}
+
+/** gespannte Segelhaut (Fächer aus Punkten, erster Punkt = Mitte), doppelseitig durch zwei Lagen */
+export function membrane(k: Kit, pts: V3[], o: { tint?: string; m?: THREE.Matrix4 } = {}) {
+  const pos: number[] = [];
+  const c = pts[0];
+  for (let i = 1; i < pts.length - 1; i++) {
+    const a = pts[i], b = pts[i + 1];
+    pos.push(...c, ...a, ...b, ...c, ...b, ...a);
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.computeVertexNormals();
+  k.add(g, 'canvas', { m: o.m, tint: o.tint ?? FOE.membrane, uv: 'box', occlude: false });
+}
+
+/** Plattenteil (gefaste Kiste), z. B. Stummelflügel, Leitwerk */
+export function plate(k: Kit, size: V3, o: PartOpts = {}) {
+  k.add(chamferBox(size[0], size[1], size[2], Math.min(0.06, Math.min(...size) * 0.3)), 'iron', { tint: FOE.slate, ...o });
+}
+
+/** Bausatz-Ergebnis → Atlas-Geometrie (ohne Bodenschatten) */
+export function finishFoe(k: Kit, name: string): THREE.BufferGeometry {
+  const g = toAtlas(k.finish({ ground: null, aoScale: 0.8 }));
+  g.computeBoundingSphere();
+  ART_STATS[name] = tris(g);
+  return g;
+}
+
+/** Leuchtteile: Rod entlang einer Linie, Kugel/Oktaeder als Auge */
+export class GlowParts {
+  readonly p = new PartList();
+  seam(a: V3, b: V3, r = 0.03, c = FOE.white) { this.p.rod(a, b, r, c, 3); return this; }
+  eye(at: V3, r: number, c = FOE.white, sc: V3 = [1, 1, 1]) { this.p.add(new THREE.OctahedronGeometry(r, 0), c, at, [0, 0, 0], sc); return this; }
+  ring(at: V3, r: number, t: number, c = FOE.white, rot: V3 = [0, Math.PI / 2, 0]) { this.p.add(new THREE.TorusGeometry(r, t, 3, 10), c, at, rot); return this; }
+  box(at: V3, size: V3, c = FOE.white) { this.p.add(new THREE.BoxGeometry(...size), c, at); return this; }
+  finish(name: string) { const g = this.p.merge(); g.computeBoundingSphere(); ART_STATS[name] = tris(g); return g; }
+}
+
+/** Material der Feindkörper: Atlas mit kaltem Randglanz (Silhouette vor hellem Himmel und dunkler Insel) */
+export const foeMaterial = () => atlasMaterial({ rim: FOE.rim });
+
+// ---------------------------------------------------------------------------------------------------------------
+// Schwärmer – „Sichelspindel“: schlanke Sechskant-Spindel mit zwei nach hinten geschwungenen Sichelklingen, Rückendorn
+// und Heckstachel. Aus der Ferne: Halbmond mit Punkt (Auge) in Türkis.
+// ---------------------------------------------------------------------------------------------------------------
+function swarmerBody() {
+  const k = new Kit(41);
+  spindle(k, [[0, -1.25], [0.13, -1.0], [0.26, -0.35], [0.28, 0.25], [0.18, 0.85], [0, 1.25]], { sides: 5, squash: 0.62 });
+  rib(k, 0.15, 0.27, { sides: 5, squash: 0.62, w: 0.1, t: 0.04 });
+  for (const s of [-1, 1]) {
+    blade(k, [[0.35, 0, s * 0.12], [0.05, 0.06, s * 0.75], [-0.45, 0.1, s * 1.3], [-1.15, 0.02, s * 1.62], [-1.75, -0.12, s * 1.48]], [0.36, 0.34, 0.27, 0.15, 0.02], { flat: 0.2 });
+    // Segelhaut zwischen Klinge und Rumpf (füllt die Sichel zur Halbmond-Fläche)
+    membrane(k, [[0.0, 0.02, s * 0.25], [-0.45, 0.06, s * 1.2], [-1.15, 0.0, s * 1.5], [-1.6, -0.08, s * 1.3], [-1.2, -0.02, s * 0.15]]);
+    // Rückenflosse je Seite (Zacken über der Klinge)
+    spike(k, [-0.45, 0.08, s * 1.28], [-0.95, 0.42, s * 1.45], 0.08, { sides: 3, tint: FOE.slateLight });
+  }
+  spike(k, [0.1, 0.12, 0], [-0.75, 0.62, 0], 0.13, { sides: 3 });
+  spike(k, [-1.0, 0, 0], [-1.85, -0.02, 0], 0.1, { sides: 4 });
+  // Kinnkiel
+  spike(k, [0.45, -0.1, 0], [-0.4, -0.42, 0], 0.07, { sides: 3, tint: FOE.slate });
+  return finishFoe(k, 'feind:schwärmer');
+}
+function swarmerGlow() {
+  const g = new GlowParts();
+  g.eye([1.04, 0.03, 0], 0.2, FOE.white, [1.3, 0.75, 1]);
+  for (const s of [-1, 1]) {
+    // Leuchtnaht entlang der Klingenvorderkante
+    g.seam([0.2, 0.06, s * 0.5], [-0.45, 0.13, s * 1.33], 0.045);
+    g.seam([-0.45, 0.13, s * 1.33], [-1.15, 0.05, s * 1.66], 0.04);
+    g.seam([-1.15, 0.05, s * 1.66], [-1.72, -0.08, s * 1.5], 0.03);
+  }
+  g.eye([-1.9, -0.02, 0], 0.11);
+  return g.finish('feind:schwärmer-glimmen');
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Bomber – „Schuppenträger“: gedrungener Sechskantrumpf mit Spanten, drei überlappende violette Panzerschuppen auf dem
+// Rücken (Buckel-Silhouette), hängende Stummelflügel mit senkrechten Endscheiben, Heck-Schubkragen, zwei Bugzangen.
+// Akzent: violette Nähte, Bombenschacht türkis (gleiche Farbe wie die Bomben).
+// ---------------------------------------------------------------------------------------------------------------
+function bomberBody() {
+  const k = new Kit(77);
+  const sq = 0.82;
+  spindle(k, [[0, -3.9], [0.55, -3.6], [0.95, -2.4], [1.12, -0.6], [1.08, 1.4], [0.86, 2.9], [0.42, 3.75], [0, 3.95]], { sides: 6, squash: sq });
+  for (const x of [-2.5, -1.2, 0.1, 1.4, 2.6]) rib(k, x, x > 2 ? 0.9 : 1.1, { squash: sq, w: 0.2, t: 0.07 });
+  // Panzerschuppen (vorn klein, hinten groß, überlappend)
+  scale(k, [1.55, 0.62, 0], [1.55, 0.72, 1.05], { tilt: R(6), tint: FOE.plate });
+  scale(k, [0.0, 0.72, 0], [1.9, 0.95, 1.3], { tilt: R(8), tint: FOE.plateDark });
+  scale(k, [-1.8, 0.66, 0], [2.0, 1.05, 1.25], { tilt: R(10), tint: FOE.plate });
+  for (const s of [-1, 1]) {
+    // hängende Stummelflügel mit Endscheiben
+    const wm = new THREE.Matrix4().makeTranslation(-0.6, -0.25, s * 1.0).multiply(new THREE.Matrix4().makeRotationX(s * R(22)));
+    plate(k, [2.6, 0.2, 3.2], { pos: [0, 0, s * 1.55], m: wm, tint: FOE.slate });
+    plate(k, [2.0, 1.5, 0.14], { pos: [-0.25, -0.2, s * 3.15], rot: [0, 0, R(-8)], m: wm, tint: FOE.slateDark });
+    spike(k, [0.5, 0, s * 3.1], [1.9, -0.1, s * 3.0], 0.1, { m: wm });
+    // Bugzangen
+    blade(k, [[2.7, -0.55, s * 0.35], [3.6, -0.7, s * 0.55], [4.5, -0.6, s * 0.38], [4.95, -0.35, s * 0.12]], [0.2, 0.16, 0.1, 0.02], { flat: 0.5, tint: FOE.slateLight });
+  }
+  // Heck-Schubkragen mit drei Leitdornen
+  k.add(new THREE.TorusGeometry(0.85, 0.2, 4, 10), 'iron', { pos: [-3.7, 0, 0], rot: [0, Math.PI / 2, 0], scale: [1, sq, 1], tint: FOE.slateDark, uv: 'cyl', wear: 1 });
+  for (let i = 0; i < 3; i++) {
+    const a = R(90 + i * 120);
+    spike(k, [-3.6, Math.sin(a) * 0.9 * sq, Math.cos(a) * 0.9], [-4.9, Math.sin(a) * 1.5 * sq, Math.cos(a) * 1.5], 0.14, { sides: 3 });
+  }
+  // Bombenschacht-Rahmen
+  plate(k, [2.4, 0.3, 1.2], { pos: [0.3, -0.92, 0], tint: FOE.slateDark });
+  return finishFoe(k, 'feind:bomber');
+}
+function bomberGlow() {
+  const g = new GlowParts();
+  // Schacht (türkis, wie die Bomben), Auge und Rückennähte (violett), Glut im Schubkragen
+  g.box([0.3, -1.08, 0], [2.0, 0.07, 0.85], FOE.turquoise);
+  g.eye([3.92, 0.05, 0], 0.24, FOE.violet, [1.2, 0.7, 1]);
+  for (const s of [-1, 1]) {
+    g.seam([2.2, 0.55, s * 0.92], [-3.0, 0.62, s * 1.18], 0.04, FOE.violet);
+    g.seam([0.3, 0.35, s * 3.6], [-1.2, 0.2, s * 3.75], 0.035, FOE.violet);
+  }
+  g.ring([-3.75, 0, 0], 0.66, 0.12, FOE.violet);
+  // Kiemen: drei schräge Leuchtschlitze je Flanke
+  for (const s of [-1, 1]) for (let i = 0; i < 3; i++) {
+    const x = 1.6 - i * 0.55;
+    g.seam([x, 0.25, s * 1.04], [x - 0.35, -0.3, s * 1.0], 0.06, FOE.violet);
+  }
+  return g.finish('feind:bomber-glimmen');
+}
+
+export interface FoeSet { body: THREE.BufferGeometry; glow: THREE.BufferGeometry }
+export function enemyArt() {
+  return {
+    swarmer: { body: swarmerBody(), glow: swarmerGlow() } as FoeSet,
+    bomber: { body: bomberBody(), glow: bomberGlow() } as FoeSet,
+    material: foeMaterial(),
+    /** Instanzfarben: Schwärmer türkis über weißen Leuchtteilen; Bomber trägt die Akzente in den Vertexfarben */
+    accent: { swarmer: FOE.turquoise, bomber: FOE.white, bomberDim: '#6c6a80' },
+  };
+}

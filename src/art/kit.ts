@@ -8,7 +8,7 @@ import { mixn, smooth } from './noise';
  * Nachbarteilen und Boden. Ergebnis: eine Geometrie mit Gruppen je Material (ein Zeichenaufruf je Material).
  */
 
-export type MatKey = 'grass' | 'wood' | 'stone' | 'brass' | 'iron' | 'canvas' | 'rope' | 'bark' | 'leaves' | 'soil' | 'rock' | 'stoneRough' | 'glow' | 'terrain';
+export type MatKey = 'grass' | 'wood' | 'stone' | 'brass' | 'iron' | 'canvas' | 'rope' | 'bark' | 'leaves' | 'soil' | 'rock' | 'stoneRough' | 'glow' | 'terrain' | 'plain';
 export type V3 = [number, number, number];
 type UvMode = 'box' | 'cyl' | 'keep';
 
@@ -32,8 +32,8 @@ export interface PartOpts {
 interface Bucket { pos: number[]; nrm: number[]; uv: number[]; col: number[]; part: number[]; edge: number[] }
 interface Sphere { x: number; y: number; z: number; r: number; part: number }
 
-const WEAR: Record<MatKey, number> = { grass: 0, wood: 1, stone: 0.8, brass: 0.6, iron: 0.5, canvas: 0.2, rope: 0, bark: 0.2, leaves: 0, soil: 0, rock: 0.4, stoneRough: 0.8, glow: 0, terrain: 0 };
-const TILE: Record<MatKey, number> = { ...ART.tile, stoneRough: 1.2, glow: 1, terrain: ART.tile.grass };
+const WEAR: Record<MatKey, number> = { grass: 0, wood: 1, stone: 0.8, brass: 0.6, iron: 0.5, canvas: 0.2, rope: 0, bark: 0.2, leaves: 0, soil: 0, rock: 0.4, stoneRough: 0.8, glow: 0, terrain: 0, plain: 0.3 };
+const TILE: Record<MatKey, number> = { ...ART.tile, stoneRough: 1.2, glow: 1, terrain: ART.tile.grass, plain: 1 };
 
 const _m = new THREE.Matrix4(), _q = new THREE.Quaternion(), _e = new THREE.Euler(), _s = new THREE.Vector3(), _p = new THREE.Vector3();
 const _n3 = new THREE.Matrix3(), _v = new THREE.Vector3(), _w = new THREE.Vector3(), _c = new THREE.Color();

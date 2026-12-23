@@ -4,6 +4,7 @@ import { atlasMaterial, toAtlas } from './atlas';
 import { band, fieldstone } from './buildingArt';
 import { ART_STATS, tris } from './config';
 import { TUNING } from '../config/tuning';
+import { color, float, floor, fract, materialEmissive, mix, normalLocal, normalView, positionLocal, positionViewDirection, pow, sin, smoothstep, time, vec3 } from 'three/tsl';
 
 /**
  * M8 Runde 4 – Herzstein „Krone im Steinring“ (eigener Entwurf). Eigene Form, weil ein gestufter Feldstein-Sockel, aus dem vier
@@ -97,4 +98,30 @@ export function heartArt() {
   stone.computeVertexNormals();
   ART_STATS['herzstein'] = tris(g) + tris(stone);
   return { base, stone, stoneY: 2.88 };
+}
+
+/**
+ * Runde 5 – Kristall-Material: inneres Leuchten (Kern hell, Rand dunkler und farbig), Farbverlauf von tiefer Glut unten zu
+ * hellem Licht oben, Facettenreflexe (einzelne Flächen blitzen nacheinander auf). Die Lebensfarbe kommt unverändert über
+ * `emissive`/`emissiveIntensity` der HeartView (materialEmissive) und bleibt das Signal.
+ */
+export function heartStoneMaterial() {
+  const m = new THREE.MeshStandardNodeMaterial({ color: '#ffd9a0', roughness: 0.1, metalness: 0, flatShading: true });
+  const ndv = normalView.dot(positionViewDirection).abs();
+  const core = pow(ndv, float(1.6));
+  const edge = pow(float(1).sub(ndv), float(3));
+  // Verlauf über die Höhe des Hauptkristalls (lokal −1 … 1,3): unten tief und satt, oben hell
+  const h = smoothstep(float(-1.0), float(1.3), positionLocal.y);
+  const life = materialEmissive;
+  const grad = mix(life.mul(vec3(0.42, 0.22, 0.2)), life.mul(vec3(1.0, 0.92, 0.8)), h);
+  // Facettenreflexe: Hash je (gerundeter) Flächennormale – stabil je Fläche –, langsam laufendes Aufblitzen
+  const q = floor(normalLocal.mul(6.0).add(0.5));
+  const seed = fract(sin(q.dot(vec3(12.9898, 78.233, 37.719))).mul(437.5453));
+  const glint = smoothstep(float(0.9), float(1.0), sin(time.mul(0.8).add(seed.mul(40.0))).mul(0.5).add(0.5));
+  // Facetten unterschiedlich hell (wie Brechung): je Fläche ±25 %
+  const facet = seed.mul(0.5).add(0.75);
+  m.colorNode = mix(color('#5a2208'), color('#ffd890'), h).mul(0.35);
+  m.emissiveNode = grad.mul(core.mul(0.9).add(0.3)).mul(facet).add(life.mul(edge).mul(0.7)).add(vec3(1.0, 0.92, 0.75).mul(glint).mul(0.55));
+  m.name = 'art:herzkristall';
+  return m;
 }

@@ -82,6 +82,9 @@ export class HeartView {
     const geo: THREE.BufferGeometry = (art?.stone as THREE.BufferGeometry | undefined) ?? new THREE.IcosahedronGeometry(0.85, 1);
     if (!art) geo.scale(1, 1.35, 1);
     if (art) { this.glowK = 0.36; this.stoneMat.roughness = 0.12; this.stoneMat.metalness = 0; this.stoneMat.color.set('#ffc060'); }
+    // M8 Runde 5: Kristall-Material mit innerem Leuchten, Verlauf und Facettenreflexen (liest emissive wie bisher)
+    const sm = artHooks.heartStoneMaterial?.() as THREE.MeshStandardMaterial | undefined;
+    if (sm) { sm.emissive.set(H.colorFull); this.stoneMat = sm; this.glowK = 0.7; }
     this.stone = new THREE.Mesh(geo, this.stoneMat);
     this.stone.position.y = art ? art.stoneY : 1.62 + H.floatHeight + 0.85 * 1.35 * 0.8;
     this.stone.castShadow = true;
@@ -123,6 +126,17 @@ export class HeartView {
   /** Steuerpult (eigene Form: Pult mit schrägem Kartentisch, Rad seitlich, kurzer Mast mit Rah) – Lage aus TUNING.travel.helm */
   private buildHelm(wood: THREE.MeshStandardMaterial, brass: THREE.MeshStandardMaterial) {
     const HL = TUNING.travel.helm;
+    const art = artHooks.helm?.(HL.mastHeight);
+    if (art) {
+      // M8 ?art=neu: Pult, Rad und Segel im neuen Stil (gleiche Lage, gleiche Rad- und Segellogik)
+      const r = art.root as THREE.Object3D;
+      this.wheel = art.wheel as THREE.Group;
+      this.sails.push(...(art.sails as THREE.Mesh[]));
+      r.position.set(HL.x, 0, HL.z);
+      r.rotation.y = HL.yawDeg * Math.PI / 180;
+      this.group.add(r);
+      return;
+    }
     const g = new THREE.Group();
     const paper = new THREE.MeshStandardMaterial({ color: '#eadbb8', flatShading: true, roughness: 0.95, side: THREE.DoubleSide });
     const canvas = new THREE.MeshStandardMaterial({ color: COLORS.canvas, flatShading: true, roughness: 1, side: THREE.DoubleSide });
@@ -179,28 +193,32 @@ export class HeartView {
     const iron = new THREE.MeshStandardMaterial({ color: '#4a4f55', flatShading: true, roughness: 0.6, metalness: 0.6 });
     const paper = new THREE.MeshStandardMaterial({ color: '#eadbb8', flatShading: true, roughness: 0.95, side: THREE.DoubleSide });
     const b = this.bench;
-    // Werkbock: Platte auf zwei gespreizten Beinpaaren
-    const top = new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.1, 0.5), wood);
-    top.position.y = 0.85; b.add(top);
-    const legGeo = new THREE.BoxGeometry(0.08, 0.9, 0.08);
-    for (const sx of [-0.55, 0.55]) for (const sz of [-1, 1]) {
-      const leg = new THREE.Mesh(legGeo, dark);
-      leg.position.set(sx, 0.42, sz * 0.18);
-      leg.rotation.x = sz * 0.22;
-      b.add(leg);
+    const art = artHooks.bench?.() as THREE.Object3D | undefined;
+    if (art) b.add(art);
+    if (!art) {
+      // Werkbock: Platte auf zwei gespreizten Beinpaaren
+      const top = new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.1, 0.5), wood);
+      top.position.y = 0.85; b.add(top);
+      const legGeo = new THREE.BoxGeometry(0.08, 0.9, 0.08);
+      for (const sx of [-0.55, 0.55]) for (const sz of [-1, 1]) {
+        const leg = new THREE.Mesh(legGeo, dark);
+        leg.position.set(sx, 0.42, sz * 0.18);
+        leg.rotation.x = sz * 0.22;
+        b.add(leg);
+      }
+      // Schraubstock (Eisen) und Spindel
+      const vice = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.2, 0.26), iron);
+      vice.position.set(0.48, 1.0, 0); b.add(vice);
+      const jaw = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.18, 0.26), iron);
+      jaw.position.set(0.34, 1.0, 0); b.add(jaw);
+      const spindle = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, 0.4, 5), iron);
+      spindle.rotation.z = Math.PI / 2; spindle.position.set(0.66, 0.96, 0); b.add(spindle);
+      // Pergament mit Gewicht
+      const sheet = new THREE.Mesh(new THREE.PlaneGeometry(0.5, 0.36), paper);
+      sheet.rotation.x = -Math.PI / 2; sheet.rotation.z = 0.2; sheet.position.set(-0.25, 0.905, 0.02); b.add(sheet);
+      const roll = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 0.38, 6), paper);
+      roll.rotation.x = Math.PI / 2; roll.position.set(-0.52, 0.94, 0.02); b.add(roll);
     }
-    // Schraubstock (Eisen) und Spindel
-    const vice = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.2, 0.26), iron);
-    vice.position.set(0.48, 1.0, 0); b.add(vice);
-    const jaw = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.18, 0.26), iron);
-    jaw.position.set(0.34, 1.0, 0); b.add(jaw);
-    const spindle = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, 0.4, 5), iron);
-    spindle.rotation.z = Math.PI / 2; spindle.position.set(0.66, 0.96, 0); b.add(spindle);
-    // Pergament mit Gewicht
-    const sheet = new THREE.Mesh(new THREE.PlaneGeometry(0.5, 0.36), paper);
-    sheet.rotation.x = -Math.PI / 2; sheet.rotation.z = 0.2; sheet.position.set(-0.25, 0.905, 0.02); b.add(sheet);
-    const roll = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 0.38, 6), paper);
-    roll.rotation.x = Math.PI / 2; roll.position.set(-0.52, 0.94, 0.02); b.add(roll);
     b.position.set(W.prop.x, groundY, W.prop.z);
     b.rotation.y = W.prop.yawDeg * Math.PI / 180;
     b.visible = false;
