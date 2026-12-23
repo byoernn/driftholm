@@ -117,3 +117,54 @@ test.describe('M8 Runde 10 – Startzeit (Pixel 7)', () => {
     log('M8 r10 Startzeit', rows);
   });
 });
+
+/** Profil (nur PROFILE=1): Start mit ?art=neu, CPU 4×, Selbstzeit je Funktion (Top 40) – Grundlage für Startzeit-Arbeit */
+test.describe('M8 Runde 11 – Startprofil', () => {
+  test.use(strip(devices['Pixel 7 landscape'] ?? { ...devices['Pixel 7'], viewport: { width: 863, height: 360 } }));
+  test('Profil Weltbau', async ({ page }) => {
+    test.skip(!(globalThis as any).process?.env?.PROFILE, 'nur mit PROFILE=1');
+    test.setTimeout(600_000);
+    const cdp = await page.context().newCDPSession(page);
+    await page.goto('/?test&webgl&art=neu');
+    await waitBoot(page);
+    await cdp.send('Emulation.setCPUThrottlingRate', { rate: 4 });
+    await cdp.send('Profiler.enable');
+    await cdp.send('Profiler.setSamplingInterval', { interval: 500 });
+    await cdp.send('Profiler.start');
+    await page.goto('/?test&webgl&art=neu');
+    await waitBoot(page);
+    const { profile } = await cdp.send('Profiler.stop') as any;
+    const self = new Map<string, number>();
+    const byId = new Map<number, any>(profile.nodes.map((n: any) => [n.id, n]));
+    const dt: number[] = profile.timeDeltas;
+    profile.samples.forEach((id: number, i: number) => {
+      const n = byId.get(id); const f = n.callFrame;
+      const k = `${f.functionName || '(anon)'} ${String(f.url).split('/').pop()}:${f.lineNumber + 1}`;
+      self.set(k, (self.get(k) ?? 0) + (dt[i] ?? 0) / 1000);
+    });
+    const top = [...self.entries()].sort((a, b) => b[1] - a[1]).slice(0, 40).map(([k, v]) => `${v.toFixed(0).padStart(6)} ms  ${k}`);
+    log('M8 r11 Profil (Selbstzeit, ms, CPU 4×)', '\n' + top.join('\n'));
+    // Gesamtzeit je Funktion (inklusive Aufgerufene; Rekursion nur einmal gezählt)
+    const selfById = new Map<number, number>();
+    profile.samples.forEach((id: number, i: number) => selfById.set(id, (selfById.get(id) ?? 0) + (dt[i] ?? 0) / 1000));
+    const incl = new Map<string, number>();
+    const walk = (id: number, seen: Set<string>): number => {
+      const n = byId.get(id); const f = n.callFrame;
+      const k = `${f.functionName || '(anon)'} ${String(f.url).split('/').pop()}:${f.lineNumber + 1}`;
+      let t = selfById.get(id) ?? 0;
+      const s2 = new Set(seen); const first = !seen.has(k); s2.add(k);
+      for (const c of n.children ?? []) t += walk(c, s2);
+      if (first) incl.set(k, (incl.get(k) ?? 0) + t);
+      return t;
+    };
+    walk(profile.nodes[0].id, new Set());
+    const topI = [...incl.entries()].filter(([k]) => !k.startsWith('(') && ((globalThis as any).process?.env?.PROFILE === 'art' ? k.includes('install-') : true)).sort((a, b) => b[1] - a[1]).slice(0, 60).map(([k, v]) => `${v.toFixed(0).padStart(6)} ms  ${k}`);
+    log('M8 r11 Profil (gesamt, ms, CPU 4×)', '\n' + topI.join('\n'));
+    const i = await call(page, 'artInfo');
+    log('M8 r11 Etappen neu (warm, 4×)', { boot: i.boot, hookMs: i.hookMs, bakeMs: i.bakeMs, worldMs: i.worldMs });
+    await page.goto('/?test&webgl&art=alt');
+    await waitBoot(page);
+    const j = await call(page, 'artInfo');
+    log('M8 r11 Etappen alt (4×)', { boot: j.boot, worldMs: j.worldMs });
+  });
+});

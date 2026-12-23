@@ -108,7 +108,7 @@ export class CarrierView {
     g.rotateX(-Math.PI / 2);
     this.rings = inst(g, new THREE.MeshBasicMaterial({ color: '#ff8a4c', transparent: true, opacity: 0.8, depthWrite: false, fog: false, toneMapped: false, side: THREE.DoubleSide }), TUNING.enemies.carrier.carpetBombs);
     this.rings.renderOrder = 5;
-    this.chutes = inst(cargoChuteGeo(), new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 0.8, side: THREE.DoubleSide }), V().chutes);
+    this.chutes = inst(art?.chute ?? cargoChuteGeo(), (art?.chuteMaterial as THREE.Material | undefined) ?? new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 0.8, side: THREE.DoubleSide }), V().chutes);
     for (let i = 0; i < V().chutes; i++) this.chutePool.push({ life: 0, x: 0, y: 0, z: 0, vx: 0, vz: 0, spin: 0 });
     this.group.add(this.marks, this.rings, this.chutes);
     this.marks.count = 0; this.rings.count = 0; this.chutes.count = 0;

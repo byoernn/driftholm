@@ -90,20 +90,33 @@ export function createSky(scene: THREE.Scene, shadowMapSize = 2048) {
   scene.add(clouds);
 
   // ferne Inseln
+  // M8 Runde 11 (Startzeit): Lage sofort (gleiche Zufallsfolge), Bau der Inseln erst nach dem ersten Bild (buildFar) –
+  // im neuen Stil kostet er auf dem Handy ~1 s; die Halter stehen schon in der Szene, die Inseln erscheinen weit draußen
   const far: THREE.Group[] = [];
+  const farSpec: { seed: number; rad: number; depth: number }[] = [];
   for (let i = 0; i < 7; i++) {
     const a = (i / 7) * Math.PI * 2 + r() * 0.5;
     const d = 220 + r() * 380;
     const rad = 10 + r() * 22;
-    const isl = createIsland(1000 + i * 17, rad, { depth: rad * (0.9 + r() * 0.8) });
-    isl.group.position.set(Math.cos(a) * d, -30 + r() * 70, Math.sin(a) * d);
-    isl.group.rotation.y = r() * 6;
-    isl.group.traverse((o) => { o.castShadow = false; });
-    isl.group.userData.radius = rad;
-    isl.group.userData.bob = { phase: r() * 6, amp: 0.6 + r() * 1.2, baseY: isl.group.position.y };
-    scene.add(isl.group);
-    far.push(isl.group);
+    const holder = new THREE.Group();
+    farSpec.push({ seed: 1000 + i * 17, rad, depth: rad * (0.9 + r() * 0.8) });
+    holder.position.set(Math.cos(a) * d, -30 + r() * 70, Math.sin(a) * d);
+    holder.rotation.y = r() * 6;
+    holder.userData.radius = rad;
+    holder.userData.bob = { phase: r() * 6, amp: 0.6 + r() * 1.2, baseY: holder.position.y };
+    scene.add(holder);
+    far.push(holder);
   }
+  let farBuilt = false;
+  const buildFar = () => {
+    if (farBuilt) return;
+    farBuilt = true;
+    farSpec.forEach((f, i) => {
+      const isl = createIsland(f.seed, f.rad, { depth: f.depth });
+      isl.group.traverse((o) => { o.castShadow = false; });
+      far[i].add(isl.group);
+    });
+  };
 
   const farBase = far.map((g) => ({ x: g.position.x, z: g.position.z }));
   const V = TUNING.travel.visual;
@@ -197,6 +210,8 @@ export function createSky(scene: THREE.Scene, shadowMapSize = 2048) {
     setGloom(g: number) { gloom = Math.max(0, Math.min(0.6, g)); },
     get gloom() { return gloom; },
     get flash() { return flash; },
+    /** ferne Inseln bauen (einmal; main ruft es nach dem ersten Bild) */
+    buildFar,
     /** Debug/Aufnahmen: Lage und Radius der fernen Inseln */
     farIslands: () => far.map((g) => ({ x: g.position.x, y: g.position.y, z: g.position.z, r: (g.userData.radius as number | undefined) ?? 0 })),
     /** M5 4.3: Verschiebung der vorbeiziehenden Welt (m, Weltachsen); 0,0 = Lage wie bisher */
