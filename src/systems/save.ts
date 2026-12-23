@@ -58,7 +58,12 @@ export interface SaveData {
   campaign?: CampaignSave;
 }
 /** M7 13.1 */
-export interface CampaignSave { done: boolean; doneAt: number; stats: { kills: number; relics: number } }
+export interface CampaignSave {
+  done: boolean; doneAt: number;
+  /** Epilog-Tafel gesehen (fehlt in älteren v6-Ständen: bei done wird der Epilog nachgeholt) */
+  epilogSeen: boolean;
+  stats: { kills: number; relics: number };
+}
 
 /** Stand ohne Checkpoint (für den Checkpoint selbst). */
 export function snapshot(sim: BaseSim, savedAt: number): SaveData {
@@ -234,7 +239,7 @@ export function migrateV5(raw: Record<string, unknown>): Record<string, unknown>
   const voyage = vy ? { ...vy, cargoSeen: 0, ...(seed !== null ? { plan: { ...(vy.plan && typeof vy.plan === 'object' ? vy.plan as object : {}), ...stormPlan(seed) } } : {}) } : vy;
   return { ...raw, version: 6, voyage, campaign: freshCampaign(), checkpoint: sub(raw.checkpoint) ?? null, missionStart: sub(raw.missionStart) ?? null };
 }
-export const freshCampaign = (): CampaignSave => ({ done: false, doneAt: 0, stats: { kills: 0, relics: 0 } });
+export const freshCampaign = (): CampaignSave => ({ done: false, doneAt: 0, epilogSeen: false, stats: { kills: 0, relics: 0 } });
 /** M7 13.4: Kampagne geprüft – done nur mit m5 in missionsWon; Zahlen ≥ 0 und gedeckelt */
 export function parseCampaign(raw: unknown, won: readonly string[]): CampaignSave {
   const c = freshCampaign();
@@ -244,6 +249,7 @@ export function parseCampaign(raw: unknown, won: readonly string[]): CampaignSav
   const cap = (v: unknown) => (num(v) ? Math.max(0, Math.min(TUNING.save.maxStat, Math.floor(v))) : 0);
   c.done = r.done === true && won.includes('m5');
   c.doneAt = c.done && num(r.doneAt) ? Math.max(0, r.doneAt) : 0;
+  c.epilogSeen = c.done && r.epilogSeen === true;
   c.stats = { kills: cap(st.kills), relics: cap(st.relics) };
   return c;
 }

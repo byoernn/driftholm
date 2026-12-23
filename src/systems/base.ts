@@ -270,7 +270,7 @@ export class BaseSim {
   missionsWon: string[] = [];
   missionStart: Record<string, unknown> | null = null;
   /** M7 9: Kampagnenstand (gespeichert; der Epilog folgt in Stufe 4) */
-  campaign: { done: boolean; doneAt: number; stats: { kills: number; relics: number } } = { done: false, doneAt: 0, stats: { kills: 0, relics: 0 } };
+  campaign: { done: boolean; doneAt: number; epilogSeen: boolean; stats: { kills: number; relics: number } } = { done: false, doneAt: 0, epilogSeen: false, stats: { kills: 0, relics: 0 } };
   /** Debug setReserve({ max, regenPerSec }): überschreibt die abgeleiteten Werte (nicht gespeichert) */
   reserveOverride: { max: number | null; regen: number | null } = { max: null, regen: null };
   /** Zeitreserve (M4 6): Kapazität (s) und Aufladerate (s/s) – abgeleitet aus den Kniffen */
@@ -378,7 +378,7 @@ export class BaseSim {
     this.progress.reset();
     this.vault.reset();
     this.voyage.reset();
-    this.campaign = { done: false, doneAt: 0, stats: { kills: 0, relics: 0 } };
+    this.campaign = { done: false, doneAt: 0, epilogSeen: false, stats: { kills: 0, relics: 0 } };
     this.storm.reset();
     this.missionsWon = [];
     this.missionStart = null;

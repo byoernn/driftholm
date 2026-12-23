@@ -75,7 +75,7 @@ describe('M7 Speicher v6', () => {
     expect(f.voyage.node).toBe('F');
     expect(f.voyage.plan).toEqual(voyagePlan(4242));
     expect(f.voyage.cargoSeen).toBe(2);
-    expect(f.campaign).toEqual({ done: false, doneAt: 0, stats: { kills: 17, relics: 0 } });
+    expect(f.campaign).toEqual({ done: false, doneAt: 0, epilogSeen: false, stats: { kills: 17, relics: 0 } });
     expect(sheetUnlocked('storm', f.missionsWon)).toBe(true);
     // Sturmstufe ist abgeleitet (nicht gespeichert): an F wieder 1
     steps(f, 1);
@@ -158,5 +158,27 @@ describe('M7 Speicher v6', () => {
       expect(planValid(f.voyage.plan), name).toBe(true);
       steps(f, 2);
     }
+  });
+});
+
+describe('QA M7: Epilog im Kampagnenstand (epilogSeen)', () => {
+  const loadInto = (d: unknown) => { const f = new BaseSim(); return { ok: applySave(f, d as never), f }; };
+  it('gesehen bleibt gesehen; fehlt das Feld (älterer v6-Stand) bei done ⇒ nachholen; ohne done nie gesehen', () => {
+    const sim = wonSim(['m1', 'm2', 'm3', 'm4', 'm5']);
+    sim.campaign.done = true; sim.campaign.doneAt = 123; sim.campaign.epilogSeen = true;
+    const d = json(serialize(sim, 0)) as Record<string, unknown>;
+    let r = loadInto(d);
+    expect(r.ok).toBe(true);
+    expect(r.f.campaign.epilogSeen).toBe(true);
+    // älterer v6-Stand ohne epilogSeen
+    const old = json(d); delete (old.campaign as Record<string, unknown>).epilogSeen;
+    r = loadInto(old);
+    expect(r.ok).toBe(true);
+    expect(r.f.campaign.done).toBe(true);
+    expect(r.f.campaign.epilogSeen).toBe(false);
+    // Unsinn: gesehen ohne abgeschlossene Kampagne
+    const bad = json(d); (bad.campaign as Record<string, unknown>).done = false;
+    r = loadInto(bad);
+    expect(r.f.campaign.epilogSeen).toBe(false);
   });
 });

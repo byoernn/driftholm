@@ -25,7 +25,7 @@ import { createLaunchPad } from './world/launchPad';
 import { GliderView } from './world/gliderView';
 import { GliderSim, forwardOf, type CastHit, type GliderInput } from './systems/glider';
 import { CombatSim, type CombatEvent } from './systems/combat';
-import { CARRIER_WAVE, finalEnergyForecast, gateGrowth, gateNextGrowth, gateSize, isCarrierMission, isLanternMission, isMissionId, isPassageMission, Mission, missionCalm, missionName, nextMission, type MissionEvent } from './systems/mission';
+import { CARRIER_WAVE, finalEnergyForecast, gateGrowth, gateNextGrowth, gateSize, isCarrierMission, isLanternMission, isMissionId, isPassageMission, Mission, missionCalm, missionName, missionWaves, nextMission, type MissionEvent } from './systems/mission';
 import type { CarrierEvent } from './systems/carrier';
 import { kniffLevels } from './systems/progress';
 import { isKniffId, KNIFF_IDS, kniffCost, kniffName, kniffTime } from './systems/progress';
@@ -1658,6 +1658,9 @@ async function boot() {
   let carrierHumT = 0;
   /** Epilog: s bis zur Tafel (−1 = keiner) */
   let epilogT = -1;
+  /** QA M7: Epilog noch nicht gesehen (Spiel vor dem Öffnen der Tafel beendet) ⇒ nach dem Laden nachholen */
+  const resumeEpilog = () => { if (sim.campaign.done && !sim.campaign.epilogSeen && epilogT < 0) epilogT = TUNING.campaign.epilogDelay; };
+  resumeEpilog();
   const carrierPos = { x: 0, y: 0, z: 0 };
   const handleCarrierEvent = (c: CarrierEvent) => {
     const K = mission.carrier, CFX = TUNING.feedback.carrier.fx;
@@ -1735,6 +1738,7 @@ async function boot() {
   const finishCampaign = () => {
     const first = !sim.campaign.done;
     sim.campaign.done = true;
+    sim.campaign.epilogSeen = false;
     if (first) sim.campaign.doneAt = Date.now();
     sim.campaign.stats.relics = sim.collected.size;
     epilogT = TUNING.campaign.epilogDelay;
@@ -1747,8 +1751,10 @@ async function boot() {
     let kn = 0, knMax = 0;
     for (const id of KNIFF_IDS) { kn += sim.progress.done[id]; knMax += kniffLevels(id); }
     const ct = mission.carrierTime;
+    const rt = rewardText(missionWaves('m5')[CARRIER_WAVE]?.rewards ?? []);
     return [
       ...C9.lines,
+      ...(rt ? [`Belohnung: <b>${rt}</b>`] : []),
       `Spielzeit <b>${mss(Math.round(sim.time))}</b> · Missionen <b>${sim.missionsWon.length}/${TUNING.missions.order.length}</b> · Relikte <b>${Math.min(total, sim.collected.size)}/${total}</b>`,
       `Kniff-Stufen <b>${kn}/${knMax}</b> · Abschüsse <b>${sim.campaign.stats.kills}</b>${ct > 0 ? ` · Sturmträger <b>${mss(ct)}</b>` : ''}`,
     ];
@@ -1836,7 +1842,8 @@ async function boot() {
         const carrierEnd = isCarrierMission(mission.id) && e.wave === CARRIER_WAVE + 1;
         hud.toast(carrierEnd ? 'Sturmträger besiegt' : mission.lantern?.final ? 'Schlusswelle überstanden' : `Welle ${e.wave} überstanden`);
         const rt = rewardText(e.rewards);
-        if (rt) toastQueue.push({ text: `Belohnung: ${rt}`, time: TUNING.ui.toastTime });
+        // QA M7: Belohnung der Sturmträger-Welle steht in der Epilog-Tafel (Toast wäre dort verdeckt bzw. gedrängt)
+        if (rt && !carrierEnd) toastQueue.push({ text: `Belohnung: ${rt}`, time: TUNING.ui.toastTime });
         // M4 2.3: Wellen-Kniffe sind schon gelernt – je Kniff ein Toast hinter „Welle n überstanden“
         // QA F7e: nur Kniffe, die wirklich eine Stufe gaben (nicht bei schon voller Stufe)
         for (const id of e.learned) toastQueue.push({ text: `Kniff gelernt: ${kniffName(id)} – an der Werkbank ausbauen`, time: TUNING.progress.learnToastTime });
@@ -3335,7 +3342,7 @@ async function boot() {
       }
       if (epilogT >= 0 && !paused && panel === 'none') {
         epilogT -= dt;
-        if (epilogT < 0) { openPanel('epilog'); sfx.epilog(); }
+        if (epilogT < 0) { openPanel('epilog'); sfx.epilog(); sim.campaign.epilogSeen = true; saveDirty = true; }
       }
       sfx.setMusicRegion(sim.storm.region === 'storm' ? 'storm' : 'cloud', K.alive && K.phase === 3);
     }
@@ -4247,7 +4254,7 @@ async function boot() {
           };
         })(),
         threat: hud.threatOn,
-        campaign: { done: sim.campaign.done, doneAt: sim.campaign.doneAt, stats: { ...sim.campaign.stats } },
+        campaign: { done: sim.campaign.done, doneAt: sim.campaign.doneAt, epilogSeen: sim.campaign.epilogSeen, stats: { ...sim.campaign.stats } },
         epilog: { open: panel === 'epilog', due: epilogT, rows: panel === 'epilog' ? epilogRows().map((r) => r.replace(/<[^>]+>/g, '')) : [] },
         lantern: (() => { lanternView.top(lanternTop); return { x: lanternTop.x, y: lanternTop.y, z: lanternTop.z, visible: !!lanternView.group.parent?.visible }; })(),
         lanternFar: { visible: lanternFar.visible, x: lanternFar.mesh.position.x, z: lanternFar.mesh.position.z },
@@ -4472,6 +4479,7 @@ async function boot() {
     save: () => doSave(true),
     load: () => {
       const r = doLoad(); timeCtl.configureReserve(sim.reserveMax, sim.reserveRegen, true); forceDockGlider();
+      resumeEpilog();
       if (sim.mission.side) combat.clearAll();
       restoreEvent(); anchors.update(voyage, null, carry);
       return r;

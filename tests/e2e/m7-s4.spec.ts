@@ -187,6 +187,10 @@ async function eyeOfStorm(page: Page, label: string, touch: boolean) {
   expect(ep.text).toContain(TUNING.campaign.title);
   for (const l of TUNING.campaign.lines) expect(ep.text).toContain(l);
   expect(ep.text).toContain('Missionen 5/5');
+  // QA 17: Belohnung der Sturmträger-Welle steht in der Tafel (eine Zeile), kein Toast daneben/darunter
+  expect(ep.text).toContain('Belohnung:');
+  expect(s.hud.toast ?? '').not.toContain('Belohnung');
+  expect(s.campaign.epilogSeen).toBe(true);
   const vw = page.viewportSize()!;
   expect(ep.box.y >= -0.5 && ep.box.y + ep.box.h <= vw.height + 0.5, `${label}: Epilog im Bild`).toBe(true);
   for (const b of ep.btns) { expect(b.h).toBeGreaterThanOrEqual(48); expect(b.y + b.h).toBeLessThanOrEqual(vw.height + 0.5); }
@@ -269,7 +273,25 @@ test.describe('M7 Stufe 4 – Desktop 1280×720', () => {
     s = await st(page);
     expect(s.campaign.done).toBe(true);
     expect(s.campaign.doneAt).toBeGreaterThan(0);
+    expect(s.campaign.epilogSeen).toBe(true);
+    expect(s.epilog.due).toBeLessThan(0);
     expect(s.mission.missionsWon).toContain('m5');
+    // QA 6: älterer Stand ohne epilogSeen (Spiel vor dem Epilog beendet) ⇒ Epilog wird nach dem Laden nachgeholt
+    await page.locator('#panel .pn-btn').first().click();
+    await adv(page, 2);
+    expect((await st(page)).hud.overlay).toBe('none');
+    await page.evaluate((key) => {
+      const raw = JSON.parse(localStorage.getItem(key)!);
+      delete raw.campaign.epilogSeen;
+      localStorage.setItem(key, JSON.stringify(raw));
+    }, TUNING.save.key);
+    expect(await call(page, 'load')).toBeTruthy();
+    s = await st(page);
+    expect(s.campaign.epilogSeen).toBe(false);
+    expect(s.epilog.due).toBeGreaterThan(0);
+    await advUntil(page, "s.hud.overlay === 'epilog'", 60 * (TUNING.campaign.epilogDelay + 6), 10);
+    s = await st(page);
+    expect(s.campaign.epilogSeen).toBe(true);
     expect(errors).toEqual([]);
   });
 
