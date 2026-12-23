@@ -716,3 +716,53 @@ SwiftShader-WebGL2 unter Last.
 | gzip Hauptpaket / Stil-Paket | 2 083,1 / 43,0 kB | 2 083,1 / 45,0 kB |
 
 Pixel 7 je Teil: Unterseiten 23,4 k (vorher 22 k), alles andere unverändert.
+
+## 23. Runde 8: Bernstein-Facetten, Bruchkanten in der Silhouette, Touch-Spielraum
+
+Alles nur hinter `?art=neu`. Collider, Wege und Spielwerte sind unverändert.
+
+### 23.1 Umsetzung
+- **Herzkristall** (`heartArt.ts`): Das Material ist neu aufgebaut. Alle Werte hängen nur noch von der Facette ab: gerundete
+  Normale (Zufallswert je Fläche) und der Blick zur Steinmitte. Es gibt keine pixelabhängigen Terme mehr (Kernsäule, Hof,
+  Höhenverlauf, Fresnel-Rand entfallen). Dadurch ist jede Facette eine klar abgegrenzte, gleichmäßige Fläche.
+  - Der Facettenton ist stufig (`smoothstep` auf den Zufallswert) zwischen tiefem Rotbraun und Honig-Gold, nach oben etwas
+    heller.
+  - Die Glut ist warm und gedämpft und erscheint nur auf Facetten, die dem Betrachter zugewandt sind (`ndv⁵`): Licht tief im
+    Inneren, nicht weiß.
+  - Hell sind nur einzelne Kanten (Zufall je Facette), die Spitze und kurze Facettenblitze.
+  - roughness 0,22, dunkle Diffusfarbe.
+- **Randschollen** (`addDebris`, nur Darstellung): `2 + Radius/9` abgerissene Randstücke je Insel hängen mit 0,3–0,7 m Spalt
+  schräg nach außen gekippt am Rand (0,32–0,56 rad). Sie sind entlang des Rands gestreckt (1,5 : 0,65) und haben eine
+  Graskappe, ein Erdband und geschichteten Fels. Die gerade Bruchseite zeigt zur Insel, ein leichtes Wippen bleibt. Die
+  Bruchkante zur Nachbarinsel bleibt frei.
+- **Heimat: fehlendes Stück.** In einer festen Richtung (`homeGapAngle`, nicht zur Nachbarinsel) ist die Unterseite bis tief
+  in den Körper senkrecht zurückgesetzt (Abbruchwand, 80 % des Randradius, ±0,5 rad). Davor schwebt ein großes, abgesprengtes
+  Stück (Radius 4,6 m) mit gerader Bruchseite zur Heimat. In der Totalen ist es Teil der Silhouette. Hinweis: Der grobe
+  Gleiter-Collider der Unterseite (`rockVertices`) ist unverändert und füllt die Abbruchwand weiter.
+- **Grüne Schollenoberseite:** Die Felsschollen aus Runde 7 in der Unterseiten-Geometrie sind entfernt. Ihre Oberseiten bekamen
+  das Moos des Felsmaterials. Die Randschollen übernehmen ihre Rolle, mit echter Graskappe.
+- **Touch-Spielraum:** Grasbüschel auf Touch ×0,45 statt ×0,6. Trümmer auf Touch mit 7 Seiten und 5 Ringen (Desktop 9 und 6).
+
+### 23.2 Iterationen und Selbstkritik
+1. **Iteration 1** (`r8-iteration1.jpg`):
+   - Die Facetten sind klar, wirkten zuerst aber matt-orange wie Kunststoff. Mit Honig-Gold, stufigem Ton und stärkerer Glut
+     auf zugewandten Flächen wirken sie wie Bernstein/Topas.
+   - Die Randschollen waren anfangs rund und saßen zu tief: grüne Kleckse an der Wand. Danach sind sie gestreckt, höher gesetzt
+     und stärker gekippt.
+2. **Iteration 2**:
+   - Abbruchwand an der Heimat und das dazu passende Stück in derselben Richtung.
+   - Randschollen nicht im Bereich der Lücke.
+   - Offen: Die Kappe des großen Stücks ist eben. Randschollen auf der Kameraseite wirken eher wie Simse als wie Silhouette.
+     Die Glut im Kristall ist bewusst zurückhaltend.
+
+Collage: `docs/qa/grafik-shots/iteration-collage-r8.jpg` (r7 | r8; Herzkristall Detail, Totale, Unterseite Heimat,
+Bomber/Inselrand).
+
+### 23.3 Messung Runde 8
+
+| Wert | Runde 7 | Runde 8 |
+|---|---|---|
+| Draw-Calls Totale | 385–386 | **386** (≤ 520) |
+| Dreiecke Totale Desktop | 385,1 k | 386,5 k |
+| Dreiecke Totale Pixel 7 | 266,3 k | **263,9 k** (Ziel ≤ 265 k) |
+| gzip Hauptpaket / Stil-Paket | 2 083,1 / 45,0 kB | 2 083,1 / 44,8 kB |
