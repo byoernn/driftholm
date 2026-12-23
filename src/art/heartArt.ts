@@ -4,7 +4,7 @@ import { atlasMaterial, toAtlas } from './atlas';
 import { band, fieldstone } from './buildingArt';
 import { ART_STATS, tris } from './config';
 import { TUNING } from '../config/tuning';
-import { color, float, floor, fract, materialEmissive, mix, normalLocal, normalView, positionLocal, positionViewDirection, pow, sin, smoothstep, time, vec3 } from 'three/tsl';
+import { attribute, cameraPosition, color, exp, float, floor, fract, fwidth, materialEmissive, mix, modelWorldMatrixInverse, normalize, normalLocal, normalView, positionLocal, positionViewDirection, pow, sin, smoothstep, time, vec3, vec4 } from 'three/tsl';
 
 /**
  * M8 Runde 4 – Herzstein „Krone im Steinring“ (eigener Entwurf). Eigene Form, weil ein gestufter Feldstein-Sockel, aus dem vier
@@ -86,7 +86,7 @@ export function heartArt() {
     }
     lg.dispose();
   };
-  crystal([[0, -1.02], [0.64, -0.36], [0.6, 0.6], [0, 1.32]], 6, 1, new THREE.Matrix4().makeRotationY(0.3));
+  crystal([[0, -1.02], [0.46, -0.66], [0.66, -0.3], [0.63, 0.18], [0.56, 0.66], [0.3, 1.04], [0, 1.32]], 8, 1, new THREE.Matrix4().makeRotationY(0.3));
   for (let i = 0; i < 3; i++) {
     const a = (i / 3) * Math.PI * 2 + 0.6;
     const m = new THREE.Matrix4().makeRotationY(-a).premultiply(new THREE.Matrix4().makeTranslation(Math.cos(a) * 0.42, -0.62, Math.sin(a) * 0.42));
@@ -96,6 +96,7 @@ export function heartArt() {
   const stone = new THREE.BufferGeometry();
   stone.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
   stone.computeVertexNormals();
+  crystalEdges(stone);
   ART_STATS['herzstein'] = tris(g) + tris(stone);
   return { base, stone, stoneY: 2.88 };
 }
@@ -105,23 +106,76 @@ export function heartArt() {
  * hellem Licht oben, Facettenreflexe (einzelne Flächen blitzen nacheinander auf). Die Lebensfarbe kommt unverändert über
  * `emissive`/`emissiveIntensity` der HeartView (materialEmissive) und bleibt das Signal.
  */
+/**
+ * Runde 6 – Facettenkanten für das Kantenlicht: je Dreieck Baryzentrik (`bary`) und Maske (`emask`, 1 = echte Kante gegenüber
+ * der Ecke, 0 = Diagonale in einer fast ebenen Facette). Nachbarn über gerundete Eckpunkte.
+ */
+function crystalEdges(g: THREE.BufferGeometry) {
+  const P = g.attributes.position, n = P.count / 3;
+  const key = (i: number) => `${Math.round(P.getX(i) * 1e3)},${Math.round(P.getY(i) * 1e3)},${Math.round(P.getZ(i) * 1e3)}`;
+  const nrm: THREE.Vector3[] = [], a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3();
+  const edges = new Map<string, number[]>();
+  for (let t = 0; t < n; t++) {
+    a.fromBufferAttribute(P, 3 * t); b.fromBufferAttribute(P, 3 * t + 1); c.fromBufferAttribute(P, 3 * t + 2);
+    nrm.push(b.clone().sub(a).cross(c.clone().sub(a)).normalize());
+    for (let e = 0; e < 3; e++) {
+      const k1 = key(3 * t + (e + 1) % 3), k2 = key(3 * t + (e + 2) % 3);
+      const k = k1 < k2 ? k1 + '|' + k2 : k2 + '|' + k1;
+      (edges.get(k) ?? edges.set(k, []).get(k)!).push(t);
+    }
+  }
+  const bary = new Float32Array(P.count * 3), mask = new Float32Array(P.count * 3);
+  for (let t = 0; t < n; t++) {
+    for (let e = 0; e < 3; e++) {
+      bary[(3 * t + e) * 3 + e] = 1;
+      const k1 = key(3 * t + (e + 1) % 3), k2 = key(3 * t + (e + 2) % 3);
+      const nb = edges.get(k1 < k2 ? k1 + '|' + k2 : k2 + '|' + k1)!.find((q) => q !== t);
+      const real = nb === undefined || nrm[nb].dot(nrm[t]) < Math.cos(0.2) ? 1 : 0;
+      for (let v = 0; v < 3; v++) mask[(3 * t + v) * 3 + e] = real;
+    }
+  }
+  g.setAttribute('bary', new THREE.BufferAttribute(bary, 3));
+  g.setAttribute('emask', new THREE.BufferAttribute(mask, 3));
+}
+
+/**
+ * Kristall-Material (Runde 5, Runde 6 vertieft): Facetten deutlich unterschiedlich hell (Brechung), innerer Kern mit Parallaxe
+ * (leuchtende Säule im Inneren, verschiebt sich beim Umschauen), Kantenlicht an echten Facettenkanten, Verlauf von tiefer Glut unten
+ * zu hellem Licht oben, einzelne Facetten blitzen auf. Die Lebensfarbe kommt über `emissive`/`emissiveIntensity` der HeartView
+ * (materialEmissive) und färbt Kern, Kanten und Körper – sie bleibt das Signal.
+ */
 export function heartStoneMaterial() {
-  const m = new THREE.MeshStandardNodeMaterial({ color: '#ffd9a0', roughness: 0.1, metalness: 0, flatShading: true });
+  const m = new THREE.MeshStandardNodeMaterial({ color: '#ffd9a0', roughness: 0.12, metalness: 0, flatShading: true });
   const ndv = normalView.dot(positionViewDirection).abs();
-  const core = pow(ndv, float(1.6));
-  const edge = pow(float(1).sub(ndv), float(3));
-  // Verlauf über die Höhe des Hauptkristalls (lokal −1 … 1,3): unten tief und satt, oben hell
+  const edgeF = pow(float(1).sub(ndv), float(3));
   const h = smoothstep(float(-1.0), float(1.3), positionLocal.y);
   const life = materialEmissive;
-  const grad = mix(life.mul(vec3(0.42, 0.22, 0.2)), life.mul(vec3(1.0, 0.92, 0.8)), h);
-  // Facettenreflexe: Hash je (gerundeter) Flächennormale – stabil je Fläche –, langsam laufendes Aufblitzen
+  // Facettenhelligkeit je Fläche (Hash der gerundeten Normale) und blickabhängig
   const q = floor(normalLocal.mul(6.0).add(0.5));
   const seed = fract(sin(q.dot(vec3(12.9898, 78.233, 37.719))).mul(437.5453));
+  const facet = seed.mul(seed).mul(0.85).add(0.15).mul(pow(ndv, float(1.5)).mul(0.7).add(0.3));
+  // innerer Kern: Blickstrahl um 0,55 m ins Innere verlängert, Abstand zur Achse → leuchtende Säule mit Tiefe
+  const camL = modelWorldMatrixInverse.mul(vec4(cameraPosition, 1)).xyz;
+  const dir = normalize(positionLocal.sub(camL));
+  const inner = positionLocal.add(dir.mul(0.6));
+  const r2 = inner.x.mul(inner.x).add(inner.z.mul(inner.z));
+  const core = exp(r2.mul(-32)).mul(smoothstep(float(-0.95), float(-0.2), inner.y)).mul(smoothstep(float(1.25), float(0.35), inner.y));
+  // Kantenlicht an echten Facettenkanten (Pixelbreite über fwidth)
+  const bary = attribute('bary', 'vec3'), em = attribute('emask', 'vec3');
+  const d = bary.add(float(1).sub(em).mul(4.0));
+  const dmin = d.x.min(d.y).min(d.z);
+  const edge = float(1).sub(smoothstep(float(0), fwidth(dmin).mul(1.8), dmin));
   const glint = smoothstep(float(0.9), float(1.0), sin(time.mul(0.8).add(seed.mul(40.0))).mul(0.5).add(0.5));
-  // Facetten unterschiedlich hell (wie Brechung): je Fläche ±25 %
-  const facet = seed.mul(0.5).add(0.75);
-  m.colorNode = mix(color('#5a2208'), color('#ffd890'), h).mul(0.35);
-  m.emissiveNode = grad.mul(core.mul(0.9).add(0.3)).mul(facet).add(life.mul(edge).mul(0.7)).add(vec3(1.0, 0.92, 0.75).mul(glint).mul(0.55));
+  // satte Tiefe: Rot betont, Blau gedämpft (bei voller Lebensfarbe Bernstein, bei wenig Leben dunkles Rot)
+  const deep = life.mul(vec3(0.42, 0.16, 0.05));
+  const bright = life.mul(vec3(1.1, 0.85, 0.55));
+  const body = mix(deep, life.mul(vec3(0.95, 0.68, 0.32)), h).mul(facet);
+  m.colorNode = mix(color('#2a0c02'), color('#8a4a18'), h).mul(0.3);
+  m.emissiveNode = body.mul(0.5)
+    .add(bright.mul(core).mul(1.3))
+    .add(life.mul(edge).mul(0.4))
+    .add(life.mul(vec3(1, 0.6, 0.25)).mul(edgeF).mul(0.45))
+    .add(vec3(1.0, 0.92, 0.75).mul(glint).mul(0.4));
   m.name = 'art:herzkristall';
   return m;
 }

@@ -114,12 +114,15 @@ export function artIsland(data: IslandData, seed: number) {
 
   // ---------- Gesteinskörper ----------
   const size = Math.min(1, Math.max(0.35, data.radius / 30));
-  const D = oldDepth;
+  const rrD = rng(seed + 556);
+  // Runde 6: Ferninseln mal flache Schollen, mal tiefe Brocken (nicht alle gleiche Kreisel)
+  const D = far ? oldDepth * (0.45 + rrD() * 0.6) : oldDepth;
   const ringN = (n: (x: number, y: number) => number, a: number, k: number, o: number) => n(Math.cos(a) * k + o, Math.sin(a) * k + o);
   const rr = rng(seed + 555);
   const tipA = rr() * TAU, tipOff = data.radius * (0.12 + rr() * 0.2);
   const tipX = Math.cos(tipA) * tipOff, tipZ = Math.sin(tipA) * tipOff;
-  const lobe = (a: number) => 0.5 + 1.5 * ringN(noise, a, 1.6, 21);
+  const lobeK = 0.4 + rrD() * 0.8;
+  const lobe = far ? (a: number) => 0.25 + lobeK * ringN(noise, a, 1.6, 21) : (a: number) => 0.5 + 1.5 * ringN(noise, a, 1.6, 21);
   const noiseC = makeNoise2D(seed + 211);
   /** tiefe Einschnitte, die nach unten wachsen (teilen den Körper in Lappen) und zwei Stufen mit Absatz */
   const cut = (a: number) => 0.62 * smooth(0.42, 0.72, ringN(noiseC, a, 2.4, 61)) + 0.25 * smooth(0.55, 0.8, ringN(noiseC, a, 6, 13));
@@ -154,12 +157,15 @@ export function artIsland(data: IslandData, seed: number) {
     rimY: T.rimY,
   });
 
+  // Runde 6: schräge Schichten (je Insel eigene Neigung; Ferninseln stärker – gekippte Bruchstücke)
+  const tiltA = rr() * TAU, tiltK = far ? 0.12 + rr() * 0.16 : seed === 3 ? 0.05 : 0.06 + rr() * 0.08;
+  const tiltX = Math.cos(tiltA) * tiltK, tiltZ = Math.sin(tiltA) * tiltK;
   /** Verschiebung der Felsoberfläche (Schichtstufen, Blöcke, Risse, Höhlungen) und Farbe */
   const tmp = [0, 0, 0];
   const rockVert = (x: number, y: number, z: number, cx: number, cz: number, scale: number, out: number[], cout: number[]) => {
     const dx = x - cx, dz = z - cz, rad = Math.hypot(dx, dz);
     const a = Math.atan2(dz, dx);
-    const st = stratum(y + (ringN(noise, a, 4, 3) - 0.5) * 0.6);
+    const st = stratum(y + dx * tiltX + dz * tiltZ + (ringN(noise, a, 4, 3) - 0.5) * 0.6);
     const L0 = st.i;
     const bc = (a * Math.max(rad, 1)) / 2.2;
     const bi = Math.floor(bc + (L0 % 2) * 0.5);
@@ -232,7 +238,7 @@ export function artIsland(data: IslandData, seed: number) {
     ucol.push(cc[0], cc[1], cc[2]);
   }, uidx);
   // Nebenspitzen: hängende Felszapfen unter dem Körper
-  const nSpikes = far ? 1 : data.radius > 20 ? 4 : data.radius > 9 ? 2 : 1;
+  const nSpikes = far ? 2 + (seed % 2) : data.radius > 20 ? 4 : data.radius > 9 ? 2 : 1;
   const spikeColl: { x: number; y: number; z: number; rb: number; len: number }[] = [];
   for (let s2 = 0; s2 < nSpikes; s2++) {
     const b = rr() * TAU, fracR = 0.3 + rr() * 0.32;
@@ -267,7 +273,14 @@ export function artIsland(data: IslandData, seed: number) {
   under.setAttribute('color', new THREE.Float32BufferAttribute(ucol, 3));
   under.setIndex(uidx);
   under.computeVertexNormals();
-  const underMesh = new THREE.Mesh(under, artMaterial('rock'));
+  let underG = under;
+  if (far) {
+    // Runde 6: Ferninsel als abgebrochenes Stück – Bruchfläche, ggf. abgesprengtes Gegenstück, abgerissene Wurzeln, Schräglage
+    const f = fractureFar(top, under, seed, data.radius, T.rimY, size);
+    mesh.geometry = f.top; underG = f.under;
+    data.group.rotation.set(f.tilt[0], 0, f.tilt[1]);
+  }
+  const underMesh = new THREE.Mesh(underG, artMaterial('rock'));
   underMesh.receiveShadow = true;
   underMesh.castShadow = false;
   underMesh.name = 'art:under';
@@ -309,8 +322,97 @@ export function artIsland(data: IslandData, seed: number) {
   // ---------- Trümmer: schwebende Brocken an den Abbrüchen und unter dem Rand ----------
   if (!far) addDebris(data, seed, spec.facing, T.rimY, UNDER.get(data)!.profile);
 
-  ART_STATS[`insel ${seed} oben`] = tris(top);
-  ART_STATS[`insel ${seed} unten`] = tris(under);
+  ART_STATS[`insel ${seed} oben`] = tris(mesh.geometry);
+  ART_STATS[`insel ${seed} unten`] = tris(underG);
+}
+
+/**
+ * Runde 6 – Ferninsel als Bruchstück einer Landschaft: eine fast senkrechte, leicht gezackte Bruchebene schneidet die Insel. Der
+ * Hauptteil endet an der Ebene (glatte Bruchwand mit durchlaufenden Schichten). Bei jeder zweiten Insel schwebt das abgesprengte
+ * Gegenstück daneben – gleiche Bruchkante, um einige Meter versetzt, gekippt und abgesenkt (die Teile passen erkennbar zusammen).
+ * Aus der Bruchwand hängen abgerissene Wurzeln. Alles in den vorhandenen Geometrien (keine zusätzlichen Draw-Calls).
+ */
+function fractureFar(top: THREE.BufferGeometry, under: THREE.BufferGeometry, seed: number, radius: number, rimY: (a: number) => number, size: number) {
+  const r = rng(seed + 909);
+  const na = r() * TAU, nx = Math.cos(na), nz = Math.sin(na);
+  const jn = makeNoise2D(seed + 31);
+  const jag = (x: number, y: number, z: number) => (jn((-x * nz + z * nx) * 0.25, y * 0.25) - 0.5) * 1.6 * size;
+  const piece = ((seed - 1000) / 17) % 2 === 0 && !ART_RUNTIME.touch;
+  // mit Gegenstück: Schnitt nah der Mitte (großes Stück), sonst weiter außen (abgebrochene Kante)
+  const d0 = radius * (piece ? 0.02 + r() * 0.2 : 0.2 + r() * 0.3);
+  const gap = radius * (0.42 + r() * 0.2), drop = -radius * (0.18 + r() * 0.2);
+  const rot = new THREE.Matrix4().makeRotationAxis(new THREE.Vector3(-nz, 0, nx), 0.18 + r() * 0.25)
+    .premultiply(new THREE.Matrix4().makeRotationY((r() - 0.5) * 0.4));
+  const pivot = new THREE.Vector3(nx * d0, -radius * 0.3, nz * d0);
+  const v = new THREE.Vector3();
+  const cut = (g0: THREE.BufferGeometry, extra?: (pos: number[], col: number[], uv: number[]) => void) => {
+    const g = g0.toNonIndexed();
+    const P = g.getAttribute('position');
+    const names = Object.keys(g.attributes).filter((k) => k !== 'normal');
+    const out: Record<string, number[]> = {};
+    for (const k of names) out[k] = [];
+    const n = P.count;
+    const sdAt = (i: number) => P.getX(i) * nx + P.getZ(i) * nz - d0 - jag(P.getX(i), P.getY(i), P.getZ(i));
+    /** Dreieck ausgeben: mode 1 = Hauptteil (Gegenseite projiziert), −1 = Gegenstück, 0 = Bruchfläche des Gegenstücks (umgekehrt) */
+    const emit = (t: number, mode: 1 | -1 | 0) => {
+      const order = mode === 0 ? [0, 2, 1] : [0, 1, 2];
+      for (const k of order) {
+        const i = t * 3 + k;
+        for (const nm of names) {
+          const A = g.getAttribute(nm);
+          if (nm !== 'position') { for (let c = 0; c < A.itemSize; c++) out[nm].push(A.array[i * A.itemSize + c] as number); continue; }
+          let x = A.getX(i), y = A.getY(i), z = A.getZ(i);
+          const sd = sdAt(i);
+          if ((mode === 1 && sd > 0) || (mode === -1 && sd < 0) || mode === 0) { x -= nx * sd; z -= nz * sd; }
+          if (mode !== 1) {
+            v.set(x, y, z).sub(pivot).applyMatrix4(rot).add(pivot);
+            x = v.x + nx * gap; y = v.y + drop; z = v.z + nz * gap;
+          }
+          out.position.push(x, y, z);
+        }
+      }
+    };
+    for (let t = 0; t < n / 3; t++) {
+      let cnt = 0;
+      for (let k = 0; k < 3; k++) if (sdAt(t * 3 + k) > 0) cnt++;
+      emit(t, 1);
+      if (piece && cnt > 0) emit(t, -1);
+      if (piece && cnt === 3) emit(t, 0);
+    }
+    extra?.(out.position, out.color, out.uv);
+    const ng = new THREE.BufferGeometry();
+    for (const nm of names) ng.setAttribute(nm, new THREE.Float32BufferAttribute(out[nm], g.getAttribute(nm).itemSize));
+    ng.computeVertexNormals();
+    g.dispose(); g0.dispose();
+    return ng;
+  };
+  const roots = (pos: number[], col: number[], uv: number[]) => {
+    // abgerissene Wurzeln aus der Bruchwand des Hauptteils (3-kantig, nach unten durchhängend)
+    const tx = -nz, tz = nx;
+    const nR = 8;
+    for (let i = 0; i < nR; i++) {
+      const along = (r() - 0.5) * radius * 1.2;
+      const bx = nx * (d0 + 0.15) + tx * along, bz = nz * (d0 + 0.15) + tz * along;
+      const by = rimY(Math.atan2(bz, bx)) - 0.6 - r() * 2.5 * size;
+      const len = (4 + r() * 8) * Math.max(0.6, size), rad0 = (0.18 + r() * 0.2) * Math.max(0.7, size);
+      const segs = 4, sides = 3;
+      const ring = (u: number) => {
+        const px = bx + nx * (0.5 + u * 1.2) * len * 0.15, pz = bz + nz * (0.5 + u * 1.2) * len * 0.15, py = by - u * len;
+        const rr2 = rad0 * (1 - u * 0.85);
+        const pts: number[][] = [];
+        for (let k = 0; k < sides; k++) { const a = (k / sides) * TAU; pts.push([px + (Math.cos(a) * tx) * rr2 + Math.sin(a) * nx * rr2, py + Math.sin(a) * rr2 * 0.3, pz + (Math.cos(a) * tz) * rr2 + Math.sin(a) * nz * rr2]); }
+        return pts;
+      };
+      for (let sgi = 0; sgi < segs; sgi++) {
+        const A = ring(sgi / segs), B = ring((sgi + 1) / segs);
+        for (let k = 0; k < sides; k++) {
+          const k2 = (k + 1) % sides;
+          for (const p of [A[k], B[k], A[k2], A[k2], B[k], B[k2]]) { pos.push(p[0], p[1], p[2]); col.push(0.36, 0.25, 0.16); uv.push(k, p[1]); }
+        }
+      }
+    }
+  };
+  return { top: cut(top), under: cut(under, roots), tilt: [(r() - 0.5) * 0.2, (r() - 0.5) * 0.2] as [number, number] };
 }
 
 /**

@@ -1,13 +1,15 @@
 import * as THREE from 'three/webgpu';
 import { abs, dot, mix, normalView, normalWorld, positionViewDirection, smoothstep, vec3, float } from 'three/tsl';
 import { makeNoise2D } from '../core/math';
+import { ART_RUNTIME } from './config';
 
 /**
  * M8 Wolken: statt facettierter Ikosaeder weiche Puffs – glatte Normalen, Rand blendet über den Blickwinkel aus (Volumen-Imitat
  * ohne Textur, gleiche Dreieckszahl wie bisher). Oben warm-hell, unten kühl-lavendel, keine harten Kanten.
  */
 export function cloudArt() {
-  const g = new THREE.IcosahedronGeometry(1, 1);
+  // Touch-Sparstufe: grobere Kugel (42 statt 80 Dreiecke je Puff) – der Rand blendet ohnehin über den Blickwinkel aus
+  const g = ART_RUNTIME.touch ? new THREE.SphereGeometry(1, 7, 4).toNonIndexed() : new THREE.IcosahedronGeometry(1, 1);
   const n = makeNoise2D(1234);
   const p = g.attributes.position;
   for (let i = 0; i < p.count; i++) {

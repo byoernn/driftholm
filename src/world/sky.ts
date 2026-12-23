@@ -97,6 +97,7 @@ export function createSky(scene: THREE.Scene, shadowMapSize = 2048) {
     isl.group.position.set(Math.cos(a) * d, -30 + r() * 70, Math.sin(a) * d);
     isl.group.rotation.y = r() * 6;
     isl.group.traverse((o) => { o.castShadow = false; });
+    isl.group.userData.radius = rad;
     isl.group.userData.bob = { phase: r() * 6, amp: 0.6 + r() * 1.2, baseY: isl.group.position.y };
     scene.add(isl.group);
     far.push(isl.group);
@@ -112,6 +113,8 @@ export function createSky(scene: THREE.Scene, shadowMapSize = 2048) {
 
   return {
     sun,
+    /** Debug/Aufnahmen: Lage und Radius der fernen Inseln */
+    farIslands: () => far.map((g) => ({ x: g.position.x, y: g.position.y, z: g.position.z, r: (g.userData.radius as number | undefined) ?? 0 })),
     /** M5 4.3: Verschiebung der vorbeiziehenden Welt (m, Weltachsen); 0,0 = Lage wie bisher */
     setTravelOffset(x: number, z: number) { ox = x; oz = z; },
     update(t: number) {

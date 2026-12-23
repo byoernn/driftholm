@@ -19,7 +19,7 @@ export const FOE = {
   slate: '#4a5468', slateDark: '#30374a', slateLight: '#6c7890', plate: '#56447e', plateDark: '#3a2e5c',
   membrane: '#3a3058', glass: '#141a26', rim: '#7fd8ff',
   /** Leuchtakzente je Typ */
-  turquoise: '#5ff0e0', violet: '#c58cff', white: '#ffffff',
+  turquoise: '#5ff0e0', violet: '#d49cff', white: '#ffffff',
 };
 
 const R = (deg: number) => (deg * Math.PI) / 180;
@@ -144,6 +144,10 @@ function swarmerGlow() {
 // Rücken (Buckel-Silhouette), hängende Stummelflügel mit senkrechten Endscheiben, Heck-Schubkragen, zwei Bugzangen.
 // Akzent: violette Nähte, Bombenschacht türkis (gleiche Farbe wie die Bomben).
 // ---------------------------------------------------------------------------------------------------------------
+/** Lage eines Stummelflügels (hängt leicht nach außen ab) – gemeinsam für Körper und Leuchtnaht */
+const bomberWing = (s: number) => new THREE.Matrix4().makeTranslation(-0.6, -0.25, s * 1.0).multiply(new THREE.Matrix4().makeRotationX(s * R(13)));
+const onWing = (s: number, p: V3): V3 => { const v = new THREE.Vector3(...p).applyMatrix4(bomberWing(s)); return [v.x, v.y, v.z]; };
+
 function bomberBody() {
   const k = new Kit(77);
   const sq = 0.82;
@@ -155,9 +159,9 @@ function bomberBody() {
   scale(k, [-1.8, 0.66, 0], [2.0, 1.05, 1.25], { tilt: R(10), tint: FOE.plate });
   for (const s of [-1, 1]) {
     // hängende Stummelflügel mit Endscheiben
-    const wm = new THREE.Matrix4().makeTranslation(-0.6, -0.25, s * 1.0).multiply(new THREE.Matrix4().makeRotationX(s * R(22)));
+    const wm = bomberWing(s);
     plate(k, [2.6, 0.2, 3.2], { pos: [0, 0, s * 1.55], m: wm, tint: FOE.slate });
-    plate(k, [2.0, 1.5, 0.14], { pos: [-0.25, -0.2, s * 3.15], rot: [0, 0, R(-8)], m: wm, tint: FOE.slateDark });
+    plate(k, [1.9, 0.75, 0.14], { pos: [-0.5, 0.05, s * 3.15], rot: [0, 0, R(-24)], m: wm, tint: FOE.slateDark });
     spike(k, [0.5, 0, s * 3.1], [1.9, -0.1, s * 3.0], 0.1, { m: wm });
     // Bugzangen
     blade(k, [[2.7, -0.55, s * 0.35], [3.6, -0.7, s * 0.55], [4.5, -0.6, s * 0.38], [4.95, -0.35, s * 0.12]], [0.2, 0.16, 0.1, 0.02], { flat: 0.5, tint: FOE.slateLight });
@@ -178,10 +182,15 @@ function bomberGlow() {
   g.box([0.3, -1.1, 0], [2.1, 0.1, 0.95], FOE.turquoise);
   g.eye([3.9, 0.05, 0], 0.36, FOE.violet, [1.2, 0.75, 1.1]);
   for (const s of [-1, 1]) {
-    g.seam([2.2, 0.6, s * 0.95], [-3.0, 0.68, s * 1.22], 0.08, FOE.violet);
-    g.seam([0.4, 0.4, s * 3.62], [-1.3, 0.2, s * 3.78], 0.07, FOE.violet);
+    g.seam([2.2, 0.6, s * 0.95], [-3.0, 0.68, s * 1.22], 0.1, FOE.violet);
+    // Leuchtnaht an der Flügelvorderkante (folgt dem Flügel)
+    g.seam(onWing(s, [1.32, 0.12, s * 0.3]), onWing(s, [1.32, 0.12, s * 3.05]), 0.08, FOE.violet);
   }
-  g.ring([-3.75, 0, 0], 0.66, 0.12, FOE.violet);
+  g.ring([-3.75, 0, 0], 0.66, 0.14, FOE.violet);
+  // Runde 6: leuchtender Rückenkamm über den Panzerschuppen (violetter Akzent auch auf Distanz)
+  g.seam([2.6, 1.3, 0], [1.0, 1.4, 0], 0.12, FOE.violet);
+  g.seam([1.0, 1.7, 0], [-0.9, 1.72, 0], 0.13, FOE.violet);
+  g.seam([-0.8, 1.75, 0], [-2.9, 1.62, 0], 0.13, FOE.violet);
   // Kiemen: drei schräge Leuchtschlitze je Flanke
   for (const s of [-1, 1]) for (let i = 0; i < 3; i++) {
     const x = 1.6 - i * 0.55;

@@ -77,6 +77,7 @@ async function shoot(page: Page, backend: string, device: string) {
     await adv(page, 3);
     const info = await call(page, 'renderInfo');
     log(`M8 ${ART} ${backend} ${device} ${name}`, info);
+    if (ENV.TRIS) log(`M8 ${ART} ${backend} ${device} ${name} Dreiecke je Teil`, await call(page, 'triBreakdown'));
     await page.locator('canvas').first().screenshot({ path: `${DIR}/${ART}-${backend}-${device}-${name}.jpg`, quality: 82, type: 'jpeg' });
   }
   if (ONLY?.includes('wasserfall')) {
@@ -86,6 +87,40 @@ async function shoot(page: Page, backend: string, device: string) {
     await call(page, 'photoCam', -12, 1, 22, -27, -9, 34);
     await adv(page, 3);
     await page.locator('canvas').first().screenshot({ path: `${DIR}/${ART}-${backend}-${device}-wasserfall.jpg`, quality: 82, type: 'jpeg' });
+  }
+  if (!ONLY || ONLY.includes('fern')) {
+    // die drei nächsten Ferninseln je aus 2,4 × Radius Abstand (Bruchkanten, Gegenstücke, Wurzeln)
+    const fi = (await call(page, 'farIslands')).map((q: any, i: number) => ({ ...q, i, d: Math.hypot(q.x, q.z) })).sort((a: any, b: any) => a.d - b.d).slice(0, 3);
+    for (const [k, q] of fi.entries()) {
+      for (const [suf, side] of [['', 0.5], ['b', -1.6]] as const) {
+        const ux = -q.x / q.d, uz = -q.z / q.d, D = q.r * 2.6;
+        await call(page, 'photoCam', q.x + ux * D - uz * D * side, q.y + q.r * 0.5, q.z + uz * D + ux * D * side, q.x, q.y - q.r * 0.35, q.z);
+        await adv(page, 3);
+        await page.locator('canvas').first().screenshot({ path: `${DIR}/${ART}-${backend}-${device}-fern${k + 1}${suf}.jpg`, quality: 82, type: 'jpeg' });
+      }
+    }
+  }
+  if (!ONLY || ONLY.includes('fundort')) {
+    // Fundorte: Felsnase K1 unter dem Heimatrand, Moosfels K2 auf der Nachbarinsel (Kamera nach den Fundpunkten)
+    const f = await call(page, 'finds');
+    for (const p of f) {
+      const l = Math.hypot(p.x, p.z) || 1, ux = p.x / l, uz = p.z / l;
+      const nm = p.id === 'K1' ? 'fundort' : 'moosfels';
+      if (p.id === 'K1') await call(page, 'photoCam', p.x + ux * 7 - uz * 3, p.y + 2.5, p.z + uz * 7 + ux * 3, p.x, p.y - 0.5, p.z);
+      else await call(page, 'photoCam', p.x - ux * 2 - uz * 5, p.y + 2.6, p.z - uz * 2 + ux * 5, p.x + ux * 2, p.y, p.z + uz * 2);
+      await adv(page, 3);
+      await page.locator('canvas').first().screenshot({ path: `${DIR}/${ART}-${backend}-${device}-${nm}.jpg`, quality: 82, type: 'jpeg' });
+    }
+  }
+  if (!ONLY || ONLY.includes('bombernah')) {
+    // Bomber in Seitenansicht: Kamera quer zur Flugrichtung (Nase +X, Drehung um −yaw)
+    const b = (await call(page, 'state')).enemies.find((q: any) => q.type === 'bomber' && Math.abs(q.x - 15) < 3 && Math.abs(q.z + 38) < 3);
+    if (b) {
+      const nx = Math.cos(b.yaw), nz = Math.sin(b.yaw), sx = -nz, sz = nx;
+      await call(page, 'photoCam', b.x + sx * 13 - nx * 2, b.y + 2.5, b.z + sz * 13 - nz * 2, b.x, b.y, b.z);
+      await adv(page, 3);
+      await page.locator('canvas').first().screenshot({ path: `${DIR}/${ART}-${backend}-${device}-bombernah.jpg`, quality: 82, type: 'jpeg' });
+    }
   }
   if (!ONLY || ONLY.includes('figur')) {
     // Figur von hinten (Blick der Figur −Z) und schräg von vorn, Füße am Boden
@@ -104,8 +139,16 @@ async function shoot(page: Page, backend: string, device: string) {
     await call(page, 'setCameraYaw', 0.9);
     await press(page, 'KeyW'); await adv(page, 34);
     await page.locator('canvas').first().screenshot({ path: `${DIR}/${ART}-${backend}-${device}-figurlauf.jpg`, quality: 82, type: 'jpeg' });
-    await press(page, 'Space'); await adv(page, 50);
+    await press(page, 'Space'); await adv(page, 70);
+    log(`M8 ${ART} figurjet Triebwerk`, (await call(page, 'state')).player.jetpack);
+    {
+      // nah von schräg hinten unten, damit die Düsenflammen zu sehen sind
+      const q = (await call(page, 'state')).player;
+      await call(page, 'photoCam', q.x + 1.6, q.y - 0.6, q.z + 2.6, q.x, q.y - 0.5, q.z);
+      await adv(page, 2);
+    }
     await page.locator('canvas').first().screenshot({ path: `${DIR}/${ART}-${backend}-${device}-figurjet.jpg`, quality: 82, type: 'jpeg' });
+    await call(page, 'photoCam');
     await release(page, 'Space'); await release(page, 'KeyW'); await adv(page, 90);
     // Herz bei wenig Leben (Signalfarbe)
     await call(page, 'setHeartHp', 120);

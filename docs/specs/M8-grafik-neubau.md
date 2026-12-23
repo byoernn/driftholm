@@ -600,3 +600,53 @@ SwiftShader-WebGL2, Maschine geteilt (der alte Stil lag beim selben Lauf bei 8,7
 | gzip Hauptpaket / Stil-Paket | – | 2 062,0 / 34,5 kB | 2 082,6 / 40,9 kB (Hauptpaket inkl. main-Stand 154de09) |
 
 Gegner: Schwärmer 0,4 k, Bomber 1,1 k (je Körper + Leuchtteile, instanziert, 2 Draw-Calls je Typ wie bisher).
+
+## 21. Runde 6: Touch-Sparstufe, Herzkristall-Tiefe, Fundort-Steine, Bomber, Ferninseln als Bruchstücke
+
+Alles weiter nur hinter `?art=neu`.
+
+### 21.1 Abgleich mit dem Original
+Im Vorbild schweben viele kleinere Inseln um die Spielerinsel. Ob sie dort als Bruchstücke mit passenden Kanten gestaltet sind, ist
+**unbekannt** und wurde nicht nachgebildet. Übernommen wird nur das Spielgefühl einer weiten, schwebenden Inselwelt. Bruchebenen,
+Gegenstücke, Wurzeln und Schräglage sind eigener Entwurf (Wunsch des Product Owners: „echte Landschaft, in Stücke zerbrochen“).
+
+### 21.2 Änderungen
+
+| Punkt | Umsetzung | eigene Form, weil … |
+|---|---|---|
+| **Touch-Sparstufe** | Messung je Teil (`triBreakdown`): Wolken waren mit 72 k der größte Posten. Auf Touch eine gröbere Puff-Kugel (42 statt 80 Dreiecke, der Rand blendet ohnehin aus), Figur und Pult mit weniger Segmenten, Steuerrad ohne Griff-Drechselung. Desktop unverändert. | — |
+| **Herzkristall** | 8 statt 6 Facetten-Seiten, 7 Profilringe. Jede Facette hat eine eigene Helligkeit (je nach Fläche und Blickwinkel). Ein innerer Kern mit Parallaxe: Der Blickstrahl wird 0,6 m ins Innere verlängert, sodass beim Umschauen eine leuchtende Säule wandert. Kantenlicht nur an echten Facettenkanten (Baryzentrik plus Maske, fast ebene Diagonalen bleiben dunkel). Der Verlauf geht von satter Tiefe (Rot betont) zu hellem Licht. Alles wird über `emissive` eingefärbt, die Lebensfarbe bleibt das Signal. | Schliff mit Kern ist eigener Entwurf |
+| **Fundort-Steine** | Felsnase K1, Kerbwand und Moospolster aus dem Atlas, Formen unverändert (Collider und Wege bleiben). Der Moosfels K2 wird zum zerklüfteten Block mit schräger Bruchfläche, Moospolster und drei Steinen am Fuß. | … ein gebrochener Block mit Polster wie ein Stück der Insel wirkt, nicht wie ein Würfelkörper |
+| **Bomber** | Violetter Leucht-Rückenkamm über den drei Panzerschuppen, dickere Flankennähte, kräftigeres Violett. Die Flügel hängen flacher (13° statt 22°), mit kleinen, gepfeilten Endscheiben. Die Naht an der Flügelvorderkante folgt jetzt dem Flügel (vorher schwebte sie daneben). | — |
+| **Figur, Triebwerk** | Fehler behoben: Die Düsenflammen saßen nach der Drehung in den Kesseln. Jetzt hängen sie unter den Düsen. | — |
+| **Ferninseln** | Eine fast senkrechte, leicht gezackte Bruchebene schneidet jede Ferninsel. Der Hauptteil endet an einer glatten Bruchwand mit durchlaufenden Schichten. Bei jeder zweiten Insel (nicht auf Touch) schwebt das abgesprengte Gegenstück daneben, gleiche Bruchkante, versetzt, gekippt und abgesenkt: Die Teile passen erkennbar zusammen. Aus der Bruchwand hängen acht abgerissene Wurzeln. Dazu je Insel Schräglage (±6°), Tiefe 45–105 % (Scholle bis Brocken), breitere bzw. blockigere Körper, 2–3 Felszapfen. Kein zusätzlicher Draw-Call. | … Bruchebene plus Gegenstück eine zerbrochene Landschaft erzählen, statt gleichförmiger Kreisel |
+| **Schräge Schichten** | Alle Inseln: Gesteinsschichten je Insel geneigt (Heimat 3°, Ankerinseln bis 8°, Ferninseln bis 16°). | — |
+
+### 21.3 Iterationen
+1. Sparstufe, Kristall mit Kantenlicht und Kern, Fundort-Steine, Bomber-Kamm, Bruchebenen, Gegenstücke, Wurzeln. Selbstkritik:
+   Kristall hell-beige (Kern zu breit, zu viel Weiß, ACES entsättigt), Flammen unsichtbar (saßen in den Kesseln), Gegenstück
+   verdeckt hinter dem Hauptteil, Ferninseln unten noch kegelig, Moosfels-Szene von Bäumen verdeckt.
+2. Kern schmal und gesättigt, Körper satter, Kantenlicht in Lebensfarbe. Flammen behoben, Figur-Triebwerk-Aufnahme nah.
+   Gegenstück mit mehr Abstand, stärker gekippt und abgesenkt. Körper der Ferninseln variabel (Tiefe, Blockigkeit, Zapfen),
+   dickere Wurzeln. Bomberflügel flacher, Naht folgt dem Flügel. Selbstkritik: Die Bomberflügel wirken von unten noch als große
+   dunkle Fläche, die Wurzeln sind auf große Distanz kaum zu sehen. Die Ankerinseln (spielbar) bekommen nur schräge Schichten,
+   keine Bruchebenen, weil Collider und Wege bleiben müssen.
+
+Collage: `docs/qa/grafik-shots/iteration-collage-r6.jpg` (alt | neu bzw. r5 | r6; Totale, Ferninsel, Herzstein nah, Fundort K1,
+Bomber Seitenansicht, Figur mit Triebwerk). Zwischenstand: `r6-iteration1.jpg`. Neue Szenen: `fern` (`fern1–3`, `fern1b–3b`),
+`fundort` (`fundort`, `moosfels`), `bombernah`. Mit `TRIS=1` wird die Dreiecks-Aufteilung je Teil ins Log geschrieben.
+
+### 21.4 Messung Runde 6
+SwiftShader-WebGL2. Die Maschine war bei der Bildzeit-Messung stark belastet (Last 8–10 auf 4 Kernen), die Bildzeiten taugen
+nur als Verhältnis.
+
+| Wert | alt | Runde 5 | Runde 6 |
+|---|---|---|---|
+| Draw-Calls Totale | 491 | 386–387 | **385–386** (≤ 520) |
+| Dreiecke Totale Desktop | 131 k | 378 k | 381–387 k (≤ 400 k) |
+| Dreiecke Totale Pixel 7 | 129 k | 298,7 k | **264,1–264,2 k** (≤ 270 k) |
+| CPU-Bildzeit Totale Desktop (unter Last) | 30,3 ms | – | 36,6–38,0 ms (Verhältnis zu alt wie in Runde 5) |
+| gzip Hauptpaket / Stil-Paket | – | 2 082,6 / 40,9 kB | 2 083,1 / 43,0 kB |
+
+Pixel 7 je Teil (sichtbar plus Schattenwerfer): Atlas-Bauten 49 k (Schatten), Wolken 38 k (vorher 72 k), Unterseiten 22 k,
+Grasbüschel 12 k, Gelände 16 k, Bäume 16 k.
