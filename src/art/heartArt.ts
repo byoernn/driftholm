@@ -1,8 +1,9 @@
+import { cachedGeos, geoKey } from './geoCache';
 import * as THREE from 'three/webgpu';
 import { Kit, bevelCyl, lathe, taperTube } from './kit';
 import { atlasMaterial, toAtlas } from './atlas';
 import { band, fieldstone } from './buildingArt';
-import { ART_STATS, tris } from './config';
+import { ART_RUNTIME, ART_STATS, tris } from './config';
 import { TUNING } from '../config/tuning';
 import { attribute, cameraPosition, float, floor, fract, fwidth, materialEmissive, mix, mx_noise_float, modelWorldMatrixInverse, normalize, normalLocal, positionLocal, pow, reflect, refract, sin, smoothstep, time, vec3, vec4 } from 'three/tsl';
 
@@ -13,6 +14,15 @@ import { attribute, cameraPosition, float, floor, fract, fwidth, materialEmissiv
  * Wurzeln greifen über den Sockel ins Gelände (das Herz gehört zur Insel). Maße lokal vor der Skalierung 0,82 der HeartView.
  */
 export function heartArt() {
+  // Runde 13: Geometrie-Cache (IndexedDB)
+  const g = cachedGeos(geoKey('heart', ART_RUNTIME.touch), ['base', 'stone'] as const, heartBuild);
+  const base = new THREE.Mesh(g.base, atlasMaterial());
+  base.castShadow = base.receiveShadow = true;
+  ART_STATS['herzstein'] = tris(g.base) + tris(g.stone);
+  return { base, stone: g.stone, stoneY: 2.88 };
+}
+
+function heartBuild() {
   const k = new Kit(301);
   // Sockel: Kern (Mauerwerk aus der Textur), Lage 1 grobe Feldsteine, Lage 2 behauene Steine, Deckplatte
   k.add(lathe([[0, -0.3], [1.58, -0.3], [1.52, 0.45], [1.28, 0.55], [1.22, 0.95], [1.05, 1.05], [0, 1.05]], 18), 'stone', { uv: 'cyl', tint: '#d8ccbc' });
@@ -64,8 +74,6 @@ export function heartArt() {
     k.add(taperTube(pts, [0.2, 0.18, 0.15, 0.11, 0.08, 0.04], 5), 'bark', { uv: 'keep', tint: '#e8d4bc' });
   }
   const g = toAtlas(k.finish({ ground: 0 }));
-  const base = new THREE.Mesh(g, atlasMaterial());
-  base.castShadow = base.receiveShadow = true;
 
   // Runde 11: geschliffener Kristall mit wenigen großen, ebenen Facetten (Citrin/Topas): unregelmäßiges Sechseck als Säule
   // (obere Ringe gleichmäßig skaliert ⇒ jede Seitenfläche bleibt eben), oben schiefe Spitze, unten kurze Gegenspitze.
@@ -94,8 +102,7 @@ export function heartArt() {
   stone.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
   stone.computeVertexNormals();
   crystalEdges(stone);
-  ART_STATS['herzstein'] = tris(g) + tris(stone);
-  return { base, stone, stoneY: 2.88 };
+  return { base: g, stone };
 }
 
 /**

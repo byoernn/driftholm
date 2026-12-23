@@ -855,3 +855,52 @@ Befund: Der Mehraufwand von „Neu“ liegt weniger im Backen (Speicher spart ~1
 **Diagnose-Takt (D5).** Ursache lag im Code: Das gleitende Fenster der App-Warteschlange vermerkte jede Nachricht mit dem Zeitpunkt vor der Sendereihe. Stockte unter Last die Übergabe mitten in einer Reihe (z. B. Speicherbereinigung), ließ ein späterer direkter `pump()` die nächste Reihe zu früh zu, bis zu 19 Nachrichten in einer echten Sekunde. Jetzt vermerkt `AppQueue` jede Nachricht nach ihrer Übergabe mit der Echtzeit-Uhr (`performance.now`). Ein Unit-Test bildet die stockende Übergabe nach: alt rot, neu grün. Die Grenze von 10 je gleitender Sekunde ist unverändert.
 
 **Budget (m8-grafik `TRIS=1`, Totale):** Desktop 310,9 k Dreiecke / 382 Draw-Calls (r11: 381,1 k / 381), Pixel 7 226,4 k / 382 (r11: 262,4 k / 382).
+
+## 28. Runde 13: Wolken ohne Innenkonturen, Startzeit, Wracksegel
+
+**Wolken.**
+- *Ursache der Innenkonturen:* Jeder Puff hatte im Atlas einen eigenen Höhenrand (scharfer Abfall der Dicke, Normale kippt zur Seite) und ein eigenes Licht von unten nach oben. Wo Puffs sich überlagern, wurde dieser Rand innerhalb der Wolke als helle Linie sichtbar.
+- *Atlas:* Die Höhe der Kugelballen ist jetzt ein weiches Maximum (log-sum-exp), ohne Kanten zwischen Ballen. Das Rauschen ist schwächer, und an der Silhouette gibt es keinen Sprung mehr.
+- *Licht:* Die Atlas-Normale wirkt nur noch im dichten Inneren (`smoothstep` auf die Dicke); am dünnen Rand ist sie flach. Licht und Schatten kommen aus der Weltlage: die Höhe relativ zur Puffmitte und ein großes 3D-Rauschen über `positionWorld`. Benachbarte Puffs bekommen am selben Ort dieselbe Farbe, die Dichte überlagert sich deshalb weich, und nur die Außenkante zeichnet.
+- *Nahe Kamera:* Puffs blenden zwischen 42 m und 14 m Abstand zur Puffmitte aus (`CLOUD_ART.nearFade`). Damit verdecken Wolken in Aufwindsäulen nicht mehr das halbe Bild.
+- *Soft particles* (Tiefen-Weichzeichnung an Geometrie) sind nicht eingebaut. Sie bräuchten eine Tiefen-Textur der Szene, also einen zusätzlichen Durchgang (auf Touch zu teuer), und die Nahausblendung deckt den sichtbaren Fall ab.
+- *Tönung (Schnittstelle für M9):* `artHooks.clouds()` liefert `setTint(color, k)`. Die Wolkenfarbe wird mit `mix(1, tint, k)` multipliziert. `sky.setCloudTint(color, k)` reicht das weiter, Debug: `cloudTint('#ff9a5a', 0.6)`. Ein Glutriff tönt so über die Regionslogik, und der Uniform-Wechsel kostet nichts.
+- Szenen in m8-grafik: `wolken` (sucht den größten Puff; Aufnahmen nah, sehr nah und getönt) und `wolkenfix` (feste Kamera für den Vergleich mit r12).
+
+**Startzeit.**
+- *Wolken-Atlas:* Er wird jetzt in einem eigenen Worker gebacken (`cloudBake.ts`, `cloudWorker.ts`), parallel zu den Texturen, und in IndexedDB abgelegt (Schlüssel = Hash des Bake-Quelltexts). Vorher lag er bei 550 ms (4×) im Hauptthread.
+- *Krämerfloß:* wird erst beim ersten Erscheinen gebaut, vorher 420 ms (4×) im Weltbau.
+- *Ferne Inseln:* werden nach dem ersten Bild gebaut.
+- *Geometrie-Cache* (`src/art/geoCache.ts`, IndexedDB, gleiche Datenbank wie die Texturen):
+  - Erfasst sind Bauplatz-Sockel, Sturmlaterne, Gleiter und Herzstein.
+  - Version: URL des gebauten Stil-Pakets mit Vites Inhalts-Hash. Jede Codeänderung ergibt eine neue Version; ältere Einträge werden gelöscht. Im Entwicklungsserver bleibt der Cache aus.
+  - Schlüssel: alle Eingaben, bei Sockeln zusätzlich Spielwerte und 96 Geländeproben rund um den Platz. Damit greift auch eine Generator-Änderung.
+  - Lesen: einmal vor dem Weltbau; neue Einträge werden 4 s nach dem Start gesammelt geschrieben.
+  - Warm (1×) sind die vier Hooks von 286 ms auf 34 ms gefallen, das Bild ist unverändert.
+- *Gleiter auf Atlas:* ein Material statt fünf, 12 Texturen und 9 Zeichenaufrufe weniger.
+- *Heimatinsel nicht gecacht:* `islandArt` darf wegen M9 nicht angefasst werden, und die Insel setzt Seiteneffekte (Collider-Ecken, Felsblöcke, Unterseite). Sie ist mit Abstand der größte Posten (Insel 3: 0,4–1,3 s, ferne Inseln: 0,2–1,0 s).
+- *Shader-Programme:* Neu sind es 80 (Einfach: 38). WebGL teilt Programme mit gleichem Quelltext; gleich gebaute Standard-Materialien kosten also kein eigenes Programm, und Zusammenlegen spart Texturen und Aufrufe, aber kaum Programme. Die Programme kommen von unterschiedlichen Shadern: Atlas-Varianten, Insel- und Fels-Shader, Instanz-Varianten und Schatten-Durchgang.
+- *Warm-up per `renderer.compileAsync`* vor dem ersten Bild wurde gemessen und wieder verworfen. Unter SwiftShader wird ohnehin nacheinander übersetzt: Die Welt wurde später fertig (4× warm 8,6 s statt 6,3 s), und das erste Bild kam nicht früher. Auf echter Hardware mit paralleler Übersetzung kann es sich lohnen; das ist offen, mit Messung auf einem Gerät.
+- Neue Messpunkte: `artInfo().boot.erstesBild`, `artInfo().geoCache`, `renderInfo().programs/pipelines`, Debug `materialList()`.
+
+Startzeit (m8-stil `MEASURE=1`, ms, Pixel-7-Emulation, belastete Maschine, ±15 %):
+
+| CPU | Stil | Start | bereit | Welt | erstes Bild |
+|---|---|---|---|---|---|
+| 1× | Einfach | kalt | 3 696 | 344 | 1 060 |
+| 1× | Einfach | warm | 3 135 | 426 | 1 125 |
+| 1× | Neu | kalt | 10 338 | 2 493 | 4 910 |
+| 1× | Neu | warm | 8 777 | 1 504 | 4 495 |
+| 4× | Einfach | kalt | 7 247 | 1 332 | 3 556 |
+| 4× | Einfach | warm | 7 401 | 1 522 | 4 046 |
+| 4× | Neu | kalt | 17 267 | 6 237 | 11 595 |
+| 4× | Neu | warm | 15 291 | 4 776 | 10 412 |
+
+Zwischen „Welt“ und „erstes Bild“ liegen im neuen Stil 3–6 s, fast nur Shader-Übersetzung und Pipeline-Aufbau (Profil: `getProgramParameter` 1,5 s, Knotenbau 2,9 s bei 4×). Das ist der nächste Hebel: weniger Shader-Varianten (Atlas-Varianten über Uniforms statt eigener Shader, Schattenmaterial teilen) oder Programm-Cache.
+
+**Wracksegel.**
+- *Stoff:* Das Tuch ist feiner unterteilt und hängt senkrecht an einer schräg gebrochenen Rah am Masttopp. Es besteht aus vier Bahnen, zwei Tönen. Die Falten sind senkrecht und unten tiefer, unten hängt das Tuch durch, rafft sich zur Mitte und rollt sich ein.
+- *Saum:* Liektau an Ober- und Vorderkante.
+- *Riss:* verläuft schräg von unten rechts. Die Eckpunkte werden auf die gezackte Risslinie gezogen, der Rand folgt also der Linie statt Gitter-Treppen. Dazu ein rundes Loch mit gewelltem Rand und lose Fäden am Riss. Szene `ereignisse`, Aufnahme `wracksegel`.
+
+Collage: `docs/qa/grafik-shots/iteration-collage-r13.jpg` (r12 | r13: Wolken nah, Himmel, Totale, Wracksegel).

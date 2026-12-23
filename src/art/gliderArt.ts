@@ -1,8 +1,9 @@
 import * as THREE from 'three/webgpu';
 import { Kit, bevelCyl, chamferBox, lathe, rodBetween, taperTube, type V3 } from './kit';
-import { artMaterials } from './materials';
+import { atlasMaterial, toAtlas } from './atlas';
+import { cachedGeos, geoKey } from './geoCache';
 import { mixn } from './noise';
-import { ART_STATS, tris } from './config';
+import { ART_RUNTIME, ART_STATS, tris } from './config';
 
 /**
  * M8 Gleiter „Bogenschwinge“ (eigener Entwurf): gewölbte Segeltuchflügel, die sich zwischen gebogenen Holzlatten bauschen,
@@ -29,6 +30,14 @@ function wing(side: number, span: number, chord: number, ribs: number): V3 {
 }
 
 export function gliderArt() {
+  // Runde 13: Geometrie-Cache (IndexedDB); Tuch teilt das doppelseitige Atlas-Material mit dem Steuerstand
+  const g = cachedGeos(geoKey('glider', ART_RUNTIME.touch), ['canvas', 'frame', 'prop'] as const, gliderBuild);
+  ART_STATS['gleiter'] = tris(g.canvas) + tris(g.frame) + tris(g.prop);
+  const A = atlasMaterial(), A2 = atlasMaterial({ side: THREE.DoubleSide });
+  return { canvas: { geometry: g.canvas, material: A2 }, frame: { geometry: g.frame, material: A }, prop: { geometry: g.prop, material: A } };
+}
+
+function gliderBuild() {
   const ribs = 4;
   // ---------- Segel ----------
   const sail = new Kit(31);
@@ -142,7 +151,6 @@ export function gliderArt() {
   pk.add(lathe([[0, -0.06], [0.09, -0.06], [0.1, 0.0], [0.06, 0.12], [0, 0.17]], 12), 'brass', { rot: [Math.PI / 2, 0, 0] });
   const prop = pk.finish({ ground: null });
 
-  ART_STATS['gleiter'] = tris(canvas.geometry) + tris(frame.geometry) + tris(prop.geometry);
-  const mk = (b: { geometry: THREE.BufferGeometry; keys: Parameters<typeof artMaterials>[0] }) => ({ geometry: b.geometry, material: artMaterials(b.keys) });
-  return { canvas: mk(canvas), frame: mk(frame), prop: mk(prop) };
+  // Runde 13: Atlas statt je Werkstoff ein Material (12 Texturen und 9 Zeichenaufrufe weniger)
+  return { canvas: toAtlas(canvas), frame: toAtlas(frame), prop: toAtlas(prop) };
 }

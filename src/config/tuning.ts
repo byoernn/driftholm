@@ -1350,6 +1350,12 @@ export const TUNING = {
       groundDepth: 300, groundSize: 7000, cloudsBelowMul: 0.6, needleTop: 2.5, needleBase: 3.6, columnOpacity: 0.16, flakesPerColumn: 40, flakesTouch: 16,
       glow: [0, 0.3, 0.55, 0.8] as readonly number[], glowPulse: 0.12, glowPulseHz: 0.5,
       cloudTint: '#ffb48a', cloudTintMix: 0.45, cloudClear: [1.1, 1.9] as readonly number[],
+      /**
+       * M9 I–L (Grafik-Runde 13): neue Wolken im Glutriff – multiplikative Tönung cloudTintArt, Anteil cloudTintArtMix (× Glut-Gewicht),
+       * Nah-Ausblenden verlängert auf cloudNearFade [unsichtbar, voll] m (Standard 14–42 m): nahe Bänke vor Nadeln/Kernen verdecken
+       * sonst das Motiv.
+       */
+      cloudTintArt: '#d9826a', cloudTintArtMix: 0.7, cloudNearFade: [45, 120] as readonly number[],
     },
   },
   save: {

@@ -8,7 +8,7 @@ export interface ArtHooks {
   /** nach createIsland: Darstellung der Insel ersetzen (Collider-Daten bleiben unverändert) */
   island?: (data: any, seed: number, opts?: { glut?: boolean }) => void;
   /** M9 12.2: Glutriff – Basaltsäulen-Material (Kanten, Nadeln), Riffsäulen-Material, Glutgrund-Material, Glut-Leuchten (uniform) */
-  ember?: () => { basalt: any; column?: any; ground?: any; /** Glut-Leuchten der Adern/Risse (uniform, .value 0..1 je Bild) */ glow?: { value: number } };
+  ember?: () => { basalt: any; /** Glut-Leuchten der Adern/Risse (uniform, .value 0..1 je Bild) */ glow?: { value: number } };
   /** statt decorateIsland: gleiche Plätze und Zufallsfolge, neue Modelle */
   decorate?: (data: any, seed: number, avoid: { x: number; z: number; r: number }[], opts: any) => { x: number; z: number }[];
   /** Geschützturm: Geometrien/Materialien je Teil (gleiche Knoten, gleiche Drehpunkte) */
@@ -17,7 +17,7 @@ export interface ArtHooks {
   /** Gleiter: Segel, Rahmen, Propeller */
   glider?: () => { canvas: any; frame: any; prop: any };
   /** Wolken: Puff-Geometrie und -Material (gleiche Instanzen, gleiche Bewegung) */
-  clouds?: (sunDir?: any) => { geometry: any; material: any };
+  clouds?: (sunDir?: any) => { geometry: any; material: any; setTint?: (color: any, k: number) => void; setNearFade?: (a: number, b: number, k?: number) => void };
   /** Runde 4 – Bauwerke: Modell je Typ/Variante (gleiche Schnittstelle wie modelGeo), Materialsatz, Gerüst */
   buildingGeo?: (type: any, variant: any) => any;
   buildingMats?: () => any;

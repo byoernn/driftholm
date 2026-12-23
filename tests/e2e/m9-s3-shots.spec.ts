@@ -103,7 +103,28 @@ for (const [device, use] of [['desktop', {}], ['pixel7', strip(devices['Pixel 7 
         s = await st(page);
         let q = s.soarers.find((e: S) => e.id === ids[0]);
         const cl = Math.hypot(c2.x, c2.z) || 1, ox = c2.x / cl, oz = c2.z / cl;
-        await call(page, 'photoCam', c2.x + ox * 60 - oz * 14, q.y + 8, c2.z + oz * 60 + ox * 14, c2.x, q.y, c2.z);
+        // Kamera 42 m vom Kern, knapp über dem Segler; Blickrichtung so gewählt, dass keine Wolke auf der Sichtlinie (oder um die
+        // Kamera) liegt (Befund Stufe 3: Wolkenbank verdeckte die Nadeln; der einfache Stil hat kein Nah-Ausblenden)
+        const cam = await page.evaluate(([cx, cy, cz, ty]) => {
+          const D = (window as unknown as { __driftholm: Record<string, (...a: unknown[]) => unknown> }).__driftholm;
+          const puffs: { x: number; y: number; z: number; s: number }[] = [];
+          for (let i = 0; i < 2000; i++) { const p = D.cloudPuff(i) as { x: number; y: number; z: number; s: number } | null; if (!p) break; puffs.push(p); }
+          let best = { x: cx + 42, y: cy, z: cz, clear: -1e9 };
+          for (let k = 0; k < 16; k++) {
+            const a = (k / 16) * Math.PI * 2, x = cx + Math.cos(a) * 42, z = cz + Math.sin(a) * 42;
+            let clear = 1e9;
+            for (const p of puffs) {
+              // Abstand Puff-Mitte – Strecke Kamera → Ziel, minus Puff-Größe
+              const vx = cx - x, vy = ty - cy, vz = cz - z, wx = p.x - x, wy = p.y - cy, wz = p.z - z;
+              const t = Math.max(0, Math.min(1, (vx * wx + vy * wy + vz * wz) / (vx * vx + vy * vy + vz * vz)));
+              clear = Math.min(clear, Math.hypot(wx - vx * t, wy - vy * t, wz - vz * t) - p.s * 1.6);
+            }
+            if (clear > best.clear) best = { x, y: cy, z, clear };
+          }
+          return best;
+        }, [c2.x, q.y + 4, c2.z, q.y - 2] as const);
+        log('M9 S3 Segler-Kamera', cam);
+        await call(page, 'photoCam', cam.x, cam.y, cam.z, c2.x, q.y - 2, c2.z);
         await adv(page, 2);
         await shot('segler-kreisend');
         expect(await advUntil(page, `s.soarers.some((e) => e.id === ${ids[0]} && e.phase === 'dive')`, 60 * 60, 2)).toBeGreaterThanOrEqual(0);

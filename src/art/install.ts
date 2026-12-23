@@ -14,8 +14,8 @@ import { benchArt, helmArt } from './helmArt';
 import { findMossRock, findRock } from './findArt';
 import { padArt, waterfallArt } from './padArt';
 import { ART_RUNTIME, ART_STATS } from './config';
-import { emberColumnMaterial, emberGlow, emberGroundMaterial, glutRockNeedle } from './materials';
-import { TUNING } from '../config/tuning';
+import { emberGlow, glutRockNeedle } from './materials';
+import { geoHits, geoMisses } from './geoCache';
 import { isTouchDevice } from '../input/touch';
 import { bakeEach, bakeMode, bakeMs, cacheHits, prebakeTextures } from './textures';
 
@@ -50,8 +50,8 @@ export function installArt() {
   artHooks.heartStoneMaterial = heartStoneMaterial;
   artHooks.findRock = findRock;
   artHooks.findMossRock = findMossRock;
-  // M9 12.2: Glutriff – Basalt der Nadeln, Riffsäule (Fresnel, Schlieren), Glutgrund
-  artHooks.ember = () => ({ basalt: glutRockNeedle(), column: emberColumnMaterial(TUNING.ember.view.columnOpacity * 2.2), ground: emberGroundMaterial(), glow: emberGlow });
+  // M9 12.2: Glutriff – Basalt der Nadeln und Glut-Leuchten der Adern (Säulen und Glutgrund: emberShaders, beide Stile)
+  artHooks.ember = () => ({ basalt: glutRockNeedle(), glow: emberGlow });
   // Runde 11: Bauzeit je Hook messen (Startzeit-Arbeit; artInfo().hookMs) – nur beim Aufruf, nichts pro Bild
   const h = artHooks as unknown as Record<string, unknown>;
   for (const k of Object.keys(h)) {
@@ -74,7 +74,7 @@ export function tuneArtScene(scene: THREE.Scene, sun: THREE.DirectionalLight) {
   });
 }
 
-export const artInfo = () => ({ bakeMs: Math.round(bakeMs), bakeMode, cacheHits, bakeEach: { ...bakeEach }, tris: { ...ART_STATS }, homeGap: { ...GAP_CHECK }, hookMs: Object.fromEntries(Object.entries(HOOK_MS).map(([k, v]) => [k, `${Math.round(v)} ms × ${HOOK_N[k]}`])) });
+export const artInfo = () => ({ bakeMs: Math.round(bakeMs), bakeMode, cacheHits, geoCache: { hits: geoHits, misses: geoMisses }, bakeEach: { ...bakeEach }, tris: { ...ART_STATS }, homeGap: { ...GAP_CHECK }, hookMs: Object.fromEntries(Object.entries(HOOK_MS).map(([k, v]) => [k, `${Math.round(v)} ms × ${HOOK_N[k]}`])) });
 
 /** Texturen vorab in Workern backen (parallel zum Start von Physik und Renderer) */
 export const prebakeArt = () => prebakeTextures();

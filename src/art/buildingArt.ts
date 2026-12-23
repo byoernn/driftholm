@@ -1,3 +1,4 @@
+import { cachedGeo, geoKey } from './geoCache';
 import * as THREE from 'three/webgpu';
 import { TUNING } from '../config/tuning';
 import type { BuildingType, Variant } from '../systems/types';
@@ -738,9 +739,23 @@ export function artScaffoldGeo(type: BuildingType): THREE.BufferGeometry {
 export function artSocketGeometry(x: number, z: number, bottomY: number, rotY: number, heightAt: (x: number, z: number) => number, power: boolean) {
   const B = TUNING.build;
   const r = B.socketRadius, h = B.socketHeight;
-  const k = new Kit(270 + Math.round(x * 7 + z * 13));
   // tiefster Geländepunkt rund um den Platz (lokal, relativ zur Unterkante)
   const ground = (a: number, rr: number) => heightAt(x + Math.cos(a) * rr, z + Math.sin(a) * rr) - bottomY;
+  // Runde 13: Geometrie-Cache – Schlüssel aus Lage, Spielwerten, Stufe und Geländeproben rund um den Platz
+  const probe: number[] = [];
+  for (const rr of [r + 0.3, r + 0.6, r + 1.15, r + 2.5]) for (let i = 0; i < 24; i++) probe.push(ground((i / 24) * Math.PI * 2, rr));
+  const geo = cachedGeo(geoKey('socket', x, z, bottomY, rotY, power, r, h, ART_RUNTIME.touch, ...probe), () => socketBuild(x, z, rotY, power, r, h, ground));
+  ART_STATS['bauplatz'] = tris(geo);
+  for (const rr of [r + 0.1, r + 1, r + 2.5]) {
+    let lo = 9, hi = -9;
+    for (let i = 0; i < 24; i++) { const gy = ground((i / 24) * Math.PI * 2, rr); lo = Math.min(lo, gy); hi = Math.max(hi, gy); }
+    ART_STATS[`bauplatz ${x.toFixed(0)},${z.toFixed(0)} r${rr.toFixed(1)} (cm)`] = Math.round(lo * 100) * 1000 + Math.round(hi * 100);
+  }
+  return geo;
+}
+
+function socketBuild(x: number, z: number, rotY: number, power: boolean, r: number, h: number, ground: (a: number, rr: number) => number) {
+  const k = new Kit(270 + Math.round(x * 7 + z * 13));
   let low = 0;
   for (let i = 0; i < 16; i++) low = Math.min(low, ground((i / 16) * Math.PI * 2, r + 0.4));
   const depth = Math.max(0.9, -low + 0.7);
@@ -781,12 +796,5 @@ export function artSocketGeometry(x: number, z: number, bottomY: number, rotY: n
     const s = 0.32 + Math.min(0.3, (gy - h) * 0.5) + k.rnd() * 0.1;
     fieldstone(k, Math.cos(a) * rr, gy - s * 0.15, Math.sin(a) * rr, s * 1.4, s * 0.75, s * 0.9, -a + Math.PI / 2, 'stoneRough', '#e8e0d4');
   }
-  const geo = atl(k, null);
-  ART_STATS['bauplatz'] = tris(geo);
-  for (const rr of [r + 0.1, r + 1, r + 2.5]) {
-    let lo = 9, hi = -9;
-    for (let i = 0; i < 24; i++) { const gy = ground((i / 24) * Math.PI * 2, rr); lo = Math.min(lo, gy); hi = Math.max(hi, gy); }
-    ART_STATS[`bauplatz ${x.toFixed(0)},${z.toFixed(0)} r${rr.toFixed(1)} (cm)`] = Math.round(lo * 100) * 1000 + Math.round(hi * 100);
-  }
-  return geo;
+  return atl(k, null);
 }

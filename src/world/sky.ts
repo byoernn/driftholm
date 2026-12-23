@@ -159,10 +159,10 @@ export function createSky(scene: THREE.Scene, shadowMapSize = 2048) {
     }
     return f;
   };
-  // warme Tönung der einfachen Wolken im Glutriff (das neue Wolken-Material bekommt seinen Parameter von der Grafik)
+  // warme Tönung der Wolken im Glutriff (einfacher Stil: Materialfarbe; neuer Stil: setTint der Grafik)
   const puffStd = puffMat instanceof THREE.MeshStandardMaterial ? puffMat : null;
   const puffCol0 = puffStd ? puffStd.color.clone() : null, puffEm0 = puffStd ? puffStd.emissive.clone() : null;
-  const tintC = new THREE.Color(TUNING.ember.view.cloudTint);
+  const tintC = new THREE.Color(TUNING.ember.view.cloudTint), tintArt = new THREE.Color(TUNING.ember.view.cloudTintArt);
   let tintW = -1;
 
   // M7 4.4: Sicht je Sturmstufe – Überblendung über storm.blendTime (Nebel, Farbe, Sonne, Himmelskuppel abgedunkelt)
@@ -236,10 +236,15 @@ export function createSky(scene: THREE.Scene, shadowMapSize = 2048) {
       hemi.intensity = hemi0 * (0.55 + 0.45 * cur.sun);
       hemi.color.copy(hemiSky0).lerp(coolTint, cur.cool);
       hemi.groundColor.copy(hemiGround0).lerp(hemiGroundStorm, d * 0.7);
-      if (puffStd && Math.abs(cur.em - tintW) > 1e-3) {
+      if (Math.abs(cur.em - tintW) > 1e-3) {
         tintW = cur.em;
-        const w = cur.em * TUNING.ember.view.cloudTintMix;
-        puffStd.color.copy(puffCol0!).lerp(tintC, w); puffStd.emissive.copy(puffEm0!).lerp(tintC, w);
+        if (puffStd) {
+          const w = cur.em * TUNING.ember.view.cloudTintMix;
+          puffStd.color.copy(puffCol0!).lerp(tintC, w); puffStd.emissive.copy(puffEm0!).lerp(tintC, w);
+        }
+        // neuer Stil (M8 Runde 13): Tönung über die Wolken-Schnittstelle (multiplikativ, eigener Anteil)
+        artClouds?.setTint?.(tintArt, cur.em * TUNING.ember.view.cloudTintArtMix);
+        artClouds?.setNearFade?.(TUNING.ember.view.cloudNearFade[0], TUNING.ember.view.cloudNearFade[1], cur.em);
       }
       if (cur.em > 0) {
         // Glutriff: Kuppel getönt (oben Dämmerviolett), Sonne wärmer, Halbkugel-Boden glüht (Licht von unten)
@@ -296,8 +301,12 @@ export function createSky(scene: THREE.Scene, shadowMapSize = 2048) {
       clN = n; clDirty = true;
     },
     get cloudCount() { return clouds.count; },
+    /** M8 Runde 13: Wolken tönen (Himmel/Region, z. B. M9 Glutriff warm): Farbe, Anteil 0 … 1; nur im neuen Stil wirksam */
+    setCloudTint(color: THREE.ColorRepresentation, k: number) { artClouds?.setTint?.(color, k); },
     get gloom() { return gloom; },
     get flash() { return flash; },
+    /** Debug/Aufnahmen: Lage und Größe des Puffs i (Ruhelage, ohne Umlauf) */
+    puffAt: (i: number) => (i < k ? { x: pp[i * 3], y: pp[i * 3 + 1], z: pp[i * 3 + 2], s: ps[i], rot: clouds.rotation.y } : null),
     /** ferne Inseln bauen (einmal; main ruft es nach dem ersten Bild) */
     buildFar,
     /** Debug/Aufnahmen: Lage und Radius der fernen Inseln */

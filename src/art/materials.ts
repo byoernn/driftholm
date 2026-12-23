@@ -1,5 +1,5 @@
 import * as THREE from 'three/webgpu';
-import { positionWorld, mix, normalWorld, smoothstep, texture, uv, vec2, vec3, float, positionLocal, attribute, time, sin, cos, fract, hash, floor, uniform, abs, normalView, positionView } from 'three/tsl';
+import { positionWorld, mix, normalWorld, smoothstep, texture, uv, vec2, vec3, float, positionLocal, attribute, time, sin, cos, fract, hash, floor, uniform, abs } from 'three/tsl';
 import { ART } from './config';
 import { tex, type TexKey } from './textures';
 import type { MatKey } from './kit';
@@ -176,40 +176,6 @@ export function glutRockMaterial(): THREE.Material {
   n.aoMap = r.orm;
   n.name = 'art:glutRock';
   emberCache.set('rock', n);
-  return n;
-}
-
-/**
- * Riffsäule: flimmernder, offener Zylinder ohne harte Kante – Fresnel-Ausblendung (Rand sichtbar, Mitte durchsichtig), oben und unten
- * auslaufend, langsam aufsteigende Schlieren. Additiv, nebelfrei nicht (Säulen sollen in der Ferne im Dunst vergehen).
- */
-export function emberColumnMaterial(opacity: number): THREE.Material {
-  let m = emberCache.get('column');
-  if (m) return m;
-  const n = new THREE.MeshBasicNodeMaterial({ transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending, fog: false });
-  const u = uv();
-  const rim = float(1).sub(abs(normalView.dot(positionView.normalize())));
-  const streak = smoothstep(float(0.4), float(1), sin(u.x.mul(6.283 * 5).add(u.y.mul(9)).sub(time.mul(1.4))).mul(0.5).add(0.5));
-  const ends = smoothstep(float(0), float(0.12), u.y).mul(smoothstep(float(1), float(0.75), u.y));
-  n.colorNode = mix(vec3(1.0, 0.55, 0.25), vec3(1.0, 0.82, 0.55), streak);
-  n.opacityNode = rim.mul(rim).mul(float(opacity)).mul(ends).mul(streak.mul(0.6).add(0.4));
-  n.name = 'art:emberColumn';
-  emberCache.set('column', n);
-  return n;
-}
-
-/** Glutgrund: glimmende Fläche tief unten mit langsam wandernden Rissen (Rauschen, kein Bild) */
-export function emberGroundMaterial(): THREE.Material {
-  let m = emberCache.get('ground');
-  if (m) return m;
-  const n = new THREE.MeshBasicNodeMaterial({ fog: true, vertexColors: true, transparent: true, depthWrite: false });
-  const p = positionWorld.xz.mul(0.02);
-  const a = sin(p.x.mul(3.1).add(sin(p.y.mul(2.3).add(time.mul(0.05))).mul(1.6)));
-  const b = sin(p.y.mul(2.7).add(sin(p.x.mul(1.9).sub(time.mul(0.04))).mul(1.4)));
-  const crack = smoothstep(float(0.06), float(0), abs(a.mul(b)));
-  n.colorNode = mix(vec3(0.16, 0.06, 0.05), vec3(1.0, 0.42, 0.12), crack.mul(emberGlow.mul(0.6).add(0.4)));
-  n.name = 'art:emberGround';
-  emberCache.set('ground', n);
   return n;
 }
 
