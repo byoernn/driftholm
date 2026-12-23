@@ -424,6 +424,8 @@ zur Insel schweben (Märchenton, M6 14; Entscheidung Frage 8 in 23).
 | **Sieg** | Kiel 0 | Absturz in die Wolken (4 s), Fracht-/Beuteschirme (Relikt-Beute), das Auge reißt auf: Sonne, Nebel 0 → Epilog (9) | → 0 |
 
 - **Checkpoints** am Beginn jeder Phase (Sturmträger-Zustand inkl. Teil-HP; Phase 3 beginnt mit dem Stand beim Unterschreiten).
+  Lead-Entscheidung (Korrekturrunde): Beim Laden des Phase-3-Checkpoints („Welle wiederholen“) steht der Herzstein auf mindestens
+  `missions.m5.checkpointHeartFloor` = **40 %** – nur anheben, nie senken (kein aussichtsloser Neuanfang mit fast leerem Herz).
 - **Belohnung:** Kernglas des Sturmträgers = Relikt `lightningRod:glut` + Sieg (der Fortschritt danach ist der Epilog).
 - **Bedrohungs-Anzeige:** Oben Mitte eine Leiste aus drei Abschnitten (Segelwerk L | Kiel | Segelwerk R) mit Luken-Symbol darunter
   (offen = pulsierend). Desktop 360 × 14 px, Touch 240 × 10 px unter der Wellenzeile, ohne Überlappung mit Gürtel/Weiche
@@ -545,13 +547,19 @@ Kontextanzeige unten rechts: Im Sturmgürtel steht bei aktiver Böe kein zusätz
   "voyage": { "…": "wie v5", "plan": { "E-F": { "kind": "cargo", "at": 0.42, "seed": 311 }, "…": {} }, "cargoSeen": 1,
               "trip": { "leg": "E-F", "event": { "kind": "cargo", "taken": ["c0"], "hooked": ["c2"], "gone": ["c1"] } } },
   "buildings": [{ "socket": 2, "type": "lightningRod", "variant": "crystal", "charges": 1 }],
-  "mission": { "id": "m4", "lantern": 3, "finalDue": false },
-  "carrier": null,
-  "campaign": { "done": false, "doneAt": 0, "stats": { "kills": 0, "relics": 0 } }
+  "mission": { "id": "m5", "…": "wie v5",
+               "lantern": { "…": "nur m4" },
+               "carrier": { "phase": 3, "hp": { "podL": 0, "podR": 3300, "hatch": 900, "core": 3100 }, "hatchDown": 12.5 } },
+  "campaign": { "done": false, "doneAt": 0, "epilogSeen": false, "stats": { "kills": 0, "relics": 0 } }
 }
 ```
-- `charges` je Blitzfänger (0 … Höchstzahl); `mission.lantern` (0–6) und `finalDue` nur bei `m4`; `carrier` nur im Checkpoint
-  von `m5`: `{ phase, parts: { podL, podR, hatch, core }, hatchClosedT, angle }`.
+- `charges` je Blitzfänger (0 … Höchstzahl); `mission.lantern` nur bei `m4`.
+- **`mission.carrier`** (Korrekturrunde: so umgesetzt) nur bei `m5`, solange der Sturmträger fliegt – im **Hauptstand** wie im
+  **Checkpoint** (Checkpoint = Stand beim Beginn von Phase 3): `{ phase: 2 | 3, hp: { podL, podR, hatch, core }, hatchDown }` –
+  Teil-HP (0 = zerstört; Luke: HP der geschlossenen Luke), `hatchDown` = Sekunden, die die Luke nach ihrer Zerstörung noch zu bleibt.
+  Lage, Kurs und Bahnwinkel werden **nicht** gespeichert: der Sturmträger taucht beim Laden neu auf (Anflug).
+- **`campaign.epilogSeen`** (Korrekturrunde): Epilog-Tafel gesehen. Fehlt das Feld (ältere v6-Stände) oder ist es `false`, während
+  `done` gilt, wird der Epilog nach dem Laden nachgeholt (`campaign.epilogDelay` s); ohne `done` immer `false`. Keine neue Version.
 - **Abgeleitet, nicht gespeichert:** Sturmstufe, Böen- und Blitz-Zeitpunkte (aus `stormRng` und Zeit seit Phasenbeginn),
   Nebel, Licht.
 
@@ -571,7 +579,8 @@ Ladungen werden mit dem nächsten Autosave (10 s) gesichert; sie sind klein und 
 ### 13.4 Härtung
 Unbekannte Gebäudeart `lightningRod` in einer v5-Datei wird verworfen (kam dort nicht vor); `charges` auf [0, Höchstzahl der
 Variante] geklemmt; `lantern` auf [0, 6]; `mission.id` `m4`/`m5` nur, wenn `missionsWon` die Vorgänger enthält, sonst Rückfall auf
-den letzten gültigen Wegpunkt; `carrier.parts` auf [0, max] geklemmt, `phase` ∈ {1, 2, 3}; Sturm-Plan muss die Regeln 3.4
+den letzten gültigen Wegpunkt; `mission.carrier.hp` auf [0, max] geklemmt, `phase` ∈ {2, 3} (3 nur mit Kiel unter `phase3At`),
+Kiel 0 ⇒ Stand verworfen; Sturm-Plan muss die Regeln 3.4
 erfüllen, sonst neu aus dem Seed; `campaign.done` nur mit `m5` in `missionsWon`.
 
 ---
@@ -655,7 +664,7 @@ Typen: `BuildingType` + `'lightningRod'` (inkl. `BUILDING_TYPES`, `BUILDING_NAME
 | V12 | Zeitlupe-Anteil (aktiver Bot, Reserve voll ausgebaut) | ≤ **15 %** je Welle bzw. Phase |
 | V13 | Sturmgut, Gleiter-Bot | geborgen Ø: Treiben 3/3 in 10/10; Fahrt ≥ 2/3 in 10/10; Volle Fahrt ≤ 2/3 in ≥ 7/10 |
 | V14 | Sturm-Plan, Seeds 1–1000 | Regeln 3.4 in 100 %; Rückfall ≤ 1 %; Wolkenmeer-Plan bitgleich zum v5-Plan desselben Seeds |
-| V15 | M5 passiv (`passive`) | Sieg 2–6/10 (der Endgegner verlangt Mitspielen, ist aber kein Muss-Bemannen) |
+| V15 | M5 passiv (`passive`) | Sieg **0–4/10** (Lead-Entscheidung Korrekturrunde, vorher 2–6/10): Endgegner darf fordern; Bossgefühl V10/V11 hat Vorrang |
 | V16 | Relikt-Angebot bis H (alle Quellen, Seeds 1–100) | ≥ 11 verschiedene Arten angeboten; > 8 in ≥ 95 % der Seeds |
 | V17 | Lichtsicherheit: M5 Phase 3, 60 s | ≤ 3 Aufhellungen in jedem 1-s-Fenster; mit `dimFlashes` Spitzen-Zuschlag ≤ 0,12 |
 | V18 | Leistung: M5 Phase 3 mit Sturmträger + 20 Gegnern, Stufe 3, `advanceQuiet` | Tick Ø ≤ **1,5 ms**; Draw Calls Sturm + Sturmträger ≤ +10; Pixel 7 ≥ 45 FPS bei 1× (Playtest) |
@@ -1327,6 +1336,52 @@ auf dem Gürtel bzw. dem Zeitschalter (Hochformat) ⇒ rückt darunter und wird 
 | Abspann / Epilog nach dem Bogen | Kritik am abrupten Ende **[gesichert, dass es Kritik gab]** | – | eigene Märchenzeilen, Statistik, freies Spiel danach, Ausblick auf eine nächste Region (eigener Name) |
 | Absturz des Gegners | genre-üblich | sichtbarer Sieg | Fracht-/Beuteschirme statt Personen (Alter ab 6) |
 
-**Offene Punkte:** V15 (oben). Playtest Pixel 7: Bossgefühl, Lesbarkeit der Ringe aus der Ferne, Phase-3-Tempo, 45 FPS bei 1×
+**Offene Punkte:** V15 – per Lead-Entscheidung auf 0–4/10 gesenkt (Kap. 28). Playtest Pixel 7: Bossgefühl, Lesbarkeit der Ringe aus der Ferne, Phase-3-Tempo, 45 FPS bei 1×
 (nur auf echtem Gerät messbar). Sturmträger in M8 neu modellieren (`carrierModel.ts` austauschen). Bekannt und unverändert:
 `npm test` meldet auf ausgelasteter Maschine Zeitüberschreitungen in `m3balance`, `m4balance` B1, `m6-qa-bindings` (einzeln grün).
+
+---
+
+## 28. Korrekturrunde (QA und Review zu Stufe 4)
+
+**Lead-Entscheidungen**
+- **V15** Ziel **0–4/10** (vorher 2–6/10). Begründung: Der Endgegner darf fordern; das Bossgefühl für Mitspieler (V10/V11) hat Vorrang.
+- **Phase-3-Checkpoint**: Herzstein beim Laden mindestens `missions.m5.checkpointHeartFloor` = 0,4 (nur anheben).
+
+**Behoben**
+| # | Befund | Änderung |
+|---|---|---|
+| A | Steigung Insel E 42,4° (`?art=neu`) | Fundorte im Übergang der Inselmitte (E1, r 4) mit 8 m statt 5 m Übergang – zwischen den zwei flachen Kreisen lag ein Steilstück (`src/art/terrain.ts`); Testziel unverändert |
+| B | T3 liest die Pfeil-Deckkraft während der CSS-Überblendung | `expect.poll` bis Deckkraft > 0,5 (`tests/e2e/m7-helpers.ts`) |
+| 1 | Blitzfänger als Kraftsäule unter `?art=neu`, NaN-Lagen | Modell-Hook des neuen Stils für den Blitzfänger aus (altes Modell bis zur M8-Neugestaltung); E2E mit `?art=neu` (Kugel sichtbar, Lagen endlich) |
+| 2 | Sturm-Glanz unter `?art=neu` wirkungslos | eigenes Gegner-Material mit Glanz-Uniform (Randbetonung), andere Netze unberührt; E2E alt/neu |
+| 3 | Himmel stellte nach Sturm/Blitz die alten Lichtwerte her | `sky.rebase()` nach `tuneArtScene` |
+| 4 | Nach Abbruch sofort neuer Teppich | Abbruch ⇒ voller Abstand; Frist `carpetGiveUp` jetzt in Flugstrecke (× `speed / v`), sonst brach mit zerstörten Segelwerken jeder zweite Anflug ab |
+| 5 | Teppich-Einschläge außerhalb der Kreise in Böen | jede Bombe wird auf ihren angekündigten Kreis geworfen, Versatz der laufenden Böe vorgehalten (`Storm.bombDrift`; eine neue Böe weht frühestens nach ihrer Vorwarnung 2,5 s > Fallzeit). Unit-Test Stufe 3 mit Böe in 6 Lagen: größte Abweichung 0,69 m (Kreis ≥ 2,8 m) |
+| 6 | Epilog nicht gespeichert | `campaign.epilogSeen` (13.1), Nachholen nach dem Laden |
+| 7 | Materialien des Blitzfängers nicht freigegeben | `removeBuilding` gibt Kugel- und Ladungszeichen-Material frei |
+| 8 | `Color.set(string)` je Bild | vorab angelegte Farben, `copy()` |
+| 9 | Blitzruf-Flackern ignoriert „Blitze dämpfen“ | gemeinsamer weicher Sinus für Segel und Nähte (`feedback.carrier.flicker`), gedämpft 0,7 Hz, Hub 0,3, Spitze 0,5 (sonst 2,9 Hz, 1, 1) |
+| 10 | Ankündigung ohne Blitz, wenn ein Segelwerk nach dem Leuchten fällt | angekündigter Ruf folgt; längerer Abstand ab dem nächsten Ruf |
+| 11 | – | Herz-Untergrenze Phase-3-Checkpoint (oben) |
+| 12 | Spec 13.1 ≠ Code | 13.1/13.4 auf `mission.carrier { phase, hp, hatchDown }` (Haupt- und Checkpoint-Stand) |
+| 13 | Magische Zahlen | `enemies.carrier.approachLead/approachReach/approachMinFrac/approachTurnMul/hatchFirstGap/hatchRetry/carpetWarnWindow`, `feedback.carrier.fx` (unverändert) |
+| 14 | `partMax` ohne Schwierigkeit, feste `chainIdx`-Länge, `FlashLimiter(0)` | `× difficulty.enemyHp` (1,0 ⇒ bitgleich), Länge `chain.hops + 1`, max 0 lässt nichts durch |
+| 15 | Desktop: „Abwehr wird knapp“ über „Phase 2/3 · Sturmträger“ | Warnzeile in eigener Zeile unter der Wellenzeile bzw. unter der Bedrohungs-Leiste |
+| 16 | Pixel 7 hoch: Energie/Wellenzeile unter dem Zeitschalter | Energieleiste 82 px, lange Wellenzeilen umbrechen, Bedrohungs-Leiste rechtsbündig verankert |
+| 17 | Belohnungs-Toast am Epilog gedrängt/verdeckt | Belohnung als Zeile in der Epilog-Tafel |
+| 18 | „Welle 2 überstanden“ beim Absturz | „Sturmträger besiegt“ |
+
+**Abweichung von Kap. 14:** `enemies.carrier.carpetBombMul` **2 → 2,1** (Teppiche treffen jetzt ihre Kreise, keine Abbruch-Schleifen
+mehr ⇒ V10 stieg auf 70,3 %).
+
+**Messwerte** (Seeds 1–10, `npm run balance`)
+| # | Ziel | vorher (a247f7f) | jetzt |
+|---|---|---|---|
+| V10 `podsFirst` | 10/10, Herz 35–70 %, 4–7 min | 10/10, 69,2 %, 4,24 min | **10/10, 65,8 %, 4,23 min** ✓ |
+| V11 `hatchFirst` / `coreFirst` | je ≥ 8/10, Spanne ≤ 15 Pp | 10/10 (72,2 %) / 10/10 (81,0 %), 11,8 Pp | **10/10 (67,2 %) / 10/10 (59,2 %), 8,0 Pp** ✓ |
+| V12 | ≤ 15 % | 12,8 % | **12,8 %** ✓ |
+| V15 `passive` | 0–4/10 | 1/10 | **0/10** ✓ |
+| Abgebrochene Anflüge je Lauf | – | (nicht gezählt) | 0,0 |
+| V1 | bitgleich | – | alle übrigen Balance-Ausgaben (m31, m4, m5, m7, m7m4, sweep) bitgleich zu a247f7f ✓ |
+
