@@ -42,6 +42,13 @@ export const legHasEvent = (l: TravelLegDef) => !l.locked && !l.mission && l.len
 /** M7 3.1: Kartenblatt eines Wegpunkts bzw. Teilstücks (Standard Wolkenmeer) */
 export const nodeSheet = (id: NodeId): SheetId => nodeDef(id).sheet ?? 'cloud';
 export const legSheet = (l: TravelLegDef): SheetId => l.sheet ?? 'cloud';
+/** M9: Blatt, zu dem eine Mission gehört (Wegpunkt oder Teilstück mit dieser Mission; m1 = Wolkenmeer) */
+export function missionSheet(id: string): SheetId {
+  const n = TUNING.travel.nodes.find((q) => q.mission === id);
+  if (n) return nodeSheet(n.id);
+  const l = TUNING.travel.legs.find((q) => q.mission === id);
+  return l ? legSheet(l) : 'cloud';
+}
 export const sheetDef = (id: SheetId) => TUNING.travel.sheets.find((s) => s.id === id)!;
 /** M7 3.4: Teilstück freigeschaltet? (unlock = Mission, nach deren Sieg es befahrbar wird) */
 export const legUnlocked = (l: TravelLegDef, won: readonly string[]) => !l.unlock || won.includes(l.unlock);

@@ -65,7 +65,7 @@ import { InteractHold, interactKind } from './systems/interact';
 import { edgeGap, neighborPlacement, onHomeIsland, pushOut, socketReach } from './systems/geometry';
 import { diagStored, loadDiag, type DiagBootInfo, type DiagRuntime } from './diag/gate';
 import { applyCheckpointHeartFloor, applySave, freshVoyageSeed, loadFrom, saveTo, snapshot } from './systems/save';
-import { DRIVE_STAGES, EVENT_KINDS, departBlock, legBetween, legOpen, legSheet, legUnlocked, nodeDef, nodeName, nodeSheet, NODE_IDS, sheetUnlocked, voyagePlan as computePlan, voyageRegion } from './systems/voyage';
+import { DRIVE_STAGES, EVENT_KINDS, departBlock, legBetween, legOpen, legSheet, legUnlocked, missionSheet, nodeDef, nodeName, nodeSheet, NODE_IDS, sheetUnlocked, voyagePlan as computePlan, voyageRegion } from './systems/voyage';
 import {
   allowedOnSocket, BUILDING_NAMES, buildingStats, fmt, isBuildingType, isVariant, parseRelicKey, relicKey,
   VARIANT_NAMES, rodMaxCharges, rodRadius, type BuildingType, type Variant,
@@ -3994,6 +3994,8 @@ async function boot() {
     else if (d.phase === 'attack') { const k = mission.enemiesLeft; waveOut[0] = `Welle ${d.wavesDone + 1}/${n} · ${k} ${k === 1 ? 'Räuber' : 'Räuber'}`; waveOut[1] = ''; }
     else if (d.phase === 'won' && sim.voyage.trip?.status === 'event') { const ev = sim.voyage.trip.event!; waveOut[0] = ev.kind === 'wreck' ? 'Beigedreht · Wrack' : ev.kind === 'trader' ? 'Beigedreht · Krämerfloß' : ev.resume >= 0 ? `Weiterfahrt in ${Math.ceil(ev.resume)} s` : 'Beigedreht'; waveOut[1] = ''; }
     else if (d.phase === 'won' && sim.voyage.trip) { const tr = sim.voyage.trip; waveOut[0] = `Fahrt: ${nodeName(tr.to)} · ${Math.round(Math.min(1, tr.dist / tr.length) * 100)} %`; waveOut[1] = ''; }
+    // M9 (Befund Stufe 1): im Glutriff nicht „Auge des Sturms gehalten“ – die Region nennen, solange dort keine Mission gewonnen ist
+    else if (d.phase === 'won' && voyageRegion(sim.voyage) === 'ember' && missionSheet(mission.id) !== 'ember') { waveOut[0] = `Glutriff · ${nodeName(sim.voyage.node)}`; waveOut[1] = ''; }
     else if (d.phase === 'won') { waveOut[0] = mission.id === TUNING.missions.order[0] ? 'Insel gehalten' : isPassageMission(mission.id) ? `${mission.name} durchquert` : `${mission.name} gehalten`; waveOut[1] = 'won'; }
     else { waveOut[0] = 'Herzstein zerbrochen'; waveOut[1] = 'warn'; }
     return waveOut;
