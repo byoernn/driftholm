@@ -1,5 +1,6 @@
 import * as THREE from 'three/webgpu';
-import { abs, float, floor, fract, length, max, min, select, vec2, mix, normalView, positionView, positionWorld, cameraPosition, pow, sin, smoothstep, time, uniform, uv, vec3 } from 'three/tsl';
+import { abs, float, floor, fract, length, max, min, select, vec2, mix, mx_noise_float, normalView, positionView, positionWorld, cameraPosition, pow, sin, smoothstep, time, uniform, uv, vec3 } from 'three/tsl';
+import { TUNING } from '../config/tuning';
 
 /**
  * M9 Stufe 3 (Lead-Befunde zu den Stufe-2-Aufnahmen): Säulen als heiße Luft statt glatter Glaszylinder, Glutgrund mit Tiefe – für
@@ -35,46 +36,85 @@ export function columnHazeMaterial(opacity: number, detail: 0 | 1 = 1): THREE.Ma
   return n;
 }
 
-/**
- * Glutgrund mit Tiefe: dunkle Ascheschollen (Schattierung je Scholle, heller Aschesaum), glimmende Spalten mit breitem, weichem
- * Lichthof (Bloom-artig) und hellem Kern, in der Ferne treibende Rauchschwaden. glow = Uniform 0..1 (Glutstufe).
- */
-export function glutGroundMaterial(glow: { value: number } | null): { material: THREE.Material; glow: { value: number } } {
-  const g = ((glow as unknown) ?? uniform(0.5)) as ReturnType<typeof float>;
-  const n = new THREE.MeshBasicNodeMaterial({ fog: true, vertexColors: true, transparent: true, depthWrite: false });
-  const t = time;
-  // Ascheschollen: Voronoi-Zellen (3 × 3 Nachbarn, im Shader ausgerollt) – F1/F2 ergeben die Spalten zwischen den Schollen
-  const p0 = positionWorld.xz.mul(0.022);
-  const p = p0.add(vec2(sin(p0.y.mul(1.7)), sin(p0.x.mul(1.5))).mul(0.18));
+/** Zellrauschen (3 × 3 Nachbarn, im Shader ausgerollt): edge = F2 − F1 (0 an der Fuge), cid = Zellwert 0..1 */
+function cells(p: any): { edge: any; cid: any } {
   const id = floor(p);
   let f1: any = float(9), f2: any = float(9), cid: any = float(0);
   for (let j = -1; j <= 1; j++) for (let i = -1; i <= 1; i++) {
     const c = id.add(vec2(i, j));
-    // Zellwert: klassischer sin-Hash auf kleinen Zahlen (Zelle mod 97 – kein Genauigkeitsverlust weit vom Ursprung)
+    // Zellwert: sin-Hash auf kleinen Zahlen (Zelle mod 97 – kein Genauigkeitsverlust weit vom Ursprung)
     const cm = c.sub(floor(c.div(97)).mul(97));
     const h1 = fract(sin(cm.x.mul(127.1).add(cm.y.mul(311.7))).mul(43758.5453)), h2 = fract(sin(cm.x.mul(269.5).add(cm.y.mul(183.3))).mul(43758.5453));
-    const d = length(p.sub(c.add(vec2(h1, h2).mul(0.8).add(0.1))));
+    const d = length(p.sub(c.add(vec2(h1, h2).mul(0.9).add(0.05))));
     f2 = min(max(f1, d), f2);
-    cid = select(d.lessThan(f1), h1.add(h2.mul(0.37)), cid);
+    cid = select(d.lessThan(f1), h1, cid);
     f1 = min(f1, d);
   }
-  const edge = f2.sub(f1);
-  // je Scholle: Helligkeit, Neigung (Licht von einer Seite), ob ihre Ränder glimmen (etwa die Hälfte; langsam wechselnd)
-  const shade = fract(cid.mul(7.13)).mul(0.5).add(0.55).add(f1.mul(-0.25));
-  const hot = smoothstep(float(0.2), float(0.55), fract(cid.mul(3.7)).add(sin(t.mul(0.15).add(cid.mul(20))).mul(0.15)));
-  const core = smoothstep(float(0.07), float(0.0), edge).mul(hot);
-  const halo = pow(smoothstep(float(0.4), float(0), edge), float(2)).mul(hot).mul(0.75);
-  const crust = smoothstep(float(0.14), float(0.05), edge).mul(0.35).mul(float(1).sub(hot));
-  // feine Haarrisse auf den Schollen
-  const hair = smoothstep(float(0.03), float(0), abs(sin(p0.x.mul(9.1).add(sin(p0.y.mul(7.3)).mul(1.3))).mul(sin(p0.y.mul(8.7).add(sin(p0.x.mul(6.1)).mul(1.2)))))).mul(0.3);
-  const ash = vec3(0.13, 0.08, 0.072).mul(shade).add(vec3(0.17, 0.12, 0.1).mul(crust)).mul(float(1).sub(smoothstep(float(0.04), float(0), edge).mul(float(1).sub(hot)).mul(0.7)));
-  const gl = g.mul(0.7).add(0.3);
-  const lit = ash.add(vec3(0.85, 0.26, 0.06).mul(halo.add(hair.mul(hot)).mul(gl))).add(vec3(1.0, 0.66, 0.3).mul(core.mul(gl)));
-  // Rauchschwaden in der Ferne (treiben langsam)
-  const r = length(positionWorld.xz.sub(cameraPosition.xz));
-  const far = smoothstep(float(450), float(1800), r);
-  const smoke = sin(p0.x.mul(0.6).add(t.mul(0.03)).add(sin(p0.y.mul(0.9).sub(t.mul(0.02))).mul(2))).mul(0.5).add(0.5);
-  n.colorNode = mix(lit, vec3(0.34, 0.24, 0.22), far.mul(smoke.mul(0.55).add(0.25)));
+  return { edge: f2.sub(f1), cid };
+}
+
+/**
+ * Glutgrund als natürliche Lava-/Aschekruste (Befund Stufe 3: das Voronoi-Muster las wie gefliester Steinboden): Schollen in vielen
+ * Größen aus den Null-Linien mehrskaligen, verzerrten Rauschens (keine Zellen, kein Kachelraster), entlang einer Fließrichtung
+ * gestreckt und von Strömungsbändern gegliedert; zusammenhängende dunkle Kruste, nur in wenigen Bändern glühen unregelmäßige Adern.
+ * Feines Muster blendet mit dem Abstand zu einer weichen Fläche aus (kein Moiré), darüber treiben Dunst und Rauch.
+ * glow = Uniform 0..1 (Glutstufe). detail 0 = Touch (eine Rauschebene weniger, ohne feine Haarrisse).
+ */
+export function glutGroundMaterial(glow: { value: number } | null, detail: 0 | 1 = 1): {
+  material: THREE.Material; glow: { value: number }; fog: { near: { value: number }; far: { value: number }; color: { value: THREE.Color } };
+} {
+  const G = TUNING.ember.view.ground;
+  const g = ((glow as unknown) ?? uniform(0.5)) as ReturnType<typeof float>;
+  // eigener Nebel (Werte je Bild aus scene.fog): gleiche Strecke, Farbe aber dunkler – der Grund liegt im Dunst, nicht im hellen Schleier
+  const fogNear = uniform(150), fogFar = uniform(800), fogColor = uniform(new THREE.Color(0.4, 0.3, 0.28));
+  const n = new THREE.MeshBasicNodeMaterial({ fog: false, vertexColors: true, transparent: true, depthWrite: false });
+  const t = time;
+  // Fließrichtung: Koordinaten drehen (x entlang der Strömung) und quer stauchen – Schollen und Bänder werden längs gezogen
+  const fx = Math.cos(G.flowAngle), fz = Math.sin(G.flowAngle);
+  const w = positionWorld.xz;
+  const along = w.x.mul(fx).add(w.y.mul(fz)).sub(t.mul(G.flowSpeed)), across = w.y.mul(fx).sub(w.x.mul(fz));
+  const q = vec2(along.mul(1 / G.stretch), across);
+  // großräumige Verzerrung (Domain-Warp) – keine zwei Schollen gleich, Bänder mäandern
+  const warp = mx_noise_float(q.mul(1 / G.warpScale));
+  const qw = q.add(vec2(warp.mul(G.warp), warp.mul(G.warp * -0.6)));
+  // Abstand zur Kamera: feines Muster aus, Grobes bleibt länger (keine Kachel-/Aliasing-Muster am Horizont)
+  const r = length(w.sub(cameraPosition.xz));
+  const fadeFine = smoothstep(float(G.fadeFine[1]), float(G.fadeFine[0]), r);
+  const fadeBig = smoothstep(float(G.fadeBig[1]), float(G.fadeBig[0]), r);
+  // Mittelskaliges Rauschen: verzerrt die Zellen (Schollen in vielen Größen), gliedert heiße Bänder, bricht Adern
+  const nMid = mx_noise_float(qw.mul(1 / G.plateMid).add(vec2(17.3, 5.1)));
+  // Schollen: verzerrte Zellen (Voronoi auf stark verbogenen Koordinaten) – große Platten; wo nMid hoch ist, zerfallen sie in kleine
+  const big = cells(qw.add(vec2(nMid.mul(G.cellWarp), nMid.mul(-G.cellWarp * 0.7))).mul(1 / G.plateBig));
+  const crackBig = smoothstep(float(G.crackWidth), float(0), big.edge).mul(fadeBig);
+  let small: any = float(0), grain: any = float(0);
+  const breakUp = smoothstep(float(0.05), float(0.45), nMid);
+  if (detail) {
+    const sm = cells(qw.add(vec2(nMid.mul(G.cellWarp * 0.5), 0)).mul(1 / G.plateSmall).add(vec2(41.7, 13.9)));
+    small = smoothstep(float(G.crackWidth * 0.8), float(0), sm.edge).mul(fadeFine).mul(breakUp.mul(0.8).add(0.2));
+    grain = sm.cid.sub(0.5);
+  }
+  // Strömungsbänder: quer zur Fließrichtung wenige heiße Streifen, vom Warp verbogen und mit Lücken – nur dort glühen Adern
+  const band = sin(across.mul(6.2832 / G.bandSpacing).add(warp.mul(3.2))).mul(0.5).add(0.5);
+  const hotMask = smoothstep(float(G.hotBand[0]), float(G.hotBand[1]), band.add(nMid.mul(0.45)).add(warp.mul(0.25)));
+  // Krustenton je Scholle (Zellwert), zum Rand dunkler (Kissen), großräumig wolkig; kleine Bruchstücke eigener Ton
+  const pillow = smoothstep(float(0), float(G.crackWidth * 5), big.edge);
+  const tone = big.cid.mul(0.35).add(pillow.mul(0.35)).add(0.55).add(grain.mul(0.25).mul(fadeFine)).add(warp.mul(0.12));
+  const crust = vec3(...G.crust).mul(tone);
+  const dark = crust.mul(float(1).sub(crackBig.mul(0.65)).sub(small.mul(0.4)));
+  // Glutadern nur in heißen Bändern und nur an einem Teil der Zellränder (Zellwert) – unregelmäßig, nie als ganzes Netz
+  const gl = g.mul(0.75).add(0.25);
+  const hot = hotMask.mul(smoothstep(float(0.35), float(0.6), fract(big.cid.mul(5.31))));
+  const veinCore = smoothstep(float(G.crackWidth * 0.45), float(0), big.edge).mul(fadeBig).mul(hot);
+  const veinHalo = pow(smoothstep(float(G.crackWidth * 6), float(0), big.edge), float(2)).mul(hot).mul(0.8).add(small.mul(hot).mul(0.3));
+  const lit = dark.add(vec3(...G.halo).mul(veinHalo.mul(gl))).add(vec3(...G.vein).mul(veinCore.mul(gl)));
+  // ferne weiche Fläche: Mittelwert aus Kruste und gedämpftem Glimmen (statt Muster)
+  const flat = vec3(...G.crust).mul(0.85).add(vec3(...G.halo).mul(hotMask.mul(gl).mul(0.08)));
+  const near = mix(flat, lit, fadeBig);
+  // Dunst und Rauch: treibende, großflächige Schwaden (in der Nähe dünn, zur Ferne dichter)
+  const smokeN = mx_noise_float(vec2(w.x.mul(1 / G.smokeScale).add(t.mul(0.012)), w.y.mul(1 / G.smokeScale).sub(t.mul(0.008)))).mul(0.5).add(0.5);
+  const smokeK = smoothstep(float(0.35), float(0.85), smokeN).mul(mix(float(G.smoke[0]), float(G.smoke[1]), smoothstep(float(G.fadeFine[0]), float(G.fadeBig[1]), r)));
+  const fogK = smoothstep(fogNear, fogFar, length(positionView));
+  n.colorNode = mix(mix(near, vec3(...G.smokeColor), smokeK), (fogColor as any).mul(G.fogDark), fogK);
   n.name = 'ember:glutGround';
-  return { material: n, glow: g as unknown as { value: number } };
+  return { material: n, glow: g as unknown as { value: number }, fog: { near: fogNear, far: fogFar, color: fogColor as unknown as { value: THREE.Color } } };
 }

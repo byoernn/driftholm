@@ -136,10 +136,11 @@ export class EmberView {
       ga.push(1, 1, 1, k * k * (3 - 2 * k));
     }
     gg.setAttribute('color', new THREE.Float32BufferAttribute(ga, 4));
-    // M9 Stufe 3: Glutgrund mit Tiefe (Ascheschollen, glimmende Spalten mit Lichthof, ferne Rauchschwaden) – beide Stile
-    const gm = glutGroundMaterial(this.glow);
+    // M9 Stufe 3: Glutgrund als Lava-/Aschekruste (mehrskalige Schollen, Strömungsbänder, wenige Glutadern, Dunst) – beide Stile
+    const gm = glutGroundMaterial(this.glow, touch ? 0 : 1);
     this.groundMat = gm.material;
     this.glow = gm.glow;
+    this.groundFog = gm.fog;
     this.ground = new THREE.Mesh(gg, this.groundMat);
     this.ground.name = 'ember:ground';
     this.ground.frustumCulled = false;
@@ -178,6 +179,9 @@ export class EmberView {
     this.group.add(this.cols, this.flakes, this.rings, this.ground, this.beam, this.bundle);
   }
   private flakePer: number;
+  private groundFog: { near: { value: number }; far: { value: number }; color: { value: THREE.Color } };
+  /** Nebel der Szene (main setzt ihn): der Glutgrund rechnet seinen Nebel selbst, mit dunklerer Farbe */
+  fogSrc: THREE.Fog | null = null;
 
   /**
    * Je Bild: Säulen und Flocken aus dem Glut-Zustand (Stufe 0 ⇒ alles aus), Glutgrund unter der Kamera. y0 = Höhe des Herzstein-Fußes
@@ -191,6 +195,7 @@ export class EmberView {
       return;
     }
     this.ground.position.set(camX, y0 - V().groundDepth, camZ);
+    if (this.fogSrc) { const f = this.fogSrc, gf = this.groundFog; gf.near.value = f.near; gf.far.value = f.far; gf.color.value.copy(f.color); }
     if (this.glow) {
       const G = V().glow, lv = Math.min(3, ember.level);
       this.glow.value = G[lv] + (lv === 3 ? V().glowPulse * Math.sin(t * Math.PI * 2 * V().glowPulseHz) : 0);

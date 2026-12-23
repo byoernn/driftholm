@@ -3874,6 +3874,7 @@ async function boot() {
   const camDir = new THREE.Vector3();
   /** M9 12.2: Glutriff-Darstellung je Bild – Säulen, Flocken, Glutgrund, Wolken-Spar-Hebel, Fernsäule an H, Steigfund-Bündel */
   const emberView = new EmberView(input.usingTouch || touchDevice);
+  emberView.fogSrc = scene.fog instanceof THREE.Fog ? scene.fog : null;
   scene.add(emberView.group);
   /** M9 7.3: Glutkerne und Glutpfeile */
   const coreView = new CoreView();

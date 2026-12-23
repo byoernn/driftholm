@@ -1356,6 +1356,20 @@ export const TUNING = {
        * sonst das Motiv.
        */
       cloudTintArt: '#d9826a', cloudTintArtMix: 0.7, cloudNearFade: [45, 120] as readonly number[],
+      /**
+       * Glutgrund (Shader, beide Stile; m bzw. Farben linear 0..1): Fließrichtung flowAngle (rad), Drift flowSpeed m/s, Streckung längs
+       * stretch; Verzerrung warp m auf warpScale m; Schollen als Zellen plateBig m, verzerrt um cellWarp m durch Rauschen auf plateMid m (Fugenbreite
+       * crackWidth in Zelleinheiten), dort zerfallend in Bruchstücke plateSmall m (nicht Touch); Strömungsbänder alle bandSpacing m, glühend nur oberhalb hotBand;
+       * feines Muster blendet von fadeFine[0] bis [1] m Abstand aus, grobes von fadeBig[0] bis [1] (danach weiche Fläche); Rauch auf
+       * smokeScale m, Deckung smoke[nah, fern]; eigener Nebel mit Nebelfarbe × fogDark (dunkler unter dem Dunst).
+       */
+      ground: {
+        flowAngle: 0.6, flowSpeed: 0.35, stretch: 2.2, warp: 60, warpScale: 420,
+        plateBig: 70, plateMid: 120, cellWarp: 45, plateSmall: 22, crackWidth: 0.07, bandSpacing: 520, hotBand: [0.78, 1.05] as readonly number[],
+        fadeFine: [520, 1000] as readonly number[], fadeBig: [1100, 2600] as readonly number[],
+        smokeScale: 380, smoke: [0.2, 0.5] as readonly number[], fogDark: 0.55,
+        crust: [0.07, 0.048, 0.045] as const, halo: [0.75, 0.22, 0.05] as const, vein: [1.0, 0.6, 0.26] as const, smokeColor: [0.21, 0.155, 0.145] as const,
+      },
     },
   },
   save: {
