@@ -3,6 +3,7 @@ import type RAPIER_T from '@dimforge/rapier3d-compat';
 import { TUNING } from '../config/tuning';
 import { DEG } from '../core/math';
 import { COLORS, PartList, buildingMaterials } from './buildingModels';
+import { artHooks } from '../art/hooks';
 
 /**
  * Startsteg des Gleiters (M3 6.1) – fester Holzsteg am Inselrand in Richtung 345°, ragt über den Rand, mit Messing-Startschiene.
@@ -70,7 +71,9 @@ export function createLaunchPad(scene: THREE.Scene, RAPIER: typeof RAPIER_T, wor
   p.rod([mastX, 0.2 + mastH - 0.15, mastZ], [mastX + 0.45, 0.2 + mastH - 0.05, mastZ], 0.03, C.brassDark, 5);
   p.add(new THREE.BoxGeometry(0.7, 0.42, 0.42), C.wood, [0.75, 0.46, -(Wd / 2 + 0.38)], [0, 0.15, 0]);
   p.add(new THREE.BoxGeometry(0.74, 0.06, 0.46), C.brassDark, [0.75, 0.69, -(Wd / 2 + 0.38)], [0, 0.15, 0]);
-  const mesh = new THREE.Mesh(p.merge(), buildingMaterials().matte);
+  // M8 ?art=neu: feste Teile und Windsack im neuen Stil (gleiche Maße, gleiche Knoten)
+  const art = artHooks.launchPad?.(L, Wd, G.dockOffset, [L - 0.5, Wd / 2 + 0.12, 2.3]);
+  const mesh = new THREE.Mesh(art ? art.geometry as THREE.BufferGeometry : p.merge(), art ? art.material as THREE.Material : buildingMaterials().matte);
   mesh.castShadow = mesh.receiveShadow = true;
   const group = new THREE.Group();
   group.add(mesh);
@@ -87,7 +90,7 @@ export function createLaunchPad(scene: THREE.Scene, RAPIER: typeof RAPIER_T, wor
     sp.add(g, i % 2 ? C.patch : C.canvas, [0.2 + i * 0.3, 0, 0]);
   }
   sp.add(new THREE.TorusGeometry(0.17, 0.02, 4, 10), C.brass, [0.05, 0, 0], [0, Math.PI / 2, 0]);
-  const sock = new THREE.Mesh(sp.merge(), buildingMaterials().canvas);
+  const sock = new THREE.Mesh(art ? art.sock as THREE.BufferGeometry : sp.merge(), art ? art.material as THREE.Material : buildingMaterials().canvas);
   sock.position.set(mastX, 0.2 + mastH, mastZ);
   group.add(sock);
   group.position.set(foot.x, foot.y, foot.z);

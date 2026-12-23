@@ -31,12 +31,25 @@ const SCENES: Record<string, number[]> = {
   saum: [31, -7, 33, 20, -1, 20],
   truemmer: [-8, -3, 44, -27, -5, 27],
   rinnsal: [12, 0, 42, 3.6, -5, 25],
+  // Runde 4: Herzstein nah, Gebäudegruppen (Windrad/Generator/Kraftmast bzw. Hagelturm/Truhenhaus/Turm), Steg
+  herz: [4.6, 3.4, 5.8, 0, 2.0, 0],
+  gruppe: [17, 5.5, 21, 4.5, 1.8, 8.5],
+  gruppe2: [-17, 5, -18, -7, 1.4, -9.5],
+  steg: [21, 2.5, -11.5, 26, 0.2, -6.5],
+  nahWindrad: [10.8, 4.6, -3.6, 13.5, 4.0, 3.6],
+  nahKraftmast: [10.5, 3.6, 18, 5.9, 2.4, 12.7],
+  nahGenerator: [-1, 3.6, 18.5, -4.8, 1.6, 13.2],
+  nahHagel: [-19, 3.8, -0.5, -13.2, 1.8, -4.8],
+  nahTruhe: [-1.2, 3.8, -18, -5.9, 1.8, -12.7],
 };
 
 async function prepare(page: Page) {
-  for (const [s, t, v] of [[2, 'windmill', 'crystal'], [3, 'generator', 'crystal'], [4, 'pylon', 'glut'], [5, 'hailTower', 'crystal'], [6, 'vault', 'glut'], [7, 'turret', 'glut']] as const) {
-    await call(page, 'build', s, t, v, { instant: true, free: true });
+  for (const [s, t, v] of [[2, 'windmill', 'crystal'], [3, 'pylon', 'glut'], [4, 'generator', 'crystal'], [5, 'hailTower', 'crystal'], [6, 'vault', 'glut'], [7, 'turret', 'glut']] as const) {
+    // GERUEST=1: Hagelturm im Bau (Gerüst und Baustufen sichtbar)
+    await call(page, 'build', s, t, v, { instant: !(ENV.GERUEST && t === 'hailTower'), free: true });
   }
+  // Schildkuppel aus (verdeckt sonst die Totale und die Gebäudegruppen)
+  await call(page, 'togglePylon', 3).catch(() => null);
   await call(page, 'spawnEnemy', 'swarmer', { x: 11, y: 9, z: -30 });
   await call(page, 'spawnEnemy', 'bomber', { x: 15, y: 12, z: -38 });
   await call(page, 'setEnemyAI', false).catch(() => null);

@@ -12,7 +12,9 @@ import { TUNING } from '../config/tuning';
  * - `heightAt` liest das Dreiecksnetz der Oberseite (dieselben Punkte wie der Collider) – Optik, Collider und Platzierung stimmen.
  */
 
-export interface Protect { x: number; z: number; rIn: number; rOut: number }
+export interface Protect { x: number; z: number; rIn: number; rOut: number   /** Bauplatz (Runde 4): innen exakt eben auf der Höhe der Mitte, Übergang über 2,5 m – kein schräger Platz, keine Mulde */
+  flat?: boolean;
+}
 export interface TerrainSpec {
   protect: Protect[];
   /** Winkelfenster ohne Buchten und ohne Randanhebung (rad) */
@@ -39,7 +41,7 @@ export function terrainSpec(seed: number, radius: number): TerrainSpec {
   const polar = (r: number, deg: number, rIn: number, rOut: number) => spec.protect.push({ x: Math.cos(deg * DEG) * r, z: Math.sin(deg * DEG) * r, rIn, rOut });
   if (seed === 3) {
     const B = TUNING.build;
-    for (const s of B.sockets) spec.protect.push({ x: s.x, z: s.z, rIn: B.socketRadius + 0.9, rOut: B.socketRadius + 6.5 });
+    for (const s of B.sockets) spec.protect.push({ x: s.x, z: s.z, rIn: B.socketRadius + 0.9, rOut: B.socketRadius + 6.5, flat: true });
     spec.protect.push({ x: 0, z: 0, rIn: TUNING.heart.radius + 1.8, rOut: TUNING.heart.radius + 7 });
     const P = TUNING.player;
     spec.protect.push({ x: P.spawnX, z: P.spawnZ, rIn: 1.5, rOut: 5 });
@@ -205,11 +207,20 @@ export function buildTerrain(seed: number, radius: number, oldEdge: (a: number) 
     return out;
   };
   const rockAt = (x: number, z: number) => { formH(x, z); return rockOut * mask(x, z); };
+  const flats = spec.protect.filter((p) => p.flat).map((p) => ({ x: p.x, z: p.z, rIn: p.rIn, h: oldHeight(p.x, p.z) }));
+  const baseH = (x: number, z: number) => {
+    let h = oldHeight(x, z);
+    for (const f of flats) {
+      const w = smooth(f.rIn + 2.5, f.rIn, Math.hypot(x - f.x, z - f.z));
+      if (w > 0) h = mixn(h, f.h, w);
+    }
+    return h;
+  };
   const hA = (x: number, z: number) => {
     const a = Math.atan2(z, x), d = Math.hypot(x, z) / edge(a);
     const hn = mixn(relief(x, z) + formH(x, z), rimY(a), smooth(0.7, 1, d));
     const m = mask(x, z);
-    return m >= 1 ? hn : mixn(oldHeight(x, z), hn, m);
+    return m >= 1 ? hn : mixn(baseH(x, z), hn, m);
   };
 
   // ---------- Netz ----------

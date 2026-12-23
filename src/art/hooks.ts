@@ -16,6 +16,18 @@ export interface ArtHooks {
   glider?: () => { canvas: any; frame: any; prop: any };
   /** Wolken: Puff-Geometrie und -Material (gleiche Instanzen, gleiche Bewegung) */
   clouds?: () => { geometry: any; material: any };
+  /** Runde 4 – Bauwerke: Modell je Typ/Variante (gleiche Schnittstelle wie modelGeo), Materialsatz, Gerüst */
+  buildingGeo?: (type: any, variant: any) => any;
+  buildingMats?: () => any;
+  scaffoldGeo?: (type: any) => any;
+  /** Fundament je Bauplatz (Weltlage, Unterkante, Ausrichtung, Gelände, Kraftlinien-Platz) */
+  socketGeo?: (x: number, z: number, bottomY: number, rotY: number, heightAt: (x: number, z: number) => number, power: boolean) => any;
+  /** Herzstein: Sockel/Fassung (statisch), Kristall-Geometrie und Höhe der Kristallmitte (lokal, vor der Skalierung) */
+  heart?: () => { base: any; stone: any; stoneY: number };
+  /** Startsteg: Geometrie und Material der festen Teile (lokal, +X nach außen) */
+  launchPad?: (L: number, Wd: number, dock: number, mast: [number, number, number]) => { geometry: any; material: any; sock: any };
+  /** Wasserfall über die Kante: Objekte (lokal zur Insel) */
+  waterfall?: (WF: any, a: number, e: number, top: number) => any[];
 }
 
 export const artHooks: ArtHooks = {};

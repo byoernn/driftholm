@@ -4,6 +4,9 @@ import { artIsland, artDecorate } from './islandArt';
 import { turretArtGeos, turretArtMats } from './turretArt';
 import { gliderArt } from './gliderArt';
 import { cloudArt } from './cloudArt';
+import { artBuildingMats, artModelGeo, artScaffoldGeo, artSocketGeometry } from './buildingArt';
+import { heartArt } from './heartArt';
+import { padArt, waterfallArt } from './padArt';
 import { ART_RUNTIME, ART_STATS } from './config';
 import { isTouchDevice } from '../input/touch';
 import { bakeEach, bakeMode, bakeMs, cacheHits, prebakeTextures } from './textures';
@@ -20,6 +23,13 @@ export function installArt() {
   artHooks.turretMats = turretArtMats;
   artHooks.glider = gliderArt;
   artHooks.clouds = cloudArt;
+  artHooks.buildingGeo = artModelGeo;
+  artHooks.buildingMats = artBuildingMats;
+  artHooks.scaffoldGeo = artScaffoldGeo;
+  artHooks.socketGeo = artSocketGeometry;
+  artHooks.heart = heartArt;
+  artHooks.launchPad = padArt;
+  artHooks.waterfall = waterfallArt;
 }
 
 /** Licht des neuen Stils: etwas wärmere Sonne, kühlere Himmelsaufhellung, weichere Schattenkante */

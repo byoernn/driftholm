@@ -1,0 +1,96 @@
+import * as THREE from 'three/webgpu';
+import { attribute, dFdx, dFdy, float, floor, fract, mix, normalMap, step, texture, uv, vec2, vec3, vertexColor } from 'three/tsl';
+import { ART } from './config';
+import { tex, type TexKey } from './textures';
+import type { MatKey } from './kit';
+
+/**
+ * M8 Runde 4 – Werkstoff-Atlas der Bauwerke: Holz, Stein, Messing, Eisen, Fels, Tau und Segeltuch liegen in einer Textur (4 × 2 Zellen),
+ * dazu eine Zelle „Glimmen“ ohne Textur (leuchtet in der Vertex-Farbe). Jedes Teil trägt seine Zelle im Attribut `cell`.
+ * So zeichnet ein ganzes Bauwerk (je Baustufe) mit einem einzigen Aufruf statt einem je Werkstoff – bei voller Materialwirkung.
+ * Abtastung mit eigenen Ableitungen (keine Mip-Naht an der Kachelgrenze), Normalen-Rahmen aus der ungekachelten UV.
+ */
+
+const CELLS: TexKey[] = ['wood', 'stone', 'brass', 'iron', 'rock', 'rope', 'canvas'];
+/** Zellen-Nummer je Werkstoff des Baukastens */
+export const CELL: Partial<Record<MatKey, number>> = { wood: 0, bark: 0, stone: 1, brass: 2, iron: 3, rock: 4, stoneRough: 4, terrain: 4, soil: 4, rope: 5, canvas: 6, glow: 7, grass: 4, leaves: 0 };
+const COLS = 4, ROWS = 2, INSET = 0.02;
+
+let atlas: { map: THREE.DataTexture; normal: THREE.DataTexture; orm: THREE.DataTexture } | null = null;
+
+/** Zellen in eine Textur packen (große Texturen werden auf Zellgröße verkleinert) */
+function buildAtlas() {
+  const s = Math.min(...CELLS.map((k) => tex(k).size));
+  const W = s * COLS, H = s * ROWS;
+  const out = { map: new Uint8Array(W * H * 4), normal: new Uint8Array(W * H * 4), orm: new Uint8Array(W * H * 4) };
+  CELLS.forEach((k, ci) => {
+    const t = tex(k);
+    const f = t.size / s;
+    const ox = (ci % COLS) * s, oy = Math.floor(ci / COLS) * s;
+    for (const ch of ['map', 'normal', 'orm'] as const) {
+      const src = t[ch].image.data as Uint8Array, dst = out[ch];
+      for (let y = 0; y < s; y++) for (let x = 0; x < s; x++) {
+        const d = ((oy + y) * W + ox + x) * 4;
+        for (let c = 0; c < 4; c++) {
+          let acc = 0;
+          for (let j = 0; j < f; j++) for (let i = 0; i < f; i++) acc += src[((y * f + j) * t.size + x * f + i) * 4 + c];
+          dst[d + c] = acc / (f * f);
+        }
+      }
+    }
+  });
+  const mk = (data: Uint8Array, srgb: boolean) => {
+    const t = new THREE.DataTexture(data, W, H, THREE.RGBAFormat, THREE.UnsignedByteType);
+    t.wrapS = t.wrapT = THREE.ClampToEdgeWrapping;
+    t.magFilter = THREE.LinearFilter; t.minFilter = THREE.LinearMipmapLinearFilter;
+    t.generateMipmaps = true; t.anisotropy = ART.anisotropy;
+    t.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
+    t.name = 'art:atlas';
+    t.needsUpdate = true;
+    return t;
+  };
+  return { map: mk(out.map, true), normal: mk(out.normal, false), orm: mk(out.orm, false) };
+}
+
+let mat: THREE.MeshStandardNodeMaterial | null = null;
+
+/** das eine Material aller Bauwerke (Stufen, Sockel, Gerüst, Steg, Herz-Fassung) */
+export function atlasMaterial(): THREE.MeshStandardNodeMaterial {
+  if (mat) return mat;
+  atlas ??= buildAtlas();
+  const m = new THREE.MeshStandardNodeMaterial({ vertexColors: true, roughness: 1, metalness: 1 });
+  const cell = attribute('cell', 'float');
+  const raw = uv();
+  const scale = vec2(1 / COLS, 1 / ROWS).mul(1 - 2 * INSET);
+  const cxy = vec2(cell.sub(floor(cell.mul(1 / COLS)).mul(COLS)), floor(cell.mul(1 / COLS)));
+  const auv = cxy.add(fract(raw).mul(1 - 2 * INSET).add(INSET)).mul(vec2(1 / COLS, 1 / ROWS));
+  const gx = dFdx(raw).mul(scale), gy = dFdy(raw).mul(scale);
+  const glow = step(float(6.5), cell);
+  const alb = texture(atlas.map, auv).grad(gx, gy);
+  const orm = texture(atlas.orm, auv).grad(gx, gy);
+  // Holz: verwittert – etwas heller und grauer als die Grundtextur (Sonne, Wind, Alter)
+  const isWood = float(1).sub(step(float(0.5), cell));
+  const lum = alb.r.mul(0.3).add(alb.g.mul(0.55)).add(alb.b.mul(0.15));
+  const weathered = mix(alb.rgb, vec3(lum.mul(1.04), lum, lum.mul(0.9)), 0.3).mul(1.32);
+  m.colorNode = mix(mix(alb.rgb, weathered, isWood), vec3(1, 1, 1), glow);
+  m.normalNode = normalMap(texture(atlas.normal, auv).grad(gx, gy));
+  m.roughnessNode = mix(orm.g, float(0.35), glow);
+  // ohne Umgebungsbild wirken volle Metalle im Schatten schwarz – Messing/Eisen bleiben halb matt
+  m.metalnessNode = orm.b.mul(float(1).sub(glow)).mul(0.55);
+  m.aoNode = mix(orm.r, float(1), glow);
+  m.emissiveNode = vertexColor().rgb.mul(glow).mul(1.3);
+  m.name = 'art:atlas';
+  mat = m;
+  return m;
+}
+
+/** Kit-Ergebnis (Gruppen je Werkstoff) → eine Geometrie mit Zellen-Attribut, ohne Gruppen */
+export function toAtlas(r: { geometry: THREE.BufferGeometry; keys: MatKey[] }): THREE.BufferGeometry {
+  const g = r.geometry;
+  const n = g.getAttribute('position').count;
+  const cell = new Float32Array(n);
+  for (const gr of g.groups) cell.fill(CELL[r.keys[gr.materialIndex ?? 0]] ?? 0, gr.start, gr.start + gr.count);
+  g.setAttribute('cell', new THREE.BufferAttribute(cell, 1));
+  g.clearGroups();
+  return g;
+}

@@ -44,7 +44,7 @@ import { KeyLabels } from './ui/keyLabels';
 import { padFamilyFromId, setKeyboardLayout, setKeyboardLocale } from './input/glyphs';
 import { BIND_GROUPS, bindGroupsFor, type Device } from './input/bindings';
 import { AutoScaler, FrameCap } from './systems/graphics';
-import { artNeuRequested } from './art/hooks';
+import { artHooks, artNeuRequested } from './art/hooks';
 import { TimeControl, fixedSteps, type TimeStep } from './systems/time';
 import {
   BuildViewState, clockwiseOrder, cursorPick, fitView, fitViewPx, initialSelection, markReason, marksSignature, nearestPoint,
@@ -154,6 +154,8 @@ async function boot() {
     const e = d.edge(a);
     const rx = Math.cos(a) * (e - 1.2), rz = Math.sin(a) * (e - 1.2);
     const top = d.heightAt(rx, rz);
+    const artWf = artHooks.waterfall?.(WF, a, e, top) as THREE.Object3D[] | undefined;
+    if (artWf) { d.group.add(...artWf); return; }
     const mat = new THREE.MeshBasicMaterial({ color: WF.color, transparent: true, opacity: 0.72, side: THREE.DoubleSide, depthWrite: false });
     const band = new THREE.Mesh(new THREE.PlaneGeometry(WF.width, WF.drop, 1, 6), mat);
     const bp = band.geometry.attributes.position as THREE.BufferAttribute;

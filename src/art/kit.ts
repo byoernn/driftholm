@@ -1,5 +1,5 @@
 import * as THREE from 'three/webgpu';
-import { ART } from './config';
+import { ART, ART_RUNTIME } from './config';
 import { mixn, smooth } from './noise';
 
 /**
@@ -184,6 +184,8 @@ export class Kit {
 
 /** Quader mit Fase b an allen Kanten (44 Dreiecke, harte Normalen, die Fase fängt Licht). Mittelpunkt im Ursprung. */
 export function chamferBox(w: number, h: number, d: number, b = 0.03): THREE.BufferGeometry {
+  // Touch-Sparstufe (Runde 4): feine Fasen (≤ 2 cm) sind auf dem Handy nicht zu sehen – schlichter Quader (12 statt 44 Dreiecke)
+  if (ART_RUNTIME.touch && b <= 0.02) { const g = new THREE.BoxGeometry(w, h, d); g.deleteAttribute('uv'); return g; }
   const H = [w / 2, h / 2, d / 2];
   b = Math.min(b, H[0] * 0.45, H[1] * 0.45, H[2] * 0.45);
   const pos: number[] = [], nrm: number[] = [];

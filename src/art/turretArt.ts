@@ -2,6 +2,7 @@ import * as THREE from 'three/webgpu';
 import { TUNING } from '../config/tuning';
 import { Kit, bevelCyl, chamferBox, lathe, rodBetween, type MatKey } from './kit';
 import { artMaterial, artMaterials } from './materials';
+import { atlasMaterial, toAtlas } from './atlas';
 import { ART_STATS, tris } from './config';
 
 /**
@@ -26,6 +27,8 @@ function build(): Built {
   const put = (slot: Slot, kit: Kit, ground: number | null, post?: (g: THREE.BufferGeometry) => void) => {
     const r = kit.finish({ ground });
     post?.(r.geometry);
+    // Runde 4: alles außer dem Glimmband im Werkstoff-Atlas (ein Zeichenaufruf je Teil)
+    if (slot !== 'accent') toAtlas(r);
     geos[slot] = r.geometry; keys[slot] = r.keys;
   };
 
@@ -175,10 +178,10 @@ export function turretArtMats(glut: boolean) {
   if (m) return m;
   const { keys } = (built ??= build());
   const v = glut ? 'glut' : 'crystal';
-  const pick = (s: Slot) => artMaterials(keys[s], v);
+  const A = atlasMaterial();
   m = {
-    stone: pick('base'), brass: pick('ring'), accent: pick('accent'), wood: pick('housing'), woodDark: pick('seat'),
-    shield: pick('shield'), breech: pick('breech'), barrel: pick('barrel'),
+    stone: A, brass: A, accent: artMaterials(keys.accent, v), wood: A, woodDark: A,
+    shield: A, breech: A, barrel: A,
   };
   // Mündungskranz nutzt im Turm das Messing-Material des Rings (gleicher Schlüssel)
   matCache.set(glut, m);
