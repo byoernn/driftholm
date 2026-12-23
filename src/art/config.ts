@@ -11,6 +11,8 @@ export const ART = {
   /** Kantenlänge großer Flächentexturen (Wiese, Fels) bzw. kleiner Materialtexturen (px) */
   texBig: 512,
   texSmall: 256,
+  /** Runde 14: allererster Start (ohne Cache) – Vorschau-Texturen mit 1/n der Kantenlänge, volle Auflösung folgt im Hintergrund */
+  texPreview: 4,
   anisotropy: 4,
   /** Kachelgröße je Material in m (eine Texturwiederholung) */
   tile: { grass: 4.5, rock: 5, soil: 1.6, wood: 1.3, stone: 1.4, brass: 0.6, iron: 0.6, canvas: 1.2, rope: 0.25, bark: 1.2, leaves: 1.6 },
@@ -36,6 +38,9 @@ export const ART_STATS: Record<string, number> = {};
 export const tris = (g: { index: { count: number } | null; getAttribute(n: 'position'): { count: number } }) => Math.round((g.index ? g.index.count : g.getAttribute('position').count) / 3);
 
 /** M8 Runde 12: Impostor-Wolken (src/art/cloudArt.ts) – Breite/Höhe je Instanzmaßstab, Licht, Silberrand, Atmen */
+/** M8 Runde 14 (Startzeit): Einblenden nach dem ersten Bild – Gras wächst je Büschel (s, gestaffelt über s), Trümmer steigen auf (m, s) */
+export const REVEAL_ART = { grassGrow: 0.35, grassStagger: 0.35, debrisDrop: 6, debrisRise: 0.9 };
+
 export const CLOUD_ART = {
   width: 2.7,
   height: 3.0,
@@ -45,6 +50,8 @@ export const CLOUD_ART = {
   backCore: 0.18,
   /** nahe Puffs ausblenden: unsichtbar unter [0] m, voll ab [1] m (Abstand zur Puffmitte) */
   nearFade: [14, 42] as [number, number],
+  /** Runde 14: Einblenden, wenn der Atlas erst nach dem Start eintrifft (ms) */
+  fadeInMs: 900,
   /** Maßstab des großräumigen Licht-Rauschens (1/m) */
   volScale: 0.035,
   opacity: 0.95,

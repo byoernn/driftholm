@@ -308,3 +308,23 @@ export function texVersion(): string {
   for (let i = 0; i < src.length; i++) { h ^= src.charCodeAt(i); h = Math.imul(h, 16777619); }
   return (h >>> 0).toString(36) + src.length.toString(36);
 }
+
+/** Runde 14: Textur bilinear (kachelnd) auf `size` hochrechnen – Vorschau beim allerersten Start */
+export function upscaleRaw(r: RawTex, size: number): RawTex {
+  if (r.size === size) return r;
+  const up = (src: Uint8Array) => {
+    const out = new Uint8Array(size * size * 4), s = r.size, f = s / size;
+    for (let y = 0; y < size; y++) {
+      const fy = (y + 0.5) * f - 0.5, y0 = Math.floor(fy), ty = fy - y0;
+      const ya = ((y0 % s) + s) % s, yb = (ya + 1) % s;
+      for (let x = 0; x < size; x++) {
+        const fx = (x + 0.5) * f - 0.5, x0 = Math.floor(fx), tx = fx - x0;
+        const xa = ((x0 % s) + s) % s, xb = (xa + 1) % s;
+        const a = (ya * s + xa) * 4, b = (ya * s + xb) * 4, c = (yb * s + xa) * 4, d = (yb * s + xb) * 4, o = (y * size + x) * 4;
+        for (let k = 0; k < 4; k++) out[o + k] = (src[a + k] * (1 - tx) + src[b + k] * tx) * (1 - ty) + (src[c + k] * (1 - tx) + src[d + k] * tx) * ty;
+      }
+    }
+    return out;
+  };
+  return { key: r.key, size, alb: up(r.alb), nrm: up(r.nrm), orm: up(r.orm) };
+}

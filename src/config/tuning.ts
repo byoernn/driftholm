@@ -2269,6 +2269,9 @@ export const TUNING = {
     shadowMapSizeTouch: 1024,
     /** M5 3.1: bei offener Himmelskarte zeichnet die Szene auf Touch-Geräten nur jedes n-te Bild */
     mapFrameSkip: 2,
+    /** M8 Runde 14 (Startzeit): ferne Inseln werden nach dem ersten Bild einzeln gebaut (eine je Bild) und steigen dabei
+     * kurz aus der Tiefe auf (m unter der Ruhelage, Anfangsmaßstab, Dauer s) – kein Aufploppen */
+    farRise: { drop: 40, scale0: 0.7, time: 1.6 },
   },
   debug: {
     /** Glättung der FPS-Anzeige (Anteil pro Frame) */
