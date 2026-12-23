@@ -9,7 +9,7 @@ import { DEFAULT_KEYS, type Action } from './actions';
  * Turm“) bleiben erhalten, solange keine Aktion desselben Kontexts sie in einem Feld trägt. Touch-Codes sind nicht belegbar.
  */
 export type Device = 'kb' | 'pad';
-export type BindContext = 'all' | 'foot' | 'turret' | 'glider' | 'view' | 'menu';
+export type BindContext = 'all' | 'foot' | 'turret' | 'glider' | 'view' | 'menu' | 'map';
 
 /** Kontexte je Aktion (11.1). „all“ (überall im Spiel) teilt mit allen Spiel-Kontexten, nicht mit den Menüs. */
 export const CONTEXTS: Readonly<Partial<Record<Action, readonly BindContext[]>>> = {
@@ -24,9 +24,11 @@ export const CONTEXTS: Readonly<Partial<Record<Action, readonly BindContext[]>>>
   interact: ['foot', 'turret', 'glider'],
   nextTurret: ['turret'],
   glideBoost: ['glider'], glideHome: ['glider'],
-  viewPrev: ['view'], viewNext: ['view'], viewRelicNext: ['view'], viewRelicPrev: ['view'], viewStoreToggle: ['view'], drop: ['view'],
-  confirm: ['view', 'menu'], cancel: ['view', 'menu'],
-  menuUp: ['menu'], menuDown: ['menu'], menuLeft: ['menu'], menuRight: ['menu'], tabPrev: ['menu'], tabNext: ['menu'],
+  // M7 3.2: Kontext „Himmelskarte“ – wählen (A/D, Rad, Steuerkreuz ←/→), Ablegen, Schließen, Blatt wechseln (Q/Tab, LB/RB).
+  // Auf der Karte gehört E dem Ablegen (confirm): tabNext verliert dort seine E-Taste (mapContextCodes, Vorrang nach MAP_ORDER)
+  viewPrev: ['view', 'map'], viewNext: ['view', 'map'], viewRelicNext: ['view'], viewRelicPrev: ['view'], viewStoreToggle: ['view'], drop: ['view'],
+  confirm: ['view', 'menu', 'map'], cancel: ['view', 'menu', 'map'],
+  menuUp: ['menu'], menuDown: ['menu'], menuLeft: ['menu'], menuRight: ['menu'], tabPrev: ['menu', 'map'], tabNext: ['menu', 'map'],
 };
 
 /** Fest belegt (9.3: man sperrt sich nie aus) – nicht umbelegbar, aber Konfliktpartner */
@@ -326,4 +328,42 @@ export function buildKeyMap(ov: Overrides): Record<Action, string[]> {
     out[a] = [...effective(ov, 'kb', a), ...DEFAULT_KEYS[a].filter(isTouchCode), ...effective(ov, 'pad', a)];
   }
   return out;
+}
+
+/**
+ * M7 3.2/12: wirksame Codes je Aktion in einem Kontext („Kontexttabelle“). Belegbare Aktionen behalten ihre Codes (Konflikte
+ * verhindert das Belegen); feste Aktionen verlieren Codes, die eine vor ihnen stehende Aktion desselben Kontexts trägt – Reihenfolge:
+ * belegbare Aktionen, dann FIXED_ORDER. So bleibt auf der Karte E bei „Ablegen“ (confirm) und „Blatt weiter“ (tabNext) hat nur Tab/RB.
+ * Aktionen aus „Überall“ zählen in jedem Spielkontext mit (nicht im Menü).
+ */
+const FIXED_ORDER: readonly Action[] = ['pause', 'confirm', 'cancel', 'menuUp', 'menuDown', 'menuLeft', 'menuRight', 'tabPrev', 'tabNext'];
+export function contextTable(ov: Overrides, dev: Device, ctx: BindContext): Map<Action, string[]> {
+  const inCtx = (a: Action) => { const c = contextsOf(dev, a); return !!c && (c.includes(ctx) || (ctx !== 'menu' && ctx !== 'all' && c.includes('all'))); };
+  const out = new Map<Action, string[]>();
+  const taken = new Set<string>();
+  const order = [...ALL_ACTIONS.filter((a) => isBindable(a)), ...FIXED_ORDER];
+  for (const a of order) {
+    if (!inCtx(a)) continue;
+    const codes = effective(ov, dev, a).filter((c) => isBindable(a) || !taken.has(c));
+    for (const c of codes) taken.add(c);
+    out.set(a, codes);
+  }
+  return out;
+}
+/** Doppelt belegte Codes in einem Kontext (nach contextTable) – Erwartung: keine */
+export function contextDoubles(ov: Overrides, dev: Device, ctx: BindContext): { code: string; actions: Action[] }[] {
+  const by = new Map<string, Action[]>();
+  for (const [a, codes] of contextTable(ov, dev, ctx)) for (const c of codes) by.set(c, [...(by.get(c) ?? []), a]);
+  return [...by].filter(([, as]) => as.length > 1).map(([code, actions]) => ({ code, actions }));
+}
+
+/**
+ * M7 3.2: Blatt der Himmelskarte wechseln – −1 / +1 / 0. keys = wirksame Codes je Aktion (Input.keys); tabPrev/tabNext ohne Codes, die
+ * auf der Karte confirm, cancel, viewPrev oder viewNext gehören (E bleibt „Ablegen“, Pad4/Pad5 = LB/RB).
+ */
+export function mapSheetStep(keys: Readonly<Record<Action, readonly string[]>>, pressed: (code: string) => boolean): -1 | 0 | 1 {
+  const owned = (c: string) => keys.confirm.includes(c) || keys.cancel.includes(c) || keys.viewPrev.includes(c) || keys.viewNext.includes(c);
+  if (keys.tabPrev.some((c) => !owned(c) && pressed(c))) return -1;
+  if (keys.tabNext.some((c) => !owned(c) && pressed(c))) return 1;
+  return 0;
 }

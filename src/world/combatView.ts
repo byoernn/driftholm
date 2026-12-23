@@ -173,10 +173,36 @@ export class CombatView {
       ringAt: this.ringPool.filter((r) => r.life > 0).map((r) => ({ x: r.x, y: r.y, z: r.z })) };
   }
 
+  private enemyMat!: THREE.MeshStandardMaterial;
+  private rimOn = -1;
+  private readonly rimColor = new THREE.Color('#5fd8d2');
+  private readonly rimOff = new THREE.Color(0, 0, 0);
+  private artRim: ((c: THREE.Color, k: number) => void) | null = null;
+  private artRimLevel: (() => number) | null = null;
+  /** Debug/Tests: wirksamer Sturm-Glanz der Gegner-Rümpfe (Summe RGB × Stärke) und das Material, das die Rümpfe zeichnet */
+  stormRimInfo() {
+    const e = this.enemyMat.emissive;
+    return { level: this.artRimLevel ? this.artRimLevel() : (e.r + e.g + e.b) * this.enemyMat.emissiveIntensity, material: this.swarmers.material as THREE.Material, hulls: [this.swarmers, this.bombers] as THREE.Object3D[] };
+  }
+  /**
+   * M7 4.4: Lesbarkeit im Sturm – Feind-Rümpfe bekommen ab Stufe 1 einen kalt-türkisen Glanz (storm.enemyRim), damit sie sich
+   * gegen den Schiefer-Nebel abheben. Nur Materialparameter (keine Allokation, kein zusätzlicher Draw Call).
+   */
+  setStormRim(on: boolean) {
+    const v = on ? 1 : 0;
+    if (v === this.rimOn) return;
+    this.rimOn = v;
+    // ?art=neu zeichnet mit eigenem Gegner-Material (Emissive als Knoten) – dort wirkt der Glanz über dessen Uniform
+    if (this.artRim) { this.artRim(this.rimColor, on ? TUNING.storm.enemyRim : 0); return; }
+    this.enemyMat.emissive.copy(on ? this.rimColor : this.rimOff);
+    this.enemyMat.emissiveIntensity = on ? TUNING.storm.enemyRim : 1;
+  }
+
   constructor(scene: THREE.Scene, touch: boolean) {
     const C = TUNING.combat;
     this.maxParticles = touch ? C.maxParticlesTouch : C.maxParticles;
     const std = new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 0.5, metalness: 0.45 });
+    this.enemyMat = std;
     const glow = new THREE.MeshBasicMaterial({ vertexColors: true });
     const glowFlat = new THREE.MeshBasicMaterial({ vertexColors: true });
     const mk = (geo: THREE.BufferGeometry, mat: THREE.Material, n: number) => {
@@ -190,6 +216,8 @@ export class CombatView {
     // M8 ?art=neu: Gegner aus dem Bausatz (gleiche Instanzen, gleiche Leucht-/Trefferlogik, Akzentfarben je Typ)
     const art = artHooks.enemies?.();
     if (art) {
+      this.artRim = art.setStormRim ?? null;
+      this.artRimLevel = art.stormRimLevel ?? null;
       this.cGlow.set(art.accent.swarmer);
       this.cGlowB.set(art.accent.bomber);
       this.cDim.set(art.accent.bomberDim);
@@ -405,7 +433,8 @@ export class CombatView {
     const hitOn = TUNING.enemies.hitFlash - FX.hitFlash;
     let ns = 0, nb = 0;
     for (const e of c.enemies) {
-      if (!e.alive) continue;
+      // M7 8: Teile des Sturmträgers zeichnet carrierView
+      if (!e.alive || e.type === 'carrier') continue;
       if (e.type === 'swarmer') {
         const bank = Math.sin(e.age * 3 + e.id) * 0.25;
         this.place(this.swarmers, ns, e.x, e.y, e.z, e.facingYaw, e.facingPitch, bank);

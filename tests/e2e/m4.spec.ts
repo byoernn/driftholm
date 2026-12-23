@@ -616,7 +616,7 @@ test.describe('M4 Ausbau (Desktop/Gamepad)', () => {
     await adv(page, 60);
     await call(page, 'save');
     const v4 = JSON.parse((await raw())!);
-    expect(v4.version).toBe(5);
+    expect(v4.version).toBe(TUNING.save.version); // M5: 5, M7: 6
     expect(v4.timeReserve).toBeUndefined();
     expect(v4.beltSlots).toBeUndefined();
     await reload(page, Q);

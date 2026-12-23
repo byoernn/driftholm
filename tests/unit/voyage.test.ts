@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { TUNING } from '../../src/config/tuning';
 import { BaseSim } from '../../src/systems/base';
-import { Voyage, departBlock, driveSpeed, estimateLeg, legBetween, legOpen, planKindsValid, planStats, planValid, voyagePlan } from '../../src/systems/voyage';
+import { Voyage, departBlock, driveSpeed, estimateLeg, legBetween, legOpen, planKindsValid, planStats, planValid, voyagePlan, legUnlocked } from '../../src/systems/voyage';
 
 /** M5 Etappe 1: Reise-Modul (Spezifikation M5-reisen.md 4, 5.2, 10, 11). */
 const H = TUNING.physics.fixedStep;
@@ -25,8 +25,9 @@ describe('M5 Reise (Etappe 1)', () => {
     expect(v.node).toBe('A');
     expect(v.visited).toEqual(['A']);
     expect(planValid(v.plan)).toBe(true);
-    for (const e of Object.values(v.plan)) {
-      expect(['wreck', 'trader', 'ambush', 'calm']).toContain(e!.kind);
+    // M7: Sturmgut ('cargo') gibt es nur auf dem Sturmblatt
+    for (const [id, e] of Object.entries(v.plan)) {
+      expect(TUNING.travel.legs.find((l) => l.id === id)!.sheet === 'storm' ? ['trader', 'ambush', 'calm', 'cargo'] : ['wreck', 'trader', 'ambush', 'calm']).toContain(e!.kind);
       expect(e!.at).toBeGreaterThanOrEqual(TUNING.travel.plan.eventAtMin);
       expect(e!.at).toBeLessThanOrEqual(TUNING.travel.plan.eventAtMax);
     }
@@ -42,9 +43,10 @@ describe('M5 Reise (Etappe 1)', () => {
     expect(voyagePlan(1)).not.toEqual(voyagePlan(2));
   });
 
-  it('Teilstücke: D–E (Passage, Mission 3) ab Etappe 3 offen, E–F gesperrt; Netz wie Tabelle 5.1', () => {
+  it('Teilstücke: D–E (Passage, Mission 3) ab Etappe 3 offen, E–F erst nach Sieg M3 (M7 legUnlocked); Netz wie Tabelle 5.1', () => {
     expect(legOpen(legBetween('D', 'E')!)).toBe(true);
-    expect(legOpen(legBetween('E', 'F')!)).toBe(false);
+    expect(legUnlocked(legBetween('E', 'F')!, ['m1', 'm2'])).toBe(false);
+    expect(legUnlocked(legBetween('E', 'F')!, ['m1', 'm2', 'm3'])).toBe(true);
     for (const id of ['A-B', 'A-C', 'B-C', 'B-D', 'C-D']) expect(legOpen(TUNING.travel.legs.find((l) => l.id === id)!)).toBe(true);
     expect(legBetween('A', 'D')).toBeNull();
     expect(legBetween('B', 'A')!.id).toBe('A-B');

@@ -29,7 +29,8 @@ export function createSky(scene: THREE.Scene, shadowMapSize = 2048) {
   sky.renderOrder = -10;
   scene.add(sky);
 
-  scene.fog = new THREE.Fog(horizon.clone().lerp(mid, 0.15), 180, 1300);
+  const fog = new THREE.Fog(horizon.clone().lerp(mid, 0.15), 180, 1300);
+  scene.fog = fog;
 
   // Licht
   const sunDir = new THREE.Vector3(-0.55, 0.42, -0.72).normalize();
@@ -42,7 +43,8 @@ export function createSky(scene: THREE.Scene, shadowMapSize = 2048) {
   sun.shadow.bias = -0.0005;
   sun.shadow.normalBias = 0.04;
   scene.add(sun, sun.target);
-  scene.add(new THREE.HemisphereLight('#bfe0ff', '#d9a878', 1.1));
+  const hemi = new THREE.HemisphereLight('#bfe0ff', '#d9a878', 1.1);
+  scene.add(hemi);
 
   const sunDisc = new THREE.Mesh(new THREE.CircleGeometry(60, 32), new THREE.MeshBasicMaterial({ color: '#fff4d0', fog: false }));
   sunDisc.position.copy(sunDir).multiplyScalar(1500);
@@ -111,8 +113,90 @@ export function createSky(scene: THREE.Scene, shadowMapSize = 2048) {
   let ox = 0, oz = 0, lastX = 0, lastZ = 0;
   const eu = new THREE.Euler();
 
+  // M7 4.4: Sicht je Sturmstufe – Überblendung über storm.blendTime (Nebel, Farbe, Sonne, Himmelskuppel abgedunkelt)
+  const skyMat = sky.material as THREE.MeshBasicMaterial;
+  type Look = { near: number; far: number; r: number; g: number; b: number; sun: number; cool: number };
+  const fog0 = fog.color.clone(), sunColor0 = sun.color.clone();
+  let sun0 = sun.intensity;
+  const coolTint = new THREE.Color('#bcd2ff'), skyStorm = new THREE.Color('#77839a');
+  let hemi0 = hemi.intensity;
+  const hemiSky0 = hemi.color.clone(), hemiGround0 = hemi.groundColor.clone(), hemiGroundStorm = new THREE.Color('#7f8a8e');
+  const lookOf = (lv: number, out: Look): Look => {
+    if (lv <= 0) { out.near = 180; out.far = 1300; out.r = fog0.r; out.g = fog0.g; out.b = fog0.b; out.sun = 1; out.cool = 0; return out; }
+    const F = TUNING.storm.fog[Math.min(3, lv) as 1 | 2 | 3];
+    tmpC.set(F.color);
+    out.near = F.near; out.far = F.far; out.r = tmpC.r; out.g = tmpC.g; out.b = tmpC.b; out.sun = F.sun; out.cool = F.cool;
+    return out;
+  };
+  const tmpC = new THREE.Color();
+  const from: Look = { near: 180, far: 1300, r: 0, g: 0, b: 0, sun: 1, cool: 0 }, to: Look = { ...from }, cur: Look = { ...from };
+  lookOf(0, from); lookOf(0, to); lookOf(0, cur);
+  let target = 0, blend = 1;
+  /** M7 4.5: Aufhellung (Einschlag, Wetterleuchten) – Anteil zusätzliche Helligkeit, vom Spiel je Bild gesetzt */
+  let flash = 0;
+  /** M7 Stufe 3: kurzes Abdunkeln vor einem Einschlag (Lesbarkeit; keine Aufhellung, zählt nicht für V17) */
+  let gloom = 0;
+  const white = new THREE.Color('#e8f0ff');
+
   return {
     sun,
+    /** M7: aktuelle Sicht (Debug state().storm.fog) */
+    fogState: cur,
+    /** M7 4.4: Sturmstufe setzen (Wechsel überblendet in storm.blendTime s Simulationszeit); dt = Simulationszeit dieses Bilds */
+    setStorm(level: number, dt: number) {
+      if (level !== target) {
+        target = level;
+        Object.assign(from, cur);
+        lookOf(level, to);
+        blend = 0;
+      }
+      if (blend >= 1 && level === 0 && cur.near === 180 && flash <= 0 && gloom <= 0) return;
+      blend = Math.min(1, blend + dt / TUNING.storm.blendTime);
+      const k = blend;
+      cur.near = from.near + (to.near - from.near) * k; cur.far = from.far + (to.far - from.far) * k;
+      cur.r = from.r + (to.r - from.r) * k; cur.g = from.g + (to.g - from.g) * k; cur.b = from.b + (to.b - from.b) * k;
+      cur.sun = from.sun + (to.sun - from.sun) * k; cur.cool = from.cool + (to.cool - from.cool) * k;
+      fog.near = cur.near; fog.far = cur.far; fog.color.setRGB(cur.r, cur.g, cur.b);
+      sun.intensity = sun0 * cur.sun;
+      sun.color.copy(sunColor0).lerp(coolTint, cur.cool);
+      // Himmelskuppel: Stufe 0 weiß (unverändert), im Sturm Richtung Schiefer
+      const d = Math.min(1, (1 - cur.sun) / 0.3);
+      skyMat.color.setRGB(1, 1, 1).lerp(skyStorm, d);
+      // Himmelslicht: etwas schwächer und kühler (Wiese/Felsen wirken nicht mehr sonnig)
+      hemi.intensity = hemi0 * (0.55 + 0.45 * cur.sun);
+      hemi.color.copy(hemiSky0).lerp(coolTint, cur.cool);
+      hemi.groundColor.copy(hemiGround0).lerp(hemiGroundStorm, d * 0.7);
+      if (gloom > 0) {
+        // Himmel und Licht ziehen sich kurz zusammen – der folgende Strahl hebt sich klar ab
+        hemi.intensity *= 1 - gloom;
+        sun.intensity *= 1 - gloom * 0.8;
+        skyMat.color.multiplyScalar(1 - gloom);
+        fog.color.multiplyScalar(1 - gloom * 0.7);
+      }
+      if (flash > 0) {
+        // Wolken leuchten von innen: Himmelslicht und Kuppel heller, Nebel etwas lichter (kein Vollbild-Weiß)
+        hemi.intensity *= 1 + flash * 2.2;
+        sun.intensity *= 1 + flash;
+        skyMat.color.lerp(white, Math.min(1, flash * 1.6));
+        fog.color.lerp(white, Math.min(1, flash * 0.8));
+      }
+    },
+    /**
+     * Grundwerte (Sonne, Himmelslicht, Nebelfarbe) neu erfassen – nach tuneArtScene (?art=neu), sonst stellte der erste
+     * Sturm/Blitz die Lichtwerte des alten Stils dauerhaft wieder her. Nur in Ruhe (Stufe 0, ohne Aufhellung) aufrufen.
+     */
+    rebase() {
+      sun0 = sun.intensity; sunColor0.copy(sun.color);
+      hemi0 = hemi.intensity; hemiSky0.copy(hemi.color); hemiGround0.copy(hemi.groundColor);
+      fog0.copy(fog.color);
+      lookOf(0, from); lookOf(0, to); lookOf(0, cur);
+    },
+    /** M7 4.5: Aufhellung 0..1 (bereits durch „Blitze dämpfen“ und den Begrenzer gegangen) */
+    setFlash(f: number) { flash = Math.max(0, f); },
+    /** M7 Stufe 3: Abdunkeln 0..1 vor einem Einschlag (vom Spiel je Bild gesetzt) */
+    setGloom(g: number) { gloom = Math.max(0, Math.min(0.6, g)); },
+    get gloom() { return gloom; },
+    get flash() { return flash; },
     /** Debug/Aufnahmen: Lage und Radius der fernen Inseln */
     farIslands: () => far.map((g) => ({ x: g.position.x, y: g.position.y, z: g.position.z, r: (g.userData.radius as number | undefined) ?? 0 })),
     /** M5 4.3: Verschiebung der vorbeiziehenden Welt (m, Weltachsen); 0,0 = Lage wie bisher */

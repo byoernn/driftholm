@@ -31,7 +31,8 @@ test.describe('M5 Reisen – Etappe 1 (Desktop/Gamepad)', () => {
     let s = await st(page);
     // R1: frischer Stand
     expect(s.voyage).toMatchObject({ seed: 1, node: 'A', visited: ['A'], legsDone: [], trip: null, drive: 'cruise' });
-    expect(Object.values(s.voyage.plan).every((e: S) => ['wreck', 'trader', 'ambush', 'calm'].includes(e.kind) && e.at >= 0.35 && e.at <= 0.65)).toBe(true);
+    // M7: der Plan enthält auch die Sturm-Teilstücke (dort zusätzlich „Sturmgut“ cargo); Wolkenmeer wie M5
+    expect(Object.entries(s.voyage.plan).every(([id, e]: [string, S]) => [...['wreck', 'trader', 'ambush', 'calm'], ...(['E-F', 'F-G', 'E-G'].includes(id) ? ['cargo'] : [])].includes(e.kind) && e.at >= 0.35 && e.at <= 0.65)).toBe(true);
     expect(s.voyage.plan).toEqual(await call(page, 'voyagePlan', 1));
     expect(s.voyage.anchor).toMatchObject({ node: 'A', colliders: true, present: true });
     const nb = await call(page, 'neighborIsland');
@@ -84,8 +85,9 @@ test.describe('M5 Reisen – Etappe 1 (Desktop/Gamepad)', () => {
     expect(s.hud.overlay).toBe('none');
     expect(s.map.open).toBe(true);
     expect(s.map.reachable).toEqual(['B', 'C']);
-    await expect(page.locator('#skymap .sm-node[data-node="F"]')).toHaveClass(/locked/);
-    await expect(page.locator('#skymap .sm-node[data-node="F"]')).toBeVisible();
+    // M7: F liegt auf Blatt 2 – auf dem Wolkenmeer zeigt der Randknoten F das Schloss, bis Mission 3 gewonnen ist
+    await expect(page.locator('#skymap .sm-edge[data-edge="F"][data-sheet="cloud"]')).toHaveClass(/locked/);
+    await expect(page.locator('#skymap .sm-edge[data-edge="F"][data-sheet="cloud"]')).toBeVisible();
     // R4: Tastatur A/D, Gamepad-Steuerkreuz, Klick und mapTap ergeben dieselbe Wahl
     expect(s.map.selected).toBe('B');
     await tap(page, 'KeyD');

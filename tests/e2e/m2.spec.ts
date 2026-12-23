@@ -63,11 +63,12 @@ test.describe('M2 Aufbau (E2E)', () => {
     expect(s.energy.capacity).toBe(100);
     expect(s.belt.slots).toEqual([{ key: 'windmill:crystal', n: 1 }, null, null, null, null]);
     expect(s.belt.selected).toBe(0);
-    // M5: B1/C1 liegen auf den Rastplatz-Inseln (an A verborgen) – sichtbar sind die 6 Relikte von Heimatinsel und Mooszahn
+    // M5: B1/C1 liegen auf den Rastplatz-Inseln (an A verborgen) – sichtbar sind die 6 Relikte von Heimatinsel und Mooszahn; M7: F1 (Funkenriff) und E1 ebenso
     const all = await call(page, 'relics');
     const relics = all.filter((r: S) => !r.hidden);
     expect(relics).toHaveLength(6);
-    expect(all.filter((r: S) => r.hidden).map((r: S) => r.id)).toEqual(['B1', 'C1']);
+    // M7 Stufe 2: E1 (Blitzfänger an der Stillen Bucht) ebenso verborgen
+    expect(all.filter((r: S) => r.hidden).map((r: S) => r.id).sort()).toEqual(['B1', 'C1', 'E1', 'F1']);
     expect(all.every((r: S) => !r.collected)).toBe(true);
     expect(await call(page, 'dropped')).toEqual([]);
     // B53: Energietext und Bilanz

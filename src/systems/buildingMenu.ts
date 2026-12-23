@@ -1,7 +1,7 @@
 import { TUNING, type KniffId } from '../config/tuning';
 import type { BaseSim, SocketSim } from './base';
 import { kniffCost, kniffLevels, kniffName, kniffTime, type Progress } from './progress';
-import { BUILDING_NAMES, buildingStats, fmt, VARIANT_NAMES, type BuildingType, type Variant } from './types';
+import { BUILDING_NAMES, buildingStats, fmt, rodMaxCharges, rodRadius, VARIANT_NAMES, type BuildingType, type Variant } from './types';
 
 /**
  * Gebäudemenü an bestehenden Gebäuden (Spezifikation 5.5) – reine Logik: Zeilen je Zustand, Ausgrauen,
@@ -42,6 +42,7 @@ export function rateText(type: BuildingType, variant: Variant, wind?: number): s
       const H = TUNING.combat.hail;
       return `${H.energyPerBurst} E je Salve · ${H.rangeMin}–${H.rangeMax} m · ${Math.round(st.hp)} HP`;
     }
+    case 'lightningRod': return `Fängt Blitze ${fmt(rodRadius(variant), 0)} m · ${rodMaxCharges(variant)} Ladung${rodMaxCharges(variant) > 1 ? 'en' : ''} · ${Math.round(st.hp)} HP`;
   }
 }
 
@@ -168,11 +169,12 @@ export function workbenchHeader(p: Progress): MenuHeader {
   };
 }
 
-export function heartMenuHeader(hp: number, wave: number, wavesTotal: number): MenuHeader {
+export function heartMenuHeader(hp: number, wave: number, wavesTotal: number, storm = false): MenuHeader {
   const H = TUNING.heart;
   return {
     title: 'Herzstein', variant: '', socket: -1, hp: Math.round(hp), maxHp: H.hp,
-    rate: `Reparatur ${H.repairHpPerSec} HP/s · ${fmt(H.repairCostPerHp, 2)} E je HP`,
+    // M7 4.3: im Sturmgürtel – der Herzstein ist nie Blitzziel
+    rate: `Reparatur ${H.repairHpPerSec} HP/s · ${fmt(H.repairCostPerHp, 2)} E je HP${storm ? ' · leitet Blitze in den Fels' : ''}`,
     progress: null, paused: false, pylon: '', sub: `HP ${Math.round(hp)} / ${H.hp} · Welle ${wave}/${wavesTotal}`,
   };
 }

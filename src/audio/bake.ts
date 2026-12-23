@@ -254,6 +254,36 @@ export const R: Record<string, Recipe> = {
   /** Windspiel (Kristall), A6 */
   chime: r(3, 1.2, 1, 'mus', (k) => glass(k, 0, 1760, 1.15, 0.14)),
 
+  // ---------- M7 Gewitter (gebacken, Budget audio.bake.bakeBudgetM7) ----------
+  /** Blitzeinschlag: scharfer Riss (Hochpass-Knall) + Körper + Glut-Knistern im Ausklang */
+  strike: r(1, 0.6, 2, 'fx', (k, v) => {
+    const q = v ? 0.93 : 1.05;
+    noise(k, 0, 0.03, 'highpass', 5200 * q, 3800 * q, 0.7, 0.75);
+    noise(k, 0.004, 0.22, 'bandpass', 2400 * q, 700, 0.9, 0.45);
+    noise(k, 0.01, 0.5, 'lowpass', 900 * q, 90, 0.8, 0.55);
+    tone(k, 0, 'sine', 120 * q, 40, 0.45, 0.4);
+    crackle(k, 0.05, 0.45, 10 + v * 3, 0.2);
+  }, 0.18),
+  /** Blitzfänger fängt: Glasanschlag (Kristall) + kurzes Knistern + tiefes Brummen */
+  rodCatch: r(1, 0.5, 2, 'fx', (k, v) => {
+    glass(k, 0, v ? 932 : 880, 0.45, 0.12);
+    crackle(k, 0, 0.25, 7, 0.22);
+    tone(k, 0, 'triangle', 73, 70, 0.45, 0.2, 0.02);
+    noise(k, 0, 0.025, 'highpass', 4200, 3000, 0.7, 0.4);
+  }),
+  /** Kettenblitz: helles Zischen mit Glas-Teiltönen (Tonhöhe je Sprung über die Abspielrate) */
+  chain: r(1, 0.4, 1, 'fx', (k) => {
+    noise(k, 0, 0.32, 'bandpass', 5200, 2600, 1.2, 0.4, 0.01);
+    noise(k, 0, 0.02, 'highpass', 6000, 5000, 0.7, 0.35);
+    glass(k, 0.01, 1568, 0.36, 0.07);
+    crackle(k, 0.02, 0.3, 6, 0.15);
+  }),
+  /** Funkenkuppel: aufsteigender Glasschimmer über weichem Rauschen */
+  sparkDome: r(1, 0.4, 1, 'fx', (k) => {
+    for (let i = 0; i < 3; i++) tone(k, i * 0.06, 'sine', 1046 * (1 + 0.26 * i), 1046 * (1 + 0.26 * i) * 1.02, 0.3, 0.06, 0.01);
+    noise(k, 0, 0.38, 'bandpass', 2400, 4800, 1.4, 0.16, 0.08);
+  }),
+
   // ---------- seltene Klänge (live) ----------
   /** Zupf-Probe (Regler Musik) */
   probe: r(1, 0.5, 0, 'mus', (k) => { tone(k, 0, 'triangle', 293.7, 293.7, 0.45, 0.25, 0.003); tone(k, 0, 'sine', 587.3, 587.3, 0.25, 0.08, 0.003); }),
@@ -359,6 +389,56 @@ export const R: Record<string, Recipe> = {
   // ---- Reise, Abschluss ----
   /** Plünderung: aufsteigendes Knistern (Funkenstrom) */
   plunder: r(0, 2.1, 0, 'fx', (k) => { crackle(k, 0, 2, 24, 0.22); noise(k, 0, 2, 'bandpass', 600, 2600, 1.5, 0.12, 0.5); }),
+  /** M7: Donner – Riss (nah) und rollendes Grollen; v = Ferne 0 (nah) … 3 (fern, dumpfer). Live (selten). */
+  thunder: r(2, 2.6, 0, 'fx', (k, v) => {
+    const far = Math.max(0, Math.min(3, v)) / 3;
+    if (far < 0.5) noise(k, 0, 0.12, 'bandpass', 1800, 600, 0.8, 0.4 * (1 - far));
+    noise(k, 0.02, 2.4, 'lowpass', 420 - 220 * far, 60, 0.7, 0.55, 0.12);
+    for (let i = 0; i < 4; i++) noise(k, 0.25 + i * (0.35 + k.r() * 0.25), 0.7, 'lowpass', 260 - 80 * far, 70, 0.8, 0.32 - 0.05 * i, 0.08);
+    tone(k, 0, 'sine', 48, 32, 1.8, 0.3, 0.1);
+  }, 0.25),
+  /** M7: Blitzmal – steigendes Knistern über 2 s (live) */
+  strikeWarn: r(1, 2, 0, 'fx', (k) => {
+    for (let i = 0; i < 4; i++) crackle(k, i * 0.45, 0.45, 3 + i * 3, 0.08 + 0.05 * i);
+    noise(k, 0, 1.95, 'highpass', 1800, 5200, 1, 0.12, 1.6);
+  }),
+  // ---------- M7 Stufe 4: Sturmträger, Glas-Lead (alle live, kein Back-Budget) ----------
+  /** Glas-Lead (Glasharmonika-artig): Sinus-Teiltöne 1 : 2 : 3,01 mit langsamem Anschwellen, A4 wie die Flöte */
+  glassLead: r(3, 1.6, 0, 'mus', (k) => {
+    const sw = TUNING.music.glassSwell;
+    tone(k, 0, 'sine', 440, 440, 1.55, 0.42, sw);
+    tone(k, 0, 'sine', 441.2, 441.2, 1.4, 0.2, sw * 1.4);
+    tone(k, 0, 'sine', 880, 880, 1.0, 0.12, sw);
+    tone(k, 0, 'sine', 440 * 3.01, 440 * 3.01, 0.7, 0.05, sw);
+  }),
+  /** Sturmträger-Dröhnen: tiefer Puls mit Ringmodulation (Familie Feind, kalte Schwebung) */
+  carrierHum: r(2, 1.3, 0, 'fx', (k) => {
+    const c = k.c, t = k.t, o = c.createOscillator(), m = c.createOscillator(), rg = c.createGain(), g = c.createGain();
+    o.type = 'triangle'; o.frequency.value = 46 * k.p; m.frequency.value = 7.3; rg.gain.value = 0;
+    m.connect(rg.gain); o.connect(rg).connect(g).connect(k.o);
+    g.gain.setValueAtTime(0.0001, t); g.gain.linearRampToValueAtTime(0.5, t + 0.25); g.gain.exponentialRampToValueAtTime(0.0008, t + 1.25);
+    o.start(t); m.start(t); o.stop(t + 1.3); m.stop(t + 1.3);
+    tone(k, 0, 'sine', 92.6, 92, 1.1, 0.12, 0.2);
+  }),
+  /** Ankunfts-Ruf: eigenes zweitöniges Signal (Sägezahn durch Formantfilter, fallend) – nicht das Räuber-Horn */
+  carrierCall: r(0, 1.9, 0, 'fx', (k) => {
+    saw(k, 0, 233, 220, 700, 5, 0.32, 0.12, 0.8);
+    saw(k, 0, 233, 220, 1150, 7, 0.16, 0.12, 0.8);
+    saw(k, 0.85, 175, 147, 650, 5, 0.34, 0.1, 1.0);
+    saw(k, 0.85, 175, 147, 1050, 7, 0.17, 0.1, 1.0);
+  }, 0.3),
+  /** Luke öffnet: Messing-Klack + Kettenrasseln */
+  hatchOpen: r(2, 0.9, 0, 'fx', (k) => {
+    brass(k, 0, 1900, 0.5); brass(k, 0.05, 1400, 0.35);
+    for (let i = 0; i < 9; i++) noise(k, 0.12 + i * 0.07 + k.r() * 0.02, 0.025, 'bandpass', 3800 + 400 * k.r(), 3000, 6, 0.18);
+  }),
+  /** Segelwerk fällt (v 0) / Absturz (v 1): schwere Feind-Explosion + Segelflattern */
+  podDown: r(2, 2.2, 0, 'fx', (k, v) => {
+    noise(k, 0, 0.9 + v * 0.8, 'lowpass', 1600, 90, 0.7, 0.8);
+    tone(k, 0, 'sine', 62, 30, 1.2 + v * 0.6, 0.6, 0.01);
+    for (let i = 0; i < 4; i++) for (const m of [1, 1.41]) tone(k, 0.04 + i * 0.05, 'sine', 480 * m, 300 * m, 0.5, 0.04, 0.003);
+    for (let i = 0; i < 10; i++) noise(k, 0.35 + i * 0.11, 0.06, 'bandpass', 900 + 200 * k.r(), 500, 2, 0.12 * (1 - i / 10));
+  }, 0.2),
   /** Baubeginn: Holz setzt auf */
   buildStart: r(1, 0.3, 0, 'fx', (k) => { wood(k, 0, 180, 0.14, 0.4); wood(k, 0.07, 230, 0.08, 0.2); }),
 };

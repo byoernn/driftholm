@@ -325,8 +325,8 @@ test.describe('QA M5 – Fortschritts-Sicherheit (Neuladen in jeder Phase)', () 
       const socks = (await call(page, 'sockets')).map((q: S) => `${q.state}:${q.type}:${q.variant}`);
       const relics = await call(page, 'relics');
       log(`QA5-4 ${key}`, { phase: s.mission.phase, id: s.mission.id, voyage: { node: s.voyage.node, visited: s.voyage.visited, legs: s.voyage.legsDone }, ver: saved.version, ms: saved.missionStart?.voyage?.node, cp: saved.checkpoint?.voyage?.node, inv: s.inventory, job: s.progress.job });
-      // resaved als v5 (verschachtelt)
-      expect(saved.version).toBe(5);
+      // resaved als aktuelle Version (verschachtelt; M5: 5, M7: 6)
+      expect(saved.version).toBe(TUNING.save.version);
       expect(saved.voyage.node).toBe(raw.missionId === 'm2' ? 'D' : 'A');
       if (raw.missionStart) expect(saved.missionStart.voyage.node).toBe('D');
       if (raw.checkpoint) expect(saved.checkpoint.voyage.node).toBe('D');

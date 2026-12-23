@@ -1,9 +1,10 @@
 import { TUNING, type KniffId, type MissionId, type WaveDef, type WaveReward } from '../config/tuning';
 import { DEG } from '../core/math';
-import type { BaseSim, MissionData, MissionPhase, SideWave } from './base';
+import type { BaseSim, LanternData, MissionData, MissionPhase, SideWave } from './base';
 import { parseRelicKey, type RelicKey } from './types';
 import type { CombatSim } from './combat';
 import type { EnemyType } from './enemies';
+import { Carrier, type CarrierEvent } from './carrier';
 
 /**
  * Mission „Erste Wacht“ (M3 4): Phasen calm → warning → attack → … → won bzw. lost, Wellen-Gruppen mit Zeitversatz,
@@ -23,7 +24,14 @@ export type MissionEvent =
   /** M5 9.2: Passage – Tor erreicht (Insel hält); skipped = entfallene Wellen (1-basiert) */
   | { kind: 'gate'; skipped: readonly number[]; /** Stufe und Räuber der Torwache (gateGrow) */ grown: number; size: number }
   /** Leitentscheidung „Verfolger holen auf“: die Torwache ist um eine Stufe gewachsen (vor dem Tor) */
-  | { kind: 'gateGrow'; grown: number; size: number };
+  | { kind: 'gateGrow'; grown: number; size: number }
+  /** M7 7.2: Funke in der Sturmlaterne (auto = Selbst-Funke am Wellenende, sonst Ladung eines Masts), Laterne voll */
+  | { kind: 'spark'; sparks: number; auto: boolean; socket: number }
+  | { kind: 'lanternFull' }
+  /** Kap. 26.1 Nachtrag: Energiebilanz reicht absehbar nicht für die Schlusswelle (Hinweis, nennt keine Lösung) */
+  | { kind: 'energyHint' }
+  /** M7 8: Ereignis des Sturmträgers (Auftauchen, Phase 3, Teile, Luke, Teppich, Blitzruf, Absturz) */
+  | { kind: 'carrier'; e: CarrierEvent };
 
 interface PendingSpawn { t: number; type: EnemyType; x: number; y: number; z: number; lateral: number; yaw: number; group: number }
 
@@ -76,15 +84,93 @@ export function passageGateWave(time: number): WaveDef {
   };
 }
 
+/** M7 7: Gewitterwacht – Mission mit Laterne (Funken, Selbst-Funke, Schlusswelle, Wiederholwelle) */
+export const isLanternMission = (id: string) => id === 'm4';
+
+let m4Cache: WaveDef[] = [];
+let m4Key = '';
+/**
+ * M7 7.4: Wellenliste der Gewitterwacht – W1–W5, danach Wiederholwellen (W5 mit Härte repeat.hpMul + repeatHpStep je weiterer)
+ * bis Welle lanternNeed (mit autoSpark ≥ 1 ist die Laterne spätestens dann voll), zuletzt die Schlusswelle (nur über den Index am
+ * Listenende erreichbar; sonst liefert Mission.def sie über lantern.final). Gecacht (keine Allokation je Bild).
+ */
+export function lanternWaves(): readonly WaveDef[] {
+  const M = TUNING.missions.m4;
+  const key = `${M.lanternNeed}|${M.autoSpark}|${M.repeatHpStep}|${M.repeat.hpMul}|${M.list.length}`;
+  if (key === m4Key) return m4Cache;
+  const n = Math.max(M.list.length, Math.ceil(M.lanternNeed / Math.max(1e-9, M.autoSpark)));
+  const out: WaveDef[] = [];
+  for (let i = 0; i < n; i++) {
+    if (i < M.list.length) out.push(M.list[i]);
+    else out.push({ ...M.repeat, hpMul: (M.repeat.hpMul ?? 1) + (i - M.list.length) * M.repeatHpStep });
+  }
+  out.push(M.final);
+  m4Cache = out; m4Key = key;
+  return out;
+}
+
+let finalCache: WaveDef | null = null;
+let finalKey = '';
+/**
+ * Lead-Entscheidung Kap. 26 (b): Schlusswelle der Gewitterwacht nach `waves` überstandenen Wellen – ab finalGrow.from je Welle
+ * bomberPer Schwärmer werden zu Bombern (reihum über die Gruppen, Gesamtzahl bleibt 24), Härte + hpPer, Belohnung + energyPer E
+ * (höchstens max Stufen). Gecacht je Stand (keine Allokation je Bild).
+ */
+export function lanternFinal(waves: number): WaveDef {
+  const M = TUNING.missions.m4, G = M.finalGrow, F = M.final;
+  const k = Math.max(0, Math.min(G.max, waves - G.from));
+  const key = `${k}|${G.bomberPer}|${G.hpPer}|${G.energyPer}|${F.hpMul}|${F.groups.length}`;
+  if (finalCache && key === finalKey) return finalCache;
+  const groups = F.groups.map((g) => ({ ...g }));
+  let left = k * G.bomberPer;
+  for (let guard = 0; left > 0 && guard < 1000; guard++) {
+    const g = groups[guard % groups.length];
+    if (g.swarmers > 0) { g.swarmers--; g.bombers++; left--; }
+    else if (groups.every((x) => x.swarmers === 0)) break;
+  }
+  const rewards = k > 0 && G.energyPer > 0 ? [...F.rewards, { kind: 'energy' as const, amount: G.energyPer * k }] : F.rewards;
+  finalCache = { ...F, groups, hpMul: (F.hpMul ?? 1) + G.hpPer * k, rewards };
+  finalKey = key;
+  return finalCache;
+}
+
+/** M7 8: Mission mit Sturmträger (Welle 2 = Sturmträger + Begleitung) */
+export const isCarrierMission = (id: string) => id === 'm5';
+/** Index der Sturmträger-Welle (0-basiert) */
+export const CARRIER_WAVE = 1;
+
 /** M4 8: Wellenliste einer Mission */
 export function missionWaves(id: string): readonly WaveDef[] {
-  return id === 'm2' ? TUNING.missions.m2.list : id === 'm3' ? PASSAGE_WAVES : WAVES;
+  return id === 'm2' ? TUNING.missions.m2.list : id === 'm3' ? PASSAGE_WAVES : id === 'm4' ? lanternWaves() : id === 'm5' ? TUNING.missions.m5.list : WAVES;
+}
+
+/** M7 7.2: frische Laterne (0 Funken) */
+export const freshLantern = (): LanternData => ({ sparks: 0, auto: 0, finalDue: false, final: false });
+
+/**
+ * Kap. 26.1 Nachtrag (V6): Energie-Prognose für die Schlusswelle der Gewitterwacht – Kapazität des Speichers + Erzeugung ×
+ * energyHint.horizon s (E). Kapazität statt Füllstand: Bis zur Schlusswelle kann der Speicher volllaufen, die Bilanz nicht.
+ */
+export function finalEnergyForecast(sim: Pick<BaseSim, 'capacity' | 'productionRate'>): number {
+  return sim.capacity + sim.productionRate() * TUNING.missions.m4.energyHint.horizon;
+}
+/**
+ * Prüfzeitraum des Energie-Hinweises: Gewitterwacht läuft, Laterne hat ≥ energyHint.from Funken (oder ist voll), und die
+ * Schlusswelle hat noch nicht angegriffen.
+ */
+export function energyHintWindow(d: MissionData): boolean {
+  const L = d.lantern;
+  if (!L || !isLanternMission(d.id) || d.side || d.phase === 'won' || d.phase === 'lost') return false;
+  if (L.final) return d.phase !== 'attack';
+  return L.finalDue || L.sparks >= TUNING.missions.m4.energyHint.from;
 }
 
 /** Ruhezeit vor der ersten bzw. zwischen den Wellen einer Mission (s); Passage: bis zur ersten Vorwarnung (danach nach Fahrzeit) */
 export function missionCalm(id: string, wavesDone: number): number {
   if (id === 'm3') { const M = TUNING.missions.m3; return Math.max(0, (M.list[0].at ?? 0) - M.warningTime); }
-  const c = id === 'm2' ? TUNING.missions.m2 : TUNING.waves;
+  // M7 8.3: Sturmträger carrierDelay s nach dem Ende der Vorhut (Ruhe + Vorwarnung)
+  if (id === 'm5') return wavesDone === 0 ? TUNING.missions.m5.calmFirst * TUNING.mission.difficulty.calmMul : Math.max(0, TUNING.missions.m5.carrierDelay - TUNING.waves.warningTime);
+  const c = id === 'm2' ? TUNING.missions.m2 : id === 'm4' ? TUNING.missions.m4 : TUNING.waves;
   return (wavesDone === 0 ? c.calmFirst : c.calmBetween) * TUNING.mission.difficulty.calmMul;
 }
 /** Vorwarnung und Angriffs-Höchstdauer einer Mission (s) */
@@ -113,7 +199,7 @@ export function ambushWave(side: Pick<SideWave, 'dirOffset' | 'reward' | 'hpMul'
 }
 
 export function missionName(id: string): string {
-  return id === 'm2' ? TUNING.missions.m2.name : id === 'm3' ? TUNING.missions.m3.name : TUNING.missions.m1.name;
+  return id === 'm2' ? TUNING.missions.m2.name : id === 'm3' ? TUNING.missions.m3.name : id === 'm4' ? TUNING.missions.m4.name : id === 'm5' ? TUNING.missions.m5.name : TUNING.missions.m1.name;
 }
 
 /** Nächste Mission in der Folge oder null */
@@ -130,8 +216,56 @@ export class Mission {
   attackTime = 0;
   pending: PendingSpawn[] = [];
   events: MissionEvent[] = [];
+  /** M7 8: Sturmträger (läuft im Angriff der Sturmträger-Welle) */
+  readonly carrier: Carrier;
 
-  constructor(private sim: BaseSim, private combat: CombatSim) {}
+  constructor(private sim: BaseSim, private combat: CombatSim) {
+    this.carrier = new Carrier(sim, combat);
+    // M7 7.2: Ladungen bei Vorrang Wartung werden in Mission 4 zu Funken der Sturmlaterne
+    combat.sparkSink = { accepts: () => this.lanternOpen, add: (socket) => this.addSpark(socket) };
+  }
+
+  /** M7 7: Laterne der laufenden Mission (nur Gewitterwacht) */
+  get lantern(): LanternData | null { return isLanternMission(this.sim.mission.id) ? this.sim.mission.lantern ?? null : null; }
+  /** Laterne nimmt Funken an: Gewitterwacht läuft (nicht gewonnen/verloren), Laterne nicht voll, keine Nebenwelle */
+  get lanternOpen(): boolean {
+    const L = this.lantern, d = this.sim.mission;
+    return !!L && !d.side && d.phase !== 'won' && d.phase !== 'lost' && !L.final && L.sparks < TUNING.missions.m4.lanternNeed;
+  }
+  /**
+   * M7 7.2: Funke in die Laterne (Ladung eines Masts bei Vorrang Wartung; socket −1 = Selbst-Funke). Laterne voll ⇒ finalDue: die
+   * Schlusswelle folgt nach der laufenden Welle (finalDelay s Ruhe) bzw. nach der laufenden Ruhe. false = nicht angenommen.
+   */
+  addSpark(socket = -1, auto = false): boolean {
+    if (!this.lanternOpen) return false;
+    const L = this.lantern!, M = TUNING.missions.m4;
+    L.sparks = Math.min(M.lanternNeed, L.sparks + (auto ? M.autoSpark : 1));
+    if (auto) L.auto++;
+    this.events.push({ kind: 'spark', sparks: L.sparks, auto, socket });
+    if (L.sparks >= M.lanternNeed && !L.finalDue) { L.finalDue = true; this.events.push({ kind: 'lanternFull' }); }
+    return true;
+  }
+  /** Debug setLantern(n): Funken setzen (0…lanternNeed); voll ⇒ finalDue */
+  setLantern(n: number) {
+    const L = this.lantern;
+    if (!L || L.final) return;
+    const M = TUNING.missions.m4;
+    L.sparks = Math.max(0, Math.min(M.lanternNeed, Math.floor(n)));
+    L.finalDue = L.sparks >= M.lanternNeed;
+  }
+
+  /**
+   * Kap. 26.1 Nachtrag: Energie-Hinweis aktiv (Laufzeit, nicht gespeichert). Steigt die Prognose über need × (1 + hysteresis) oder
+   * endet der Prüfzeitraum, erlischt er; das Ereignis 'energyHint' kommt bei jedem neuen Aufleuchten.
+   */
+  energyHint = false;
+  private updateEnergyHint() {
+    const H = TUNING.missions.m4.energyHint;
+    if (!energyHintWindow(this.sim.mission)) { this.energyHint = false; return; }
+    const f = finalEnergyForecast(this.sim);
+    if (!this.energyHint && f < H.need) { this.energyHint = true; this.events.push({ kind: 'energyHint' }); }
+    else if (this.energyHint && f > H.need * (1 + H.hysteresis)) this.energyHint = false;
+  }
 
   get data() { return this.sim.mission; }
   /** M5 8: Nebenwelle (Hinterhalt) läuft */
@@ -144,6 +278,8 @@ export class Mission {
   /** Definition der Welle i (0-basiert); Passage: die Torwelle wächst mit der Fahrzeit am Tor (gateGrow) */
   def(i: number): WaveDef | undefined {
     const d = this.sim.mission, w = this.waves;
+    // M7 7.3: Schlusswelle der Gewitterwacht (nach dem Füllen der Laterne, unabhängig von der Wellenzahl)
+    if (d.lantern?.final && isLanternMission(d.id)) return lanternFinal(d.wavesDone);
     if (d.passage && isPassageMission(d.id) && i === w.length - 1) {
       const t = d.passage.gateT ?? d.passage.time;
       if (!this.gateWave || this.gateWaveT !== t) { this.gateWave = passageGateWave(t); this.gateWaveT = t; }
@@ -180,7 +316,7 @@ export class Mission {
    * Basis melden (je Schritt vor endStep).
    */
   reportThreat() {
-    const ph = this.phase, E = TUNING.enemies, mul = TUNING.mission.difficulty.enemyHp;
+    const ph = this.phase, E = TUNING.enemies, mul = TUNING.mission.difficulty.enemyHp, d0 = this.sim.mission;
     let all = 0, near = 0;
     if (ph === 'warning') {
       const w = this.waveDef();
@@ -193,6 +329,8 @@ export class Mission {
       for (const p of this.pending) all += E[p.type].hp * mul * hm;
     }
     this.sim.reportThreat(all, near);
+    const wd = this.waveDef();
+    this.sim.waveHardness = d0.side?.hpMul ?? wd?.strikeMul ?? wd?.hpMul ?? 1;
   }
 
   /** Frische Mission (Welle 0, calm 150 s). */
@@ -202,6 +340,9 @@ export class Mission {
     d.stats = { kills: 0, escaped: 0, lost: 0, time: 0 };
     d.side = null;
     d.passage = isPassageMission(d.id) ? { time: 0, lastEnd: -1, skipped: [] } : null;
+    d.lantern = isLanternMission(d.id) ? freshLantern() : null;
+    d.carrier = null;
+    this.energyHint = false;
     this.clearRun();
   }
 
@@ -214,7 +355,15 @@ export class Mission {
     this.paused = false;
   }
 
-  private clearRun() { this.attackTime = 0; this.pending = []; }
+  private clearRun() { this.attackTime = 0; this.pending = []; this.carrier.reset(); }
+  /** M7 9: Kampfzeit gegen den Sturmträger (s, Auftauchen bis Absturz) – Epilog-Statistik */
+  carrierTime = 0;
+
+  /** Läuft gerade die Sturmträger-Welle (Vorwarnung/Angriff/Niederlage)? */
+  get carrierWave(): boolean {
+    const d = this.sim.mission;
+    return isCarrierMission(d.id) && !d.side && d.wavesDone === CARRIER_WAVE && (d.phase === 'warning' || d.phase === 'attack' || d.phase === 'lost');
+  }
 
   /**
    * M5 8.1: Hinterhalt als Nebenwelle beginnen (Vorwarnung warningTime s, dann Angriff). Missionsdaten (wavesDone, Statistik,
@@ -282,6 +431,8 @@ export class Mission {
     const d = this.sim.mission;
     d.wavesDone = Math.max(0, Math.min(this.waves.length - 1, n - 1));
     d.side = null;
+    // M7 7.3: Laterne voll ⇒ diese Welle ist die Schlusswelle
+    if (d.lantern && isLanternMission(d.id) && d.lantern.finalDue) { d.lantern.finalDue = false; d.lantern.final = true; }
     d.phase = 'warning';
     d.timer = missionWarning(d.id);
     this.clearRun();
@@ -296,8 +447,17 @@ export class Mission {
     d.phase = 'attack';
     d.timer = missionTimeout(d.id);
     this.clearRun();
-    this.pending = this.buildSpawns(this.def(d.wavesDone)!);
+    const w = this.def(d.wavesDone)!;
+    this.pending = this.buildSpawns(w);
+    if (this.carrierWave) {
+      // M7 8.3: Sturmträger taucht auf (frisch bzw. mit dem Stand des Phase-3-Checkpoints)
+      d.timer = 0;
+      this.carrierTime = 0;
+      this.carrier.begin(d.carrier ?? null, TUNING.missions.m5.hpMul, d.wavesDone + 1, w.hpMul ?? 1, this.sim.voyage.seed);
+    }
     this.events.push({ kind: 'attack', wave: d.wavesDone + 1 });
+    for (const e of this.carrier.events) this.events.push({ kind: 'carrier', e });
+    this.carrier.events.length = 0;
   }
 
   /** Debug startWave(n, opts): springt zur Vorwarnung (bzw. direkt zum Angriff) der Welle n. */
@@ -386,6 +546,7 @@ export class Mission {
     const d = this.sim.mission;
     if (d.phase !== 'lost' && d.phase !== 'won') d.stats.time += h;
     if (this.paused) return;
+    if (d.lantern) this.updateEnergyHint();
     const pass = d.passage && isPassageMission(d.id) ? d.passage : null;
     // Fahrzeit läuft nur unterwegs (Stand „angelegt an D“ aus missionStart wartet auf das Ablegen)
     if (pass && d.phase !== 'won' && this.sim.voyage.trip) {
@@ -408,6 +569,7 @@ export class Mission {
         break;
       case 'attack': {
         this.attackTime += h;
+        if (this.carrierWave) { this.stepCarrierWave(h); break; }
         const tmo = missionTimeout(d.id);
         d.timer = Math.max(0, tmo - this.attackTime);
         const wave = d.wavesDone + 1;
@@ -466,6 +628,36 @@ export class Mission {
     if (d.timer <= 1e-9) this.startWarning(d.wavesDone + 1);
   }
 
+  /**
+   * M7 8.3: Angriff der Sturmträger-Welle – ohne Zeitgrenze. Begleitung erscheint nach Plan, der Sturmträger fliegt; Phase 3
+   * speichert seinen Stand (Checkpoint). Nach dem Absturz drehen übrige Räuber ab; die Welle endet, wenn der Sturmträger in den
+   * Wolken verschwunden ist und keine Bomben/Bolzen mehr fliegen.
+   */
+  private stepCarrierWave(h: number) {
+    if (this.carrier.alive) this.carrierTime += h;
+    const d = this.sim.mission, wave = d.wavesDone + 1, c = this.carrier;
+    const hpMul = this.def(d.wavesDone)?.hpMul;
+    while (this.pending.length > 0 && this.pending[0].t <= this.attackTime + 1e-9) {
+      const p = this.pending[0];
+      const id = this.combat.spawn(p.type, p.x, p.y, p.z, { wave, lateral: p.lateral, yaw: p.yaw, hpMul });
+      if (id < 0) break;
+      this.pending.shift();
+      this.events.push({ kind: 'spawn', wave, type: p.type, id, group: p.group });
+    }
+    c.step(h);
+    for (const e of c.events) {
+      if (e.kind === 'carrierPhase') d.carrier = c.data();
+      else if (e.kind === 'carrierDown') { this.pending = []; this.countEscaped(this.combat.allLeave()); }
+      this.events.push({ kind: 'carrier', e });
+    }
+    c.events.length = 0;
+    d.timer = 0;
+    if (c.state === 'gone' && this.pending.length === 0 && this.combat.projectiles(wave) === 0 && (this.combat.count(wave, false) === 0 || this.allLeaving(wave))) {
+      if (this.combat.count(wave, false) > 0) this.countEscaped(this.combat.allLeave());
+      this.endWave(false);
+    }
+  }
+
   /** Alle lebenden, noch nicht gezählten Räuber der Welle fliegen ab (state 'leave') */
   private allLeaving(wave: number): boolean {
     for (const e of this.combat.enemies) if (e.alive && e.wave === wave && !e.countedOut && e.state !== 'leave') return false;
@@ -474,7 +666,7 @@ export class Mission {
 
   private win() {
     const d = this.sim.mission;
-    d.phase = 'won'; d.timer = 0;
+    d.phase = 'won'; d.timer = 0; d.carrier = null;
     if (!this.sim.missionsWon.includes(d.id)) this.sim.missionsWon.push(d.id);
     this.events.push({ kind: 'won' });
   }
@@ -518,6 +710,15 @@ export class Mission {
     d.wavesDone = wave;
     this.clearRun();
     this.events.push({ kind: 'waveEnd', wave, rewards, timeout, learned });
+    const L = isLanternMission(d.id) ? d.lantern : null;
+    if (L) {
+      // M7 7.3: Schlusswelle überstanden ⇒ Sieg; sonst Selbst-Funke, Ruhe (Laterne voll ⇒ finalDelay s, dann Schlusswelle)
+      if (L.final) { this.win(); return; }
+      this.addSpark(-1, true);
+      d.phase = 'calm';
+      d.timer = L.finalDue ? TUNING.missions.m4.finalDelay : this.calmTime(d.wavesDone);
+      return;
+    }
     const pass = d.passage && isPassageMission(d.id) ? d.passage : null;
     if (pass) {
       // M5 9.2: Passage – Ruhe-Stück bis zur nächsten Welle (nach Fahrzeit); nach der Torwelle fährt die Insel die letzten Meter

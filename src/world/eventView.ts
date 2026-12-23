@@ -4,7 +4,7 @@ import { TUNING } from '../config/tuning';
 import { createIsland, type IslandData } from './island';
 import { COLORS } from './buildingModels';
 import { neighborPlacement } from '../systems/geometry';
-import type { WreckState } from '../systems/travelEvents';
+import type { CargoState, WreckState } from '../systems/travelEvents';
 
 const DEG = Math.PI / 180;
 
@@ -37,6 +37,8 @@ export class EventView {
   private raftCollider: RAPIER_NS.Collider | null = null;
   private lanterns: THREE.Mesh[] = [];
   private readonly tv = { x: 0, y: 0, z: 0 };
+  /** M7 6: Sturmgut-Bündel (verschnürte Last unter einer Sturmplane), Lichtsäulen, Seile */
+  private cargo: { g: THREE.Group; canopy: THREE.Object3D; beam: THREE.Mesh; rope: THREE.Line }[] = [];
 
   constructor(private scene: THREE.Scene, private world: RAPIER_NS.World, private RAPIER: typeof RAPIER_NS, private homeEdge: (a: number) => number, homeGround: (x: number, z: number) => number) {
     const beam = new THREE.CylinderGeometry(0.25, 0.4, 60, 10, 1, true);
@@ -71,6 +73,53 @@ export class EventView {
       rope.frustumCulled = false;
       scene.add(rope);
       this.ropes.push(rope);
+    }
+    // M7 6: Sturmgut – Ballen in geteerter Plane, Messing-Ring zum Einhaken, darüber eine geflickte Sturmplane als Lastschirm
+    const tarp = new THREE.MeshStandardMaterial({ color: '#5d6a73', flatShading: true, roughness: 0.95 });
+    const patch = new THREE.MeshStandardMaterial({ color: COLORS.patch, flatShading: true, side: THREE.DoubleSide, roughness: 0.95 });
+    const sail = new THREE.MeshStandardMaterial({ color: '#c9c0a6', flatShading: true, side: THREE.DoubleSide, roughness: 0.95 });
+    const ropeMat = new THREE.MeshBasicMaterial({ color: COLORS.rope });
+    const brassM = new THREE.MeshStandardMaterial({ color: COLORS.brass, metalness: 0.6, roughness: 0.4 });
+    for (let i = 0; i < TUNING.travel.cargo.count; i++) {
+      const g = new THREE.Group();
+      const bale = new THREE.Mesh(new THREE.DodecahedronGeometry(0.62, 0), tarp);
+      bale.scale.set(1.15, 0.8, 0.95);
+      g.add(bale);
+      for (const z of [-0.25, 0.25]) {
+        const lash = new THREE.Mesh(new THREE.TorusGeometry(0.6, 0.035, 3, 10), ropeMat);
+        lash.scale.set(1.15, 0.85, 1); lash.position.z = z;
+        g.add(lash);
+      }
+      const ring = new THREE.Mesh(new THREE.TorusGeometry(0.16, 0.035, 4, 8), brassM);
+      ring.position.y = 0.6;
+      g.add(ring);
+      const canopy = new THREE.Group();
+      const shell = new THREE.Mesh(new THREE.SphereGeometry(1.5, 8, 4, 0, Math.PI * 2, 0, Math.PI * 0.42), sail);
+      shell.scale.y = 0.75;
+      canopy.add(shell);
+      const p = new THREE.Mesh(new THREE.SphereGeometry(1.52, 4, 3, 0.4, 1.1, 0.15, 0.9), patch);
+      p.scale.y = 0.75;
+      canopy.add(p);
+      canopy.position.y = 2.2;
+      g.add(canopy);
+      for (let k = 0; k < 6; k++) {
+        const a = (k / 6) * Math.PI * 2;
+        const line = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, 1.9, 3), ropeMat);
+        line.position.set(Math.cos(a) * 0.65, 1.55, Math.sin(a) * 0.65);
+        line.rotation.z = Math.cos(a) * 0.55; line.rotation.x = -Math.sin(a) * 0.55;
+        g.add(line);
+      }
+      const b = new THREE.Mesh(beam, this.beamMat);
+      b.position.y = -30;
+      b.renderOrder = 6;
+      g.add(b);
+      g.visible = false;
+      scene.add(g);
+      const rope = new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3(0, -1, 0)]), new THREE.LineBasicMaterial({ color: COLORS.rope }));
+      rope.visible = false;
+      rope.frustumCulled = false;
+      scene.add(rope);
+      this.cargo.push({ g, canopy, beam: b, rope });
     }
     // Krämerfloß
     const T = TUNING.travel.trader;
@@ -300,6 +349,34 @@ export class EventView {
           pa.setXYZ(1, q.x, q.y + 0.9, q.z);
           pa.needsUpdate = true;
         }
+      }
+    }
+  }
+
+  /** M7 6: Sturmgut-Bündel aus dem Zustand (je Bild); Lichtsäule bis beamRange m um die Kamera, Plane flattert */
+  syncCargo(c: CargoState | null, time: number, gx: number, gy: number, gz: number, cam: THREE.Vector3) {
+    const C = TUNING.travel.cargo;
+    for (let i = 0; i < this.cargo.length; i++) {
+      const v = this.cargo[i];
+      if (!c || i >= c.parts.length) { v.g.visible = false; v.rope.visible = false; continue; }
+      const id = c.parts[i].id, q = c.pos[i];
+      const hooked = c.hooked.includes(id);
+      const show = hooked || (!c.taken.includes(id) && !c.gone.includes(id));
+      v.g.visible = show;
+      v.rope.visible = show && hooked;
+      if (!show) continue;
+      v.g.position.set(q.x, q.y - 0.4, q.z);
+      v.g.rotation.y = time * 0.15 + i * 2;
+      v.g.rotation.z = Math.sin(time * 0.9 + i) * 0.12;
+      // Plane flattert (eigener Rhythmus je Bündel)
+      const f = Math.sin(time * 5.3 + i * 1.7);
+      v.canopy.scale.set(1 + 0.05 * f, 1 - 0.07 * f, 1 + 0.04 * Math.sin(time * 4.1 + i));
+      v.beam.visible = !hooked && !c.returning(i) && Math.hypot(q.x - cam.x, q.z - cam.z) <= C.beamRange;
+      if (v.rope.visible) {
+        const pa = v.rope.geometry.attributes.position as THREE.BufferAttribute;
+        pa.setXYZ(0, gx, gy - 0.3, gz);
+        pa.setXYZ(1, q.x, q.y + 0.4, q.z);
+        pa.needsUpdate = true;
       }
     }
   }

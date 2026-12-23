@@ -1,11 +1,13 @@
+import type { CarrierData } from './carrier';
 import { TUNING, type DriveStage, type EnergyCircle, type KniffId } from '../config/tuning';
 import { windAt } from './wind';
 import { Belt } from './belt';
 import { socketBlocked } from './geometry';
 import { Progress, kniffCost, kniffTime, recordFindIn } from './progress';
 import { Vault } from './vault';
-import { Voyage } from './voyage';
-import { allowedOnSocket, atMaxCount, buildingStats, relicKey, typeCount, type BuildingType, type RelicKey, type Variant } from './types';
+import { Voyage, legDef, voyageRegion } from './voyage';
+import { Storm, stormWind, type StormContext } from './storm';
+import { allowedOnSocket, atMaxCount, buildingStats, relicKey, rodMaxCharges, typeCount, type BuildingType, type RelicKey, type Variant } from './types';
 
 /**
  * Aufbau-Simulation (M2): Sockel, Bauzustände, Energie, Gürtel, abgelegte Relikte, Reparatur, Relikt-Rückkehr.
@@ -48,6 +50,8 @@ export interface SocketSim {
   /** M3.1 Kuppel: Versorgungsgrad 0..1 (geglättet), Hochfahren 0..1 */
   supply: number;
   spin: number;
+  /** M7 5.3: Blitzfänger – gespeicherte Ladungen (0 … rodMaxCharges) */
+  charges: number;
 }
 
 /** Missionsphasen (M3 4.1). */
@@ -73,7 +77,15 @@ export interface MissionData {
    * Tor). Strecke und Tor-Zustand stehen in der Fahrt (voyage.trip).
    */
   passage?: { time: number; lastEnd: number; skipped: number[]; gateT?: number } | null;
+  /**
+   * M7 7: Sturmlaterne (Mission 4) – Funken 0…lanternNeed, davon auto Selbst-Funken (Wellenende); finalDue = Laterne voll, die
+   * Schlusswelle folgt nach der laufenden Welle bzw. Ruhe; final = die Schlusswelle läuft (Vorwarnung/Angriff/Niederlage).
+   */
+  lantern?: LanternData | null;
+  /** M7 8.3: Sturmträger-Stand ab Phase 3 (Checkpoint „Stand beim Unterschreiten“); fehlt = frisch beim Angriff der Welle 2 */
+  carrier?: CarrierData | null;
 }
+export interface LanternData { sparks: number; auto: number; finalDue: boolean; final: boolean }
 
 export interface SideWave { kind: 'ambush'; dirOffset: number; reward: string; prev: MissionPhase; /** Etappe 3: Härte nach Streckenfortschritt (fehlt = travel.ambush.hpMul) */ hpMul?: number }
 
@@ -250,9 +262,15 @@ export class BaseSim {
   readonly vault = new Vault();
   /** M5: Reise – Wegpunkt, Fahrplan, Fahrt; der Antrieb ist ein Verbraucher im Kreis Wartung (endStep) */
   readonly voyage = new Voyage();
+  /** M7 4: Sturm (Stufe, Böen) – abgeleitet, nicht gespeichert; Schritt in endStep */
+  readonly storm = new Storm();
+  /** Debug setStorm: wiederverwendeter Kontext (keine Allokation je Schritt) */
+  private readonly stormCtx: StormContext = { region: 'cloud', fighting: false, legLevel: 0, gustMul: 1, place: '', wave: 0, seed: 0, cell: false, damageMul: 1, firstGround: 0, strikeOk: false };
   /** M4 8.3: gewonnene Missionen und Missions-Startstand (vollständiger Stand ohne missionStart/checkpoint) */
   missionsWon: string[] = [];
   missionStart: Record<string, unknown> | null = null;
+  /** M7 9: Kampagnenstand (gespeichert; der Epilog folgt in Stufe 4) */
+  campaign: { done: boolean; doneAt: number; epilogSeen: boolean; stats: { kills: number; relics: number } } = { done: false, doneAt: 0, epilogSeen: false, stats: { kills: 0, relics: 0 } };
   /** Debug setReserve({ max, regenPerSec }): überschreibt die abgeleiteten Werte (nicht gespeichert) */
   reserveOverride: { max: number | null; regen: number | null } = { max: null, regen: null };
   /** Zeitreserve (M4 6): Kapazität (s) und Aufladerate (s/s) – abgeleitet aus den Kniffen */
@@ -331,15 +349,27 @@ export class BaseSim {
   boost = 0;
   /** M4 Nachbesserung B1: Last der Überladung (s Dauerbetrieb, gewichtet mit boost; 0..fatigueHold + fatigueFade) */
   boostStrain = 0;
+  /** M7 5.3: Funkenkuppel – Restzeit (s); solange > 0 dämpfen alle Kuppeln mit shieldBurst.absorb, ohne Grundlast und Ermüdung */
+  sparkDome = 0;
+  /** M7 4.3: Härte der laufenden Welle (Mission setzt sie je Schritt, reportThreat) – Blitzschaden × Härte */
+  waveHardness = 1;
+  /** M7 5.3: Vorrang gerade gewechselt – Ladungen folgen erst nach switchDelay s (Restzeit) */
+  rodHold = 0;
+  /** M7 Kap. 26 (a): Ladungsbindung – Restzeit (s), in der der Vorrang nach einem Funken im Kampf auf Wartung festsitzt */
+  chargeBind = 0;
 
-  constructor() { this.reset(); }
+  constructor() {
+    // M7 3.4: Freischaltung der Sturm-Teilstücke folgt den gewonnenen Missionen (auch nach dem Laden: Referenz wird getauscht)
+    this.voyage.won = () => this.missionsWon;
+    this.reset();
+  }
 
   /** Frischer Spielstand (Spezifikation 2.2/3.1). */
   reset() {
     this.sockets = TUNING.build.sockets.map((s) => ({
       id: s.id, x: s.x, z: s.z, state: 'empty' as SocketState, type: null, variant: null,
       progress: 0, drawn: 0, hp: 0, repairing: false, on: false, powered: false, free: false, waiting: false, stalled: false, auto: true, siteDamage: 0,
-      repairAuto: false, held: false, supply: 1, spin: 1,
+      repairAuto: false, held: false, supply: 1, spin: 1, charges: 0,
     }));
     for (const s of TUNING.build.sockets) {
       if (s.prebuilt) this.finishBuild(this.sockets[s.id], s.prebuilt as BuildingType, 'crystal', false, false);
@@ -348,6 +378,8 @@ export class BaseSim {
     this.progress.reset();
     this.vault.reset();
     this.voyage.reset();
+    this.campaign = { done: false, doneAt: 0, epilogSeen: false, stats: { kills: 0, relics: 0 } };
+    this.storm.reset();
     this.missionsWon = [];
     this.missionStart = null;
     this.reserveOverride = { max: null, regen: null };
@@ -377,6 +409,9 @@ export class BaseSim {
     this.threatAll = this.stepThreat = -1; this.nearNeed = Infinity; this.fightPaid.fill(0);
     this.boost = 0;
     this.boostStrain = 0;
+    this.sparkDome = 0;
+    this.rodHold = 0;
+    this.chargeBind = 0;
     this.resetCircles();
   }
 
@@ -465,8 +500,10 @@ export class BaseSim {
 
   setPriority(c: EnergyCircle): boolean {
     if (!CIRCLES.includes(c)) return false;
+    // M7 Kap. 26 (a): Ladungsbindung – nach einem Funken im Kampf bleibt Wartung chargeBind s vorn
+    if (this.chargeBind > 0 && c !== this.priority) return false;
     // neue Schwellen: Vorwarnung Stufe 2 wieder scharf (die Lage ist neu, Spezifikation 6.4.2)
-    if (c !== this.priority) for (const k of this.circles) k.rearm = true;
+    if (c !== this.priority) { for (const k of this.circles) k.rearm = true; this.rodHold = TUNING.combat.rod.switchDelay; }
     this.priority = c;
     // Nachbesserung 2 (F3): Vorrang ist eine Spielerentscheidung, kein Weltzustand – der Checkpoint übernimmt die zuletzt gewählte
     // Stellung („Welle wiederholen“, Neuladen im Kampf)
@@ -572,6 +609,8 @@ export class BaseSim {
   }
   /** Grundlast einer eingeschalteten Kuppel im Kampf (E/s), inkl. Überladung. */
   pylonDrain(): number {
+    // M7 5.3: Funkenkuppel trägt sich selbst (keine Grundlast)
+    if (this.sparkDome > 0) return 0;
     const P = TUNING.build.buildings.pylon;
     return P.drain * (1 + (P.boostDrainMul - 1) * this.boost);
   }
@@ -587,6 +626,7 @@ export class BaseSim {
   /** Kuppel eines Pylons: wirksame Dämpfung (0..absorb bzw. boostAbsorb) nach Versorgung und Hochfahren. */
   absorbEff(s: SocketSim): number {
     if (s.state !== 'ready' || s.type !== 'pylon' || !s.on) return 0;
+    if (this.sparkDome > 0) return TUNING.combat.rod.shieldBurst.absorb * s.spin;
     const P = TUNING.build.buildings.pylon;
     return (P.absorb + (P.boostAbsorb - P.absorb) * this.boostEff) * s.supply * s.spin;
   }
@@ -607,7 +647,8 @@ export class BaseSim {
     return paid;
   }
 
-  get wind(): number { return this.windOverride ?? windAt(this.time); }
+  /** M7 4.1: im Sturmgürtel weht es stärker (storm.windMean); sonst unverändert */
+  get wind(): number { return this.windOverride ?? (this.storm.region === 'storm' ? stormWind(this.time) : windAt(this.time)); }
 
   get capacity(): number {
     let c: number = TUNING.energy.baseCapacity;
@@ -872,13 +913,69 @@ export class BaseSim {
     this.dropped.push(d);
   }
 
+  /**
+   * M7 4.1: Sturm-Schritt – Region aus der Reise, Kampf = Vorwarnung/Angriff (Mission oder Hinterhalt), Stufe/Böen-Faktor des
+   * befahrenen Teilstücks; Zufallsstrom je Ort und Welle aus dem Reise-Seed.
+   */
+  stepStorm(h: number) {
+    const c = this.stormCtx, v = this.voyage, m = this.mission;
+    c.region = voyageRegion(v);
+    c.fighting = m.phase === 'warning' || m.phase === 'attack';
+    const l = v.trip ? legDef(v.trip.leg) : null;
+    c.legLevel = l?.storm?.level ?? 0;
+    // M7 4.1/7.3: Schlusswelle der Gewitterwacht = Sturmruf (Stufe 3)
+    if (c.fighting && m.lantern?.final && !m.side) c.legLevel = 3;
+    // M7 8.3: Phase 3 von Mission 5 „Sturmruf“ (Stufe 3)
+    if (c.fighting && m.id === 'm5' && m.carrier?.phase === 3 && !m.side) c.legLevel = 3;
+    // M7 9: nach dem Kampagnenende herrscht im Gürtel nur Böenzeit (Stufe 1) – außer beim erneuten Spielen von Mission 5
+    c.calmOnly = this.campaign.done && !(m.id === 'm5' && c.fighting && !m.side);
+    c.gustMul = l?.storm?.gustMul ?? 1;
+    c.place = l ? l.id : v.node;
+    c.wave = c.fighting ? (m.side ? TUNING.travel.ambush.wave : m.wavesDone + 1) : 0;
+    c.seed = v.seed;
+    // M7 Stufe 2: Gewitterzelle, solange die Insel durch den Abschnitt [cell0, cell1] · Länge fährt; Schaden × cellDamageMul,
+    // im Kampf × Härte der Welle. Blitze erst, wenn das Blitzfänger-Relikt gefunden (E1 oder erstes Sturmgut) – 4.3
+    const cell = l?.storm?.cell, tr = v.trip;
+    c.cell = !!cell && !!tr && !c.fighting && tr.dist >= cell[0] * tr.length && tr.dist <= cell[1] * tr.length;
+    c.damageMul = c.cell ? (l?.storm?.cellDamageMul ?? 1) : this.waveHardness;
+    // M7 Kap. 26 (V8): Mission 4 ohne fertigen Blitzfänger – Blitzschaden im Kampf × noRodStrikeMul (kein Sackgassen-Lauf)
+    if (c.fighting && m.lantern && !m.side && !this.hasRod()) c.damageMul *= TUNING.missions.m4.noRodStrikeMul;
+    c.firstGround = c.cell ? (l?.storm?.firstGround ?? 0) : 0;
+    c.strikeOk = this.collected.has('E1') || v.cargoSeen > 0 || this.storm.forced !== null;
+    this.storm.step(h, c);
+  }
+
+  // ---------- M7 5: Blitzfänger ----------
+
+  /** Fertige Blitzfänger (Sockel-IDs) – Schleife ohne Allokation über die Sockel ist dem Aufrufer überlassen */
+  get rodCharges(): number {
+    let n = 0;
+    for (const s of this.sockets) if (s.state === 'ready' && s.type === 'lightningRod') n += s.charges;
+    return n;
+  }
+  /** Steht mindestens ein (fertiger) Blitzfänger? */
+  hasRod(): boolean {
+    for (const s of this.sockets) if (s.state === 'ready' && s.type === 'lightningRod') return true;
+    return false;
+  }
+  /**
+   * Blitz gefangen (5.3): +1 Ladung, voll ⇒ overflowE E in den Speicher. Gibt 'charge' oder 'overflow' zurück ('none' = kein Mast).
+   */
+  catchStrike(id: number): 'charge' | 'overflow' | 'none' {
+    const s = this.sockets[id];
+    if (!s || s.state !== 'ready' || s.type !== 'lightningRod') return 'none';
+    if (s.charges < rodMaxCharges(s.variant!)) { s.charges++; return 'charge'; }
+    this.credit(TUNING.combat.rod.overflowE);
+    return 'overflow';
+  }
+
   /** Momentane Erzeugung in E/s (ohne Kappung). */
   productionRate(): number {
     let inc: number = TUNING.energy.baseIncome;
     const w = this.wind;
     for (const s of this.sockets) {
       if (s.state !== 'ready') continue;
-      if (s.type === 'windmill') inc += buildingStats('windmill', s.variant!).output * w * this.progress.windmillMul;
+      if (s.type === 'windmill') inc += buildingStats('windmill', s.variant!).output * w * this.progress.windmillMul * this.storm.millMul;
       else if (s.type === 'generator') inc += buildingStats('generator', s.variant!).output + this.progress.generatorIncome;
     }
     return inc;
@@ -924,7 +1021,9 @@ export class BaseSim {
     this.boost = this.shieldBoost ? Math.min(1, this.boost + h / P.boostUp) : Math.max(0, this.boost - h / P.boostDown);
     // B1: Dauerbetrieb ermüdet die Überladung, ohne Überladung erholt sie sich. QA F4: Last nur, wenn eine Kuppel steht und
     // eingeschaltet ist – ohne Kuppel wirkt keine Überladung, also auch keine Ermüdung (und kein Hinweis).
-    if (this.shieldBoost && this.hasActiveDome()) this.boostStrain = Math.min(P.fatigueHold + P.fatigueFade, this.boostStrain + h * this.boost);
+    // M7 5.3: während der Funkenkuppel bleibt die Ermüdung, wie sie ist (keine Last, keine Erholung)
+    if (this.sparkDome > 0) this.sparkDome = Math.max(0, this.sparkDome - h);
+    else if (this.shieldBoost && this.hasActiveDome()) this.boostStrain = Math.min(P.fatigueHold + P.fatigueFade, this.boostStrain + h * this.boost);
     else if (this.boostStrain > 0) this.boostStrain = Math.max(0, this.boostStrain - h * P.fatigueRecover);
     const drain = this.pylonDrain();
     for (const s of this.sockets) {
@@ -1061,6 +1160,9 @@ export class BaseSim {
 
   /** Schritt 4 + 5: Bau und Reparatur (Kreis Wartung, automatische Aufträge im Kampf wartend), Abriss, Relikt-Rückkehr, Zeit, Bilanz, Kreise. */
   endStep(h: number) {
+    this.stepStorm(h);
+    if (this.rodHold > 0) this.rodHold = Math.max(0, this.rodHold - h);
+    if (this.chargeBind > 0) this.chargeBind = this.inCombat ? Math.max(0, this.chargeBind - h) : 0;
     // M5 5.4: Zugsegel senkt den Antriebs-Bedarf (exakt 1 ohne Ausbau)
     this.voyage.rateMul = this.progress.sailMul;
     // M5 9.2: nach einer Niederlage hält die Insel (Stand für „Welle wiederholen“ kommt aus dem Checkpoint)
@@ -1661,7 +1763,7 @@ export class BaseSim {
     // Baustellen-Schaden nimmt das fertige Gebäude mit (anteilig), mindestens 1 HP
     s.hp = Math.max(1, st.hp - s.siteDamage); s.siteDamage = 0;
     s.on = type === 'pylon'; s.powered = type === 'pylon'; s.repairAuto = false; s.held = false;
-    s.supply = 1; s.spin = this.calmRules && !this.inCombat ? 0 : 1;
+    s.supply = 1; s.spin = this.calmRules && !this.inCombat ? 0 : 1; s.charges = 0;
     if (emit) this.events.push({ kind: 'buildDone', socket: s.id, type, variant });
   }
 
@@ -1696,7 +1798,7 @@ export class BaseSim {
   private clear(s: SocketSim) {
     s.state = 'empty'; s.type = null; s.variant = null; s.progress = 0; s.drawn = 0; s.hp = 0;
     s.repairing = false; s.on = false; s.powered = false; s.free = false; s.waiting = false; s.stalled = false; s.auto = true; s.siteDamage = 0;
-    s.repairAuto = false; s.held = false; s.supply = 1; s.spin = 1;
+    s.repairAuto = false; s.held = false; s.supply = 1; s.spin = 1; s.charges = 0;
   }
 
   /** Abriss im Gange sofort abschließen (beim Laden). */

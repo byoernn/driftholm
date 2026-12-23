@@ -26,6 +26,8 @@ interface BuildingVisual {
   headYaw: number;
   /** M4: zweiter Flügelkranz, Druckkessel (Kniffe), Truhen-Glimmer, Hagelturm-Kopf */
   rotor2?: THREE.Object3D; boiler?: THREE.Object3D; glimmers?: THREE.Mesh[]; hailHead?: THREE.Group;
+  /** M7: Blitzfänger-Glaskugel (eigenes Material: glimmt mit der Ladung), Ladungszeichen, Zinken-Spitzen (lokal) */
+  orb?: THREE.Mesh; orbMat?: THREE.MeshStandardMaterial; rodMark?: THREE.Mesh; tips?: [number, number, number][]; markPr?: string;
 }
 
 interface SocketVisual {
@@ -80,6 +82,10 @@ export class BaseView {
   private glimmerGeo = new THREE.OctahedronGeometry(0.07, 0);
   private hailGlow = new THREE.MeshBasicMaterial({ color: '#ffd27a', transparent: true, opacity: 0.0, depthWrite: false, blending: THREE.AdditiveBlending });
   private hailGlowGeo = new THREE.SphereGeometry(0.32, 8, 6);
+  /** M7: Ladungszeichen über dem Blitzfänger (kleine Raute), Kuppel-Farbe normal/Funkenkuppel */
+  private rodMarkGeo = new THREE.OctahedronGeometry(0.22, 0);
+  private domeBase = new THREE.Color('#fff3dc');
+  private domeSpark = new THREE.Color('#d8f4ff');
 
   constructor(scene: THREE.Scene, private RAPIER: R, private world: RAPIER_T.World, heightAt: (x: number, z: number) => number) {
     const B = TUNING.build;
@@ -170,6 +176,27 @@ export class BaseView {
     return out.set(s.bottom.x, s.top + h + 0.6, s.bottom.z);
   }
 
+  /** M7: Weltlage einer Zinken-Spitze (i beliebig, wird umgebrochen) bzw. der Glaskugel (i < 0) eines Blitzfängers; false = keiner */
+  rodPoint(id: number, i: number, out: THREE.Vector3): boolean {
+    const b = this.sockets[id]?.building;
+    if (!b || !b.orb || !b.tips) return false;
+    if (i < 0) out.set(0, b.orb.position.y, 0);
+    else { const t = b.tips[i % b.tips.length]; out.set(t[0], t[1], t[2]); }
+    return !!b.root.localToWorld(out);
+  }
+
+  /** Debug/Tests: Darstellung eines Blitzfängers (Kugel sichtbar, Weltlage von Kugel und erster Spitze) */
+  rodView(id: number) {
+    const b = this.sockets[id]?.building;
+    if (!b?.orb) return null;
+    b.root.updateWorldMatrix(true, true);
+    const orb = new THREE.Vector3(), tip = new THREE.Vector3();
+    const ok = this.rodPoint(id, -1, orb) && this.rodPoint(id, 0, tip);
+    let vis = true;
+    b.orb.traverseAncestors((o) => { if (!o.visible) vis = false; });
+    return { ok, orbVisible: vis && b.orb.visible, orb: orb.toArray(), tip: tip.toArray(), tips: b.tips?.length ?? 0 };
+  }
+
   /** Ereignisse der Simulation (Staubring, Bretter). */
   onEvent(e: SimEvent) {
     if (e.kind === 'buildDone') {
@@ -233,6 +260,10 @@ export class BaseView {
     if (!matte && level < TUNING.energy.priority.flickerBelow) k *= 1 - P.domeFlickerDepth + P.domeFlickerDepth * Math.abs(Math.sin(sim.time * P.domeFlickerHz * Math.PI));
     // M3.1 Nachtrag: überladen (Vorrang Schild) leuchtet die Kuppel kräftiger
     if (!matte) k *= 1 + P.domeBoostGlow * sim.boostEff * level;
+    // M7 5.3: Funkenkuppel – kalt-weißer Schimmer, etwas kräftiger, flackert leicht
+    const spark = sim.sparkDome > 0 ? Math.min(1, sim.sparkDome / 0.5) : 0;
+    this.mats.dome.color.copy(this.domeBase).lerp(this.domeSpark, spark);
+    if (spark > 0) k *= 1.35 + 0.15 * Math.sin(this.realTime * 31);
     this.mats.dome.opacity = (P.domeOpacity + P.domeBreathAmp * Math.sin(sim.time * Math.PI * 2 * P.domeBreathHz)) * k + P.domeFlashOpacity * this.domeFlash * this.flashMax;
     this.updateDebris(simDt);
   }
@@ -363,6 +394,19 @@ export class BaseView {
       b.crystal.rotation.y += (P.crystalSpinDegPerSec * Math.PI / 180) * simDt;
       b.crystal.position.y = b.crystalY! + Math.sin(simTime * 1.4) * 0.08;
     }
+    // M7 5.3: Glaskugel glimmt (geladen pulsierend), Ladungszeichen in der Farbe des Vorrang-Kreises
+    if (b.orbMat && b.rodMark) {
+      const R = TUNING.build.buildings.lightningRod;
+      const charged = working && s.charges > 0;
+      b.orbMat.emissiveIntensity = charged ? R.orbCharged * (0.75 + 0.25 * Math.sin(this.realTime * Math.PI * 2 * R.orbPulseHz)) : R.orbIdle;
+      b.rodMark.visible = charged;
+      if (charged) {
+        const pr = sim.inCombat ? sim.priority : 'maintenance';
+        if (b.markPr !== pr) { b.markPr = pr; (b.rodMark.material as THREE.MeshBasicMaterial).color.set(R.markColors[pr]); }
+        b.rodMark.rotation.y = this.realTime * 2;
+        b.rodMark.scale.setScalar(0.8 + 0.25 * s.charges);
+      }
+    }
     // Kuppel sichtbar, solange eingeschaltet (Ruhebetrieb matt, Teilversorgung blass – nie schlagartig weg)
     if (b.dome) b.dome.visible = working && s.type === 'pylon' && s.on;
   }
@@ -379,7 +423,9 @@ export class BaseView {
       b.turret = t;
       for (let k = 0; k < 4; k++) stages.push({ obj: t.group, pop: 0 });
     } else {
-      const g = (artHooks.buildingGeo?.(type, variant) as ModelGeo | undefined) ?? modelGeo(type, variant);
+      // Blitzfänger: neues Modell folgt in M8 – bis dahin altes Modell auch unter ?art=neu (sonst fehlen Kugel, Spitzen, Ladungszeichen)
+      const hook = type === 'lightningRod' ? undefined : artHooks.buildingGeo;
+      const g = (hook?.(type, variant) as ModelGeo | undefined) ?? modelGeo(type, variant);
       const has = (x: THREE.BufferGeometry | null): x is THREE.BufferGeometry => !!x && x.getAttribute('position').count > 0;
       const mk = (st: { matte: THREE.BufferGeometry | null; metal: THREE.BufferGeometry | null }) => {
         const grp = new THREE.Group();
@@ -479,6 +525,17 @@ export class BaseView {
         groups[3] = head;
         b.hailHead = head;
         b.headYaw = facing;
+      } else if (type === 'lightningRod') {
+        const mat = (variant === 'glut' ? this.mats.glowGlut : this.mats.glowCrystal).clone() as THREE.MeshStandardMaterial;
+        mat.transparent = true; mat.opacity = 0.85;
+        const orb = new THREE.Mesh(g.orb!, mat);
+        orb.position.y = g.orbY!;
+        groups[3].add(orb);
+        const mark = new THREE.Mesh(this.rodMarkGeo, new THREE.MeshBasicMaterial({ color: '#ffffff', fog: false, toneMapped: false }));
+        mark.position.y = g.orbY! + TUNING.build.buildings.lightningRod.markLift;
+        mark.visible = false;
+        groups[3].add(mark);
+        b.orb = orb; b.orbMat = mat; b.rodMark = mark; b.tips = g.tips;
       } else {
         const cw = new THREE.Group();
         const c = new THREE.Mesh(g.crystal!, variant === 'glut' ? this.mats.glowGlut : this.mats.glowCrystal);
@@ -516,6 +573,9 @@ export class BaseView {
     else sv.group.remove(b.root);
     if (sv.scaffold) { sv.group.remove(sv.scaffold); sv.scaffold = null; }
     if (sv.collider) { this.world.removeCollider(sv.collider, false); sv.collider = null; }
+    // eigene Materialien des Blitzfängers (Kugel, Ladungszeichen) freigeben
+    b.orbMat?.dispose();
+    (b.rodMark?.material as THREE.Material | undefined)?.dispose();
     sv.building = null;
   }
 

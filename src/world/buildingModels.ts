@@ -139,6 +139,10 @@ export interface ModelGeo {
   glimmers?: [number, number, number][];
   /** M4 Hagelturm: Mündung relativ zum Kopf (Funkenquelle) */
   muzzle?: [number, number, number];
+  /** M7 Blitzfänger: Glaskugel (Mitte bei orbY) und Spitzen der Kupferzinken (Funkenquellen, relativ zum Sockel) */
+  orb?: THREE.BufferGeometry;
+  orbY?: number;
+  tips?: [number, number, number][];
   /** alles zusammen (Geister-Vorschau + Kanten) */
   ghost: THREE.BufferGeometry;
   ghostEdges: THREE.BufferGeometry;
@@ -150,7 +154,7 @@ export function modelGeo(type: Exclude<BuildingType, 'turret'>, variant: Variant
   const k = `${type}:${variant}`;
   let m = cache.get(k);
   if (!m) {
-    m = type === 'windmill' ? windmill(variant) : type === 'generator' ? generator(variant) : type === 'vault' ? vault(variant) : type === 'hailTower' ? hailTower(variant) : pylon(variant);
+    m = type === 'windmill' ? windmill(variant) : type === 'generator' ? generator(variant) : type === 'vault' ? vault(variant) : type === 'hailTower' ? hailTower(variant) : type === 'lightningRod' ? lightningRod(variant) : pylon(variant);
     cache.set(k, m);
   }
   return m;
@@ -437,6 +441,75 @@ function hailTower(v: Variant): ModelGeo {
   return { stages: st, head, headY, muzzle: [0, 1.2, -0.4], ...finishGhost([g]) };
 }
 
+/**
+ * M7 Blitzfänger: Dreibein aus vernietetem Messing mit Holzstreben, schlanker Mast, oben eine Krone aus gebogenen Kupferzinken,
+ * die eine Glaskugel halten (Kugel eigenes Mesh: leuchtet mit der Ladung). Glut: Glutfaden in der Kugel (Akzentfarbe).
+ */
+function lightningRod(v: Variant): ModelGeo {
+  const C = COLORS, acc = variantColor(v);
+  const H = TUNING.build.buildings.lightningRod.collider.height;
+  const orbY = H - 0.75, mastTop = H - 1.5;
+  // Stufe 0: Steinfüße, drei Messingbeine (Dreibein) bis zur Mastmanschette
+  const s0m = new PartList(), s0x = new PartList();
+  const collarY = 3.2;
+  for (let i = 0; i < 3; i++) {
+    const a = (i / 3) * Math.PI * 2 + 0.2;
+    s0m.add(new THREE.DodecahedronGeometry(0.24, 0), C.stoneDark, [Math.cos(a) * 1.05, 0.1, Math.sin(a) * 1.05]);
+    s0x.rod([Math.cos(a) * 1.05, 0.12, Math.sin(a) * 1.05], [Math.cos(a) * 0.14, collarY, Math.sin(a) * 0.14], 0.07, C.brassDark, 6);
+    // Nieten entlang des Beins
+    for (const t of [0.3, 0.6]) s0x.add(new THREE.SphereGeometry(0.06, 5, 3), C.brass, [Math.cos(a) * (1.05 - 0.91 * t), 0.12 + (collarY - 0.12) * t, Math.sin(a) * (1.05 - 0.91 * t)]);
+  }
+  // Stufe 1: Holzstreben (Dreieck) und Mast bis zur Mitte
+  const s1m = new PartList(), s1x = new PartList();
+  for (const y of [1.1, 2.2]) {
+    const r = 1.05 - 0.91 * ((y - 0.12) / (collarY - 0.12));
+    for (let i = 0; i < 3; i++) {
+      const a = (i / 3) * Math.PI * 2 + 0.2, b = ((i + 1) / 3) * Math.PI * 2 + 0.2;
+      s1m.rod([Math.cos(a) * r, y, Math.sin(a) * r], [Math.cos(b) * r, y + 0.12, Math.sin(b) * r], 0.05, i % 2 ? C.woodLight : C.wood, 5);
+    }
+  }
+  s1x.add(new THREE.CylinderGeometry(0.2, 0.24, 0.35, 8), C.brass, [0, collarY, 0]);
+  s1x.add(new THREE.CylinderGeometry(0.09, 0.12, collarY, 7), C.copper, [0, collarY / 2, 0]);
+  // Stufe 2: oberer Mast mit Ringen und Seilabspannung
+  const s2m = new PartList(), s2x = new PartList();
+  s2x.add(new THREE.CylinderGeometry(0.1, 0.12, mastTop - collarY, 7), C.copper, [0, (mastTop + collarY) / 2, 0]);
+  // Stufe 3 (Lesbarkeit): Zickzack-Fahne aus Kupferblech seitlich am Mast – erkennbar an der Umrisslinie, auch von fern
+  {
+    const zy = 5.0, zw = 0.16, pts: [number, number][] = [[0.12, zy + 1.1], [0.95, zy + 0.75], [0.45, zy + 0.45], [1.15, zy - 0.05]];
+    for (let i = 0; i < pts.length - 1; i++) {
+      const [ax, ay] = pts[i], [bx, by] = pts[i + 1];
+      const len = Math.hypot(bx - ax, by - ay);
+      s2x.add(new THREE.BoxGeometry(len + zw * 0.6, zw, 0.05), acc, [(ax + bx) / 2, (ay + by) / 2, 0], [0, 0, Math.atan2(by - ay, bx - ax)]);
+    }
+  }
+  for (const y of [4.6, 6.0]) s2x.add(new THREE.TorusGeometry(0.12, 0.03, 4, 10), C.brassDark, [0, y, 0], [Math.PI / 2, 0, 0]);
+  for (let i = 0; i < 3; i++) {
+    const a = (i / 3) * Math.PI * 2 + 0.2 + Math.PI / 3;
+    s2m.rod([0, 5.2, 0], [Math.cos(a) * 1.15, 0.1, Math.sin(a) * 1.15], 0.012, C.rope, 3);
+  }
+  // Stufe 3: Krone aus 5 gebogenen Kupferzinken (je zwei Stücke), Fassungsring
+  const s3m = new PartList(), s3x = new PartList();
+  const tips: [number, number, number][] = [];
+  s3x.add(new THREE.CylinderGeometry(0.2, 0.12, 0.25, 8), C.brass, [0, mastTop + 0.1, 0]);
+  s3x.add(new THREE.TorusGeometry(0.42, 0.035, 4, 14), acc, [0, orbY - 0.2, 0], [Math.PI / 2, 0, 0]);
+  for (let i = 0; i < 5; i++) {
+    const a = (i / 5) * Math.PI * 2;
+    const p0: [number, number, number] = [Math.cos(a) * 0.12, mastTop + 0.2, Math.sin(a) * 0.12];
+    const p1: [number, number, number] = [Math.cos(a) * 0.55, orbY - 0.25, Math.sin(a) * 0.55];
+    const p2: [number, number, number] = [Math.cos(a) * 0.38, orbY + 0.55, Math.sin(a) * 0.38];
+    s3x.rod(p0, p1, 0.035, C.copper, 5);
+    s3x.rod(p1, p2, 0.03, C.copper, 5);
+    s3x.add(new THREE.SphereGeometry(0.05, 5, 3), C.brass, p2);
+    tips.push(p2);
+  }
+  const orb = new THREE.IcosahedronGeometry(0.42, 1);
+  const st = [stage(s0m, s0x), stage(s1m, s1x), stage(s2m, s2x), stage(s3m, s3x)];
+  const g = new PartList();
+  for (const x of st) { cloneParts(x.matte, g); cloneParts(x.metal, g); }
+  g.add(orb.clone(), '#fff', [0, orbY, 0]);
+  return { stages: st, orb, orbY, tips, ...finishGhost([g]) };
+}
+
 // ---------- Gerüst, Kuppel, Sockel, Symbole ----------
 
 const scaffoldCache = new Map<BuildingType, THREE.BufferGeometry>();
@@ -564,6 +637,11 @@ export function symbolGeo(type: BuildingType): THREE.BufferGeometry {
     case 'hailTower':
       p.add(new THREE.BoxGeometry(0.5, 0.26, 0.1), c, [0, -0.25, 0]);
       for (const x of [-0.16, 0, 0.16]) p.add(new THREE.BoxGeometry(0.08, 0.5, 0.08), c, [x, 0.12, 0]);
+      break;
+    case 'lightningRod':
+      p.add(new THREE.BoxGeometry(0.08, 0.7, 0.08), c, [0, -0.1, 0]);
+      for (const s of [-1, 1]) p.add(new THREE.BoxGeometry(0.07, 0.45, 0.07), c, [s * 0.14, -0.32, 0], [0, 0, s * 0.5]);
+      p.add(new THREE.OctahedronGeometry(0.17, 0), c, [0, 0.36, 0]);
       break;
   }
   g = p.merge();

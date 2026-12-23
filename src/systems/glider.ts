@@ -165,6 +165,12 @@ export class GliderSim implements GliderTarget {
   inBounds = true;
   /** Geschwindigkeit (m/s) der letzten Bewegung */
   vx = 0; vy = 0; vz = 0;
+  /**
+   * M7 4.2: Böe – Beschleunigung quer (m/s², vom Spiel/Harness je Schritt aus dem Sturm gesetzt) und der daraus aufgebaute
+   * Versatz (m/s), der nach der Böe mit storm.gust.gliderDriftTau abklingt. Rollimpuls beim Böen-Beginn: gustRoll() .
+   */
+  gustAx = 0; gustAz = 0;
+  driftX = 0; driftZ = 0;
   events: GliderEvent[] = [];
   /** Schuss: Mündung + Richtung (normiert) – vom Spiel gesetzt (Zielhilfe, Kampf-Simulation) */
   onShot: ((ox: number, oy: number, oz: number, dx: number, dy: number, dz: number) => void) | null = null;
@@ -205,6 +211,7 @@ export class GliderSim implements GliderTarget {
     const G = TUNING.glider;
     Object.assign(this.f, newFlight());
     Object.assign(this.gun, newGun());
+    this.driftX = 0; this.driftZ = 0;
     this.f.yaw = this.yawOut;
     this.f.speed = 0; this.f.targetSpeed = G.speedCruise;
     this.vx = this.vy = this.vz = 0;
@@ -375,10 +382,38 @@ export class GliderSim implements GliderTarget {
   }
 
   /** Bewegen entlang der Nase mit Kugel-Shape-Cast; Aufprall spiegelt, hebt die Nase, kostet HP (Spezifikation 6.2). */
+  /** Böen-Versatz: in der Böe beschleunigt er quer, danach klingt er ab (außerhalb des Sturms bleibt er 0) */
+  private stepDrift(h: number) {
+    if (this.gustAx !== 0 || this.gustAz !== 0) { this.driftX += this.gustAx * h; this.driftZ += this.gustAz * h; }
+    else if (this.driftX !== 0 || this.driftZ !== 0) {
+      const k = Math.exp(-h / TUNING.storm.gust.gliderDriftTau);
+      this.driftX *= k; this.driftZ *= k;
+      if (Math.abs(this.driftX) + Math.abs(this.driftZ) < 1e-4) { this.driftX = 0; this.driftZ = 0; }
+    }
+  }
+
+  /** M7 4.2: Böe des Sturms übernehmen (je Schritt vor step): Querbeschleunigung, Rollimpuls beim Beginn der Böe */
+  followStorm(st: { gliderAccel: number; ux: number; uz: number; blewNow: boolean }) {
+    const a = st.gliderAccel;
+    this.gustAx = a > 0 ? st.ux * a : 0; this.gustAz = a > 0 ? st.uz * a : 0;
+    if (st.blewNow) this.gustRoll(st.ux, st.uz);
+  }
+
+  /** M7 4.2: Rollimpuls beim Böen-Beginn (Grad), zur Seite, aus der die Böe schiebt; das Auto-Level fängt ihn ab */
+  gustRoll(ux: number, uz: number) {
+    if (this.state !== 'flying' && this.state !== 'autopilot' && this.state !== 'returning') return;
+    forwardOf(this.f.yaw, 0, fwd);
+    // rechts = (−fwd.z, fwd.x); Böe nach rechts ⇒ Kurvenlage nach rechts (positiv)
+    const side = -fwd.z * ux + fwd.x * uz;
+    this.f.bank += Math.sign(side) * TUNING.storm.gust.gliderRollDeg * DEG;
+  }
+
   private move(h: number, collide: boolean) {
     const G = TUNING.glider, f = this.f;
     forwardOf(f.yaw, f.pitch, fwd);
-    const dx = fwd.x * f.speed * h, dy = fwd.y * f.speed * h, dz = fwd.z * f.speed * h;
+    // M7 4.2: Böen-Versatz (nur im freien Flug; Startlauf/Steg ohne)
+    if (collide) this.stepDrift(h);
+    const dx = fwd.x * f.speed * h + (collide ? this.driftX * h : 0), dy = fwd.y * f.speed * h, dz = fwd.z * f.speed * h + (collide ? this.driftZ * h : 0);
     const x0 = f.x, y0 = f.y, z0 = f.z;
     if (collide && (dx !== 0 || dy !== 0 || dz !== 0) && this.world.cast(f.x, f.y, f.z, dx, dy, dz, G.collisionRadius, hit)) {
       const len = Math.hypot(dx, dy, dz);

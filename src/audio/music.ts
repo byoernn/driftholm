@@ -9,7 +9,7 @@ import { rng } from '../core/math';
  * Teppich (PAD): a = Akkord-Tonstufe (Dreiklang über semis()), b = Pegel 0/1, c = 1 im Sturm (dunkler); Perkussion: a = Variante.
  */
 export type MusicState = 'drift' | 'storm' | 'silence' | 'victory' | 'defeat';
-export const PLUCK = 0, FLUTE = 1, DRUM = 2, BLOCK = 3, SHAKER = 4, CHIME = 5, BELL = 6, PAD = 7, HEART = 8;
+export const PLUCK = 0, FLUTE = 1, DRUM = 2, BLOCK = 3, SHAKER = 4, CHIME = 5, BELL = 6, PAD = 7, HEART = 8, GLASS = 9, PULSE = 10;
 export type Emit = (t: number, inst: number, a: number, b: number, c: number) => void;
 
 const M = TUNING.music;
@@ -29,9 +29,12 @@ export class Sequencer {
   slow = false;
   heartLow = false;
   travel = false;
+  /** M7 10: Region (Lead-Stimme: Flöte bzw. Glas-Lead; Sturm-Puls im Sturmgürtel) und Endkampf (Phase 3: Ostinato in Sechzehnteln im letzten Takt jeder Phrase) */
+  region = 'cloud';
+  boss = false;
   private r: () => number;
   private next = -1;
-  private want: 'storm' | 'motif' | 'victory' | null = null;
+  private want: 'storm' | 'motif' | 'victory' | 'epilog' | null = null;
   /** Sturm: Takte seit Beginn; Ausklang endet bei fadeEnd (Kontextzeit, 0 = keiner) */
   private stormBars = 0;
   private fadeEnd = 0;
@@ -47,6 +50,9 @@ export class Sequencer {
   /** Motiv-Einwurf (Heimkehr, Sieg): Achtel seit Beginn, −1 = keiner */
   private motifPos = -1;
   private motifBell = false;
+  /** M7 9: Epilog – Motiv mit Glocke und Glas-Lead, danach Stille (s) */
+  private motifGlass = false;
+  private epilogSilence = 0;
 
   constructor(seed = 1) { this.r = rng(seed); this.line.fill(NaN); }
 
@@ -70,6 +76,10 @@ export class Sequencer {
   /** Heimkehr-Motiv (Ankunft, erster Start) am nächsten Taktanfang */
   motif() { if (this.state !== 'defeat' && this.want === null) this.want = 'motif'; }
   victory() { if (this.state !== 'defeat') { this.want = 'victory'; this.fadeEnd = 0; } }
+  /** M7 9: Epilog – Heimkehr-Motiv voll mit Zupf, Glocke und Glas-Lead, danach campaign.silenceAfter s Stille, dann Drift */
+  epilog() { if (this.state !== 'defeat') { this.want = 'epilog'; this.fadeEnd = 0; } }
+  /** Lead-Stimme der Region */
+  private get lead(): number { return M.regionLead[this.region] === 'glass' ? GLASS : FLUTE; }
   /** Niederlage: Sequenzer schweigt bis reset() (der Abbruch der klingenden Noten ist Sache des Abspielers) */
   defeat() { this.state = 'defeat'; this.want = null; this.motifPos = -1; this.fadeEnd = 0; }
   /** neuer Zeitbezug (anderer Kontext): Raster beginnt beim nächsten advance() neu */
@@ -108,11 +118,19 @@ export class Sequencer {
     const w = this.want;
     if (w === 'storm') { this.state = 'storm'; this.stormBars = 0; this.want = null; this.lineBar = -1; }
     else if (w === 'victory') { this.state = 'victory'; this.until = t + M.victoryTime; this.motifPos = 0; this.motifBell = true; this.want = null; }
-    else if (w === 'motif') { this.motifPos = 0; this.motifBell = false; this.want = null; this.leadRest = Math.max(this.leadRest, t + 16 * STEP); }
+    else if (w === 'epilog') {
+      this.state = 'victory'; this.until = t + M.victoryTime; this.motifPos = 0; this.motifBell = true; this.motifGlass = true; this.want = null;
+      this.epilogSilence = TUNING.campaign.silenceAfter;
+    } else if (w === 'motif') { this.motifPos = 0; this.motifBell = false; this.want = null; this.leadRest = Math.max(this.leadRest, t + 16 * STEP); }
     if (this.state === 'storm') {
       if (this.fadeEnd > 0 && t >= this.fadeEnd - 1e-6) { this.fadeEnd = 0; this.phrase(t); this.leadRest = t + M.calmLeadRest; }
       else this.stormBars++;
-    } else if (this.state === 'victory') { if (t >= this.until) this.phrase(t); }
+    } else if (this.state === 'victory') {
+      if (t >= this.until) {
+        if (this.epilogSilence > 0) { this.state = 'silence'; this.until = t + this.epilogSilence; this.epilogSilence = 0; this.motifGlass = false; emit(t, PAD, 0, 0, 0); return; }
+        this.phrase(t);
+      }
+    }
     else if (this.state === 'silence') { if (t >= this.until) this.phrase(t); }
     else if (this.state === 'drift' && t >= this.until) {
       this.state = 'silence';
@@ -159,6 +177,9 @@ export class Sequencer {
       const fade = this.fadeEnd > 0 ? Math.max(0, (this.fadeEnd - t) / TUNING.audio.drumFadeOut) : 1;
       const v = Math.min(1, (this.stormBars * 8 + s + 1) / (M.stormBarsIn * 8)) * fade;
       if (half) emit(t, PLUCK, root - 12 + M.ostinato[s], 0.3 * (0.4 + 0.6 * fade), 1);
+      // M7 10: Endkampf – im letzten Takt jeder Phrase (8 Takte) das Ostinato in Sechzehnteln
+      if (this.boss && half && (this.bar & 7) === 7) emit(t + STEP / 2, PLUCK, root - 12 + M.ostinato[(s + 1) & 7], 0.24 * fade, 1);
+      if (this.region === 'storm' && this.isPulse(s)) emit(t, PULSE, 0, M.stormPulse.gain * v, 0);
       if (s === 0 || s === 3 || s === 4 || s === 6) emit(t, DRUM, s === 0 ? 0 : 1 + Math.floor(r * 2), (s === 0 ? 1 : s === 4 ? 0.8 : 0.6) * v, 0);
       if ((s === 2 || s === 7) && r < M.blockChance) emit(t, BLOCK, s === 7 ? 1 : 0, 0.7 * v, 0);
       if (s & 1) emit(t, SHAKER, s & 2 ? 1 : 0, 0.5 * v, 0);
@@ -167,7 +188,7 @@ export class Sequencer {
       const b8 = this.bar & 7;
       if (this.stormBars >= M.stormBarsIn && (b8 === 4 || b8 === 5) && (s & 3) === 0 && fade === 1) {
         const k = (b8 - 4) * 2 + (s >> 2);
-        emit(t, FLUTE, this.semis(M.motif[k] + 7), 0.55, 4);
+        emit(t, this.lead, this.semis(M.motif[k] + 7), 0.55, 4);
       }
     } else if (st === 'drift') {
       if (this.motifPos < 0) {
@@ -177,12 +198,19 @@ export class Sequencer {
         }
         if (this.lineBar >= 0) {
           const p = (this.bar - this.lineBar) * 8 + s;
-          if (p < 16 && !Number.isNaN(this.line[p])) emit(t, FLUTE, this.line[p], 0.8, this.lineLen[p]);
+          if (p < 16 && !Number.isNaN(this.line[p])) emit(t, this.lead, this.line[p], 0.8, this.lineLen[p]);
         }
       }
       if (r < M.chimeChance) emit(t, CHIME, this.semis(this.chord + 2 * Math.floor(this.r() * 3)) + 24, 0.5, 0);
     }
     this.motifTick(t, emit);
+  }
+
+  /** Zählzeit-Achtel (1-basiert, Viertel = 2 Achtel) des Sturm-Pulses */
+  private isPulse(s: number): boolean {
+    if (s & 1) return false;
+    for (const b of M.stormPulse.beats) if ((b - 1) * 2 === s) return true;
+    return false;
   }
 
   /** Kernmotiv als Zupf (Heimkehr, Sieg mit Glocke auf erstem und letztem Ton) */
@@ -196,6 +224,7 @@ export class Sequencer {
         emit(t, PLUCK, note, 0.85, 0);
         emit(t, PLUCK, note - 12, 0.45, 0);
         if (this.motifBell && (i === 0 || i === m.length - 1)) emit(t, BELL, note, 0.7, 0);
+        if (this.motifGlass) emit(t, GLASS, note, 0.7, L[i]);
       }
       at += L[i];
     }

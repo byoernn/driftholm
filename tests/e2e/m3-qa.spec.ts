@@ -279,7 +279,7 @@ test.describe('QA M3 – Speichern / Laden', () => {
     await advQ(page, 30);
     expect((await st(page)).mission.phase).toBe('warning');
     const cpRaw = JSON.parse((await raw())!);
-    expect(cpRaw.version).toBe(5); // M5 11: Speicherstand Version 5
+    expect(cpRaw.version).toBe(TUNING.save.version); // M5 11: Version 5, M7 13: Version 6
     expect(cpRaw.checkpoint).not.toBeNull();
     expect(cpRaw.checkpoint.checkpoint ?? null).toBeNull();
     await advQ(page, 9 * 60);

@@ -434,6 +434,8 @@ export const TUNING = {
       /** M4: Glut-Truhenhaus (nur Daten) und Glut-Hagelturm */
       vaultHpMul: 1.5,
       hailHpMul: 1.5,
+      /** M7 5.2: Glut-Blitzfänger × 1,5 HP (Fangradius über pylonRadiusMul, Ladungen glutCharges) */
+      rodHpMul: 1.5,
     },
     buildings: {
       windmill: {
@@ -540,6 +542,19 @@ export const TUNING = {
         /** Darstellung: Bombenwache-Glimmen am Verschluss – Deckkraft Mitte ± Hub, Pulsen (rad/s Echtzeit) */
         watchGlow: { base: 0.35, amp: 0.25, speed: 6 },
         onlySockets: null as readonly number[] | null,
+      },
+      /**
+       * M7 5 – Blitzfänger: zieht im Fangradius (horizontal ab Mast, m; Glut × glut.pylonRadiusMul) alle Gebäude-Blitze auf sich und
+       * speichert Ladungen (Kristall charges, Glut glutCharges). Kampfwerte der Ladungen in `combat.rod`.
+       */
+      lightningRod: {
+        cost: 35, buildTime: 8, hp: 200, radius: 19, charges: 1, glutCharges: 2,
+        collider: { radius: 0.6, height: 9 },
+        onlySockets: null as readonly number[] | null,
+        /** Darstellung: Glaskugel-Glimmen (leer/geladen), Funken an den Zinken je s bei Ladung, Ladungszeichen-Höhe über dem Mast (m) */
+        orbIdle: 0.25, orbCharged: 1.3, orbPulseHz: 1.6, sparkRate: 3, markLift: 1.2,
+        /** Ladungszeichen in der Farbe des Vorrang-Kreises (Abwehr, Schild, Wartung) */
+        markColors: { defense: '#ff9a4a', shield: '#8fd0ff', maintenance: '#e6c46a' } as Readonly<Record<EnergyCircle, string>>,
       },
     },
   },
@@ -660,6 +675,8 @@ export const TUNING = {
   },
   /** Prozeduraler Klang (Spezifikation 8.2/6.5) */
   audio: {
+    /** M7 10: Hörweite der Sturmträger-Klänge (m) */
+    carrierRange: 260,
     /** M3.1: Grundton der Drossel-Klänge je Kreis (Abwehr, Schild, Wartung; Hz) */
     throttleHz: [523, 440, 349] as readonly number[],
     /** Hörweite räumlicher Bau-Sounds (m) */
@@ -729,14 +746,15 @@ export const TUNING = {
     /** Varianten: Zufall auf Tonhöhe (±Anteil) und Pegel (±dB) je Auslösung */
     variation: { pitch: 0.03, gainDb: 1.5 },
     /** Klang-Bäckerei: Abtastrate, Grenze gebackene Gesamtlänge (s), Häppchen (ms Hauptthread), fertig spätestens (s, Ziel) */
-    bake: { rate: 44100, maxSeconds: 24, sliceMs: 8, deadline: 3, seed: 6211 },
+    /** M7 10: gebackene Länge M6 24 s + bakeBudgetM7 (Einschlag, Fänger, Kettenblitz, Kuppel); Donner und Blitzmal-Knistern live */
+    bake: { rate: 44100, maxSeconds: 24 + 3, bakeBudgetM7: 3, sliceMs: 8, deadline: 3, seed: 6211 },
     /**
      * Wind in drei Schichten (6.4): Lee (immer), Kante (< edgeDist m zum Inselrand, Bandpass edgeBand Hz, Q edgeQ, wandert),
      * Höhe (0 bei 0 m, voll bei heightFull m über dem Boden; Fallen zählt mit fallFull m/s). Böen alle gustEvery s für gustLen s,
      * +gustDb und heller (gustBright Hz); steigt wind(t) um gustRise je s, kommt die nächste Böe sofort.
      */
     wind: { edgeDist: 6, edgeBand: [1100, 1600] as readonly number[], edgeQ: 8, edgeGain: 0.07, heightFull: 25, heightGain: 0.1, fallFull: 30,
-      gustEvery: [6, 14] as readonly number[], gustLen: [1.5, 3] as readonly number[], gustDb: 3, gustBright: 300, gustRise: 0.02, flightShare: 0.5,
+      gustEvery: [6, 14] as readonly number[], gustLen: [1.5, 3] as readonly number[], gustDb: 3, /** M7 4.2: Sturm-Böe (Vorwarnung + Böe) lauter */ stormGustDb: 7, gustBright: 300, gustRise: 0.02, flightShare: 0.5,
       /** Lee-Schicht: Startpegel, Bandpass-Mitte (Hz) = leeHz + leeHzWind · Wind + leeHzFlight · Fahrtwind; Höhen-Schicht Hochpass (Hz) */
       leeStart: 0.16, leeHz: 360, leeHzWind: 200, leeHzFlight: 700, heightHp: 1800 },
     /** Streuklänge (Taue, Segel, Vogel, Windspiel): je every s einer, nie derselbe zweimal; im Kampf aus */
@@ -774,6 +792,26 @@ export const TUNING = {
    * M6 6 (Stufe 3): Musik – prozedural aus gebackenen Instrumenten. Grundton D (root Hz = D4), Drift D-Dorisch, Sturm D-Äolisch;
    * 96 BPM (Achtel-Raster), Ruhe im halben Zeitgefühl. motif = eigenes Kernmotiv „Heimkehr“ (Tonstufen ab Grundton, Dauer in Achteln).
    */
+  /**
+   * M7 9: Abschluss der ersten Kampagne. Epilog-Tafel epilogDelay s nach dem Sieg in Mission 5 (Absturz des Sturmträgers), fünf
+   * Zeilen eigener Text, danach Stille silenceAfter s; Ausblick teaser auf Blatt 2 (Randknoten ohne Ziel, Lage teaserMap).
+   */
+  campaign: {
+    epilogDelay: 4,
+    title: 'Das Auge schließt sich',
+    lines: [
+      'Der Sturm, der die Räuber trug, fiel in sich zusammen.',
+      'Über Driftholm riss der Himmel auf.',
+      'Die Laterne am Laternenfels brennt weiter, für alle, die nach euch kommen.',
+      'Die Insel ist euer Zuhause – und sie hat gelernt zu reisen.',
+      'Hinter dem Sturmgürtel glimmt der Horizont rot …',
+    ] as readonly string[],
+    silenceAfter: 20,
+    teaser: 'Glutriff',
+    teaserMap: { x: 97, y: 6 },
+    /** nach dem Epilog: Sonne/klarer Himmel an H (s Überblendung) */
+    clearTime: 6,
+  },
   music: {
     bpm: 96, rootHz: 293.66,
     dorian: [0, 2, 3, 5, 7, 9, 10] as readonly number[], aeolian: [0, 2, 3, 5, 7, 8, 10] as readonly number[],
@@ -788,11 +826,20 @@ export const TUNING = {
     phrase: [45, 90] as readonly number[], silence: [25, 60] as readonly number[],
     stormBarsIn: 2, calmLeadRest: 8, victoryTime: 4, defeatBellHz: 110,
     /** Pegel je Instrument (Gain vor dem Musik-Bus) */
-    gain: { pluck: 0.38, flute: 0.24, drum: 0.9, block: 0.35, shaker: 0.22, chime: 0.2, bell: 0.5, pad: 0.055 },
+    gain: { pluck: 0.38, flute: 0.24, drum: 0.9, block: 0.35, shaker: 0.22, chime: 0.2, bell: 0.5, pad: 0.055, glass: 0.3, pulse: 0.8 },
     /** Teppich: Tiefpass Ruhe/Sturm (Hz), Anschwellen (s), Verstimmung (Cent) */
     pad: { calmLp: 1200, stormLp: 800, swell: 2, detune: 7, release: 3 },
     /** Wahrscheinlichkeiten je Takt/Achtel: Windspiel, Holzblock, Lead-Gruppe spielt */
     chimeChance: 0.04, blockChance: 0.6, leadChance: 0.75,
+    /**
+     * M7 10: Lead je Region (flute = Flöte, glass = Glas-Lead: Sinus-Teiltöne 1 : 2 : 3,01, langsames Anschwellen glassSwell s);
+     * Sturm-Puls auf den Zählzeiten stormPulse.beats (1-basiert, Rahmentrommel tiefer, Stärke gain) im Sturm-Zustand der Region
+     * Sturm; Phase 3 von Mission 5 (boss): Ostinato in Sechzehnteln im letzten Takt jeder 4-Takt-Phrase. Epilog: Heimkehr-Motiv
+     * voll mit Zupf, Glocke und Glas-Lead.
+     */
+    regionLead: { cloud: 'flute', storm: 'glass' } as Record<string, 'flute' | 'glass'>,
+    glassSwell: 0.12,
+    stormPulse: { beats: [1, 3] as readonly number[], gain: 0.75 },
   },
   /** Zeitsteuerung (Spezifikation 6) */
   time: {
@@ -830,7 +877,7 @@ export const TUNING = {
       maxCap: 30,
       regenCap: 2,
       /** M3: Abschuss-Bonus auf die Reserve (s), gedeckelt durch die Kapazität */
-      killBonus: { swarmer: 0.25, bomber: 1.0 },
+      killBonus: { swarmer: 0.25, bomber: 1.0, /** M7 8.3: Abschuss eines Sturmträger-Teils */ carrier: 2 },
     },
     /** M3: Hinweis „Im Kampf kein Schnellvorlauf“ höchstens so oft (s, Echtzeit) */
     fastDeniedHintCooldown: 3,
@@ -869,6 +916,10 @@ export const TUNING = {
       // M5 10: Rast-Relikte auf den Ankerinseln von Lichtbank (B) und Gratwacht (C) – relativ zur jeweiligen Inselmitte
       { id: 'B1', island: 'B', r: 3, angleDeg: 40, building: 'windmill', variant: 'crystal' },
       { id: 'C1', island: 'C', r: 4, angleDeg: 200, building: 'generator', variant: 'crystal' },
+      // M7 3.3: Rast-Relikt F1 auf dem Funkenriff
+      { id: 'F1', island: 'F', r: 3, angleDeg: 150, building: 'hailTower', variant: 'crystal' },
+      // M7 Stufe 2: E1 – Blitzfänger (Kristall) im Fels der Stillen Bucht (erreichbar erst nach Sieg M3: Ankunft an E = Sieg)
+      { id: 'E1', island: 'E', r: 4, angleDeg: 60, building: 'lightningRod', variant: 'crystal' },
     ],
   },
   /** Mooszahn (M2 4.1) – seit M5 die Ankerinsel von Wegpunkt A (travel.nodes[0].anchor, dieselben Werte) */
@@ -895,7 +946,17 @@ export const TUNING = {
       portraitAspect: 1.2, portraitInfoMinPx: 240,
       /** Beschriftungen der Wegpunkte: Mindestabstand zum Kartenrand und zueinander (px) */
       labelEdgePx: 3, labelGapPx: 2,
+      /** M7 3.2: Reiter der Kartenblätter (Tippfeld mindestens tabPx × tabH px, Abstand zum Kartenrand tabInsetPx); Randknoten-Niete */
+      tabPx: 44, tabH: 40, tabInsetPx: 6,
     },
+    /**
+     * M7 3.1/3.2: Kartenblätter – je Region ein eigenes 0..spanX × 0..spanY-Raster. edge: Wegpunkt des Nachbarblatts als Randknoten
+     * (1. Tipp wählt, 2. Tipp blättert). unlock: Blatt erst nach dem Sieg in dieser Mission (vorher Reiter gesperrt).
+     */
+    sheets: [
+      { id: 'cloud', label: 'Wolkenmeer', nodes: ['A', 'B', 'C', 'D', 'E'], edge: [{ node: 'F', x: 96, y: 12 }] },
+      { id: 'storm', label: 'Sturmgürtel', nodes: ['F', 'G', 'H'], edge: [{ node: 'E', x: 6, y: 40 }], unlock: 'm3' },
+    ] as readonly TravelSheetDef[],
     /** Wegpunkte (Tabelle 10). anchor: Ankerinsel (Seed, Radius, Plateau, Tiefe, Kantenabstand, Höhe); A = bisherige Nachbarinsel */
     nodes: [
       { id: 'A', name: 'Mooszahn', kind: 'mission', mission: 'm1', map: { x: 10, y: 30 }, anchor: MOOSZAHN },
@@ -903,7 +964,11 @@ export const TUNING = {
       { id: 'C', name: 'Gratwacht', kind: 'rest', map: { x: 32, y: 46 }, anchor: { seed: 63, radius: 9, plateau: 1.0, depth: 12, edgeGap: 12, yOffset: -5 } },
       { id: 'D', name: 'Sturmkante', kind: 'mission', mission: 'm2', map: { x: 56, y: 30 }, anchor: { seed: 71, radius: 10, plateau: 1.2, depth: 24, edgeGap: 14, yOffset: -2 } },
       { id: 'E', name: 'Stille Bucht', kind: 'rest', map: { x: 82, y: 30 }, anchor: { seed: 83, radius: 11, plateau: 0.8, depth: 14, edgeGap: 12, yOffset: -4 } },
-      { id: 'F', name: 'Sturmgürtel', kind: 'locked', map: { x: 96, y: 12 }, anchor: null },
+      // M7 3.3: Sturmgürtel (Blatt 'storm'). Stufe 1: G ohne Laterne/Mission 4, H ohne Mission 5 (teaser im Infofeld)
+      { id: 'F', name: 'Funkenriff', kind: 'rest', sheet: 'storm', map: { x: 30, y: 16 }, anchor: { seed: 91, radius: 9, plateau: 0.8, depth: 16, edgeGap: 12, yOffset: -3 } },
+      // M7 Stufe 3: G trägt Mission 4 „Gewitterwacht“ (Sturmlaterne); Stufe 4: H trägt Mission 5 „Auge des Sturms“
+      { id: 'G', name: 'Laternenfels', kind: 'mission', mission: 'm4', sheet: 'storm', map: { x: 58, y: 40 }, anchor: { seed: 97, radius: 10, plateau: 1.0, depth: 22, edgeGap: 14, yOffset: -2 } },
+      { id: 'H', name: 'Sturmauge', kind: 'mission', mission: 'm5', sheet: 'storm', map: { x: 88, y: 24 }, anchor: { seed: 103, radius: 7, plateau: 0.6, depth: 10, edgeGap: 16, yOffset: -6 } },
     ] as readonly TravelNodeDef[],
     /** Teilstücke (5.1): Länge m, Kurs (nur Darstellung), Gegend; mission = Passage (ohne umgesetzte Mission: „folgt“) */
     legs: [
@@ -913,7 +978,11 @@ export const TUNING = {
       { id: 'B-D', a: 'B', b: 'D', length: 800, heading: 350, region: 'ridgeRaiders', pool: { ambush: 2, trader: 1, wreck: 1 } },
       { id: 'C-D', a: 'C', b: 'D', length: 600, heading: 30, region: 'cloudbankDrift', pool: { wreck: 2, trader: 1 } },
       { id: 'D-E', a: 'D', b: 'E', length: 1100, heading: 0, region: 'passage', mission: 'm3' },
-      { id: 'E-F', a: 'E', b: 'F', length: 0, heading: 0, region: 'locked', locked: true },
+      // M7 3.4: Sturm-Teilstücke (eigener Plan-Strom, 3.4). storm: Sturmstufe auf der Fahrt, gustMul, Gewitterzelle (Anteil der Strecke)
+      { id: 'E-F', a: 'E', b: 'F', length: 700, heading: 30, region: 'stormfront', sheet: 'storm', unlock: 'm3', pool: { cargo: 3, trader: 1 }, storm: { level: 1, cell: [0.55, 0.8], cellDamageMul: 0.5, firstGround: 2 } },
+      { id: 'F-G', a: 'F', b: 'G', length: 640, heading: 330, region: 'thundercell', sheet: 'storm', unlock: 'm3', pool: { ambush: 2, cargo: 1, trader: 1 }, storm: { level: 1, cell: [0.3, 0.7] } },
+      { id: 'E-G', a: 'E', b: 'G', length: 1000, heading: 10, region: 'gustlane', sheet: 'storm', unlock: 'm3', pool: { cargo: 2, ambush: 1, trader: 1 }, storm: { level: 1, gustMul: 1.5 } },
+      { id: 'G-H', a: 'G', b: 'H', length: 500, heading: 20, region: 'eyewall', sheet: 'storm', unlock: 'm4', storm: { level: 2 } },
     ] as readonly TravelLegDef[],
     /** Gegend-Texte (Kartenzeichen: feather = Treibgut-Feder, lantern = Laterne + Bolzen, wind, arch, lock) */
     regions: {
@@ -926,6 +995,13 @@ export const TUNING = {
       /** QA F9: Gegend `<region>Done` gilt nach dem Sieg in der Mission des Teilstücks */
       passageDone: { label: 'Passage', hint: 'befahren · ruhige Fahrt', icon: 'arch' },
       locked: { label: 'Gesperrt', hint: 'folgt', icon: 'lock' },
+      // M7 3.4: Gegenden des Sturmgürtels (Zeichen: wind = Böen, bolt = Blitzfeder, eye = Spirale)
+      stormfront: { label: 'Sturmfront', hint: 'Böen, Wetterleuchten, kurze Gewitterzelle', icon: 'wind' },
+      thundercell: { label: 'Gewitterzelle', hint: 'Blitze, Räuber gesichtet', icon: 'bolt' },
+      gustlane: { label: 'Böenschneise', hint: 'starke Böen, viel Treibgut', icon: 'wind' },
+      eyewall: { label: 'Augenwand', hint: 'nur mit Laternenlicht', icon: 'eye' },
+      eyewallDone: { label: 'Augenwand', hint: 'befahren', icon: 'eye' },
+      stormLocked: { label: 'Glutriff', hint: 'folgt', icon: 'lock' },
     } as Record<string, { label: string; hint: string; icon: string }>,
     /**
      * Fahrplan (5.2): je Teilstück Los nach `legs[].pool`, eventAt gleichverteilt, Seed im Testmodus testSeed. Regeln je einfachem
@@ -936,6 +1012,15 @@ export const TUNING = {
       eventAtMin: 0.35, eventAtMax: 0.65, testSeed: 1, maxTries: 128, maxAmbushPerPath: 1, minWreckPerPath: 1,
       fallback: { 'A-B': 'wreck', 'A-C': 'trader', 'B-C': 'ambush', 'B-D': 'wreck', 'C-D': 'wreck' } as Partial<Record<LegId, TravelEventKind>>,
       paths: [['A-B', 'B-D'], ['A-C', 'C-D'], ['A-B', 'B-C', 'C-D'], ['A-C', 'B-C', 'B-D']] as readonly (readonly LegId[])[],
+      /**
+       * M7 3.4: Plan des Sturmblatts – eigener Zufallsstrom mulberry32(seed ^ hash(stream)), damit das Wolkenmeer bitgleich bleibt.
+       * Je einfachem Weg E→G ≥ minCargoPerPath Sturmgut, ≤ maxAmbushPerPath Hinterhalte; Arten in require je ≥ 1×.
+       */
+      storm: {
+        stream: 'storm', paths: [['E-F', 'F-G'], ['E-G']] as readonly (readonly LegId[])[], minCargoPerPath: 1, maxAmbushPerPath: 1,
+        require: ['cargo', 'trader'] as readonly TravelEventKind[],
+        fallback: { 'E-F': 'cargo', 'F-G': 'trader', 'E-G': 'cargo' } as Partial<Record<LegId, TravelEventKind>>,
+      },
       /**
        * Beidrehen (5.3): Bremsen s; Toast-Texte je Art. Darstellung: Besucher (Wrack/Floß) fährt aus approach m heran (in dockTime),
        * zweiter Glockenschlag nach bellGap s; Plünderungs-Funkenstrom plunderFx s mit plunderFxRate Durchläufen je s
@@ -948,6 +1033,18 @@ export const TUNING = {
      * Winkel-Streuung), Treibgut (Lage relativ zur Heimatinselmitte, Höhe relativ zur Inselkante); erstes Wrack: Kniff-Rolle.
      * leaveTime: Wrack treibt nach dem Weiterfahren so lange ab (s, nur Darstellung).
      */
+    /**
+     * M7 6 Sturmgut: count Bündel ruhen in der Welt, spawnAhead m vor der Insel (entlang der Fahrt), je spacing m hintereinander,
+     * seitlich lateral m (abwechselnd links/rechts), Höhe height m zur Inselkante; verwehen despawnBehind m hinter der Insel. Liegt
+     * das letzte Bündel näher als endMargin m am Ziel, rücken alle nach vorn (nie näher als minAhead m beim Erscheinen). Böen
+     * versetzen um gustShift m quer (weich, gustShiftTime s). Inhalt: erstes Sturmgut firstKey + Rest aus pool, jedes Bündel anders.
+     */
+    cargo: {
+      count: 3, spawnAhead: 260, spacing: 60, lateral: [40, 80] as readonly number[], height: [-5, 25] as readonly number[], despawnBehind: 260,
+      endMargin: 40, minAhead: 60, gustShift: 8, gustShiftTime: 1.5, beamRange: 220, firstKey: 'lightningRod:crystal',
+      pool: ['lightningRod:glut', 'hailTower:glut', 'vault:glut', 'turret:glut', 'pylon:glut', 'windmill:glut', 'generator:glut'] as readonly string[],
+      toast: 'Sturmgut voraus – 3 Bündel', bobAmp: 0.4, bobFreq: 0.3,
+    },
     wreck: {
       radius: 6, plateau: 0.6, depth: 6, edgeGap: 10, yOffset: -3,
       deckCount: 2, deckPool: ['windmill:glut', 'generator:glut', 'turret:glut', 'pylon:glut'] as readonly string[], deckR: 2.6,
@@ -963,6 +1060,8 @@ export const TUNING = {
     trader: {
       dockGap: 0.6, interactRange: 3, sellCrystal: 20, sellGlut: 35, sellMax: 3,
       buyPool: ['turret:glut', 'pylon:glut', 'generator:glut', 'windmill:glut'] as readonly string[], buyGlut: 60, partPrice: 1,
+      /** M7 6.3: Kauf-Angebot im Sturmgürtel */
+      buyPoolStorm: ['lightningRod:glut', 'turret:glut', 'pylon:glut', 'hailTower:glut'] as readonly string[],
       noLoopFactor: 1.6, maxRows: 6, raftRadius: 3.2, plankLength: 2.2, yOffset: -0.9,
     },
     /**
@@ -1033,14 +1132,88 @@ export const TUNING = {
       waterfall: { node: 'E' as NodeId, offsetDeg: 25, width: 3.2, drop: 30, color: '#cfeaf6' },
     },
   },
+  /**
+   * M7 4 – Sturm (docs/specs/M7-sturmguertel.md). Wirkt nur im Sturmgürtel (Wegpunkte/Teilstücke des Blatts 'storm'; Ankerplatz E
+   * bleibt Stufe 0). Beschleunigungen m/s², Zeiten s Simulationszeit, Winkel Grad (atan2(z, x)). fromDeg: Richtung, AUS der es weht.
+   */
+  storm: {
+    fromDeg: 250, windMean: 0.9, windMin: 0.6, windMax: 1.2, blendTime: 4,
+    /** je Stufe: Böen-Abstand (Beginn zu Beginn, gleichverteilt), Querbeschleunigung Gleiter/Geschosse, Figur in der Luft, Windräder */
+    levels: {
+      1: { gustEvery: [10, 16], gustAccel: 4, airAccel: 1.5, millMul: 1.5, strikeEvery: null },
+      2: { gustEvery: [9, 14], gustAccel: 6, airAccel: 2, millMul: 1.6, strikeEvery: [12, 18] },
+      3: { gustEvery: [8, 12], gustAccel: 7, airAccel: 2.5, millMul: 1.7, strikeEvery: [6, 10] },
+    } as Record<1 | 2 | 3, StormLevelDef>,
+    /** Randglanz der Gegner ab Stufe 1 (Stufe 2 der Umsetzung), Richtungsmarker ab dieser Entfernung (m) */
+    enemyRim: 0.35, markerFrom: 120,
+    /**
+     * Böe (4.2): Vorwarnung warn s → Böe duration s (Anstieg/Abfall je ramp s). Richtung fromDeg ± spreadDeg. Gleiter-Rollimpuls
+     * (Grad), Faktor Geschosse, Bomben; Schlierenwand aus streakWall Windlinien (sichtbar während der Vorwarnung, läuft quer über die
+     * Insel: Start wallStart m in Luv, Ende wallEnd m in Lee, Breite wallSpan m). Wimpel-Puls: pulses × in der Vorwarnung.
+     */
+    gust: {
+      warn: 2.5, duration: 3, ramp: 0.5, spreadDeg: 50, gliderRollDeg: 8, projectileMul: 1, bombMul: 0.6, streakWall: 12,
+      /**
+       * M7 Stufe 2 (Lead-Entscheidung V2): Faktor nur für die Geschosse der eigenen Türme (bemannt und Automatik) zusätzlich zu
+       * projectileMul – leichte Turmkugeln treiben stärker als Feindbolzen, Bomben oder Hagel. Die Automatik hält nicht vor; wer
+       * bemannt, sieht den Wimpel und hält vor. Gemessen mit der Harness (V2, Kap. 25).
+       */
+      turretShotMul: 7,
+      wallStart: 60, wallEnd: -40, wallSpan: 70, wallHeight: [-2, 14] as readonly number[], pulses: 2,
+      /** erste Böe nach Betreten der Region frühestens nach firstMin s (gleichverteilt bis zum ersten gustEvery-Wert) */
+      firstMin: 4,
+      /** Gleiter: Böen-Versatz klingt nach der Böe mit dieser Zeitkonstante ab (s) */
+      gliderDriftTau: 1.2,
+      /**
+       * M7 Stufe 3 – Funkenflug (V3, Kap. 26): Platzt eine Bombe am Boden in einer Böe (Hüllkurve ≥ minEnv), trägt der Sturm count
+       * Glutstücke nach Lee: Fächer ± spreadDeg (je Bombe ± jitterDeg versetzt), Weite dist m × Hüllkurve, Flugzeit flight s. Landet
+       * eines höchstens radius m neben einem Gebäude-Collider: damage Schaden (Kuppeln dämpfen). Pool je Kampf.
+       */
+      embers: { count: 3, spreadDeg: 30, jitterDeg: 6, dist: [6, 13] as readonly number[], flight: 0.9, radius: 2.0, damage: 14, minEnv: 0.3, pool: 36 },
+    },
+    /** Sicht (4.4): Nebel near/far (m), Farbe, Sonnenlicht-Faktor und Farbtemperatur-Verschiebung (kälter, 0..1 Richtung Blau) */
+    fog: {
+      1: { near: 120, far: 620, color: '#6f7f96', sun: 0.75, cool: 0.35 },
+      2: { near: 90, far: 460, color: '#56627a', sun: 0.6, cool: 0.45 },
+      3: { near: 90, far: 460, color: '#56627a', sun: 0.6, cool: 0.45 },
+    } as Record<1 | 2 | 3, { near: number; far: number; color: string; sun: number; cool: number }>,
+    /**
+     * M7 4.3 Blitze (Stufe 2): Blitzmal warn s vor dem Einschlag am Endziel; groundShare freier Boden (≥ groundClear m von Figur,
+     * Herzstein und Sockeln; Ring groundR[0]..groundR[1] m um die Mitte), sonst ein Gebäude gewichtet mit seiner Höhe; Schaden damage ×
+     * Härte der Welle (× cellDamageMul des Teilstücks). Figur näher als nudgeRadius m: Schubs nudge m, kein Schaden. Licht: Einschlag
+     * +flashLight für flashTime s („Blitze dämpfen“ flashDim), Wetterleuchten +sheetLight für sheetTime s alle sheetEvery s (Stufe ≥ 1;
+     * gedämpft sheetDim); höchstens maxFlashesPerSec Aufhellungen je s Echtzeit. Brandfleck scorchTime s (Pool scorchPool).
+     * Donner nach Abstand / sound s. Strahl boltTime s. Erster Blitz frühestens firstMin s nach Beginn. Zellen: Abstand cellEvery, erste
+     * firstGround Einschläge auf Boden (Teilstück mit firstGround).
+     */
+    strike: {
+      warn: 2.0, groundShare: 0.25, groundClear: 4, groundR: [5, 20] as readonly number[], damage: 60, nudgeRadius: 2.5, nudge: 1.5,
+      flashLight: 0.35, flashTime: 0.12, flashDim: 0.12, sheetLight: 0.15, sheetTime: 0.2, sheetDim: 0.05, sheetEvery: [6, 20] as readonly number[],
+      maxFlashesPerSec: 3, scorchTime: 6, scorchPool: 6, sound: 340, boltTime: 0.15, firstMin: 3,
+      /** Gewitterzellen auf Fahrt: Abstand der Blitze (s, gleichverteilt) – V4 (Schaden je Zelle 120–260 HP) */
+      cellEvery: [8, 12] as readonly number[],
+      /** Darstellung: Blitzmal-Radius (m), Funken je Einschlag (× Effektdichte), Vorleuchten-Säule (Höhe m), Kamerawackeln/Vibration */
+      markRadius: 1.6, sparks: 12, glowHeight: 60, shake: 0.15, shakeRange: 30, nearSound: 40,
+      /** M7 Stufe 3 (V5): Fangradius bis zur Gebäudekante (Collider-Radius) statt bis zur Mitte – robuster gegen die Aufstellung */
+      rodEdge: true,
+      /**
+       * M7 Stufe 3 Lesbarkeit (auch vor hellem Himmel): dunkle Kontrastkante um Strahl/Bögen (Breite × edgeWidth, Deckkraft edgeOpacity)
+       * und unter dem Blitzmal (markEdge); Himmel dunkelt gloomLead s vor dem Einschlag um bis zu gloom ab (keine Aufhellung, V17
+       * unberührt; „Blitze dämpfen“ halbiert); Leuchtring am Boden (ringRadius m, ringTime s)
+       */
+      read: { edgeWidth: 2.6, edgeOpacity: 0.55, markEdge: 0.5, gloom: 0.28, gloomLead: 0.6, ringRadius: 4.5, ringTime: 0.6 },
+    },
+    /** Regen-Streifen je Stufe 0..3 (Windlinien-Pool), schräg nach fromDeg; Fallgeschwindigkeit m/s, Länge m */
+    rain: { count: [0, 20, 36, 36] as readonly number[], countTouch: [0, 12, 18, 18] as readonly number[], slantDeg: 20, fallSpeed: 22, length: 3.2 },
+  },
   save: {
     /**
      * Schlüssel bleibt. Format-Version 3 (M3: Mission, Herzstein, Turm-Automatik, Gleiter, Wellen-Checkpoint);
      * Version 2 (Gürtel, abgelegte Relikte, Reparatur) und 1 werden migriert.
      */
     key: 'driftholm.save.v1',
-    /** M5 11: Version 5 = Version 4 + Reise (voyage); v4 wird migriert */
-    version: 5,
+    /** M5 11: Version 5 = Version 4 + Reise (voyage); v4 wird migriert. M7 13: Version 6 = v5 + Sturmblatt, Kampagne; v5 migriert */
+    version: 6,
     /** Migration v1: überzählige Relikt-Arten werden im Kreis mit diesem Radius um den Spawnpunkt abgelegt (m) */
     migrateDropRadius: 3,
     /**
@@ -1119,6 +1292,8 @@ export const TUNING = {
       length: 2.2,
     },
     bomber: {
+      /** M7 4.2: Bomber gleichen eine beim Abwurf schon wehende Böe zu diesem Anteil aus */
+      gustLead: 0.7,
       /** HP 480 und Bombe 50 aus der Balance-Messung (Spezifikation 9.5): passiv mit 2 Türmen ≈ ein Überflug je Bomber */
       hp: 480, speed: 6, turnDeg: 25, hitRadius: 2.5,
       /** Flughöhe über Herzstein-Oberkante (m) */
@@ -1136,6 +1311,43 @@ export const TUNING = {
       escapeRange: 260,
       loot: 10,
       length: 7,
+    },
+    /**
+     * M7 8.2: Sturmträger – Endgegner aus vier Trefferteilen (je ein Platz im Gegner-Pool, poolSlots). Kreisbahn um den Herzstein
+     * (radius m, Höhe altitude über der Herzstein-Oberkante; Phase 3 altitudeP3, Sinkrate sinkRate m/s), speed m/s, Kurvenrate
+     * turnDeg °/s; Anflug aus appearDist m (Richtung appearDir °) mit approachSpeed m/s. Teile: hp (× missions.m5.hpMul),
+     * Trefferkugel r m, Lage am Rumpf (fwd/side/up m). hullMul: Schaden am Kiel, solange ein Segelwerk steht. Je zerstörtem
+     * Segelwerk Tempo × (1 − podSlow), Blitzruf + podStrikeDelay s, + podRewardE E, + podReserve s Zeitreserve (time.reserve.
+     * killBonus.carrier). Luke: alle hatchEvery s für hatchOpen s offen, setzt hatchSwarmers Schwärmer aus (im Abstand
+     * hatchSpawnGap s); zerstört ⇒ hatchClosed s zu, dann neu. Teppich: alle carpetEvery s (Phase 3 carpetEveryP3) Überflug über den
+     * Herzstein, carpetBombs Bomben im Abstand carpetSpacing s, Bodenkreise carpetWarn s vorher. Blitzruf: alle callEvery s
+     * (+ podStrikeDelay je fehlendem Segelwerk, ohne Segelwerk keiner) callStrikes Blitzmale auf verschiedene Gebäude (Warnzeit
+     * callWarn s), Segel leuchten callGlow s vorher. Absturz crashTime s. loot/hp/hitRadius: Pool-Werte (Beute über die Regeln).
+     */
+    carrier: {
+      length: 32, poolSlots: 4, radius: [55, 65] as readonly number[], altitude: 32, altitudeP3: 22, sinkRate: 2,
+      speed: 7, turnDeg: 12, approachSpeed: 22, appearDist: 300, appearDir: 20, appearCam: 2,
+      parts: {
+        podL: { hp: 1100, r: 2.8, fwd: -3, side: -6.5, up: 3.2 },
+        podR: { hp: 1100, r: 2.8, fwd: -3, side: 6.5, up: 3.2 },
+        hatch: { hp: 300, r: 2.0, fwd: 1, side: 0, up: -3.2 },
+        core: { hp: 3000, r: 3.5, fwd: 13, side: 0, up: 0 },
+      },
+      hullMul: 0.3, podSlow: 0.35, podStrikeDelay: 10, podRewardE: 40, podReserve: 2,
+      hatchEvery: 25, hatchOpen: 5, hatchSwarmers: 4, hatchSpawnGap: 1, hatchClosed: 40,
+      carpetEvery: 45, carpetEveryP3: 30, carpetBombs: 8, /** Teppich-Bombe × Bombenschaden (Messung V10, Kap. 27; Korrekturrunde 2 → 2,1) */ carpetBombMul: 2.1, carpetSpacing: 0.3, carpetWarn: 1.5, /** Frist bis zum Abbruch eines Anflugs (s bei vollem Tempo; langsamer Träger entsprechend länger) */ carpetGiveUp: 60, carpetEntryR: 100, carpetEntryDeg: 40, carpetEntryReach: 35,
+      callEvery: 30, callStrikes: 3, callWarn: 2.5, callGlow: 2,
+      crashTime: 4, crashFall: 9,
+      /** Bahnregler (rad je m Abweichung), Teppich nur bei seitlichem Versatz ≤ carpetLateral m, erste Luke/Teppich/Ruf nach
+       *  diesem Anteil des Abstands; Anflug: doppelte Kurvenrate, bremst ab approachBrake m vor der Bahn */
+      orbitGain: 0.08, carpetLateral: 12, firstHatch: 0.6, firstCarpet: 0.7, firstCall: 0.5, approachBrake: 60, /** Dröhnen: Puls alle humEvery s */ humEvery: 1.2,
+      /**
+       * Anflug: Zielpunkt auf der Bahn approachLead rad voraus (links herum), Kreisbahn ab radius[1] + approachReach m, Tempo
+       * mindestens approachMinFrac × approachSpeed; Kurvenrate × approachTurnMul. Luke: erster Ausstieg hatchFirstGap s nach dem
+       * Öffnen, voller Pool ⇒ neuer Versuch nach hatchRetry s. Teppich-Warnung fällt in ein Fenster von carpetWarnWindow s.
+       */
+      approachLead: 0.5, approachReach: 4, approachMinFrac: 0.25, approachTurnMul: 2, hatchFirstGap: 0.3, hatchRetry: 1, carpetWarnWindow: 0.3,
+      hp: 1, hitRadius: 3, loot: 0,
     },
     bomb: {
       radius: 0.6, damage: 50,
@@ -1216,7 +1428,7 @@ export const TUNING = {
    * M4 8 – Missionsfolge. m1 nutzt `waves` (Ruhezeiten, Liste); m2 „Sturmkante“ eigene Liste, Vorwarnung/Timeout wie `waves`.
    */
   missions: {
-    order: ['m1', 'm2', 'm3'] as readonly MissionId[],
+    order: ['m1', 'm2', 'm3', 'm4', 'm5'] as readonly MissionId[],
     m1: { name: 'Erste Wacht', victoryTitle: 'Die Insel hält stand' },
     m2: {
       name: 'Sturmkante',
@@ -1280,9 +1492,108 @@ export const TUNING = {
        */
       gateGrow: { from: 95, every: 12, max: 6, dir: 180, t: 10, dist: 130, swarmers: 0, bombers: 1, hpPer: 0.04 },
     },
+    /**
+     * M7 7 – Mission 4 „Gewitterwacht“ am Laternenfels (G). Die Sturmlaterne braucht lanternNeed Funken: jede Ladung, die bei Vorrang
+     * Wartung abgegeben wird, ist ein Funke; jede überstandene Welle (außer der Schlusswelle) gibt autoSpark. Laterne voll ⇒ nach der
+     * laufenden Welle finalDelay s Ruhe, dann die Schlusswelle (Sturmstufe 3); voll in der Ruhe ⇒ Schlusswelle nach dieser Ruhe.
+     * Nach W5 wiederholt sich `repeat` (Härte + repeatHpStep je Wiederholung). Vorwarnung/Timeout wie `waves`. hintTime: einmaliger
+     * Hinweis (s, Echtzeit). lanternAngleDeg: Lage der Laterne auf der Ankerinsel (Richtung der Schlusswelle „von der Laterne her“).
+     */
+    m4: {
+      name: 'Gewitterwacht',
+      victoryTitle: 'Das Licht hält',
+      calmFirst: 75, calmBetween: 35, lanternNeed: 6, autoSpark: 1, repeatHpStep: 0.05, hintTime: 5,
+      /**
+       * Kap. 26.1 Nachtrag (V9): Pause vor der Schlusswelle (s). 11,5 s liegt mitten in der ruhigen Lage 10–12,25 s (lanternFirst
+       * 11–14 von 20 Seeds); ab ≈ 12,4 s springt lanternFirst auf 17–20/20 (Messung im Nachtrag).
+       */
+      finalDelay: 11.5,
+      /**
+       * Kap. 26.1 Nachtrag (V6): Energie-Hinweis vor der Schlusswelle. Ab `from` Funken (oder Laterne voll, bis zum Angriff der
+       * Schlusswelle) prüft die Mission die Energiebilanz: Speicher-Kapazität + Erzeugung × horizon s < need E ⇒ einmaliger Hinweis
+       * (toastTime s Echtzeit), der keine Lösung nennt. Er erlischt erst über need × (1 + hysteresis) und kann dann erneut kommen.
+       */
+      energyHint: { from: 3, horizon: 60, need: 550, hysteresis: 0.05, toastTime: 6 },
+      /**
+       * Lead-Entscheidung Kap. 26 (a) „Ladungsbindung“: gibt ein Mast im Kampf (Vorwarnung/Angriff) bei Vorrang Wartung einen Funken
+       * in die Laterne, hält der Vorrang chargeBind s auf Wartung fest (Umschalten wird abgewiesen; jeder weitere Funke erneuert sie).
+       * In der Ruhe bindet nichts.
+       */
+      chargeBind: 12,
+      /**
+       * Lead-Entscheidung Kap. 26 (b): Die Schlusswelle wächst mit der Zahl der überstandenen Wellen w vor ihr – ab `from` je Welle
+       * werden bomberPer Schwärmer zu Bombern (Gesamtzahl bleibt 24, Pool), Härte + hpPer, Belohnung + energyPer E (höchstens `max`
+       * Stufen).
+       */
+      finalGrow: { from: 4, bomberPer: 1, hpPer: 0, energyPer: 10, max: 6 },
+      /**
+       * Lead-Entscheidung Kap. 26 (V8): steht in Mission 4 kein fertiger Blitzfänger, treffen Blitze im Kampf Gebäude nur mit diesem
+       * Anteil (Sackgassen-Schutz ohne Mast). Mit Mast unverändert.
+       */
+      noRodStrikeMul: 0.75,
+      list: [
+        { groups: [{ t: 0, dir: 220, swarmers: 8, bombers: 0 }, { t: 12, dir: 250, swarmers: 6, bombers: 1 }], rewards: [{ kind: 'energy', amount: 30 }], hpMul: 1.43, strikeMul: 1.3 },
+        { groups: [{ t: 0, dir: 40, swarmers: 8, bombers: 4 }, { t: 20, dir: 200, swarmers: 8, bombers: 0 }], rewards: [{ kind: 'relic', key: 'lightningRod:glut' }], hpMul: 1.43, strikeMul: 1.3 },
+        { groups: [{ t: 0, dir: 120, swarmers: 10, bombers: 2 }, { t: 15, dir: 300, swarmers: 6, bombers: 2 }], rewards: [{ kind: 'energy', amount: 40 }], hpMul: 1.49, strikeMul: 1.35 },
+        { groups: [{ t: 0, dir: 250, swarmers: 8, bombers: 3 }, { t: 20, dir: 70, swarmers: 8, bombers: 2 }, { t: 35, dir: 160, swarmers: 4, bombers: 0 }], rewards: [{ kind: 'relic', key: 'pylon:glut' }], hpMul: 1.54, strikeMul: 1.4 },
+        { groups: [{ t: 0, dir: 0, swarmers: 10, bombers: 3 }, { t: 15, dir: 180, swarmers: 8, bombers: 3 }], rewards: [{ kind: 'energy', amount: 40 }], hpMul: 1.6, strikeMul: 1.45 },
+      ] as readonly WaveDef[],
+      /**
+       * Stufe 3 (Messung V7, Kap. 26): Gegner-Härte (hpMul) W1–W5 × 1,1 gegenüber Spec 7.4, Blitzschaden (strikeMul) wie Spec;
+       * W6+: wie W5, Härte 1,65 (+ repeatHpStep je weitere Wiederholung), Blitz 1,5, Belohnung +20 E
+       */
+      repeat: { groups: [{ t: 0, dir: 0, swarmers: 10, bombers: 3 }, { t: 15, dir: 180, swarmers: 8, bombers: 3 }], rewards: [{ kind: 'energy', amount: 20 }], hpMul: 1.65, strikeMul: 1.5 } as WaveDef,
+      /** Schlusswelle „Lichtlöscher“: genau 24 Räuber; Bomber zielen weiter auf den Herzstein. Härte 3,2 / Blitz 0,6 (Kap. 26) */
+      final: {
+        groups: [{ t: 0, dir: 135, swarmers: 3, bombers: 6, dist: 160 }, { t: 10, dir: 315, swarmers: 3, bombers: 6 }, { t: 25, dir: 45, swarmers: 4, bombers: 2 }],
+        rewards: [{ kind: 'relic', key: 'turret:glut' }], hpMul: 3.0, strikeMul: 0.6,
+      } as WaveDef,
+      lanternAngleDeg: 135,
+      /** Darstellung der Sturmlaterne: Höhe (m), Kammern, Lichtbogen Mast → Laterne (s), Lichtsäule nach dem Sieg (Höhe m) */
+      lantern: {
+        height: 7, arcTime: 0.4, beamHeight: 160, edgeInset: 2.5,
+        /**
+         * Kap. 26 Nachtrag (7.5): Fernlicht – nach dem Sieg ist die Lichtsäule auch vom Funkenriff (F) und auf F–G zu sehen: eine
+         * nebelfreie Säule in Kursrichtung F → G, Abstand = Weg bis G (mindestens minDist m), Fuß base m, Höhe height m, Radius
+         * radius m, Deckkraft opacity (1 Draw Call; aus, sobald die Ankerinsel G selbst zu sehen ist).
+         */
+        far: { minDist: 260, base: -60, height: 360, radius: 14, opacity: 0.4 },
+      },
+    },
+    /**
+     * M7 8 – Mission 5 „Auge des Sturms“. Ruhe calmFirst s, Phase 1 Vorhut (Welle 1), carrierDelay s nach ihrem Ende greift der
+     * Sturmträger an (Welle 2: Begleitung + Sturmträger, ohne Zeitgrenze, endet mit dem Kiel); Phase 3 „Sturmruf“, sobald der Kiel
+     * unter phase3At × max fällt. hpMul = Härte des Sturmträgers (Teil-HP ×). Zeit zwischen den Phasen: carrierDelay =
+     * Ruhe (carrierDelay − waves.warningTime) + Vorwarnung.
+     */
+    m5: {
+      name: 'Auge des Sturms',
+      victoryTitle: 'Das Auge schließt sich',
+      calmFirst: 120,
+      carrierDelay: 20,
+      phase3At: 0.35,
+      /** Lead-Entscheidung (Korrekturrunde): Phase-3-Checkpoint hebt den Herzstein beim Laden auf mindestens diesen Anteil (nie senken) */
+      checkpointHeartFloor: 0.4,
+      /** Härte des Sturmträgers (Messung V10/V11/V15, Kap. 27): 3,0 – Spec-Lage 1,0 endete mit dem aktiven Bot nach ≈ 2 min */
+      hpMul: 3.0,
+      list: [
+        { groups: [{ t: 0, dir: 0, swarmers: 10, bombers: 2 }, { t: 15, dir: 180, swarmers: 8, bombers: 2 }], rewards: [{ kind: 'energy', amount: 40 }], hpMul: 1.4 },
+        { groups: [{ t: 2, dir: 20, swarmers: 6, bombers: 0, dist: 180 }], rewards: [{ kind: 'relic', key: 'lightningRod:glut' }], hpMul: 1.4 },
+      ] as readonly WaveDef[],
+    },
   },
   /** Kampf: Grenzen, Automatik-Türme, Rückmeldung (Spezifikation 5, 8, 12) */
   combat: {
+    /**
+     * M7 5.3 Blitzfänger-Ladungen: voll ⇒ overflowE E; Vorrang-Wechsel wirkt nach switchDelay s; Wartung (und außerhalb des Kampfs)
+     * maintenanceE E. Kettenblitz: damage am nächsten Gegner ≤ range m um den Mast, bis zu hops Sprünge ≤ hopRange m, je × falloff.
+     * Funkenkuppel: alle Kuppeln time s mit absorb, ohne Grundlast und ohne Ermüdung.
+     */
+    rod: {
+      overflowE: 10, switchDelay: 0.5, maintenanceE: 30,
+      chain: { range: 45, damage: 150, hops: 3, hopRange: 15, falloff: 0.7, carrierMul: 2, arcTime: 0.35, arcSegments: 7, jitter: 1.2 },
+      shieldBurst: { time: 8, absorb: 0.9 },
+    },
     maxEnemies: 24,
     maxEnemyShots: 64,
     maxBombs: 24,
@@ -1603,6 +1914,23 @@ export const TUNING = {
   },
   /** M6 12 (Stufe 1): Kamerawackeln mit Obergrenze, Bewegungsreduktion, Blitze dämpfen */
   feedback: {
+    /**
+     * M7 8.2/8.3 Sturmträger (nur Bild): Fracht-/Beuteschirme (Anzahl, Schwebezeit s, Sinkrate m/s), Teppich-Bodenkreise bleiben
+     * carpetWarn + carpetRingExtra s, Schwachstellen-Ring = Trefferkugel × markScale + Abstand × markGrow; Kamerafahrt beim Auftauchen
+     * camTime s (entfällt bei „Bewegung reduzieren“); Bedrohungs-Leiste Desktop/Touch (px)
+     */
+    carrier: { chutes: 6, chuteTime: 9, chuteSink: 3.2, carpetRingExtra: 2.2, markScale: 1.25, markGrow: 0.006, camTime: 2, bar: { w: 360, h: 14, wTouch: 240, hTouch: 10 },
+      /**
+       * Rückmeldung: Phase 3 – Horn (1 Stoß, Tonhöhe phaseHornPitch), Wackeln phaseShake; Segelwerk fällt – Blitz × podFlash (Bomber),
+       * Trümmer × podDebris, Rauch podSmoke [Anzahl, Tempo]; Absturz – downBlasts Explosionen im Abstand downSpacing m längs des
+       * Rumpfs, Blitz × downFlash, Rauch downSmoke, Wackeln downShake
+       */
+      /**
+       * Blitzruf-Flackern der Segel und Nähte (weich, Sinus hz Hz, Hub amp, Spitze peak; ein-/ausgeblendet über fade s). „Blitze
+       * dämpfen“: hzDim, ampDim, peakDim – langsames, schwaches Glimmen statt Flackern.
+       */
+      flicker: { hz: 2.9, amp: 1, peak: 1, hzDim: 0.7, ampDim: 0.3, peakDim: 0.5, fade: 0.25 },
+      fx: { phaseHornPitch: 0.8, phaseShake: 0.25, podFlash: 1.6, podDebris: 2, podSmoke: [12, 3] as readonly number[], downBlasts: 4, downSpacing: 7, downFlash: 1.4, downSmoke: [20, 4] as readonly number[], downShake: 0.4 } },
     /** Summe der Stöße je windowSec ≤ maxSum (1 = camera.shakeAngle), Überschuss verfällt; Schuss-Wackeln nach sustainAfter s Dauerfeuer × sustainMul; Zeitlupe × slowMul */
     shake: { windowSec: 0.5, maxSum: 0.6, sustainAfter: 1, sustainMul: 0.5, sustainGap: 0.3, slowMul: 0.5, ring: 64 },
     /** Bewegung reduzieren: Rückstoß-Kick, Boost-FOV, Kamerarollen im Gleiter, Windlinien (Faktoren) */
@@ -1615,8 +1943,10 @@ export const TUNING = {
      * Gamepad-Vibration %, höchstens eins je padGap s. Protokoll (Debug) hält die letzten logSize Aufrufe.
      */
     vibrate: { touchGap: 0.25, padGap: 0.1, strongMul: 1.6, logSize: 32,
-      patterns: { bomberKill: [30], heartHit: [50], buildingLost: [25, 40, 25], gliderBump: [20], built: [12] } as Readonly<Record<string, readonly number[]>> },
-    rumble: { bomberKill: [0.2, 0.6, 120], heartHit: [0.3, 0.8, 180], buildingLost: [0.2, 0.5, 150], gliderBump: [0.4, 0.2, 80], built: [0.15, 0, 60], shot: [0.08, 0, 30] } as Readonly<Record<string, readonly number[]>>,
+      patterns: { bomberKill: [30], heartHit: [50], buildingLost: [25, 40, 25], gliderBump: [20], built: [12], strikeNear: [20] } as Readonly<Record<string, readonly number[]>> },
+    rumble: { bomberKill: [0.2, 0.6, 120], heartHit: [0.3, 0.8, 180], buildingLost: [0.2, 0.5, 150], gliderBump: [0.4, 0.2, 80], built: [0.15, 0, 60], shot: [0.08, 0, 30], strikeNear: [0.3, 0.1, 90] } as Readonly<Record<string, readonly number[]>>,
+    /** M7 10: Vibration bei Einschlägen näher als strikeNearRange m */
+    strikeNearRange: 20,
     /**
      * M6 12.3 (Stufe 4): Effekte – rein Darstellung, ohne Einfluss auf die Simulation. Partikel-Budget = combat.maxParticles(Touch)
      * × Effektdichte; bei Überschuss verfallen zuerst Rauch (Klasse 0), dann Funken (1), nie Feuer/Trümmer (2) und nie Warnzeichen
@@ -1693,15 +2023,27 @@ export type AutoLevel = 'normal' | 'strong' | 'off';
 export interface WaveGroupDef { t: number; dir: number; swarmers: number; bombers: number; dist?: number }
 /** M4: Kniff-IDs (Spezifikation M4 2.2) */
 export type KniffId = 'beltSlot' | 'stack' | 'reserve' | 'regen' | 'windmill' | 'generator' | 'sail';
-export type MissionId = 'm1' | 'm2' | 'm3';
+export type MissionId = 'm1' | 'm2' | 'm3' | 'm4' | 'm5';
+/** M7 8.2: Trefferteile des Sturmträgers (Stufe 4); Stufe 3 bereitet den Kettenblitz-Bonus vor */
+export type CarrierPart = 'podL' | 'podR' | 'hatch' | 'core';
 /** M5: Wegpunkte, Teilstücke, Fahrtstufen, Ereignisarten */
-export type NodeId = 'A' | 'B' | 'C' | 'D' | 'E' | 'F';
-export type LegId = 'A-B' | 'A-C' | 'B-C' | 'B-D' | 'C-D' | 'D-E' | 'E-F';
+export type NodeId = 'A' | 'B' | 'C' | 'D' | 'E' | 'F' | 'G' | 'H';
+export type LegId = 'A-B' | 'A-C' | 'B-C' | 'B-D' | 'C-D' | 'D-E' | 'E-F' | 'F-G' | 'E-G' | 'G-H';
 export type DriveStage = 'drift' | 'cruise' | 'full';
-export type TravelEventKind = 'wreck' | 'trader' | 'ambush' | 'calm';
+/** M7: 'cargo' = Sturmgut (Ereignis folgt in Stufe 2; bis dahin ohne Wirkung auf der Fahrt) */
+export type TravelEventKind = 'wreck' | 'trader' | 'ambush' | 'calm' | 'cargo';
+/** M7: Kartenblätter und Sturmstufen */
+export type SheetId = 'cloud' | 'storm';
+export type StormLevel = 0 | 1 | 2 | 3;
+export interface StormLevelDef { gustEvery: readonly number[]; gustAccel: number; airAccel: number; millMul: number; strikeEvery: readonly number[] | null }
+export interface TravelSheetDef { id: SheetId; label: string; nodes: readonly NodeId[]; edge: readonly { node: NodeId; x: number; y: number }[]; unlock?: string }
 export interface AnchorDef { seed: number; radius: number; plateau: number; depth: number; edgeGap: number; yOffset: number }
-export interface TravelNodeDef { id: NodeId; name: string; kind: 'mission' | 'rest' | 'locked'; mission?: string; map: { x: number; y: number }; anchor: AnchorDef | null }
-export interface TravelLegDef { id: LegId; a: NodeId; b: NodeId; length: number; heading: number; region: string; mission?: string; locked?: boolean; pool?: Partial<Record<TravelEventKind, number>> }
+export interface TravelNodeDef { id: NodeId; name: string; kind: 'mission' | 'rest' | 'locked'; mission?: string; map: { x: number; y: number }; anchor: AnchorDef | null; sheet?: SheetId; teaser?: string }
+/** M7: sheet (Standard 'cloud'), unlock = Mission, nach deren Sieg das Teilstück befahrbar ist; storm = Sturm auf der Fahrt (3.4) */
+export interface TravelLegDef {
+  id: LegId; a: NodeId; b: NodeId; length: number; heading: number; region: string; mission?: string; locked?: boolean; pool?: Partial<Record<TravelEventKind, number>>;
+  sheet?: SheetId; unlock?: string; storm?: { level: 1 | 2 | 3; gustMul?: number; cell?: readonly number[]; cellDamageMul?: number; firstGround?: number };
+}
 /** Relikt-Fundort: island 'home' = Heimatinsel, 'neighbor' = Mooszahn (Ankerinsel von A), sonst Ankerinsel des Wegpunkts */
 export interface RelicSpawnDef { id: string; island: 'home' | 'neighbor' | NodeId; r: number; angleDeg: number; building: string; variant: string }
 export interface KniffFindDef {
@@ -1716,4 +2058,8 @@ export type WaveReward =
   | { kind: 'kniff'; id: KniffId };
 /** hpMul (M4 Nachmessung): Trefferpunkte aller Gegner dieser Welle × hpMul (Standard 1) – „Sturm-Härte“ der Sturmkante */
 /** at (M5 9.3): Passagen-Welle beginnt (Angriff) at s nach dem Ablegen */
-export interface WaveDef { groups: readonly WaveGroupDef[]; rewards: readonly WaveReward[]; hpMul?: number; at?: number }
+export interface WaveDef {
+  groups: readonly WaveGroupDef[]; rewards: readonly WaveReward[]; hpMul?: number; at?: number;
+  /** M7 Stufe 3: Blitzschaden-Faktor der Welle (fehlt = hpMul; Härte der Gegner und der Blitze getrennt stellbar) */
+  strikeMul?: number;
+}

@@ -15,6 +15,8 @@ export const ICONS: Record<BuildingType, string> = {
   pylon: '<svg viewBox="0 0 24 24"><path d="M3 20a9 9 0 0 1 18 0" fill="none" stroke="currentColor" stroke-width="2.2"/><path d="M12 5l3 5-3 5-3-5z" fill="currentColor"/></svg>',
   vault: '<svg viewBox="0 0 24 24"><path d="M4 10l8-6 8 6" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round"/><rect x="5" y="11" width="14" height="9" rx="1.5" fill="currentColor"/><rect x="10.5" y="13.5" width="3" height="3.4" rx=".8" fill="#2a1d14"/></svg>',
   hailTower: '<svg viewBox="0 0 24 24"><rect x="6" y="14" width="12" height="7" rx="2" fill="currentColor"/><g fill="currentColor"><rect x="7" y="4" width="2.2" height="10" rx="1"/><rect x="10.9" y="2.5" width="2.2" height="11.5" rx="1"/><rect x="14.8" y="4" width="2.2" height="10" rx="1"/></g></svg>',
+  // M7 5.4: Blitzfänger – Dreibein-Mast mit Kugel und Zickzack
+  lightningRod: '<svg viewBox="0 0 24 24"><g stroke="currentColor" stroke-width="2" stroke-linecap="round" fill="none"><path d="M12 9v12M12 13l-5 8M12 13l5 8"/><path d="M8 6l2-3M16 6l-2-3"/></g><circle cx="12" cy="6.5" r="2.6" fill="currentColor"/><path d="M19.5 8.5l-2 3h2.4l-2 3.5" stroke="currentColor" stroke-width="1.5" fill="none" stroke-linejoin="round"/></svg>',
 };
 export const LOCK_ICON = '<svg viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="10" rx="2" fill="currentColor"/><path d="M8 11V8a4 4 0 0 1 8 0v3" fill="none" stroke="currentColor" stroke-width="2.4"/></svg>';
 /** M4: kleiner Messing-Hammer (eigenes Symbol) */
@@ -52,6 +54,9 @@ export interface PrioHud {
   notch: Record<EnergyCircle, number>;
   /** stärkster Verbraucher bei Drosselung (Symbol vor der Bilanz) oder null */
   flow: EnergyCircle | null;
+  /** M7 5.3: Summe der Blitzfänger-Ladungen (−1 = kein Blitzfänger steht) und Zeitlupe-Zeile („Ladung → Kettenblitz“, '' = keine) */
+  sparks: number;
+  sparkLine: string;
 }
 
 /** M5 9.4: Fahrthebel – vom Spiel je Bild befüllt (Objekt wiederverwendet). */
@@ -108,6 +113,11 @@ export interface HudState {
   viewOpen: boolean; menuOpen: boolean;
   /** M5 R50: Tausch-Tafel offen – Gürtel ausblenden */
   tradeOpen?: boolean;
+  /**
+   * M7 4.2: Böe – Phase und Schubrichtung im Bild (Grad, 0 = nach rechts, 90 = nach oben/vorn); Stufe > 0 = im Sturm. Der Wimpel
+   * schwenkt in die Böenrichtung, bekommt einen Messingpfeil, der Rand pulsiert in der Vorwarnung zweimal.
+   */
+  gust?: { level: number; phase: 'idle' | 'warn' | 'blow'; screenDeg: number };
 }
 
 /** M4 3.4: Touch-Gürtel ein- oder zweireihig (reine Rechnung, Werte aus tuning.ts). */
@@ -139,7 +149,7 @@ export interface WorldLabel {
 }
 
 /** Richtungsmarker am Bildrand für Gegner außerhalb des Sichtfelds (Spezifikation 9). */
-export interface EdgeMarker { visible: boolean; x: number; y: number; angle: number; kind: 'swarm' | 'bomber' | 'group' }
+export interface EdgeMarker { visible: boolean; x: number; y: number; angle: number; kind: 'swarm' | 'bomber' | 'group' | 'hatch' | 'carrier' }
 /** Lebensleiste über einem Bomber in Bildschirmkoordinaten. */
 export interface EnemyBar { visible: boolean; x: number; y: number; ratio: number }
 
@@ -173,6 +183,9 @@ export class Hud {
   private energyNet = $('energy-net');
   private energyBox = $('energy');
   private pennant = $('wind-pennant');
+  private gustPhase: 'idle' | 'warn' | 'blow' = 'idle';
+  private gustTouch = $('gust-touch');
+  private gustDeg = NaN;
   private timeBox = $('time-display');
   private timeLabel = $('time-label');
   private timeReserve = $('time-reserve');
@@ -214,6 +227,14 @@ export class Hud {
   private heartMedal = $('heart-medal');
   private heartText = $('heart-text');
   private waveLine = $('wave-line');
+  /** M7 8.3: Bedrohungs-Leiste des Sturmträgers (Segelwerk L | Kiel | Segelwerk R, Luken-Symbol) */
+  private threatEl = $('threat');
+  private threatFill = Array.from(this.threatEl.querySelectorAll('.tp b')) as HTMLElement[];
+  private threatParts = Array.from(this.threatEl.querySelectorAll('.tp')) as HTMLElement[];
+  private threatSig = -1;
+  private threatPlace = 0;
+  /** gleiche Bedingung wie das Hochformat-Layout in style.css (Energie rechtsbündig) */
+  private readonly portraitMq = matchMedia('(orientation: portrait) and (max-width: 520px)');
   private markersEl = $('markers');
   private ehpEl = $('ehp');
   private panel = $('panel');
@@ -268,6 +289,13 @@ export class Hud {
   private driveStage: DriveStage | null = null;
   private driveTouch: boolean | null = null;
   private driveLine = document.createElement('div');
+  /** M7 5.3: Funken-Zähler „⚡n“ am aktiven Kreis, Zeitlupe-Zeile der Ladung */
+  private sparkEl = document.createElement('b');
+  private sparkLine = document.createElement('div');
+  private sparkN = -2;
+  private sparkAt: EnergyCircle | null = null;
+  /** M7 Debug: Text des Funken-Zählers ('' = verborgen) */
+  get sparkText(): string { return this.sparkN >= 0 ? this.sparkEl.textContent ?? '' : ''; }
   private sailMark = document.createElement('i');
   /** Touch/Maus wählt einen Knopf der Sieg-/Niederlage-Tafel */
   onPanelButton: ((index: number) => void) | null = null;
@@ -391,6 +419,10 @@ export class Hud {
     this.driveLine.className = 'pdrive'; // nicht .pl: die drei Kreis-Zeilen bleiben unter sich (Rang-Sortierung)
     this.driveLine.style.order = '9';
     this.prioList.appendChild(this.driveLine);
+    this.sparkEl.className = 'spark gone';
+    this.sparkLine.className = 'pspark'; // eigene Klasse: .pdrive bleibt eindeutig (Fahrthebel-Zeile)
+    this.sparkLine.style.order = '8';
+    this.prioList.appendChild(this.sparkLine);
     this.sailMark.className = 'sail';
     this.sailMark.innerHTML = SAIL_SVG;
     this.prioBtns[2]?.el.appendChild(this.sailMark);
@@ -489,6 +521,19 @@ export class Hud {
       const nk = (vis ? 1 : 0) | (c.warn ? 2 : 0) | (c.state === 'throttled' ? 4 : 0) | (pre ? 8 : 0);
       if (nk !== n.key) { n.key = nk; n.el.className = `notch${vis ? '' : ' gone'}${c.warn ? ' warn' : ''}${pre ? ' pre' : ''}${c.state === 'throttled' ? ' throttled' : ''}`; }
     }
+    // M7 5.3: Funken-Zähler sitzt am aktiven Kreis (zieht beim Vorrang-Wechsel mit)
+    if (p.sparks !== this.sparkN) {
+      this.sparkN = p.sparks;
+      this.sparkEl.className = p.sparks >= 0 ? `spark${p.sparks > 0 ? ' on' : ''}` : 'spark gone';
+      this.sparkEl.textContent = p.sparks >= 0 ? `⚡${p.sparks}` : '';
+    }
+    if (p.priority !== this.sparkAt) {
+      this.sparkAt = p.priority;
+      const b = this.prioBtns.find((x) => x.circle === p.priority);
+      if (b) b.el.appendChild(this.sparkEl);
+    }
+    const sl = p.expanded ? p.sparkLine : '';
+    if (this.sparkLine.textContent !== sl) this.sparkLine.textContent = sl;
     if (p.flow !== this.prioFlow) {
       this.prioFlow = p.flow;
       this.flowEl.innerHTML = p.flow ? CIRCLE_ICONS[p.flow] : '';
@@ -560,6 +605,64 @@ export class Hud {
   }
   get heartTextValue() { return this.heartText.textContent ?? ''; }
 
+  /**
+   * M7 8.3: Bedrohungs-Leiste setzen (null = aus). Anteile 0…1 für Segelwerk L, Kiel, Segelwerk R; shell = Kiel unter der Sturmhülle
+   * (gedämpft), hatch = Luke offen (pulsiert), phase3 = Sturmruf (rötlicher Rand).
+   */
+  setThreat(t: { podL: number; core: number; podR: number; shell: boolean; hatch: boolean; phase3: boolean } | null) {
+    // Touch: der Gürtel liegt oben unter der Wellenzeile – die Leiste rückt darunter (Lage alle 20 Aufrufe geprüft: ein-/aufgeklappt, kompakt)
+    if (t && (this.threatPlace-- <= 0 || !this.threatEl.classList.contains('on'))) { this.threatPlace = 20; this.placeThreat(); }
+    // Signatur als Zahl (keine Zeichenkette je Bild): Prozente der drei Teile + drei Schalter
+    const sig = t ? ((Math.ceil(t.podL * 100) * 101 + Math.ceil(t.core * 100)) * 101 + Math.ceil(t.podR * 100)) * 8 + (t.shell ? 4 : 0) + (t.hatch ? 2 : 0) + (t.phase3 ? 1 : 0) : -1;
+    if (sig === this.threatSig) return;
+    this.threatSig = sig;
+    this.threatEl.classList.toggle('on', !!t);
+    // QA M7 (15): Desktop-Warnzeile rückt unter die Leiste
+    this.energyBox.classList.toggle('threat-on', !!t);
+    if (!t) return;
+    for (let i = 0; i < 3; i++) {
+      const v = i === 0 ? t.podL : i === 1 ? t.core : t.podR;
+      this.threatFill[i].style.width = `${Math.max(0, Math.min(1, v)) * 100}%`;
+      this.threatParts[i].classList.toggle('down', v <= 0);
+    }
+    this.threatParts[1].classList.toggle('shell', t.shell);
+    this.threatEl.classList.toggle('hatch', t.hatch);
+    this.threatEl.classList.toggle('p3', t.phase3);
+  }
+  private placeThreat() {
+    const el = this.threatEl;
+    if (!document.body.classList.contains('touch-mode')) { el.style.top = ''; el.style.marginTop = ''; el.style.width = ''; el.style.left = ''; el.style.right = ''; el.style.transform = ''; return; }
+    const par = el.offsetParent as HTMLElement | null, belt = document.getElementById('belt');
+    if (!par) return;
+    const p = par.getBoundingClientRect(), w = this.waveLine.getBoundingClientRect();
+    let y = Math.max(p.bottom, w.bottom) + 3;
+    const b = belt && getComputedStyle(belt).display !== 'none' ? belt.getBoundingClientRect() : null;
+    if (b && b.height > 0 && b.top < y + 16 && b.bottom > y - 2) y = b.bottom + 6;
+    // Herz-Medaillon (Touch: rechts neben der Energieleiste) nicht berühren
+    const hm = document.getElementById('heart-medal')?.getBoundingClientRect();
+    if (hm && hm.bottom > y - 2 && hm.top < y + 16) y = Math.max(y, hm.bottom + 4);
+    // seitlich: zwischen Zeitschalter/Pause links und Rand rechts (Hochformat: schmaler als 240 px, wenn nötig)
+    const W = TUNING.feedback.carrier.bar.wTouch, c = p.left + p.width / 2;
+    let lo = 4, hi = innerWidth - 4;
+    for (const q of ['.time-switch', '.tbtn-pause', '#heart-medal']) {
+      const e = document.querySelector(q) as HTMLElement | null;
+      if (!e || getComputedStyle(e).display === 'none') continue;
+      const r = e.getBoundingClientRect();
+      if (r.width <= 0 || r.top >= y + 12 || r.bottom <= y - 2) continue;
+      if (r.left + r.width / 2 < c) lo = Math.max(lo, r.right + 4); else hi = Math.min(hi, r.left - 4);
+    }
+    const bw = Math.max(120, Math.min(W, hi - lo)), bx = Math.max(lo, Math.min(hi - bw, c - bw / 2));
+    el.style.marginTop = '0';
+    el.style.top = `${Math.round(y - p.top)}px`;
+    el.style.width = `${Math.round(bw)}px`;
+    // Hochformat: Energie hängt rechts – an der rechten Kante ausrichten, sonst wandert die Leiste mit der Breite der Energiezeile
+    // (Abfluss-Symbol, Bilanz) bis zur nächsten Lageprüfung in den Zeitschalter
+    if (this.portraitMq.matches && !document.body.classList.contains('left-handed')) { el.style.left = 'auto'; el.style.right = `${Math.round(p.right - (bx + bw))}px`; }
+    else { el.style.right = ''; el.style.left = `${Math.round(bx - p.left)}px`; }
+    el.style.transform = 'none';
+  }
+  get threatOn() { return this.threatEl.classList.contains('on'); }
+
   /** Wellen-Zeile unter der Energieleiste; cls '' | 'warn' | 'won'. */
   setWave(text: string, cls: '' | 'warn' | 'won') {
     const sig = text + '|' + cls;
@@ -602,13 +705,14 @@ export class Hud {
   }
 
   /** Sieg-/Niederlage-Tafel; null schließt sie. */
-  setPanel(p: { title: string; stats: string; buttons: readonly string[]; selected: number; armed: boolean; keys: string } | null) {
+  setPanel(p: { title: string; stats: string; buttons: readonly string[]; selected: number; armed: boolean; keys: string; cls?: string } | null) {
     const sig = p ? JSON.stringify(p) : '';
     if (sig === this.panelSig) return;
     this.panelSig = sig;
     this.panel.classList.toggle('open', !!p);
     this.root.classList.toggle('overlay', !!p);
     if (!p) return;
+    this.panel.classList.toggle('epilog', p.cls === 'epilog');
     this.panelTitle.textContent = p.title;
     this.panelStats.innerHTML = p.stats;
     this.panelKeys.innerHTML = p.keys;
@@ -729,6 +833,19 @@ export class Hud {
     // Wimpel: flattert schneller und steht steiler bei mehr Wind
     this.pennant.style.setProperty('--flutter', `${(0.9 / (0.4 + e.wind)).toFixed(2)}s`);
     this.pennant.style.setProperty('--droop', `${Math.round((1 - e.wind) * 55)}deg`);
+    // M7: Böen-Pfeil am Wimpel (nur Klassen/Eigenschaft umschreiben, wenn sich etwas ändert)
+    const g = s.gust, gp = g && g.level > 0 ? g.phase : 'idle';
+    if (gp !== this.gustPhase) {
+      this.gustPhase = gp;
+      this.pennant.classList.toggle('gust-warn', gp === 'warn');
+      this.pennant.classList.toggle('gust-blow', gp === 'blow');
+      document.body.classList.toggle('storm-gust', gp !== 'idle');
+      document.body.classList.toggle('gust-warn', gp === 'warn');
+    }
+    if (g && gp !== 'idle') {
+      const d = Math.round(-g.screenDeg);
+      if (d !== this.gustDeg) { this.gustDeg = d; this.pennant.style.setProperty('--gust-rot', `${d}deg`); this.gustTouch.style.setProperty('--gust-rot', `${d}deg`); }
+    }
 
     // Zeit
     const t = s.time;
