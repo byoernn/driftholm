@@ -3500,9 +3500,8 @@ async function boot() {
       }
       // M9 2.2.4: Kapitel-Tafel – 3,5 s Echtzeit, jede Aktion überspringt (nach kurzer Schonfrist gegen den Ablege-Druck)
       if (chapterT >= 0) {
-        chapterT -= dt;
         const skip = TUNING.campaign.chapter2.titleTime - chapterT > 0.3 && input.pressedCodes().size > 0;
-        if (chapterT < 0 || skip) closeChapter();
+        if (chapterT - dt < 0 || skip) closeChapter(); else chapterT -= dt;
       }
       if (epilogT >= 0 && !paused && panel === 'none') {
         epilogT -= dt;
@@ -4382,7 +4381,7 @@ async function boot() {
             bell: { active: false, radius: 0 },
             view: { ...emberView.shown, beam: emberView.beam.visible, bundle: emberView.bundle.visible, clouds: sky.cloudCount, chalk: combatView.chalkShown },
             updraft: updraft.active ? { keys: updraft.part!.keys, x: updraft.pos.x, y: updraft.pos.y + heartBase, z: updraft.pos.z, col: { ...updraft.col }, open: updraft.open, hooked: updraft.hooked.length > 0, gone: updraft.gone.length > 0, taken: updraft.taken.length > 0 } : null,
-            chapter: { open: chapterT >= 0, left: chapterT },
+            chapter: { open: chapterT >= 0, left: chapterT, shown: hud.chapterOpen },
             campaign: { ...sim.campaign.chapter2, stats: { ...sim.campaign.chapter2.stats } },
           };
         })(),

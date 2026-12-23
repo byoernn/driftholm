@@ -77,6 +77,8 @@ export class EmberView {
   private fa: Float32Array; private fr: Float32Array; private fp: Float32Array;
   private m = new THREE.Matrix4(); private q = new THREE.Quaternion(); private s = new THREE.Vector3(); private v = new THREE.Vector3();
   private e = new THREE.Euler();
+  private white = new THREE.Color(1, 1, 1);
+  private dim = new THREE.Color();
   private visIdx = new Int16Array(MAX_COLS);
   private visN = 0;
   /** Debug: sichtbare Säulen und Flocken */
@@ -93,8 +95,10 @@ export class EmberView {
       ca.push(1, 0.62 + 0.2 * y, 0.32 + 0.2 * y, Math.max(0, k));
     }
     cg.setAttribute('color', new THREE.Float32BufferAttribute(ca, 4));
-    const colMat = art?.column ?? new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, opacity: V().columnOpacity, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending });
+    // ohne Nebel: additiv + Nebelfarbe würde die Säule zur weißen Wand aufhellen
+    const colMat = art?.column ?? new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, opacity: V().columnOpacity, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending, fog: false });
     this.cols = new THREE.InstancedMesh(cg, colMat, MAX_COLS);
+    for (let i = 0; i < MAX_COLS; i++) this.cols.setColorAt(i, this.white);
     this.cols.count = 0; this.cols.frustumCulled = false; this.cols.renderOrder = 5;
     this.cols.name = 'ember:columns';
     // Flocken: kleine Funken/Aschestücke, steigen in der Säule auf
@@ -112,10 +116,17 @@ export class EmberView {
     for (let i = 0; i < nF; i++) { this.fa[i] = rnd() * Math.PI * 2; this.fr[i] = Math.sqrt(rnd()); this.fp[i] = rnd(); }
     this.flakePer = per;
     // Glutgrund: große Fläche tief unten (Nebel blendet sie zu Glutschimmer)
-    const G = V().groundSize;
-    const gg = new THREE.PlaneGeometry(G, G, 1, 1);
+    // Scheibe bis nahe an die Sichtweite; der äußere Ring läuft in Alpha aus (Vertex-Alpha), damit keine Kante gegen die Kuppel steht
+    const R = V().groundSize / 2;
+    const gg = new THREE.RingGeometry(0.01, R, 48, 6);
     gg.rotateX(-Math.PI / 2);
-    this.groundMat = art?.ground ?? new THREE.MeshBasicMaterial({ color: '#7a3020', fog: true });
+    const gp = gg.attributes.position as THREE.BufferAttribute, ga: number[] = [];
+    for (let i = 0; i < gp.count; i++) {
+      const r = Math.hypot(gp.getX(i), gp.getZ(i)) / R, k = Math.min(1, Math.max(0, (1 - r) / 0.55));
+      ga.push(1, 1, 1, k * k * (3 - 2 * k));
+    }
+    gg.setAttribute('color', new THREE.Float32BufferAttribute(ga, 4));
+    this.groundMat = art?.ground ?? new THREE.MeshBasicMaterial({ color: '#7a3020', fog: true, vertexColors: true, transparent: true, depthWrite: false });
     this.ground = new THREE.Mesh(gg, this.groundMat);
     this.ground.name = 'ember:ground';
     this.ground.frustumCulled = false;
@@ -168,11 +179,14 @@ export class EmberView {
       this.s.set(r, c.top - c.bottom, r);
       this.m.compose(this.v, this.q, this.s);
       this.cols.setMatrixAt(n, this.m);
+      // nahe Säulen (Kamera im oder am Mantel) blassen aus – additiv heißt: dunklere Farbe = durchsichtiger
+      const d = Math.hypot(camX - c.x, camZ - c.z), k = Math.min(1, Math.max(0.18, (d - r * 0.5) / (r * 2.5)));
+      this.cols.setColorAt(n, this.dim.setRGB(k, k, k));
       n++;
     }
     this.visN = n;
     this.cols.count = n;
-    if (n) this.cols.instanceMatrix.needsUpdate = true;
+    if (n) { this.cols.instanceMatrix.needsUpdate = true; this.cols.instanceColor!.needsUpdate = true; }
     this.shown.columns = n;
     // Flocken: je Säule flakePer, steigen von der Basis (Insel-Nähe, −30 m) bis +60 m und kehren zurück
     let f = 0;

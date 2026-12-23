@@ -66,6 +66,8 @@ async function t1(page: Page, label: string) {
   log(`T1 Kapitel-Tafel ${label}`, { frames: frames + 1, box });
   expect(Math.abs(frames + 1 - C2.titleTime * 60)).toBeLessThanOrEqual(1);
   s = await st(page);
+  expect(s.ember.chapter.shown, 'Tafel nach Ablauf aus dem DOM').toBe(false);
+  expect(await page.locator('#chapter').isVisible()).toBe(false);
   expect(s.ember.campaign.titleSeen).toBe(true);
   expect(s.ember.region).toBe('ember');
   expect(await call(page, 'musicLead')).toBe('reed');
@@ -110,6 +112,7 @@ async function chapterSkip(page: Page) {
   await adv(page, 1);
   const s: S = await st(page);
   expect(s.ember.chapter.open).toBe(false);
+  expect(s.ember.chapter.shown).toBe(false);
   expect(s.ember.campaign.titleSeen).toBe(true);
   expect(errors).toEqual([]);
 }

@@ -81,6 +81,7 @@ async function sheet3(page: Page, label: string) {
   await adv(page, 2);
   const s: S = await st(page);
   expect(s.ember.chapter.open).toBe(false);
+  expect(s.ember.chapter.shown).toBe(false);
   expect(errors).toEqual([]);
 }
 

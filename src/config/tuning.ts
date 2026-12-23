@@ -1332,7 +1332,7 @@ export const TUNING = {
      * 12.2/12.6 Darstellung: Glutgrund (groundDepth m unter der Insel), untere Wolkenbänke im Glutriff × cloudsBelowMul (Spar-Hebel),
      * Basaltnadel (Sechskant-Stapel, Spitze r needleTop m, Fuß needleBase m), Säulen-Zylinder (Deckkraft), Flocken je Säule.
      */
-    view: { groundDepth: 300, groundSize: 2400, cloudsBelowMul: 0.6, needleTop: 2.5, needleBase: 3.6, columnOpacity: 0.16, flakesPerColumn: 40, flakesTouch: 16 },
+    view: { groundDepth: 300, groundSize: 7000, cloudsBelowMul: 0.6, needleTop: 2.5, needleBase: 3.6, columnOpacity: 0.16, flakesPerColumn: 40, flakesTouch: 16 },
   },
   save: {
     /**

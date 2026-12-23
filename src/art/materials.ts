@@ -186,7 +186,7 @@ export function glutRockMaterial(): THREE.Material {
 export function emberColumnMaterial(opacity: number): THREE.Material {
   let m = emberCache.get('column');
   if (m) return m;
-  const n = new THREE.MeshBasicNodeMaterial({ transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending });
+  const n = new THREE.MeshBasicNodeMaterial({ transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending, fog: false });
   const u = uv();
   const rim = float(1).sub(abs(normalView.dot(positionView.normalize())));
   const streak = smoothstep(float(0.4), float(1), sin(u.x.mul(6.283 * 5).add(u.y.mul(9)).sub(time.mul(1.4))).mul(0.5).add(0.5));
@@ -202,12 +202,12 @@ export function emberColumnMaterial(opacity: number): THREE.Material {
 export function emberGroundMaterial(): THREE.Material {
   let m = emberCache.get('ground');
   if (m) return m;
-  const n = new THREE.MeshBasicNodeMaterial({ fog: true });
-  const p = positionWorld.xz.mul(0.012);
+  const n = new THREE.MeshBasicNodeMaterial({ fog: true, vertexColors: true, transparent: true, depthWrite: false });
+  const p = positionWorld.xz.mul(0.02);
   const a = sin(p.x.mul(3.1).add(sin(p.y.mul(2.3).add(time.mul(0.05))).mul(1.6)));
   const b = sin(p.y.mul(2.7).add(sin(p.x.mul(1.9).sub(time.mul(0.04))).mul(1.4)));
-  const crack = smoothstep(float(0.12), float(0), abs(a.mul(b)));
-  n.colorNode = mix(vec3(0.22, 0.08, 0.05), vec3(1.0, 0.48, 0.18), crack.mul(emberGlow.mul(0.6).add(0.4)));
+  const crack = smoothstep(float(0.06), float(0), abs(a.mul(b)));
+  n.colorNode = mix(vec3(0.16, 0.06, 0.05), vec3(1.0, 0.42, 0.12), crack.mul(emberGlow.mul(0.6).add(0.4)));
   n.name = 'art:emberGround';
   emberCache.set('ground', n);
   return n;
