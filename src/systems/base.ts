@@ -9,7 +9,7 @@ import { Voyage, legDef, voyageRegion } from './voyage';
 import { Storm, stormWind, type StormContext } from './storm';
 import { Ember, emberWind, isVentMission, m6WindMean, newVentSlots, VENT_SLOTS, type EmberContext } from './ember';
 import type { CoreData } from './cores';
-import { allowedOnSocket, atMaxCount, buildingStats, relicKey, rodMaxCharges, typeCount, ventFullOutput, type BuildingType, type RelicKey, type Variant } from './types';
+import { allowedOnSocket, atMaxCount, buildingStats, parseRelicKey, relicKey, rodMaxCharges, typeCount, ventFullOutput, type BuildingType, type RelicKey, type Variant } from './types';
 
 /**
  * Aufbau-Simulation (M2): Sockel, Bauzustände, Energie, Gürtel, abgelegte Relikte, Reparatur, Relikt-Rückkehr.
@@ -57,6 +57,11 @@ export interface SocketSim {
   /** M9 6.3: Steigschlot – Klappe offen (Spieler) und Stellung 0 (zu) … 1 (offen), läuft in toggleTime s nach */
   open: boolean;
   flap: number;
+  /**
+   * M9 8.2: festgekrallte Krampen (Laufzeit, nicht gespeichert; setzt der Kampf). > 0 ⇒ Gebäude blockiert: keine Erzeugung, kein
+   * Feuer, keine Kuppel, keine Ladung
+   */
+  clamps: number;
 }
 
 /** Missionsphasen (M3 4.1). */
@@ -399,7 +404,7 @@ export class BaseSim {
     this.sockets = TUNING.build.sockets.map((s) => ({
       id: s.id, x: s.x, z: s.z, state: 'empty' as SocketState, type: null, variant: null,
       progress: 0, drawn: 0, hp: 0, repairing: false, on: false, powered: false, free: false, waiting: false, stalled: false, auto: true, siteDamage: 0,
-      repairAuto: false, held: false, supply: 1, spin: 1, charges: 0, open: false, flap: 0,
+      repairAuto: false, held: false, supply: 1, spin: 1, charges: 0, open: false, flap: 0, clamps: 0,
     }));
     for (const s of TUNING.build.sockets) {
       if (s.prebuilt) this.finishBuild(this.sockets[s.id], s.prebuilt as BuildingType, 'crystal', false, false);
@@ -826,6 +831,13 @@ export class BaseSim {
 
   /** Bestand einer Relikt-Art in Gürtel + Truhe */
   relicCount(key: RelicKey): number { return this.belt.count(key) + this.vault.count(key); }
+  /** M9 8: Gebäude-Art im Besitz – gebaut (auch Baustelle), im Gürtel, in der Truhe oder abgelegt */
+  ownsType(type: BuildingType): boolean {
+    for (const s of this.sockets) if (s.type === type && s.state !== 'empty') return true;
+    if (this.relicCount(relicKey(type, 'crystal')) > 0 || this.relicCount(relicKey(type, 'glut')) > 0) return true;
+    for (const d of this.dropped) { const k = parseRelicKey(d.key); if (k && k.type === type) return true; }
+    return false;
+  }
 
   /** Passt ein Relikt in Gürtel oder Truhe? */
   canStore(key: RelicKey): boolean { return this.belt.canAdd(key) || (this.vaultSocket() >= 0 && this.vault.canAccept(key)); }
@@ -1045,7 +1057,8 @@ export class BaseSim {
     let inc: number = TUNING.energy.baseIncome;
     const w = this.wind;
     for (const s of this.sockets) {
-      if (s.state !== 'ready') continue;
+      // M9 8.2: festgekrallte Krampe legt die Erzeugung still
+      if (s.state !== 'ready' || s.clamps > 0) continue;
       if (s.type === 'windmill') inc += buildingStats('windmill', s.variant!).output * w * this.progress.windmillMul * this.storm.millMul;
       else if (s.type === 'generator') inc += buildingStats('generator', s.variant!).output + this.progress.generatorIncome;
       else if (s.type === 'vent') inc += this.ventOutput(s);
@@ -1122,7 +1135,8 @@ export class BaseSim {
       if (!s.on) { s.powered = false; continue; }
       s.supply += (ratio - s.supply) * (ratio > s.supply ? kUp : kDown);
       if (ratio >= 1 && s.supply > 1 - 1e-6) s.supply = 1;
-      s.powered = s.spin > 0 && s.supply > 1e-3;
+      // M9 8.2: Kuppel eines festgekrallten Pylons bleibt aus (Grundlast läuft weiter)
+      s.powered = s.spin > 0 && s.supply > 1e-3 && s.clamps === 0;
     }
   }
 
@@ -1889,7 +1903,7 @@ export class BaseSim {
   private clear(s: SocketSim) {
     s.state = 'empty'; s.type = null; s.variant = null; s.progress = 0; s.drawn = 0; s.hp = 0;
     s.repairing = false; s.on = false; s.powered = false; s.free = false; s.waiting = false; s.stalled = false; s.auto = true; s.siteDamage = 0;
-    s.repairAuto = false; s.held = false; s.supply = 1; s.spin = 1; s.charges = 0; s.open = false; s.flap = 0;
+    s.repairAuto = false; s.held = false; s.supply = 1; s.spin = 1; s.charges = 0; s.open = false; s.flap = 0; s.clamps = 0;
   }
 
   /** Abriss im Gange sofort abschließen (beim Laden). */

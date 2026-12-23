@@ -7,7 +7,7 @@ import type { EnemyType } from './enemies';
 import { Carrier, type CarrierEvent } from './carrier';
 import { Cores, freshCores, type CoreData, type CoreEvent } from './cores';
 import { coreSpots, CORE_NODE } from './ember';
-import { nodeDef } from './voyage';
+import { nodeDef, tripHeading } from './voyage';
 
 /**
  * Mission „Erste Wacht“ (M3 4): Phasen calm → warning → attack → … → won bzw. lost, Wellen-Gruppen mit Zeitversatz,
@@ -48,8 +48,12 @@ export function isMissionId(v: unknown): v is MissionId {
   return typeof v === 'string' && (TUNING.missions.order as readonly string[]).includes(v);
 }
 
-/** M5 9: Passagen-Mission (Wellen nach Fahrzeit, Tor nach Strecke) */
-export const isPassageMission = (id: string) => id === 'm3';
+/** M5 9: Passagen-Mission (Wellen nach Fahrzeit, Tor nach Strecke); M9 8.3: Aschestrom (Wellen an Streckenmarken) */
+export const isPassageMission = (id: string) => id === 'm3' || id === 'm8';
+/** M9 8.3: Passage mit Wellen an Streckenmarken (`at` in m), ohne Halt und ohne Torwelle */
+export const isMarkPassage = (id: string) => id === 'm8';
+/** Ziel-Wegpunkt einer Passage (Ankunft dort = Sieg) */
+export const passageTarget = (id: string) => (id === 'm8' ? 'M' : 'E');
 /** M5 9.3: Wellen der Passage – fünf Wellen nach Fahrzeit, als sechste die Torwelle */
 export const PASSAGE_WAVES: readonly WaveDef[] = [...TUNING.missions.m3.list, TUNING.missions.m3.gate];
 
@@ -175,7 +179,7 @@ export const CARRIER_WAVE = 1;
 
 /** M4 8: Wellenliste einer Mission */
 export function missionWaves(id: string): readonly WaveDef[] {
-  return id === 'm2' ? TUNING.missions.m2.list : id === 'm3' ? PASSAGE_WAVES : id === 'm4' ? lanternWaves() : id === 'm5' ? TUNING.missions.m5.list : id === 'm6' ? TUNING.missions.m6.list : id === 'm7' ? coreWaves() : WAVES;
+  return id === 'm2' ? TUNING.missions.m2.list : id === 'm3' ? PASSAGE_WAVES : id === 'm8' ? TUNING.missions.m8.list : id === 'm4' ? lanternWaves() : id === 'm5' ? TUNING.missions.m5.list : id === 'm6' ? TUNING.missions.m6.list : id === 'm7' ? coreWaves() : WAVES;
 }
 
 /** M7 7.2: frische Laterne (0 Funken) */
@@ -202,14 +206,16 @@ export function energyHintWindow(d: MissionData): boolean {
 /** Ruhezeit vor der ersten bzw. zwischen den Wellen einer Mission (s); Passage: bis zur ersten Vorwarnung (danach nach Fahrzeit) */
 export function missionCalm(id: string, wavesDone: number): number {
   if (id === 'm3') { const M = TUNING.missions.m3; return Math.max(0, (M.list[0].at ?? 0) - M.warningTime); }
+  // M9 8.3: bis zur ersten Streckenmarke (Schätzung mit voller Fahrt; danach rechnet stepPassageCalm)
+  if (id === 'm8') return (TUNING.missions.m8.list[0].at ?? 0) / TUNING.travel.drive.full.speed;
   // M7 8.3: Sturmträger carrierDelay s nach dem Ende der Vorhut (Ruhe + Vorwarnung)
   if (id === 'm5') return wavesDone === 0 ? TUNING.missions.m5.calmFirst * TUNING.mission.difficulty.calmMul : Math.max(0, TUNING.missions.m5.carrierDelay - TUNING.waves.warningTime);
   const c = id === 'm2' ? TUNING.missions.m2 : id === 'm4' ? TUNING.missions.m4 : id === 'm6' ? TUNING.missions.m6 : id === 'm7' ? TUNING.missions.m7 : TUNING.waves;
   return (wavesDone === 0 ? c.calmFirst : c.calmBetween) * TUNING.mission.difficulty.calmMul;
 }
 /** Vorwarnung und Angriffs-Höchstdauer einer Mission (s) */
-export const missionWarning = (id: string) => (id === 'm3' ? TUNING.missions.m3.warningTime : TUNING.waves.warningTime);
-export const missionTimeout = (id: string) => (id === 'm3' ? TUNING.missions.m3.attackTimeout : TUNING.waves.attackTimeout);
+export const missionWarning = (id: string) => (id === 'm3' ? TUNING.missions.m3.warningTime : id === 'm8' ? TUNING.missions.m8.warningTime : TUNING.waves.warningTime);
+export const missionTimeout = (id: string) => (id === 'm3' ? TUNING.missions.m3.attackTimeout : id === 'm8' ? TUNING.missions.m8.attackTimeout : TUNING.waves.attackTimeout);
 
 /**
  * M5 9.2: Beginn der Vorwarnung der Passagen-Welle i (0-basiert) in Fahrzeit (s seit dem Ablegen): `at − warningTime`, frühestens
@@ -236,7 +242,7 @@ export function ambushWave(side: Pick<SideWave, 'dirOffset' | 'reward' | 'hpMul'
 }
 
 export function missionName(id: string): string {
-  return id === 'm2' ? TUNING.missions.m2.name : id === 'm3' ? TUNING.missions.m3.name : id === 'm4' ? TUNING.missions.m4.name : id === 'm5' ? TUNING.missions.m5.name : id === 'm6' ? TUNING.missions.m6.name : id === 'm7' ? TUNING.missions.m7.name : TUNING.missions.m1.name;
+  return id === 'm2' ? TUNING.missions.m2.name : id === 'm3' ? TUNING.missions.m3.name : id === 'm4' ? TUNING.missions.m4.name : id === 'm5' ? TUNING.missions.m5.name : id === 'm6' ? TUNING.missions.m6.name : id === 'm7' ? TUNING.missions.m7.name : id === 'm8' ? TUNING.missions.m8.name : TUNING.missions.m1.name;
 }
 
 /** Nächste Mission in der Folge oder null */
@@ -367,7 +373,7 @@ export class Mission {
     if (ph === 'warning') {
       const w = this.waveDef();
       const hm = w?.hpMul ?? 1;
-      for (const g of w?.groups ?? []) all += (g.swarmers * E.swarmer.hp + g.bombers * E.bomber.hp + (g.soarers ?? 0) * E.soarer.hp) * mul * hm;
+      for (const g of w?.groups ?? []) all += (g.swarmers * E.swarmer.hp + g.bombers * E.bomber.hp + (g.soarers ?? 0) * E.soarer.hp + (g.clusters ?? 0) * E.clamp.cluster * E.clamp.hp) * mul * hm;
     } else if (ph === 'attack') {
       for (const e of this.combat.enemies) if (e.alive && e.wave === this.wave && !e.countedOut) near += e.hp;
       all = near;
@@ -605,13 +611,19 @@ export class Mission {
     if (phase === 'won') d.wavesDone = this.waves.length;
   }
 
+  /** M9 8.3: Aschestrom – Richtungen der Wellen relativ zum Kurs (0° = von vorn); sonst 0 */
+  dirOffset(): number {
+    return isMarkPassage(this.sim.mission.id) && !this.sim.mission.side && this.sim.voyage.trip ? tripHeading(this.sim.voyage) : 0;
+  }
+
   /** Spawn-Liste einer Welle: Gruppen in 220 m aus ihrer Richtung, Höhe 18–45 m, Formation quer zur Anflugrichtung. */
   buildSpawns(w: WaveDef): PendingSpawn[] {
     const W = TUNING.waves, S = TUNING.enemies.swarmer;
     const rng = this.combat.rng;
     const out: PendingSpawn[] = [];
+    const off = this.dirOffset();
     w.groups.forEach((g, gi) => {
-      const a = g.dir * DEG;
+      const a = (g.dir + off) * DEG;
       const ux = Math.cos(a), uz = Math.sin(a);
       const px = -uz, pz = ux;
       const hc = rng.range(W.spawnMinHeight + W.spawnHeightJitter, W.spawnMaxHeight - W.spawnHeightJitter);
@@ -631,6 +643,16 @@ export class Mission {
         const sa = a + (i - ((g.soarers ?? 1) - 1) / 2) * Q.spawnFan;
         const r = rng.range(Q.spawnR[0], Q.spawnR[1]);
         out.push({ t: g.t, type: 'soarer', x: Math.cos(sa) * r, y: this.combat.world.heartBase - rng.range(Q.spawnBelow[0], Q.spawnBelow[1]), z: Math.sin(sa) * r, lateral: 0, yaw: sa + Math.PI / 2, group: gi });
+      }
+      // M9 8.2: Krampen-Trauben – je cluster Krampen nebeneinander (spacing m), mehrere Trauben einer Gruppe 4·spacing versetzt
+      const K = TUNING.enemies.clamp;
+      for (let c = 0; c < (g.clusters ?? 0); c++) {
+        const cl = (c - ((g.clusters ?? 1) - 1) / 2) * K.spacing * 4;
+        const cy = this.combat.heartTop + K.cruise + rng.range(-1, 1);
+        for (let i = 0; i < K.cluster; i++) {
+          const lat = cl + (i - (K.cluster - 1) / 2) * K.spacing;
+          out.push({ t: g.t, type: 'clamp', x: ux * K.spawnDist + px * lat, y: cy + (i % 2) * 0.6, z: uz * K.spawnDist + pz * lat, lateral: lat - cl, yaw, group: gi });
+        }
       }
       // Bomber neben der Schwärmer-Reihe (abwechselnd links/rechts)
       const edge = half * S.formation + S.formation * 2;
@@ -727,7 +749,7 @@ export class Mission {
     if (pass && d.phase !== 'won' && this.sim.voyage.trip) {
       pass.time += h;
       // Leitentscheidung „Verfolger holen auf“: vor dem Tor wächst die Torwache mit der Fahrzeit (Rückmeldung je Stufe)
-      if (this.sim.voyage.trip.gate === 0) {
+      if (this.sim.voyage.trip.gate === 0 && !isMarkPassage(d.id)) {
         const n = gateGrowth(pass.time);
         if (n > gateGrowth(pass.time - h)) this.events.push({ kind: 'gateGrow', grown: n, size: gateSize(n) });
       }
@@ -757,7 +779,12 @@ export class Mission {
           this.pending.shift();
           this.events.push({ kind: 'spawn', wave, type: p.type, id, group: p.group });
         }
-        if (this.attackTime >= tmo - 1e-9) {
+        if (pass && isMarkPassage(d.id) && !this.sim.voyage.trip) {
+          // M9 8.3: Ankunft an M – die laufende Welle endet (Übrige drehen ab, ausstehende Gruppen entfallen), dann Sieg
+          this.countEscaped(this.combat.allLeave());
+          this.pending = [];
+          this.endWave(false);
+        } else if (this.attackTime >= tmo - 1e-9) {
           // Timeout: Übrige drehen ab und gelten als entkommen; ausstehende Gruppen entfallen
           const n = this.combat.allLeave();
           this.countEscaped(n);
@@ -780,6 +807,7 @@ export class Mission {
    * alle noch nicht begonnenen Wellen und die Torwelle beginnt. Nach der Torwelle: Sieg, sobald die Insel angelegt hat (Fahrt vorbei).
    */
   private stepPassageCalm(pass: NonNullable<MissionData['passage']>) {
+    if (isMarkPassage(this.sim.mission.id)) { this.stepMarkCalm(pass); return; }
     const d = this.sim.mission;
     const total = this.waves.length, gateIdx = total - 1;
     const tr = this.sim.voyage.trip;
@@ -801,6 +829,36 @@ export class Mission {
     if (d.wavesDone >= gateIdx) { d.timer = 0; return; }
     d.timer = passageWarnAt(d.wavesDone, pass.lastEnd) - pass.time;
     if (d.timer <= 1e-9) this.startWarning(d.wavesDone + 1);
+  }
+
+  /**
+   * M9 8.3: Ruhe-Stück des Aschestroms – nächste Welle, sobald die Insel ihre Streckenmarke erreicht hat und minGap s seit dem Ende der
+   * vorigen vergangen sind. Ab gateAt entfallen alle noch nicht begonnenen Wellen; Ankunft an M ⇒ Sieg.
+   */
+  private stepMarkCalm(pass: NonNullable<MissionData['passage']>) {
+    const d = this.sim.mission, M = TUNING.missions.m8, total = this.waves.length;
+    const tr = this.sim.voyage.trip;
+    if (!tr) {
+      if (this.sim.voyage.node === passageTarget(d.id)) this.win();
+      d.timer = 0;
+      return;
+    }
+    if (d.wavesDone >= total) { d.timer = 0; return; }
+    if (tr.dist >= M.gateAt - 1e-9) {
+      const skipped: number[] = [];
+      for (let i = d.wavesDone; i < total; i++) skipped.push(i + 1);
+      pass.skipped.push(...skipped);
+      d.wavesDone = total;
+      d.timer = 0;
+      this.events.push({ kind: 'gate', skipped, grown: 0, size: 0 });
+      return;
+    }
+    const at = M.list[d.wavesDone].at ?? 0;
+    const gap = pass.lastEnd >= 0 ? pass.lastEnd + M.minGap - pass.time : 0;
+    // Anzeige: Sekunden bis zur Marke (mit der momentanen Fahrt, mindestens Grundfahrt) bzw. bis zum Ende der Pause
+    const v = Math.max(TUNING.travel.drive.drift.speed, tr.speed);
+    d.timer = Math.max(gap, (at - tr.dist) / v, 0);
+    if (tr.dist >= at - 1e-9 && gap <= 1e-9) this.startWarning(d.wavesDone + 1);
   }
 
   /**
@@ -841,6 +899,13 @@ export class Mission {
 
   private win() {
     const d = this.sim.mission;
+    if (isMarkPassage(d.id) && d.phase !== 'won') {
+      // M9 8: Siegesbelohnung, dazu ein Steigschlot, falls keiner im Besitz ist (gebaut, Gürtel, Truhe); Krampen fallen ab
+      const M = TUNING.missions.m8;
+      for (const r of M.victoryRewards) applyReward(this.sim, r, d.wavesDone);
+      if (!this.sim.ownsType('vent')) applyReward(this.sim, { kind: 'relic', key: M.ventRelic }, d.wavesDone);
+      this.combat.releaseClamps('end');
+    }
     d.phase = 'won'; d.timer = 0; d.carrier = null;
     if (!this.sim.missionsWon.includes(d.id)) this.sim.missionsWon.push(d.id);
     this.events.push({ kind: 'won' });
@@ -911,7 +976,9 @@ export class Mission {
       // M5 9.2: Passage – Ruhe-Stück bis zur nächsten Welle (nach Fahrzeit); nach der Torwelle fährt die Insel die letzten Meter
       pass.lastEnd = pass.time;
       d.phase = 'calm'; d.timer = 0;
-      if (d.wavesDone >= this.waves.length) this.sim.voyage.passGate();
+      // M9 8.3: Aschestrom – Ankunft während der Welle ⇒ Sieg; sonst Ruhe bis zur nächsten Marke (stepMarkCalm)
+      if (isMarkPassage(d.id)) { if (!this.sim.voyage.trip && this.sim.voyage.node === passageTarget(d.id)) this.win(); }
+      else if (d.wavesDone >= this.waves.length) this.sim.voyage.passGate();
       else d.timer = passageWarnAt(d.wavesDone, pass.lastEnd) - pass.time;
     } else if (d.wavesDone >= this.waves.length) {
       this.win();

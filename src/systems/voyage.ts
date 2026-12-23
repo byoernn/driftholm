@@ -371,8 +371,17 @@ export function driveSpeed(s: DriveStage, supply: number): number {
  * Fahrzeit und Kosten eines Teilstücks (3.4). Reicht Speicher + Einnahme nicht, fährt die Insel bis zum leeren Speicher voll
  * versorgt und danach mit der Versorgung, die die Einnahme trägt (mindestens Grundfahrt). Kein Sperren.
  */
-/** M5 9.2: Faktor des Antriebs-Bedarfs einer Fahrt (Gegenwind im Pass) */
-export const passageMul = (passage: boolean) => (passage ? TUNING.missions.m3.passWindMul : 1);
+/**
+ * Passagen-Werte eines Teilstücks: m3 (Pass D–E) hält am Tor (stop), m8 (Aschestrom L–M, M9 8.3) fährt durch – ab gateAt entfallen
+ * nur die noch nicht begonnenen Wellen. passWindMul: Faktor des Antriebs-Bedarfs.
+ */
+export function passageCfg(mission: string | undefined): { gateAt: number; passWindMul: number; stop: boolean } {
+  if (mission === 'm8') { const M = TUNING.missions.m8; return { gateAt: M.gateAt, passWindMul: M.passWindMul, stop: false }; }
+  const M = TUNING.missions.m3;
+  return { gateAt: M.gateAt, passWindMul: M.passWindMul, stop: true };
+}
+/** M5 9.2: Faktor des Antriebs-Bedarfs einer Fahrt (Gegenwind im Pass); mission = Passage des Teilstücks */
+export const passageMul = (passage: boolean, mission?: string) => (passage ? passageCfg(mission ?? 'm3').passWindMul : 1);
 
 export function estimateLeg(length: number, stage: DriveStage, stored: number, income: number, rateMul = 1): Estimate {
   const v = stageSpeed(stage), rate = stageRate(stage) * rateMul;
@@ -484,7 +493,7 @@ export class Voyage {
   /** Antrieb zieht (Fahrt, nicht beim Beidrehen)? */
   get driveActive(): boolean { return !!this.trip && this.trip.status === 'sailing' && !this.held && !this.halted && this.rate > 1e-9; }
   /** Bedarf der eingestellten Stufe (E/s) – in der Passage × passWindMul */
-  get rate(): number { return stageRate(this.drive) * this.rateMul * (this.trip?.passage ? TUNING.missions.m3.passWindMul : 1); }
+  get rate(): number { return stageRate(this.drive) * this.rateMul * (this.trip?.passage ? passageCfg(legDef(this.trip.leg).mission).passWindMul : 1); }
 
   /** Wunsch dieses Schritts (E) – BaseSim.endStep zieht ihn im Kreis Wartung. */
   driveWant(h: number): number { return this.driveActive ? this.rate * h : 0; }
@@ -563,7 +572,10 @@ export class Voyage {
       if (ev && ev.phase === 'pending' && ev.kind === 'cargo' && tr.dist >= ev.at * tr.length - 1e-9) this.cargoAhead();
       if (ev && ev.phase === 'pending' && ev.kind === 'updraft' && tr.dist >= ev.at * tr.length - 1e-9) this.updraftAhead();
       if (ev && ev.phase === 'pending' && heaves(ev.kind) && tr.dist >= ev.at * tr.length - 1e-9 && tr.dist < tr.length - 1e-6) this.heave();
-      else if (tr.passage && tr.gate === 0 && tr.dist >= TUNING.missions.m3.gateAt - tr.speed * TUNING.missions.m3.gateBrake / 2 - 1e-9) {
+      else if (tr.passage && tr.gate === 0 && !passageCfg(legDef(tr.leg).mission).stop && tr.dist >= passageCfg(legDef(tr.leg).mission).gateAt - 1e-9) {
+        // M9 8.3: Aschestrom – am Tor ist die Insel durch (kein Halt); die Mission lässt die übrigen Wellen entfallen
+        tr.gate = 2;
+      } else if (tr.passage && tr.gate === 0 && passageCfg(legDef(tr.leg).mission).stop && tr.dist >= TUNING.missions.m3.gateAt - tr.speed * TUNING.missions.m3.gateBrake / 2 - 1e-9) {
         // M5 9.2: Tor – die Insel bremst linear in gateBrake s und hält genau bei gateAt, bis die Torwelle vorbei ist
         tr.gate = 1; tr.status = 'event'; tr.t = 0; tr.v0 = tr.speed;
         this.events.push({ kind: 'gate', leg: tr.leg });
@@ -714,7 +726,7 @@ export class Voyage {
     let end = tr.length - 1e-3;
     const ev = tr.event;
     if (ev && ev.phase === 'pending' && (heaves(ev.kind) || ev.kind === 'cargo' || ev.kind === 'updraft')) end = Math.min(end, ev.at * tr.length - 0.5);
-    if (tr.passage && tr.gate === 0) end = Math.min(end, TUNING.missions.m3.gateAt - 0.5);
+    if (tr.passage && tr.gate === 0 && passageCfg(legDef(tr.leg).mission).stop) end = Math.min(end, TUNING.missions.m3.gateAt - 0.5);
     const d = Math.max(0, Math.min(m, end - tr.dist));
     tr.dist += d;
     tr.away += d;
@@ -724,7 +736,7 @@ export class Voyage {
   estimateTo(to: NodeId, stored: number, income: number, passage = false): Estimate | null {
     const l = legBetween(this.node, to);
     if (!l || l.length <= 0) return null;
-    return estimateLeg(l.length, this.drive, stored, income, this.rateMul * passageMul(passage && !!l.mission));
+    return estimateLeg(l.length, this.drive, stored, income, this.rateMul * passageMul(passage && !!l.mission, l.mission));
   }
 
   snapshot(): VoyageSave {
@@ -791,7 +803,10 @@ export class Voyage {
     const inEvent = t.status === 'event' && !docking;
     // M5 9.5: Passage nur, solange Mission 3 läuft (Aufrufer); Tor-Zustand 0/1/2, am Tor hält die Insel
     const pass = passage && t.passage === true && !!l.mission;
-    const gate: 0 | 1 | 2 = pass && (t.gate === 1 || t.gate === 2) ? t.gate : 0;
+    const pc = passageCfg(l.mission);
+    let gate: 0 | 1 | 2 = pass && (t.gate === 1 || t.gate === 2) ? t.gate : 0;
+    // M9 8.3: Passage ohne Halt kennt kein „hält am Tor“ – Tor-Zustand folgt der Strecke
+    if (pass && !pc.stop) gate = num(t.dist) && t.dist >= pc.gateAt ? 2 : 0;
     const event = pass ? null : loadEvent(t.event, l.id, this.plan[l.id], this.seed, inEvent ? 'event' : docking ? 'docking' : 'sailing');
     const D = TUNING.travel.drive, K = TUNING.travel.dock;
     // Ereignis gespeichert als laufend: Wrack/Händler liegen an (aktiv), Hinterhalt beginnt neu (Aufrufer startet die Vorwarnung);
@@ -803,9 +818,9 @@ export class Voyage {
       status, t: docking ? Math.max(K.dockTime, D.decelTime) : status === 'event' ? TUNING.travel.plan.heaveTime : 0, ramp: 0,
       speed: 0, supply: 1, demand: 0, away: Infinity, v0: 0, event, passage: pass, gate,
     };
-    if (pass && gate === 0 && this.trip.dist >= TUNING.missions.m3.gateAt) this.trip.dist = TUNING.missions.m3.gateAt - 0.5;
-    if (pass && gate === 1) this.trip.dist = TUNING.missions.m3.gateAt;
-    if (pass && gate === 2) this.trip.dist = Math.max(this.trip.dist, TUNING.missions.m3.gateAt);
+    if (pass && gate === 0 && this.trip.dist >= pc.gateAt) this.trip.dist = pc.gateAt - 0.5;
+    if (pass && gate === 1) this.trip.dist = pc.gateAt;
+    if (pass && gate === 2) this.trip.dist = Math.max(this.trip.dist, pc.gateAt);
   }
 }
 

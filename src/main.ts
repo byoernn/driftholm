@@ -16,6 +16,7 @@ import { angleDelta, DEG, Rng } from './core/math';
 import { Sig } from './core/sig';
 import { Targets } from './world/targets';
 import { HeartView } from './world/heartView';
+import { ClampView } from './world/clampView';
 import { CombatView, type BurstKind } from './world/combatView';
 import { LanternFarBeam, LanternView } from './world/lanternView';
 import { StormView } from './world/stormView';
@@ -45,6 +46,7 @@ import { EmberView, basaltMaterial, needleGeometry } from './world/emberView';
 import { CORE_NODE, coreSpots, needleSpots } from './systems/ember';
 import { CoreView } from './world/coreView';
 import { carriesCore, soarerPhase } from './systems/soarer';
+import { clampPhase } from './systems/clamp';
 import { SkyMap, type MapInfo, type MapModel } from './ui/skyMap';
 import { SettingsMenu, TABS, type TabId } from './ui/settingsMenu';
 import { TEXT } from './ui/texts';
@@ -67,7 +69,7 @@ import { InteractHold, interactKind } from './systems/interact';
 import { edgeGap, neighborPlacement, onHomeIsland, pushOut, socketReach } from './systems/geometry';
 import { diagStored, loadDiag, type DiagBootInfo, type DiagRuntime } from './diag/gate';
 import { applyCheckpointHeartFloor, applySave, freshVoyageSeed, loadFrom, saveTo, snapshot } from './systems/save';
-import { DRIVE_STAGES, EVENT_KINDS, departBlock, legBetween, legOpen, legSheet, legUnlocked, missionSheet, nodeDef, nodeName, nodeSheet, NODE_IDS, sheetUnlocked, voyagePlan as computePlan, voyageRegion } from './systems/voyage';
+import { DRIVE_STAGES, EVENT_KINDS, departBlock, legBetween, legOpen, legSheet, legUnlocked, missionSheet, newTripEvent, nodeDef, nodeName, nodeSheet, NODE_IDS, sheetUnlocked, voyagePlan as computePlan, voyageRegion } from './systems/voyage';
 import {
   allowedOnSocket, BUILDING_NAMES, buildingStats, ventFullOutput, fmt, isBuildingType, isVariant, parseRelicKey, relicKey,
   VARIANT_NAMES, rodMaxCharges, rodRadius, type BuildingType, type Variant,
@@ -464,6 +466,8 @@ async function boot() {
   sim.calmRules = !testMode;
   mark('bauten');
   const combatView = new CombatView(scene, touchDevice);
+  // M9 8.2: Krampen (fliegend, festgekrallt, fallend)
+  const clampView = new ClampView(scene, combatView.bodyMaterial);
   /** M7 8: Sturmträger (Darstellung; Logik in systems/carrier.ts) */
   const carrierView = new CarrierView(scene);
   const threatHud = { podL: 1, core: 1, podR: 1, shell: true, hatch: false, phase3: false };
@@ -805,6 +809,23 @@ async function boot() {
   let nearGliderNow = false;
   /** M3.1 5: Halten von E/Y am Steg (≥ 0 = läuft, Echtzeit) */
   let gliderHoldT = -1;
+  /** M9 8.2: Krampe lösen – Gebäude in Reichweite mit festgekrallter Krampe (−1 = keins), Halten von E (≥ 0 = läuft, Echtzeit) */
+  let clampNear = -1;
+  let clampHoldT = -1;
+  let clampStutterT = 0;
+  const nearClamped = (): number => {
+    if (player.dead || mode !== 'foot' || combat.latchCount() === 0) return -1;
+    updateFeet();
+    const C = TUNING.enemies.clamp;
+    let best = -1, bestD = Infinity;
+    for (const sv of baseView.sockets) {
+      const s = sim.sockets[sv.id];
+      if (s.clamps <= 0 || s.state !== 'ready' || !s.type) continue;
+      const d = Math.hypot(feet.x - sv.bottom.x, feet.z - sv.bottom.z) - buildingStats(s.type, s.variant!).collider.radius;
+      if (d <= C.freeRange && Math.abs(feet.y - sv.bottom.y) <= TUNING.turret.interactMaxHeight + TUNING.build.socketHeight && d < bestD) { bestD = d; best = sv.id; }
+    }
+    return best;
+  };
   const orderGlider = () => {
     const rebuild = sim.glider.state === 'rebuilding';
     if (!sim.orderGlider()) return false;
@@ -1621,7 +1642,7 @@ async function boot() {
   const strikeLog: { t: number; kind: string; socket: number; from: number; damage: number; nudge: boolean }[] = [];
   const combatPlayer = { x: 0, y: 0, z: 0 };
   let strikeHintShown = false;
-  const hitStats = { auto: { swarmer: 0, bomber: 0, carrier: 0, soarer: 0 }, manned: { swarmer: 0, bomber: 0, carrier: 0, soarer: 0 }, glider: { swarmer: 0, bomber: 0, carrier: 0, soarer: 0 } };
+  const hitStats = { auto: { swarmer: 0, bomber: 0, carrier: 0, soarer: 0, clamp: 0 }, manned: { swarmer: 0, bomber: 0, carrier: 0, soarer: 0, clamp: 0 }, glider: { swarmer: 0, bomber: 0, carrier: 0, soarer: 0, clamp: 0 } };
   const handleCombatEvent = (e: CombatEvent) => {
     switch (e.kind) {
       case 'hailFired': burstAt('smoke', e.x, e.y + 0.3, e.z, 3, 1.5); break;
@@ -1682,6 +1703,24 @@ async function boot() {
       case 'emberLand': burstAt(e.hit ? 'fire' : 'warm', e.x, e.y + 0.2, e.z, e.hit ? 8 : 4, 3); break;
       // M9 7.2: Aschesegler – Sturz (Pfeifen), Glutpfeil (Einschlag), Taumeln (Funken)
       case 'soarerDive': { const sp = spatial(e.x, e.y, e.z); sfx.soarerDive(sp.dist, sp.pan); break; }
+      case 'clampLand': {
+        // M9 8.2: Krampe krallt sich fest – Klack, kalte Funken; Vibration, wenn die Figur im Gebäude sitzt bzw. davor steht
+        const sp = spatial(e.x, e.y, e.z); sfx.clampLand(sp.dist, sp.pan);
+        burstAt('cold', e.x, e.y + 0.3, e.z, 8, 3);
+        if ((mode === 'turret' && activeTurret === e.socket) || clampNear === e.socket) haptic('clampLand');
+        const s = sim.sockets[e.socket];
+        if (s?.type) {
+          const blocked = combat.latchedAt(e.socket) === 1;
+          if (blocked) hint(mode === 'turret' && activeTurret === e.socket ? `Krampe auf dem Turm – aussteigen und lösen` : `Krampe auf ${BUILDING_NAMES[s.type]} – ${input.usingTouch ? '„Lösen“ halten' : `${KL.kb('interact')} halten`} zum Lösen`, 4);
+        }
+        break;
+      }
+      case 'clampFreed': {
+        const sp = spatial(e.x, e.y, e.z); sfx.clampFree(sp.dist, sp.pan);
+        burstAt('cold', e.x, e.y + 0.3, e.z, e.by === 'player' ? 10 : 5, 4);
+        break;
+      }
+      case 'clampRepelled': burstAt('cold', e.x, e.y, e.z, 6, 5); break;
       case 'dartDropped': burstAt('warm', e.x, e.y, e.z, 3, 2); break;
       case 'dartImpact': {
         const sp = spatial(e.x, e.y, e.z); sfx.dartImpact(sp.dist, sp.pan);
@@ -1917,8 +1956,8 @@ async function boot() {
         sfx.hornBlast();
         sfx.setDrums(true);
         targets.setEnabled(false);
-        const w = mission.def(e.wave - 1);
-        combatView.setWarning(w ? w.groups.map((g) => g.dir) : []);
+        const w = mission.def(e.wave - 1), off = mission.dirOffset();
+        combatView.setWarning(w ? w.groups.map((g) => g.dir + off) : []);
         break;
       }
       case 'attack': case 'sideAttack': combatView.setWarning([]); targets.setEnabled(false); sfx.setDrums(true); break;
@@ -1988,6 +2027,8 @@ async function boot() {
         break;
       }
       case 'gate': {
+        // M9 8.3: Aschestrom – am Tor ist die Insel durch; noch nicht begonnene Wellen entfallen
+        if (mission.id === 'm8') { queueToast(e.skipped.length ? `Durch den Aschestrom – ${e.skipped.length === 1 ? '1 Welle entfällt' : `${e.skipped.length} Wellen entfallen`}` : 'Durch den Aschestrom – Kurs Siegelriff', TUNING.ui.toastTime); break; }
         // M5 9.2: Tor – ausstehende Wellen entfallen, die Torwelle beginnt (Vorwarnung kam im selben Schritt)
         if (e.skipped.length) queueToast(`Die Verfolger fallen zurück – ${e.skipped.length === 1 ? '1 Welle' : `${e.skipped.length} Wellen`} entfallen`, TUNING.ui.toastTime);
         queueToast(`Torwache: ${e.size} Räuber`, TUNING.ui.toastTime);
@@ -2314,6 +2355,8 @@ async function boot() {
   };
   /** M7 9: „Auge des Sturms erneut“ – Kampagne beendet, Insel an H, Mission 5 nicht im Kampf */
   const canReplayEye = () => sim.campaign.done && !voyage.trip && nodeDef(voyage.node).mission === 'm5' && isCarrierMission(mission.id) && (sim.mission.phase === 'won' || sim.mission.phase === 'calm') && !!sim.missionStart;
+  /** M9 5.3: Infozeile des festen Händlers */
+  const STATION_LINE = `${TUNING.travel.trader.station.name} am Ankerplatz – Glut-Ankauf ${TUNING.travel.trader.station.sellGlut} E`;
   const mapInfo = (sel: NodeId | null): MapInfo | null => {
     if (!sel) return null;
     const d = nodeDef(sel);
@@ -2331,7 +2374,7 @@ async function boot() {
     if (sel === voyage.node) {
       // M7 9: nach dem Kampagnenende lässt sich Mission 5 an H erneut beginnen (ab missionStart, Kampagnenstand bleibt)
       if (canReplayEye()) return { title, sub, lines: ['Hier liegt die Insel', 'Auge des Sturms erneut – ab dem Missionsbeginn, der Kampagnenstand bleibt'], warn: '', button: 'Auge des Sturms erneut', blocked: '', canGo: true };
-      return { title, sub, lines: ['Hier liegt die Insel'], warn: '', button: '', blocked: '', canGo: false };
+      return { title, sub, lines: ['Hier liegt die Insel', ...(d.station ? [STATION_LINE] : [])], warn: '', button: '', blocked: '', canGo: false };
     }
     const l = legBetween(voyage.node, sel);
     if (d.kind === 'locked') return { title, sub, lines: ['Sturmgürtel – folgt'], warn: '', button: '', blocked: '', canGo: false };
@@ -2358,7 +2401,7 @@ async function boot() {
       const pe = voyage.estimateTo(sel, sim.storedNet, Math.max(0, sim.income - sim.drain), true)!;
       const blocked = blockReason();
       return {
-        title, sub: `${missionName(pm)} · ${TUNING.missions.m3.list.length} Wellen + Tor`,
+        title, sub: pm === 'm8' ? `${missionName(pm)} · ${TUNING.missions.m8.list.length} Wellen · Krampen` : `${missionName(pm)} · ${TUNING.missions.m3.list.length} Wellen + Tor`,
         lines: [`${l.length} m · ≈ ${mss(round5(pe.time))} · ≈ ${round5(pe.cost)} E`, `Speicher ${Math.floor(sim.storedNet)} E`, 'Die Mission beginnt mit dem Ablegen'],
         warn: '', button: 'Mission beginnen', blocked, canGo: !blocked,
       };
@@ -2375,6 +2418,7 @@ async function boot() {
       lines.push(`Sturm: Böen${l.storm.gustMul ? ` ×${String(l.storm.gustMul).replace('.', ',')}` : ''}${cellText}`);
     }
     if (d.teaser) lines.push(d.teaser);
+    if (d.station) lines.push(STATION_LINE);
     if (d.kind === 'mission' && !missionWon(d.mission) && d.mission === nextMission(mission.id)) {
       const mc = TUNING.missions[d.mission as MissionId] as { waves?: readonly unknown[] } | undefined;
       const waves = mc?.waves?.length;
@@ -2477,7 +2521,9 @@ async function boot() {
     closeMap();
     if (store && saveEnabled) saveTo(store, sim, Date.now());
     hud.toast(`${missionName(id)} – Ablegen, Räuber in ${mss(sim.mission.timer)}`);
-    if (!driveHintShown) {
+    // M9 8: Krampen-Hinweis (einmal je Missionsbeginn)
+    if (id === 'm8') queueToast(TUNING.missions.m8.hint, TUNING.missions.m8.hintTime, true);
+    else if (!driveHintShown) {
       driveHintShown = true;
       const key = input.usingTouch ? 'Hebel antippen' : `[${kt('driveNext')}]`;
       queueToast(`Fahrthebel ${key}: Treiben spart, Volle Fahrt eilt – Wartung vor gibt dem Antrieb Vorrang`, TUNING.missions.m3.driveHintTime, true);
@@ -2572,6 +2618,26 @@ async function boot() {
   const tripEvent = () => voyage.trip?.event ?? null;
   /** laufendes Ereignis einer Art (angelegt bzw. aktiv) */
   const activeEvent = (kind: string) => { const ev = tripEvent(); return ev && ev.kind === kind && voyage.trip!.status === 'event' && ev.phase === 'active' ? ev : null; };
+  /**
+   * M9 5.3: fester Händler am Glimmhang – liegt an, solange die Insel dort ankert und kein Kampf läuft. Zähler je Besuch (neu beim
+   * Ankern; Laufzeit, nicht gespeichert). Teilt Tafel und Floß mit dem Händler-Ereignis der Fahrt.
+   */
+  const stationEv = newTripEvent('trader', 0, 0);
+  stationEv.phase = 'active';
+  let stationNode: NodeId | null = null;
+  const stationOn = () => !voyage.trip && !!nodeDef(voyage.node).station && !sim.inCombat && sim.mission.phase !== 'warning' && sim.mission.phase !== 'attack' && sim.mission.phase !== 'lost';
+  const stationVisit = () => {
+    if (!stationOn()) { if (voyage.trip) stationNode = null; return null; }
+    if (stationNode !== voyage.node) {
+      stationNode = voyage.node;
+      stationEv.sold = 0; stationEv.bought = false; stationEv.part = false;
+      stationEv.seed = (voyage.seed ^ Math.imul(voyage.legsDone.length + 1, 0x9e3779b1)) >>> 0;
+    }
+    return stationEv;
+  };
+  /** Händler, an dem gerade gehandelt werden kann: Ereignis der Fahrt bzw. fester Händler */
+  const traderEv = () => activeEvent('trader') ?? stationVisit();
+  const traderIsStation = () => !activeEvent('trader') && !!stationVisit();
   /** Lage des Besuchers: Abstand vom Ankerplatz (−1 = nicht da) und Richtung (rad) */
   const visitor = { off: -1, dir: 0 };
   const computeVisitor = () => {
@@ -2619,6 +2685,14 @@ async function boot() {
     queueToast(`Bergegut: ${relicLabel(key)}${r === 'vault' ? ' – in die Truhe' : ''}`, TUNING.ui.toastTime, true);
     return true;
   };
+  /** M9 8.2: Figur löst eine Krampe (Halten fertig) – Statistik, Rückmeldung */
+  const freeClampAt = (socket: number) => {
+    if (socket < 0 || !combat.freeClamp(socket)) return;
+    const st = sim.campaign.chapter2.stats;
+    st.clampsFreed = Math.min(TUNING.save.maxStat, st.clampsFreed + 1);
+    if (input.usingGamepad) haptic('built');
+    saveDirty = true;
+  };
   /** Treibgut vom Haken abliefern (Landung am Steg) */
   const deliverHooked = () => {
     // M9 7.3: Glutkerne am Haken
@@ -2664,8 +2738,10 @@ async function boot() {
       const wd = eventView.wreck!;
       wreck.place(eventView.wreckPos.x, eventView.wreckPos.y, eventView.wreckPos.z, wd.heightAt, ISLAND_RIM_Y, TUNING.relics.floatHeight);
     } else if (eventView.wreck && wreck.hooked.length === 0) { eventView.hideWreck(); if (!ev || ev.kind !== 'wreck' || ev.phase === 'done') wreck.clear(); }
-    eventView.showRaft(!!ev && ev.kind === 'trader' && visitor.off >= 0);
-    if (eventView.raft.visible) eventView.placeRaft(visitor.off, visitor.dir, gameTime);
+    // M9 5.3: fester Händler am Glimmhang liegt an der Kante (Richtung = Ankerplatz + station.dirDeg)
+    const station = !!stationVisit();
+    eventView.showRaft((!!ev && ev.kind === 'trader' && visitor.off >= 0) || station);
+    if (eventView.raft.visible) eventView.placeRaft(station ? 0 : visitor.off, station ? (TUNING.travel.dock.angleDeg + TUNING.travel.trader.station.dirDeg) * DEG : visitor.dir, gameTime);
     // M7 6: Sturmgut – Bündel ziehen vorbei, verwehen hinter der Insel; Fanghaken wie beim Treibgut
     if (ev && ev.kind === 'cargo' && ev.phase === 'active') ensureCargo();
     if (cargo.active) {
@@ -2794,7 +2870,7 @@ async function boot() {
     return out;
   };
   const refreshTraderRows = (force = false) => {
-    const ev = tripEvent();
+    const ev = traderEv();
     if (!ev) return;
     const sg = traderSig.begin().add(Math.floor(sim.stored)).add(Math.floor(sim.capacity)).add(ev.sold).add(ev.bought).add(ev.part).add(traderGiving ?? '').add(traderPage);
     for (const s of sim.belt.slots) sg.add(s ? s.key : '').add(s ? s.n : 0);
@@ -2805,13 +2881,13 @@ async function boot() {
     traderRowsCache = traderRows({
       stored: sim.stored, capacity: sim.capacity, relics: traderRelics(), canStore: (k) => { const p = parseRelicKey(k); return !!p && sim.canStore(relicKey(p.type, p.variant)); },
       sold: ev.sold, bought: ev.bought, part: ev.part, buyKey: traderOffer(ev.seed, voyageRegion(voyage)), learned: sim.progress.learned, done: sim.progress.done,
-      giving: traderGiving, page: traderPage, leaveBlock: leave,
+      giving: traderGiving, page: traderPage, leaveBlock: leave, station: traderIsStation(),
     });
     menuRowsCache = traderRowsCache.map((r) => ({ id: r.kind === 'close' ? 'close' : r.kind, label: r.label, sub: r.sub, enabled: r.enabled, reason: r.reason, glutLoss: false, key: r.key }));
     if (menu.hovered >= menuRowsCache.length) menu.hovered = menuRowsCache.length - 1;
   };
   const openTrader = (): boolean => {
-    if (!activeEvent('trader')) return false;
+    if (!traderEv()) return false;
     if (view.open) closeBuildView();
     menu.openAt(TRADER, false);
     traderGiving = null; traderPage = 0;
@@ -2821,17 +2897,17 @@ async function boot() {
   };
   /** Zeile der Tausch-Tafel ausführen (nach menu.confirm) – jeder Handel speichert sofort */
   const execTrader = (id: string, row: MenuRow | undefined) => {
-    const ev = activeEvent('trader');
+    const ev = traderEv();
     if (!ev) { closeMenu(); return; }
-    const T = TUNING.travel.trader;
+    const T = TUNING.travel.trader, station = traderIsStation(), sellMax = station ? T.station.sellMax : T.sellMax;
     const key = row?.key;
     const k = key ? parseRelicKey(key) : null;
     switch (id) {
       case 'sell': {
-        if (!k || ev.sold >= T.sellMax) { sfx.deny(); return; }
+        if (!k || ev.sold >= sellMax) { sfx.deny(); return; }
         const rk = relicKey(k.type, k.variant);
         // QA F8: ausgezahlt wird bis zur Speichergrenze; ohne Platz kein Verkauf (der Zähler sold bleibt über Neuladen erhalten)
-        const pay = sellPay(sellPrice(rk), sim.stored, sim.capacity);
+        const pay = sellPay(sellPrice(rk, station), sim.stored, sim.capacity);
         if (pay <= 0 || !sim.takeRelic(rk)) { sfx.deny(); return; }
         sim.credit(pay);
         ev.sold++;
@@ -2881,7 +2957,7 @@ async function boot() {
   };
   /** Kontextknopf „Handeln“: Figur ≤ interactRange vom Planken-Ende (horizontal), auf Kantenhöhe */
   const nearTrader = (): boolean => {
-    if (mode !== 'foot' || player.dead || !activeEvent('trader')) return false;
+    if (mode !== 'foot' || player.dead || !traderEv()) return false;
     updateFeet();
     const p = eventView.plankEnd;
     return Math.hypot(feet.x - p.x, feet.z - p.z) <= TUNING.travel.trader.interactRange && Math.abs(feet.y - p.y) <= TUNING.turret.interactMaxHeight;
@@ -3251,6 +3327,7 @@ async function boot() {
   const stepTurrets = (h: number) => {
     const firing = mode === 'turret' && input.held('fire');
     const assist = input.usingGamepad || input.usingTouch;
+    combat.manned = mode === 'turret' ? activeTurret : -1;
     for (const s of sim.sockets) {
       if (s.state !== 'ready' || s.type !== 'turret') continue;
       const t = baseView.turret(s.id);
@@ -3258,7 +3335,8 @@ async function boot() {
       const active = mode === 'turret' && s.id === activeTurret;
       if (!active) {
         // Automatikbetrieb (M3 5.1) – gemeinsames Modul mit dem Balance-Harness
-        if (stepAutoTurret(autoRuns[s.id], t, s.variant!, s.auto, h, autoCtx, autoShot).fired) {
+        // M9 8.2: festgekrallte Krampe ⇒ kein Feuer
+        if (stepAutoTurret(autoRuns[s.id], t, s.variant!, s.auto && s.clamps === 0, h, autoCtx, autoShot).fired) {
           shotsFired++;
           const sp = spatial(autoShot.x, autoShot.y, autoShot.z);
           sfx.autoShot(sp.dist, sp.pan);
@@ -3268,7 +3346,7 @@ async function boot() {
       // bemannt: volle Feuerrate, Notbetrieb ohne Energie (M2), Zielhilfe für Gamepad/Touch (M3 5.2)
       autoRuns[s.id].target = -1; autoRuns[s.id].firing = false;
       // M3.1 4.3: darf der Kreis Abwehr nicht zahlen → Notbetrieb (kostenlos, langsamer); gemeinsamer Schritt mit dem Harness
-      const { shot, starved } = stepMannedTurret(t, s.variant!, h, firing, sim);
+      const { shot, starved } = stepMannedTurret(t, s.variant!, h, firing && s.clamps === 0, sim);
       sim.turretStarved = starved;
       // M6 3: ohne Energie trockenes Klicken zwischen den (langsameren) Notbetrieb-Schüssen
       if (starved && firing && !shot) sfx.starved();
@@ -3326,6 +3404,7 @@ async function boot() {
       nearHeartNow = live && nearSocketNow < 0 && nearHeart();
       nearGliderNow = live && nearSocketNow < 0 && !nearHeartNow && nearGlider();
       nearTraderNow = live && nearSocketNow < 0 && !nearHeartNow && !nearGliderNow && nearTrader();
+      clampNear = live ? nearClamped() : -1;
       if (bellAgain >= 0) { bellAgain -= dt; if (bellAgain < 0) sfx.bell(); }
       if (live) {
 
@@ -3410,14 +3489,18 @@ async function boot() {
           const trader = menu.socket === TRADER;
           const mx = s ? baseView.sockets[menu.socket].bottom.x : trader ? eventView.plankEnd.x : 0, mz = s ? baseView.sockets[menu.socket].bottom.z : trader ? eventView.plankEnd.z : 0;
           const r0 = s ? B.interactBaseRadius : trader ? TUNING.travel.trader.interactRange - B.interactRange : HT.radius;
-          if (trader && !activeEvent('trader')) closeMenu();
+          if (trader && !traderEv()) closeMenu();
           if (menu.open && Math.hypot(feet.x - mx, feet.z - mz) > r0 + B.interactRange + B.buildingMenu.closeExtraRange) closeMenu();
         }
         if (!menu.open) contextChanged = true;
       } else if (!player.dead) {
         // ----- zu Fuß -----
         const near = nearSocketNow;
-        if (input.pressed('interact') && near >= 0) {
+        if (input.pressed('interact') && clampNear >= 0) {
+          // M9 8.2: Krampe lösen – E (Gamepad Y, Touch „Lösen“) halten
+          clampHoldT = 0;
+          if (hold.active) hold.cancel();
+        } else if (input.pressed('interact') && near >= 0) {
           const s = sim.sockets[near];
           const k = interactKind(s);
           if (k === 'buildView') {
@@ -3475,6 +3558,14 @@ async function boot() {
         if (hold.active && (nearSocketNow !== hold.socket || mode !== 'foot')) hold.cancel();
       }
       if (player.dead && view.open) closeBuildView();
+      // M9 8.2: Halten zum Lösen einer Krampe (freeHold s); weiter halten löst die nächste
+      if (clampHoldT >= 0) {
+        if (mode !== 'foot' || player.dead || clampNear < 0 || !input.held('interact')) clampHoldT = -1;
+        else {
+          clampHoldT += dt;
+          if (clampHoldT >= TUNING.enemies.clamp.freeHold) { freeClampAt(clampNear); clampHoldT = clampNear >= 0 && sim.sockets[clampNear].clamps > 0 ? 0 : -1; }
+        }
+      }
       // M3.1 5: Halten von E/Y am Steg
       if (gliderHoldT >= 0) {
         if (mode !== 'foot' || player.dead || !sim.glider.held) gliderHoldT = -1;
@@ -3641,6 +3732,16 @@ async function boot() {
       }
     }
     combatView.sync(combat, simDt, paused ? 0 : dt, camera);
+    clampView.calmFlicker = dimFlashes;
+    clampView.sync(combat, sim.sockets, (id) => baseView.sockets[id].bottom.y, gameTime);
+    // M9 8.2: blockiertes Gebäude in der Nähe stottert (alle stutterEvery s)
+    if (combat.latchCount() > 0 && !paused) {
+      clampStutterT -= dt;
+      if (clampStutterT <= 0) {
+        clampStutterT = 1.4;
+        for (const l of combat.latches) if (l.alive) { const q = sim.sockets[l.socket]; const sp = spatial(q.x, baseView.sockets[l.socket].bottom.y + 2, q.z); sfx.clampStutter(sp.dist, sp.pan); break; }
+      }
+    }
     // M7 8: Sturmträger (Bild, Dröhnen, Kamerafahrt) und Epilog-Verzögerung
     {
       const K = mission.carrier;
@@ -3799,7 +3900,7 @@ async function boot() {
   const defeatCam = { x: 0, y: 0, z: 0 };
   const driveHud: DriveHud = { visible: false, stage: 'cruise', throttled: false, touch: false, dim: false, sailing: false, line: '' };
   const driveLine = (tr: NonNullable<typeof voyage.trip>) => {
-    const gate = tr.passage && tr.gate === 0 ? ` · Tor in ${mss(etaTo(TUNING.missions.m3.gateAt))}${gateGrowText()}` : '';
+    const gate = tr.passage && tr.gate === 0 ? (mission.id === 'm8' ? ` · Tor in ${mss(etaTo(TUNING.missions.m8.gateAt))}` : ` · Tor in ${mss(etaTo(TUNING.missions.m3.gateAt))}${gateGrowText()}`) : '';
     // QA F5: in „Treiben“ (kein Bedarf) und beigedreht steht die Stufe statt der Versorgung – die Zeile bleibt in allen Stufen
     const head = voyage.driveActive ? `${Math.round(tr.supply * 100)} %` : TUNING.travel.drive.names[voyage.drive];
     return `Antrieb: ${head} · ${tr.speed.toFixed(1).replace('.', ',')} m/s${gate}`;
@@ -4155,6 +4256,16 @@ async function boot() {
     // M4 8.3: Missionsname in Ruhe (ab Mission 2; Touch ohne Namen)
     const named = mission.id !== TUNING.missions.order[0] && !input.usingTouch ? `${mission.name} · ` : '';
     const tr = sim.voyage.trip, pass = d.passage && tr?.passage ? d.passage : null;
+    if (pass && tr && mission.id === 'm8' && (d.phase === 'calm' || d.phase === 'warning' || d.phase === 'attack')) {
+      // M9 8.3: Aschestrom – Strecke, Welle, festgekrallte Krampen
+      const way = `${Math.floor(Math.min(tr.dist, tr.length))}/${tr.length} m`;
+      const lc = combat.latchCount(), kl = lc > 0 ? ` · Krampen ${lc}` : '';
+      if (d.phase === 'calm') waveOut[0] = d.wavesDone >= n ? `${named}${way} · Ankunft in ${mss(etaTo(tr.length, true))}${kl}` : `${named}${way} · Welle ${d.wavesDone + 1} in ${mss(d.timer)}${kl}`;
+      else if (d.phase === 'warning') waveOut[0] = `Räuber im Anflug · ${mss(d.timer)} · ${way}`;
+      else waveOut[0] = `${input.usingTouch ? `W${d.wavesDone + 1}` : `Welle ${d.wavesDone + 1}/${n}`} · ${mission.enemiesLeft} Räuber${kl} · ${way}`;
+      waveOut[1] = d.phase === 'warning' ? 'warn' : '';
+      return waveOut;
+    }
     if (pass && tr && (d.phase === 'calm' || d.phase === 'warning' || d.phase === 'attack')) {
       // M5 9.5: Passage – Strecke immer sichtbar; Torwelle eigens benannt
       const way = `${Math.floor(Math.min(tr.dist, tr.length))}/${tr.length} m`;
@@ -4229,6 +4340,7 @@ async function boot() {
     let touchLabel = '';
     if (mode === 'turret') touchLabel = 'Aussteigen';
     else if (mode === 'glider') touchLabel = glider.piloted && glider.state !== 'launching' ? 'Abspringen' : '';
+    else if (clampNear >= 0 && !view.open && !menu.open) touchLabel = 'Lösen';
     else if (nearGliderNow && !view.open && !menu.open) touchLabel = 'Gleiter fliegen';
     else if (mode === 'foot' && sim.glider.state === 'rebuilding' && sim.glider.held && !view.open && !menu.open && nearPad()) touchLabel = 'Nachbau jetzt';
     else if (ns && !player.dead && !view.open && !menu.open) {
@@ -4253,7 +4365,9 @@ async function boot() {
     else if (menu.open) hud.setHint(`<kbd>${KL.pair('menuUp', 'menuDown', pad)}</kbd> Auswahl · ${keyHint('E', KL.pad('confirm'))} Bestätigen · ${kh('cancel')} Schließen`);
     else if (mode === 'foot') {
       let h = '';
-      if (ns && ns.state === 'empty') h = `${E} Bauen`;
+      // M9 14.1: an einem Gebäude mit Krampe „E halten Lösen“
+      if (clampNear >= 0) h = `<span class="holdkey">${E}<i></i></span> halten: Krampe lösen (${sim.sockets[clampNear].clamps})`;
+      else if (ns && ns.state === 'empty') h = `${E} Bauen`;
       else if (ns && ns.state === 'building') h = `${E} Baustelle`;
       else if (ns && ns.state === 'demolishing') h = 'Wird abgerissen';
       else if (ns && ns.type === 'turret') h = `${E} Turm besetzen · <span class="holdkey">${E}<i></i></span> halten: Gebäude`;
@@ -4275,10 +4389,13 @@ async function boot() {
       hud.setHint(glider.state === 'launching' ? '' : glider.state === 'autopilot'
         ? `Autopilot · ${keyHint('Maus', 'L')} Lenken bricht ab · ${E} Abspringen`
         : lockHint + `${keyHint('Maus', 'L')} Lenken · <kbd>${KL.pair('moveLeft', 'moveRight', pad)}</kbd> Kurve · ${keyHint(`${KL.kb('moveForward')}/${KL.kb('moveBack')}`, thrPad)} Schub · ${kh('glideBoost')} Boost · ${kh('fire')} MG<br>${R} heim · ${E} abspringen`);
+    } else if (activeTurret >= 0 && sim.sockets[activeTurret]?.clamps > 0) {
+      // M9 8.2: aus dem bemannten Turm lässt sich keine Krampe lösen – erst aussteigen
+      hud.setHint(lockHint + `Krampe auf dem Turm – ${E} Aussteigen und lösen`);
     } else {
       hud.setHint(lockHint + `${keyHint('Maus', 'R')} Zielen · ${kh('fire')} Feuer · ${kh('aim')} Zoom · ${kh('nextTurret')} Nächster Turm · ${E} Aussteigen`);
     }
-    hud.setHold(hold.active ? Math.min(1, hold.t / TUNING.build.menuHoldTime) : gliderHoldT >= 0 ? Math.min(1, gliderHoldT / TUNING.maintenance.holdTime) : -1);
+    hud.setHold(clampHoldT >= 0 ? Math.min(1, clampHoldT / TUNING.enemies.clamp.freeHold) : hold.active ? Math.min(1, hold.t / TUNING.build.menuHoldTime) : gliderHoldT >= 0 ? Math.min(1, gliderHoldT / TUNING.maintenance.holdTime) : -1);
 
     const t = activeTurretObj;
     const e = sim.energySnapshot();
@@ -4359,7 +4476,7 @@ async function boot() {
       if (menu.socket === WORKBENCH) {
         hud.setMenu(workbenchHeader(sim.progress), menuRowsCache, menu.hovered, menu.glutArmed, menu.shakeRow, menu.anim, input.usingTouch);
       } else if (menu.socket === TRADER) {
-        hud.setMenu({ title: 'Krämerfloß', variant: '', socket: -2, hp: 0, maxHp: 0, rate: traderGiving ? 'Welches Relikt gibst du?' : '', progress: null, paused: false, pylon: '', sub: `Speicher ${Math.floor(sim.storedNet)} E` }, menuRowsCache, menu.hovered, menu.glutArmed, menu.shakeRow, menu.anim, input.usingTouch);
+        hud.setMenu({ title: traderIsStation() ? TUNING.travel.trader.station.name : 'Krämerfloß', variant: '', socket: -2, hp: 0, maxHp: 0, rate: traderGiving ? 'Welches Relikt gibst du?' : '', progress: null, paused: false, pylon: '', sub: `Speicher ${Math.floor(sim.storedNet)} E` }, menuRowsCache, menu.hovered, menu.glutArmed, menu.shakeRow, menu.anim, input.usingTouch);
       } else if (menu.socket === HEART_MENU) {
         const wave = sim.mission.phase === 'won' || sim.mission.side ? mission.wavesTotal : Math.min(mission.wavesTotal, sim.mission.wavesDone + 1);
         hud.setMenu(heartMenuHeader(sim.heartHp, wave, mission.wavesTotal, sim.storm.region === 'storm'), menuRowsCache, menu.hovered, menu.glutArmed, menu.shakeRow, menu.anim, input.usingTouch);
@@ -4598,6 +4715,7 @@ async function boot() {
           gap: eventView.wreck ? edgeGap(eventView.wreckPos.x, eventView.wreckPos.z, island.edge, eventView.wreck.edge) : -1,
           x: eventView.wreckPos.x, y: eventView.wreckPos.y, z: eventView.wreckPos.z, visitorOff: visitor.off, outside: wreck.outside(), confirm: heartConfirm,
         } : null,
+        station: stationVisit() ? { near: nearTraderNow, open: menu.open && menu.socket === TRADER, sold: stationEv.sold, bought: stationEv.bought, offer: traderOffer(stationEv.seed, 'ember'), rows: menu.open && menu.socket === TRADER ? traderRowsCache.map((r) => ({ kind: r.kind, key: r.key ?? null, label: r.label, enabled: r.enabled, reason: r.reason, sub: r.sub })) : [], plank: { x: eventView.plankEnd.x, y: eventView.plankEnd.y, z: eventView.plankEnd.z }, raft: { x: eventView.raftPos.x, y: eventView.raftPos.y, z: eventView.raftPos.z, visible: eventView.raft.visible } } : null,
         trader: tripEvent()?.kind === 'trader' ? {
           open: menu.open && menu.socket === TRADER, near: nearTraderNow, giving: traderGiving,
           rows: menu.open && menu.socket === TRADER ? traderRowsCache.map((r) => ({ kind: r.kind, key: r.key ?? null, label: r.label, enabled: r.enabled, reason: r.reason })) : [],
@@ -4740,6 +4858,14 @@ async function boot() {
           id: q.id, phase: soarerPhase(q), x: q.x, y: q.y, z: q.z, hp: q.hp, maxHp: q.maxHp, col: q.col >= 0 ? sim.ember.columns[q.col].id : null, tipY: q.tipY, core: q.core, target: q.target, tumble: q.tumble,
         })),
         darts: { alive: combat.darts.filter((q) => q.alive).length, ...combat.soarerStats, spawned: combat.soarerSpawned },
+        // M9 8.2: Krampen – fliegend (Phase, Ziel), festgekrallt (Gebäude, Rest-HP des Gebäudes), Zähler, Lösen-Halten
+        clamps: {
+          fly: combat.enemies.filter((q) => q.alive && q.type === 'clamp').map((q) => ({ id: q.id, phase: clampPhase(q), x: q.x, y: q.y, z: q.z, hp: q.hp, maxHp: q.maxHp, target: q.target })),
+          attached: combat.latches.filter((l) => l.alive).map((l) => ({ id: l.id, building: l.socket, type: sim.sockets[l.socket].type, age: l.age, remaining: sim.sockets[l.socket].hp, x: sim.sockets[l.socket].x + l.ox, y: l.y, z: sim.sockets[l.socket].z + l.oz })),
+          falling: combat.clampFalls.filter((f) => f.alive).length,
+          blocked: sim.sockets.filter((q) => q.clamps > 0).map((q) => q.id),
+          near: clampNear, hold: clampHoldT, stats: { ...combat.clampStats }, drawn: { ...clampView.drawn },
+        },
         // M7 16: Sturmträger, Kampagne, Epilog
         carrier: (() => {
           const K = mission.carrier;
@@ -5054,6 +5180,25 @@ async function boot() {
       }
       return out;
     },
+    /**
+     * M9 8.2 Debug: eine Traube Krampen (cluster Stück) erscheinen lassen – socket ≥ 0: gleich über dem Gebäude (Sinkflug, krallt in
+     * wenigen Schritten); null: in spawnDist m aus Richtung dir (Grad, Standard 0). Rückgabe: IDs.
+     */
+    spawnClamps: (socket: number | null = null, opts: { n?: number; dir?: number } = {}) => {
+      const K = TUNING.enemies.clamp, out: number[] = [];
+      const n = opts.n ?? K.cluster;
+      const a = (opts.dir ?? 0) * DEG, ux = Math.cos(a), uz = Math.sin(a);
+      for (let i = 0; i < n; i++) {
+        const lat = (i - (n - 1) / 2) * K.spacing;
+        let x = ux * K.spawnDist - uz * lat, z = uz * K.spawnDist + ux * lat, y = combat.heartTop + K.cruise;
+        if (socket !== null && socket >= 0 && sim.sockets[socket]) { const q = sim.sockets[socket]; x = q.x + Math.cos(i * 2.1) * 4; z = q.z + Math.sin(i * 2.1) * 4; y = baseView.sockets[socket].bottom.y + 9; }
+        const id = combat.spawn('clamp', x, y, z, { wave: sim.mission.phase === 'attack' ? mission.wave : 0, lateral: lat, ...(socket !== null && socket >= 0 ? { target: socket } : {}) });
+        if (id >= 0) out.push(id);
+      }
+      return out;
+    },
+    /** M9 8.2 Debug: eine Krampe an diesem Gebäude lösen (wie das Halten der Figur) */
+    freeClamp: (socket: number) => { const before = combat.latchedAt(socket); freeClampAt(socket); return before > combat.latchedAt(socket); },
     /** M9 T6: n Glutkerne als geborgen setzen (Mission 7) */
     setCores: (n: number) => { const ok = mission.setCores(n); if (ok) timeCtl.configureReserve(sim.reserveMax, sim.reserveRegen); return ok; },
     /** M9 T6: Kern i bergen ('figure' sofort, 'hook' bei der Landung) */
@@ -5391,7 +5536,7 @@ async function boot() {
       for (const m of order.slice(0, k + 1)) if (!sim.missionsWon.includes(m)) sim.missionsWon.push(m);
       const leg = TUNING.travel.legs.find((q) => q.mission === id);
       const node = (leg ? leg.b : TUNING.travel.nodes.find((n) => n.mission === id)!.id) as NodeId;
-      const path: NodeId[] = id === 'm1' ? ['A'] : id === 'm2' ? ['A', 'B', 'D'] : id === 'm6' ? ['A', 'B', 'D', 'E', 'G', 'H', 'I', 'J'] : id === 'm7' ? ['A', 'B', 'D', 'E', 'G', 'H', 'I', 'J', 'K', 'L'] : ['A', 'B', 'D', 'E'];
+      const path: NodeId[] = id === 'm1' ? ['A'] : id === 'm2' ? ['A', 'B', 'D'] : id === 'm6' ? ['A', 'B', 'D', 'E', 'G', 'H', 'I', 'J'] : id === 'm7' ? ['A', 'B', 'D', 'E', 'G', 'H', 'I', 'J', 'K', 'L'] : id === 'm8' ? ['A', 'B', 'D', 'E', 'G', 'H', 'I', 'J', 'K', 'L', 'M'] : ['A', 'B', 'D', 'E'];
       // M9 2.1: Sieg in Mission 5 schaltet Kapitel 2 frei
       if (sim.missionsWon.includes('m5') && !sim.campaign.chapter2.unlocked) { sim.campaign.chapter2.unlocked = true; sim.campaign.chapter2.pulseSeen = false; }
       for (const n of path) if (!voyage.visited.includes(n)) voyage.visited.push(n);

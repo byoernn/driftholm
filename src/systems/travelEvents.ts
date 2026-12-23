@@ -154,10 +154,10 @@ export function sellPay(price: number, stored: number, capacity: number): number
   return Math.max(0, Math.min(price, Math.floor(capacity - stored + 1e-9)));
 }
 
-/** Verkaufspreis einer Relikt-Art (Kristall/Glut) */
-export function sellPrice(key: string): number {
-  const k = parseRelicKey(key);
-  return k?.variant === 'glut' ? TUNING.travel.trader.sellGlut : TUNING.travel.trader.sellCrystal;
+/** Verkaufspreis einer Relikt-Art (Kristall/Glut); station: fester Händler mit Glut-Ankauf (M9 5.3) */
+export function sellPrice(key: string, station = false): number {
+  const k = parseRelicKey(key), T = TUNING.travel.trader;
+  return k?.variant === 'glut' ? (station ? T.station.sellGlut : T.sellGlut) : T.sellCrystal;
 }
 
 /** Billigster Kniff mit ausbaubarer Stufe (learned > done) – Fertigteil (7.2); null = keiner */
@@ -188,6 +188,8 @@ export interface TraderCtx {
   page: number;
   /** QA F10: Grund, warum „Leb wohl“ (Weiterfahren) gerade nicht geht ('' / fehlt = darf) */
   leaveBlock?: string;
+  /** M9 5.3: fester Händler (Glut-Ankauf, eigene Verkaufsgrenze, kein „Leb wohl“) */
+  station?: boolean;
 }
 
 /**
@@ -204,10 +206,11 @@ export function traderRows(c: TraderCtx): TraderRow[] {
     rows.push({ kind: 'back', label: 'Zurück', sub: '', enabled: true, reason: '' });
     return paged(rows, c.page, T.maxRows);
   }
+  const sellMax = c.station ? T.station.sellMax : T.sellMax;
   for (const r of c.relics) {
-    const price = sellPrice(r.key), pay = sellPay(price, c.stored, c.capacity);
+    const price = sellPrice(r.key, c.station), pay = sellPay(price, c.stored, c.capacity);
     // QA F8: verkauft, solange Platz ist – ausgezahlt wird bis zur Speichergrenze; ohne Platz grau „Speicher voll“
-    const reason = c.sold >= T.sellMax ? `Höchstens ${T.sellMax} je Besuch` : pay <= 0 ? 'Speicher voll' : '';
+    const reason = c.sold >= sellMax ? `Höchstens ${sellMax} je Besuch` : pay <= 0 ? 'Speicher voll' : '';
     const sub = pay > 0 && pay < price ? `verkaufen → +${pay} E (Speicher fast voll)` : `verkaufen → +${price} E`;
     rows.push({ kind: 'sell', key: r.key, label: `${relicLabel(r.key)} (${r.n})`, sub, enabled: !reason, reason });
   }
@@ -225,8 +228,8 @@ export function traderRows(c: TraderCtx): TraderRow[] {
     rows.push({ kind: 'scroll', label: `Kniff-Rolle: ${kniffName('sail')}`, sub: `← ${T.partPrice} Relikt`, enabled: !reason, reason });
   }
   // QA F10: „Leb wohl“ grau mit Grund, solange nicht weitergefahren werden kann (z. B. Figur auf dem Floß) – wie die Wrack-Zeile
-  rows.push({ kind: 'continue', label: 'Leb wohl', sub: 'weiterfahren', enabled: !c.leaveBlock, reason: c.leaveBlock ?? '' });
-  rows.push({ kind: 'close', label: 'Schließen', sub: 'Händler bleibt', enabled: true, reason: '' });
+  if (!c.station) rows.push({ kind: 'continue', label: 'Leb wohl', sub: 'weiterfahren', enabled: !c.leaveBlock, reason: c.leaveBlock ?? '' });
+  rows.push({ kind: 'close', label: 'Schließen', sub: c.station ? 'Der Krämer bleibt am Glimmhang' : 'Händler bleibt', enabled: true, reason: '' });
   return paged(rows, c.page, T.maxRows);
 }
 

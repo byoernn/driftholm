@@ -96,13 +96,15 @@ export function legColumns(id: LegId): { s: number; lat: number }[] {
   const l = legDef(id), R = TUNING.ember.thermal.riff;
   if (!l.ember) return [];
   const mul = l.ember.columnMul ?? 1;
+  // M9 8.3: Teilstück mit eigenen Abständen (Aschestrom)
+  const ev = l.ember.every ?? R.legEvery, sd = l.ember.side ?? R.legSide;
   const r = mulberry32((hashStr(id) ^ hashStr('riff')) >>> 0);
   const out: { s: number; lat: number }[] = [];
-  let s = (R.legEvery[0] + (R.legEvery[1] - R.legEvery[0]) * r()) / mul * R.legFirst;
+  let s = (ev[0] + (ev[1] - ev[0]) * r()) / mul * R.legFirst;
   while (s < l.length) {
     const side = r() < 0.5 ? -1 : 1;
-    out.push({ s, lat: side * (R.legSide[0] + (R.legSide[1] - R.legSide[0]) * r()) });
-    s += (R.legEvery[0] + (R.legEvery[1] - R.legEvery[0]) * r()) / mul;
+    out.push({ s, lat: side * (sd[0] + (sd[1] - sd[0]) * r()) });
+    s += (ev[0] + (ev[1] - ev[0]) * r()) / mul;
   }
   return out;
 }

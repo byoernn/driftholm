@@ -917,7 +917,7 @@ export const TUNING = {
       maxCap: 30,
       regenCap: 2,
       /** M3: Abschuss-Bonus auf die Reserve (s), gedeckelt durch die Kapazität */
-      killBonus: { swarmer: 0.25, bomber: 1.0, /** M7 8.3: Abschuss eines Sturmträger-Teils */ carrier: 2, /** M9 7.2 */ soarer: 0.5 },
+      killBonus: { swarmer: 0.25, bomber: 1.0, /** M7 8.3: Abschuss eines Sturmträger-Teils */ carrier: 2, /** M9 7.2 */ soarer: 0.5, /** M9 8.2 */ clamp: 0.25 },
     },
     /** M3: Hinweis „Im Kampf kein Schnellvorlauf“ höchstens so oft (s, Echtzeit) */
     fastDeniedHintCooldown: 3,
@@ -1019,7 +1019,7 @@ export const TUNING = {
       // M9 3.2: Glutriff (Blatt 'ember'), Ankerinseln aus Glutfels (glut). Stufe 1: J/L/M/N noch Rastplätze („Mission – folgt“)
       { id: 'I', name: 'Aschhafen', kind: 'rest', sheet: 'ember', glut: true, map: { x: 24, y: 16 }, anchor: { seed: 109, radius: 9, plateau: 0.9, depth: 14, edgeGap: 12, yOffset: -3 } },
       { id: 'J', name: 'Kesselgrund', kind: 'mission', mission: 'm6', sheet: 'ember', glut: true, map: { x: 26, y: 44 }, anchor: { seed: 113, radius: 10, plateau: 1.0, depth: 20, edgeGap: 14, yOffset: -2 } },
-      { id: 'K', name: 'Glimmhang', kind: 'rest', sheet: 'ember', glut: true, map: { x: 46, y: 30 }, anchor: { seed: 127, radius: 8, plateau: 0.7, depth: 12, edgeGap: 12, yOffset: -5 } },
+      { id: 'K', name: 'Glimmhang', kind: 'rest', sheet: 'ember', glut: true, station: true, map: { x: 46, y: 30 }, anchor: { seed: 127, radius: 8, plateau: 0.7, depth: 12, edgeGap: 12, yOffset: -5 } },
       { id: 'L', name: 'Basaltwald', kind: 'mission', mission: 'm7', sheet: 'ember', glut: true, map: { x: 64, y: 14 }, anchor: { seed: 131, radius: 11, plateau: 1.1, depth: 24, edgeGap: 14, yOffset: -1 } },
       { id: 'M', name: 'Siegelriff', kind: 'rest', sheet: 'ember', glut: true, teaser: 'Mission 9 „Kalte Siegel“ – folgt', map: { x: 76, y: 44 }, anchor: { seed: 137, radius: 9, plateau: 0.9, depth: 18, edgeGap: 14, yOffset: -3 } },
       { id: 'N', name: 'Essengrund', kind: 'rest', sheet: 'ember', glut: true, teaser: 'Mission 10 „Die kalte Esse“ – folgt', map: { x: 92, y: 26 }, anchor: { seed: 139, radius: 6, plateau: 0.5, depth: 8, edgeGap: 18, yOffset: -6 } },
@@ -1038,13 +1038,14 @@ export const TUNING = {
       { id: 'E-G', a: 'E', b: 'G', length: 1000, heading: 10, region: 'gustlane', sheet: 'storm', unlock: 'm3', pool: { cargo: 2, ambush: 1, trader: 1 }, storm: { level: 1, gustMul: 1.5 } },
       { id: 'G-H', a: 'G', b: 'H', length: 500, heading: 20, region: 'eyewall', sheet: 'storm', unlock: 'm4', storm: { level: 2 } },
       // M9 3.3: Glutriff (eigener Plan-Strom). ember: Glutstufe auf der Fahrt, columnMul = Säulendichte (Schlotgasse × 1,5).
-      // L–M ist die Passage von Mission 8 (gesperrt, solange m8 nicht in missions.order steht)
+      // L–M ist die Passage von Mission 8 (Stufe 4a)
       { id: 'H-I', a: 'H', b: 'I', length: 650, heading: 60, region: 'glowfringe', sheet: 'ember', unlock: 'm5', pool: { updraft: 2, trader: 1 }, ember: { level: 1 } },
       { id: 'I-J', a: 'I', b: 'J', length: 520, heading: 170, region: 'ashbank', sheet: 'ember', unlock: 'm5', pool: { updraft: 1, ambush: 1, wreck: 1 }, ember: { level: 1 } },
       { id: 'J-K', a: 'J', b: 'K', length: 600, heading: 40, region: 'ventlane', sheet: 'ember', unlock: 'm6', pool: { updraft: 1, ambush: 1, trader: 1 }, ember: { level: 1, columnMul: 1.5 } },
       { id: 'I-K', a: 'I', b: 'K', length: 700, heading: 80, region: 'sparkfield', sheet: 'ember', unlock: 'm6', pool: { updraft: 2, wreck: 1 }, ember: { level: 1 } },
       { id: 'K-L', a: 'K', b: 'L', length: 560, heading: 20, region: 'risewall', sheet: 'ember', unlock: 'm6', pool: { ambush: 2, updraft: 1 }, ember: { level: 1 } },
-      { id: 'L-M', a: 'L', b: 'M', length: 900, heading: 140, region: 'ashstream', sheet: 'ember', unlock: 'm7', mission: 'm8', ember: { level: 2 } },
+      // M9 8.3: Aschestrom – Riffsäulen alle 120 m dicht an der Strecke (40–60 m)
+      { id: 'L-M', a: 'L', b: 'M', length: 900, heading: 140, region: 'ashstream', sheet: 'ember', unlock: 'm7', mission: 'm8', ember: { level: 2, every: [120, 120], side: [40, 60] } },
       { id: 'K-M', a: 'K', b: 'M', length: 850, heading: 110, region: 'ashstreamEdge', sheet: 'ember', unlock: 'm8', pool: { updraft: 1, trader: 1 }, ember: { level: 1 } },
       { id: 'M-N', a: 'M', b: 'N', length: 480, heading: 30, region: 'maw', sheet: 'ember', unlock: 'm9', ember: { level: 2 } },
     ] as readonly TravelLegDef[],
@@ -1159,6 +1160,13 @@ export const TUNING = {
       /** M9 5.3: Kauf-Angebot im Glutriff; Ankauf zusätzlich der Blitzfänger (Platz schaffen) */
       buyPoolEmber: ['vent:glut', 'hangar:glut', 'turret:glut', 'pylon:glut'] as readonly string[],
       sellExtra: ['lightningRod:crystal', 'lightningRod:glut'] as readonly string[],
+      /**
+       * M9 5.3 (Teilkapitel L–M, Lead-Entscheidung Q4): fester Händler am Glimmhang (Wegpunkte mit station: true). Liegt, solange die
+       * Insel dort ankert und kein Kampf läuft, als Floß an der Kante (Richtung = Ankerplatz + dirDeg). Glutriff-Angebot (buyPoolEmber,
+       * je Besuch eines aus dem Besuchs-Seed) und „Glut-Ankauf“: höchstens sellMax Verkäufe je Besuch (statt sellMax), Glut-Relikte zu
+       * sellGlut E. Kein „Weiterfahren“ – man legt über die Himmelskarte ab. Zähler gelten je Besuch (neu beim Ankern).
+       */
+      station: { dirDeg: 55, sellMax: 5, sellGlut: 40, name: 'Glutkrämer' },
       noLoopFactor: 1.6, maxRows: 6, raftRadius: 3.2, plankLength: 2.2, yOffset: -0.9,
     },
     /**
@@ -1537,6 +1545,22 @@ export const TUNING = {
      * (+ podStrikeDelay je fehlendem Segelwerk, ohne Segelwerk keiner) callStrikes Blitzmale auf verschiedene Gebäude (Warnzeit
      * callWarn s), Segel leuchten callGlow s vorher. Absturz crashTime s. loot/hp/hitRadius: Pool-Werte (Beute über die Regeln).
      */
+    /**
+     * M9 8.2: Krampe – kleine Klammer, fliegt in Trauben zu cluster (Abstand spacing m, Pendeln sway m mit swayHz) mit speed m/s auf ihr
+     * Ziel (targetOrder: Erzeuger, dann der bemannte Turm, dann Türme; nie Herzstein, nie Gleiter), in cruise m über der Herzstein-
+     * Oberkante; ab descendAt m (waagrecht) sinkt sie aufs Dach und krallt sich fest (≤ latchRange m vom Haltepunkt). Festgekrallt:
+     * Gebäude blockiert (keine Erzeugung, kein Feuer, keine Kuppel, keine Ladung), dps HP/s Schaden (in Stücken je tick s, Kuppeln
+     * dämpfen), höchstens maxAttached zugleich (weitere kreisen hoverR m über dem Ziel). Lösen: Figur ≤ freeRange m, E halten freeHold s.
+     * Überladene Kuppel (boostEff ≥ repelBoost über dem Ziel): sie gleitet ab (kein Krallen) und sucht ein Ziel außerhalb; findet sie
+     * keins, kreist sie. Gelöst/abgefallen: fällt fallTime s in die Wolken (nur Bild). spawnDist m Anflug, Höhe cruise.
+     */
+    clamp: {
+      hp: 50, speed: 10, cluster: 3, spacing: 3, hitRadius: 1.0, dps: 3, tick: 0.5, maxAttached: 4, freeHold: 0.8, freeRange: 2.6,
+      repelBoost: 0.5, repelRange: 14, cruise: 16, descendAt: 22, descendRate: 6, latchRange: 1.4, hoverR: 7, hoverUp: 9, recheck: 1,
+      sway: 0.8, swayHz: 0.6, turnDeg: 120, spawnDist: 170, gatherDist: 30, fallTime: 3, fallSpeed: 9,
+      targetOrder: ['vent', 'generator', 'windmill', 'mannedTurret', 'turret'] as readonly string[],
+      loot: 2, length: 1.4,
+    },
     carrier: {
       length: 32, poolSlots: 4, radius: [55, 65] as readonly number[], altitude: 32, altitudeP3: 22, sinkRate: 2,
       speed: 7, turnDeg: 12, approachSpeed: 22, appearDist: 300, appearDir: 20, appearCam: 2,
@@ -1641,7 +1665,7 @@ export const TUNING = {
    * M4 8 – Missionsfolge. m1 nutzt `waves` (Ruhezeiten, Liste); m2 „Sturmkante“ eigene Liste, Vorwarnung/Timeout wie `waves`.
    */
   missions: {
-    order: ['m1', 'm2', 'm3', 'm4', 'm5', 'm6', 'm7'] as readonly MissionId[],
+    order: ['m1', 'm2', 'm3', 'm4', 'm5', 'm6', 'm7', 'm8'] as readonly MissionId[],
     m1: { name: 'Erste Wacht', victoryTitle: 'Die Insel hält stand' },
     m2: {
       name: 'Sturmkante',
@@ -1861,6 +1885,28 @@ export const TUNING = {
         { groups: [{ t: 0, dir: 120, swarmers: 8, bombers: 4 }, { t: 10, dir: 180, swarmers: 0, bombers: 0, soarers: 6 }, { t: 25, dir: 300, swarmers: 6, bombers: 2 }], rewards: [{ kind: 'energy', amount: 30 }], hpMul: 2.3 },
       ] as readonly WaveDef[],
       final: { groups: [{ t: 0, dir: 0, swarmers: 0, bombers: 0, soarers: 8 }, { t: 10, dir: 180, swarmers: 8, bombers: 6 }, { t: 20, dir: 90, swarmers: 0, bombers: 0, soarers: 4 }], rewards: [{ kind: 'energy', amount: 40 }], hpMul: 2.55 } as WaveDef,
+    },
+    /**
+     * M9 8 – Mission 8 „Aschestrom“: Passage L–M (900 m), Fahrt unter Beschuss mit Krampen. Wellen an festen Streckenmarken (`at` in m
+     * seit dem Ablegen): Vorwarnung warningTime s ab der Marke, frühestens minGap s nach dem Ende der vorigen Welle. Am Tor (gateAt m)
+     * ist die Insel durch – noch nicht begonnene Wellen entfallen, die laufende endet mit der Ankunft an M (Sieg). Kein Halt am Tor, keine
+     * Torwelle, Fahrkosten wie M5 (passWindMul 1). Richtungen relativ zum Kurs (0° = von vorn). clusters = Krampen-Trauben (je 3).
+     * Sieg: victoryRewards, dazu ventRelic, falls kein Steigschlot im Besitz (gebaut, Gürtel, Truhe).
+     */
+    m8: {
+      name: 'Aschestrom',
+      victoryTitle: 'Aus der Asche',
+      length: 900, gateAt: 780, warningTime: 8, minGap: 6, attackTimeout: 120, passWindMul: 1, driveHintTime: 5,
+      hint: 'Krampen legen Gebäude still – aussteigen und mit E halten lösen', hintTime: 6,
+      list: [
+        { at: 40, groups: [{ t: 0, dir: 30, swarmers: 6, bombers: 0 }, { t: 10, dir: 0, swarmers: 0, bombers: 0, clusters: 1 }], rewards: [{ kind: 'energy', amount: 20 }], hpMul: 1.6 },
+        { at: 200, groups: [{ t: 0, dir: 300, swarmers: 8, bombers: 1 }, { t: 6, dir: 90, swarmers: 0, bombers: 0, clusters: 1 }, { t: 6, dir: 270, swarmers: 0, bombers: 0, clusters: 1 }], rewards: [{ kind: 'relic', key: 'turret:glut' }], hpMul: 1.6 },
+        { at: 380, groups: [{ t: 0, dir: 180, swarmers: 0, bombers: 0, soarers: 4 }, { t: 8, dir: 60, swarmers: 0, bombers: 0, clusters: 1 }, { t: 8, dir: 300, swarmers: 0, bombers: 0, clusters: 1 }, { t: 15, dir: 200, swarmers: 6, bombers: 0 }], rewards: [{ kind: 'energy', amount: 30 }], hpMul: 1.65 },
+        { at: 560, groups: [{ t: 0, dir: 120, swarmers: 8, bombers: 2 }, { t: 0, dir: 30, swarmers: 0, bombers: 0, clusters: 1 }, { t: 12, dir: 330, swarmers: 0, bombers: 0, clusters: 1 }, { t: 24, dir: 180, swarmers: 0, bombers: 0, clusters: 1 }], rewards: [{ kind: 'relic', key: 'generator:glut' }], hpMul: 1.7 },
+        { at: 700, groups: [{ t: 0, dir: 0, swarmers: 6, bombers: 2 }, { t: 5, dir: 90, swarmers: 0, bombers: 0, clusters: 1 }, { t: 5, dir: 270, swarmers: 0, bombers: 0, clusters: 1 }], rewards: [{ kind: 'energy', amount: 20 }], hpMul: 1.75 },
+      ] as readonly WaveDef[],
+      victoryRewards: [{ kind: 'energy', amount: 60 }] as readonly WaveReward[],
+      ventRelic: 'vent:crystal',
     },
   },
   /** Kampf: Grenzen, Automatik-Türme, Rückmeldung (Spezifikation 5, 8, 12) */
@@ -2231,8 +2277,8 @@ export const TUNING = {
      * Gamepad-Vibration %, höchstens eins je padGap s. Protokoll (Debug) hält die letzten logSize Aufrufe.
      */
     vibrate: { touchGap: 0.25, padGap: 0.1, strongMul: 1.6, logSize: 32,
-      patterns: { bomberKill: [30], heartHit: [50], buildingLost: [25, 40, 25], gliderBump: [20], built: [12], strikeNear: [20] } as Readonly<Record<string, readonly number[]>> },
-    rumble: { bomberKill: [0.2, 0.6, 120], heartHit: [0.3, 0.8, 180], buildingLost: [0.2, 0.5, 150], gliderBump: [0.4, 0.2, 80], built: [0.15, 0, 60], shot: [0.08, 0, 30], strikeNear: [0.3, 0.1, 90], /** M9 13.2: Steigstoß im Gleiter (nur Gamepad, weich) */ pulse: [0.15, 0.05, 300] } as Readonly<Record<string, readonly number[]>>,
+      patterns: { bomberKill: [30], heartHit: [50], buildingLost: [25, 40, 25], gliderBump: [20], built: [12], strikeNear: [20], /** M9 13.2: Krampe landet auf dem Gebäude, in dem man sitzt */ clampLand: [30] } as Readonly<Record<string, readonly number[]>> },
+    rumble: { bomberKill: [0.2, 0.6, 120], heartHit: [0.3, 0.8, 180], buildingLost: [0.2, 0.5, 150], gliderBump: [0.4, 0.2, 80], built: [0.15, 0, 60], shot: [0.08, 0, 30], strikeNear: [0.3, 0.1, 90], /** M9 13.2: Steigstoß im Gleiter (nur Gamepad, weich) */ pulse: [0.15, 0.05, 300], clampLand: [0.4, 0.2, 120] } as Readonly<Record<string, readonly number[]>>,
     /** M7 10: Vibration bei Einschlägen näher als strikeNearRange m */
     strikeNearRange: 20,
     /**
@@ -2285,7 +2331,7 @@ export const TUNING = {
   },
   render: {
     /** M9 12.5: Pools der Glut-Effekte (Glutpfeile) */
-    ember: { dartPool: 8 },
+    ember: { dartPool: 8, /** M9 8.2: gelöste Krampen fallen (nur Bild) */ clampFall: 8 },
     maxPixelRatio: 2,
     /** Smartphones: niedrigere Auflösung und Schattenkarte für flüssige Bildrate */
     maxPixelRatioTouch: 1.5,
@@ -2332,10 +2378,10 @@ export type AutoLevel = 'normal' | 'strong' | 'off';
 
 /** Welle der Mission (Spezifikation M3 4.2): Gruppen mit Zeitversatz (s nach Angriffsbeginn), Richtung (Grad) und Inhalt. */
 /** dist (M5 25): Anflug-Entfernung dieser Gruppe (m; Standard waves.spawnDistance) – die Torwache lauert näher an den Torfelsen */
-export interface WaveGroupDef { t: number; dir: number; swarmers: number; bombers: number; dist?: number; /** M9 7.3: Aschesegler der Gruppe (erscheinen von unten) */ soarers?: number }
+export interface WaveGroupDef { t: number; dir: number; swarmers: number; bombers: number; dist?: number; /** M9 7.3: Aschesegler der Gruppe (erscheinen von unten) */ soarers?: number; /** M9 8.2: Krampen-Trauben der Gruppe (je enemies.clamp.cluster Krampen) */ clusters?: number }
 /** M4: Kniff-IDs (Spezifikation M4 2.2) */
 export type KniffId = 'beltSlot' | 'stack' | 'reserve' | 'regen' | 'windmill' | 'generator' | 'sail';
-export type MissionId = 'm1' | 'm2' | 'm3' | 'm4' | 'm5' | 'm6' | 'm7';
+export type MissionId = 'm1' | 'm2' | 'm3' | 'm4' | 'm5' | 'm6' | 'm7' | 'm8';
 /** M7 8.2: Trefferteile des Sturmträgers (Stufe 4); Stufe 3 bereitet den Kettenblitz-Bonus vor */
 export type CarrierPart = 'podL' | 'podR' | 'hatch' | 'core';
 /** M5: Wegpunkte, Teilstücke, Fahrtstufen, Ereignisarten */
@@ -2353,13 +2399,13 @@ export type StormLevel = 0 | 1 | 2 | 3;
 export interface StormLevelDef { gustEvery: readonly number[]; gustAccel: number; airAccel: number; millMul: number; strikeEvery: readonly number[] | null }
 export interface TravelSheetDef { id: SheetId; label: string; nodes: readonly NodeId[]; edge: readonly { node: NodeId; x: number; y: number }[]; unlock?: string }
 export interface AnchorDef { seed: number; radius: number; plateau: number; depth: number; edgeGap: number; yOffset: number }
-export interface TravelNodeDef { id: NodeId; name: string; kind: 'mission' | 'rest' | 'locked'; mission?: string; map: { x: number; y: number }; anchor: AnchorDef | null; sheet?: SheetId; teaser?: string; /** M9: Ankerinsel aus Glutfels */ glut?: boolean }
+export interface TravelNodeDef { id: NodeId; name: string; kind: 'mission' | 'rest' | 'locked'; mission?: string; map: { x: number; y: number }; anchor: AnchorDef | null; sheet?: SheetId; teaser?: string; /** M9: Ankerinsel aus Glutfels */ glut?: boolean; /** M9 5.3: fester Händler am Ankerplatz (travel.station) */ station?: boolean }
 /** M7: sheet (Standard 'cloud'), unlock = Mission, nach deren Sieg das Teilstück befahrbar ist; storm = Sturm auf der Fahrt (3.4) */
 export interface TravelLegDef {
   id: LegId; a: NodeId; b: NodeId; length: number; heading: number; region: string; mission?: string; locked?: boolean; pool?: Partial<Record<TravelEventKind, number>>;
   sheet?: SheetId; unlock?: string; storm?: { level: 1 | 2 | 3; gustMul?: number; cell?: readonly number[]; cellDamageMul?: number; firstGround?: number };
   /** M9 3.3: Glut auf der Fahrt (Stufe, Säulendichte) */
-  ember?: { level: 1 | 2 | 3; columnMul?: number };
+  ember?: { level: 1 | 2 | 3; columnMul?: number; /** M9 8.3: eigene Säulen-Abstände (statt riff.legEvery/legSide) */ every?: readonly number[]; side?: readonly number[] };
 }
 /** Relikt-Fundort: island 'home' = Heimatinsel, 'neighbor' = Mooszahn (Ankerinsel von A), sonst Ankerinsel des Wegpunkts */
 export interface RelicSpawnDef { id: string; island: 'home' | 'neighbor' | NodeId; r: number; angleDeg: number; building: string; variant: string; /** M9 5.2: Hochfund auf einer Basaltnadel (m über dem Plateau) */ height?: number }

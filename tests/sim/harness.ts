@@ -413,8 +413,8 @@ export async function runScenario(sc: Scenario): Promise<Result> {
   const lead = { x: 0, y: 0, z: 0, t: 0 };
   const shotDir = { x: 0, y: 0, z: 0 };
   const res: Result = {
-    phase: '', heartDmg: 0, time: 0, kills: 0, escaped: 0, shots: { auto: 0, manned: 0, autoFree: 0 }, shotsAt: { auto: { swarmer: 0, bomber: 0, carrier: 0, soarer: 0 }, manned: { swarmer: 0, bomber: 0, carrier: 0, soarer: 0 } },
-    hits: { auto: { swarmer: 0, bomber: 0, carrier: 0, soarer: 0 }, manned: { swarmer: 0, bomber: 0, carrier: 0, soarer: 0 } }, bySt: { approach: { shots: 0, hits: 0 }, circle: { shots: 0, hits: 0 } }, turretsLost: 0, buildingDmg: 0, energyEnd: 0, minEnergy: Infinity,
+    phase: '', heartDmg: 0, time: 0, kills: 0, escaped: 0, shots: { auto: 0, manned: 0, autoFree: 0 }, shotsAt: { auto: { swarmer: 0, bomber: 0, carrier: 0, soarer: 0, clamp: 0 }, manned: { swarmer: 0, bomber: 0, carrier: 0, soarer: 0, clamp: 0 } },
+    hits: { auto: { swarmer: 0, bomber: 0, carrier: 0, soarer: 0, clamp: 0 }, manned: { swarmer: 0, bomber: 0, carrier: 0, soarer: 0, clamp: 0 } }, bySt: { approach: { shots: 0, hits: 0 }, circle: { shots: 0, hits: 0 } }, turretsLost: 0, buildingDmg: 0, energyEnd: 0, minEnergy: Infinity,
     circles: { defense: newCs(), shield: newCs(), maintenance: newCs() }, shieldSupplyAvg: 1, waves: [], heartEnd: 0, lostWave: 0,
     gliderHeldAtEnd: false, gliderRebuildStart: -1, switches: 0, shieldTime: 0, combats: 0, heartBy: { bomb: 0, bolt: 0, absorbed: 0 },
     hail: { bursts: 0, swarmerHits: 0, bomberHits: 0, bombsDowned: 0, energy: 0, byKind: {}, watchTime: 0, idleTime: 0, busyTime: 0 }, bombsDropped: 0, waveStats: [], kniffeDone: [], kniffLog: [],
@@ -477,7 +477,7 @@ export async function runScenario(sc: Scenario): Promise<Result> {
     const s = sim.sockets[id];
     if (sc.manned !== id || botAway) {
       // Automatik: derselbe Schritt wie im Spiel (respektiert den Automatik-Schalter)
-      const r = stepAutoTurret(run, t, s.variant!, s.auto, h, autoCtx, autoShot);
+      const r = stepAutoTurret(run, t, s.variant!, s.auto && s.clamps === 0, h, autoCtx, autoShot);
       if (r.fired) {
         res.shots.auto++;
         if (r.starved) res.shots.autoFree++;
@@ -520,7 +520,7 @@ export async function runScenario(sc: Scenario): Promise<Result> {
     else autoTrack(t.state, h, -1);
     rotateTurret(t.state, h, true);
     // derselbe Schritt wie main.ts: will feuern, darf nicht zahlen → Notbetrieb, Bedarf melden (Einnahme-Teilung)
-    const { shot } = stepMannedTurret(t, s.variant!, h, want, sim);
+    const { shot } = stepMannedTurret(t, s.variant!, h, want && s.clamps === 0, sim);
     if (shot) {
       if (e) res.shotsAt.manned[e.type]++;
       shotDir.x = shot.dir.x; shotDir.y = shot.dir.y; shotDir.z = shot.dir.z;

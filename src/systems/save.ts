@@ -312,9 +312,10 @@ export function parseCampaign(raw: unknown, won: readonly string[]): CampaignSav
 }
 
 /** M5 9.5: Passagen-Zustand prüfen (Fahrzeit ≥ 0, entfallene Wellen nur gültige Nummern ohne Doppelte); fehlt er: frisch */
-function parsePassage(raw: unknown): NonNullable<MissionData['passage']> {
+function parsePassage(raw: unknown, id = 'm3'): NonNullable<MissionData['passage']> {
   const p = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
-  const n = missionWaves('m3').length;
+  // M9 8.3: Aschestrom – alle Wellen können entfallen (kein Torwellen-Rest)
+  const n = missionWaves(id).length + (id === 'm8' ? 1 : 0);
   const time = num(p.time) ? Math.max(0, Math.min(TUNING.save.maxStat, p.time)) : 0;
   const lastEnd = num(p.lastEnd) && p.lastEnd >= 0 ? Math.min(time, p.lastEnd) : -1;
   const skipped = Array.isArray(p.skipped) ? [...new Set(p.skipped.filter((x): x is number => num(x) && Number.isInteger(x) && x >= 1 && x < n))] : [];
@@ -420,7 +421,7 @@ function parseMission(raw: unknown, allowWarning: boolean, id: string = TUNING.m
   if (allowWarning && phase !== 'warning') return null;
   if (phase === 'won') waves = total;
   // M5 9.2: Passage nach der Torwelle (letzte Meter bis E) bleibt Ruhe – der Sieg kommt mit der Ankunft
-  const pass = isPassageMission(id) ? parsePassage(m.passage) : null;
+  const pass = isPassageMission(id) ? parsePassage(m.passage, id) : null;
   if (waves >= total && !(pass && phase === 'calm')) phase = 'won';
   if (phase === 'warning' && waves >= total) return null;
   const calmMax = missionCalm(id, 0);

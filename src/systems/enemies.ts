@@ -8,7 +8,8 @@ import { angleDelta, clamp, DEG, type Rng } from '../core/math';
  */
 /** M7 8.2: 'carrier' = Trefferteil des Sturmträgers (carrierPart gesetzt; Bewegung und Regeln in carrier.ts, keine KI hier) */
 /** M9 7.2: 'soarer' = Aschesegler (KI in soarer.ts) */
-export type EnemyType = 'swarmer' | 'bomber' | 'carrier' | 'soarer';
+/** M9 8.2: 'clamp' = Krampe (KI in clamp.ts) */
+export type EnemyType = 'swarmer' | 'bomber' | 'carrier' | 'soarer' | 'clamp';
 /** Segler (M9 7.2): approach = Gleitflug zur Säule, circle = Kreisen, dive = Sturz, pull = Abfangen, carry = trägt einen Kern davon */
 export type EnemyState = 'approach' | 'circle' | 'bombRun' | 'leave' | 'dive' | 'pull' | 'carry';
 /** Ziel: Herzstein, Gleiter oder Sockel-ID */

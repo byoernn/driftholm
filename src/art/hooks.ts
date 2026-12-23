@@ -32,6 +32,8 @@ export interface ArtHooks {
   waterfall?: (WF: any, a: number, e: number, top: number) => any[];
   /** Runde 5 – Gegner: je Typ Körper- und Leuchtgeometrie (Nase +X), gemeinsames Körpermaterial, Instanzfarben der Leuchtteile */
   enemies?: () => { swarmer: { body: any; glow: any }; bomber: { body: any; glow: any }; soarer?: { body: any; glow: any }; bomb?: any; bombMaterial?: any; material: any; setStormRim?: (c: any, k: number) => void; stormRimLevel?: () => number; accent: { swarmer: string; bomber: string; bomberDim: string } };
+  /** M9 12.4 – Krampe: Körper und Leuchtteile (Nase +X, Mitte im Kern); Material = enemies().material */
+  clamp?: () => { body: any; glow: any };
   /** Runde 5 – Spielfigur: Körper (Füße bei y = 0, Blick −Z), Flamme, optional Gelenke für Lauf-/Flugposen */
   player?: () => { body: any; flame: any; pose: (phase: number, move: number, grounded: boolean, jet: boolean, vy: number, dt: number) => void };
   /** Runde 5 – Steuerpult am Herz: Gruppe (lokal), Rad (dreht um z), Zugsegel (Stufe 1, 2) */

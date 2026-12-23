@@ -371,6 +371,9 @@ export class CombatView {
     scene.add(this.group);
   }
 
+  /** Körpermaterial der Gegner (M9: Krampen im neuen Stil teilen es) */
+  get bodyMaterial(): THREE.Material { return this.soarers.material as THREE.Material; }
+
   /** Vorwarnung: Lichtstreifen in diesen Richtungen (Grad, Polarwinkel), leer = aus. */
   setWarning(dirs: readonly number[]) {
     this.streakDirs.length = 0;
@@ -511,7 +514,8 @@ export class CombatView {
     let ns = 0, nb = 0, ng = 0;
     for (const e of c.enemies) {
       // M7 8: Teile des Sturmträgers zeichnet carrierView
-      if (!e.alive || e.type === 'carrier') continue;
+      // M9 8.2: Krampen zeichnet clampView
+      if (!e.alive || e.type === 'carrier' || e.type === 'clamp') continue;
       if (e.type === 'soarer') {
         // M9 7.2: Kreisen = Schräglage zur Kreismitte; Sturz = Schwinge angelegt (Pfeilform, quer × 0,3); Taumeln = Rollen
         const dive = e.state === 'dive';
