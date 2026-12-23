@@ -166,7 +166,7 @@ describe('QA M7: Epilog im Kampagnenstand (epilogSeen)', () => {
   it('gesehen bleibt gesehen; fehlt das Feld (älterer v6-Stand) bei done ⇒ nachholen; ohne done nie gesehen', () => {
     const sim = wonSim(['m1', 'm2', 'm3', 'm4', 'm5']);
     sim.campaign.done = true; sim.campaign.doneAt = 123; sim.campaign.epilogSeen = true;
-    const d = json(serialize(sim, 0)) as Record<string, unknown>;
+    const d = json(serialize(sim, 0)) as unknown as Record<string, unknown>;
     let r = loadInto(d);
     expect(r.ok).toBe(true);
     expect(r.f.campaign.epilogSeen).toBe(true);

@@ -61,7 +61,7 @@ import {
 } from './systems/buildingMenu';
 import { InteractHold, interactKind } from './systems/interact';
 import { edgeGap, neighborPlacement, onHomeIsland, pushOut, socketReach } from './systems/geometry';
-import { applySave, freshVoyageSeed, loadFrom, saveTo, snapshot } from './systems/save';
+import { applyCheckpointHeartFloor, applySave, freshVoyageSeed, loadFrom, saveTo, snapshot } from './systems/save';
 import { DRIVE_STAGES, EVENT_KINDS, departBlock, legBetween, legOpen, legSheet, legUnlocked, nodeDef, nodeName, nodeSheet, NODE_IDS, sheetUnlocked, voyagePlan as computePlan, voyageRegion } from './systems/voyage';
 import {
   allowedOnSocket, BUILDING_NAMES, buildingStats, fmt, isBuildingType, isVariant, parseRelicKey, relicKey,
@@ -1940,7 +1940,7 @@ async function boot() {
     // „Welle wiederholen“: veraltete Kampf-Toasts verwerfen (F4)
     dropCombatToasts();
     let ok = false;
-    if (cp && applySave(sim, cp, true)) { sim.checkpoint = cp; ok = true; }
+    if (cp && applySave(sim, cp, true)) { sim.checkpoint = cp; ok = true; applyCheckpointHeartFloor(sim); }
     else {
       // ohne Checkpoint (Debug): nur Herzstein voll
       sim.heartHp = TUNING.heart.hp;

@@ -240,6 +240,18 @@ export function migrateV5(raw: Record<string, unknown>): Record<string, unknown>
   return { ...raw, version: 6, voyage, campaign: freshCampaign(), checkpoint: sub(raw.checkpoint) ?? null, missionStart: sub(raw.missionStart) ?? null };
 }
 export const freshCampaign = (): CampaignSave => ({ done: false, doneAt: 0, epilogSeen: false, stats: { kills: 0, relics: 0 } });
+/**
+ * Lead-Entscheidung M7: Wiederholung ab dem Phase-3-Checkpoint des Sturmträgers mit Herzstein ≥ checkpointHeartFloor (nur anheben).
+ * Nach applySave(…, inCheckpoint) aufrufen; true = angehoben.
+ */
+export function applyCheckpointHeartFloor(sim: BaseSim): boolean {
+  if (!isCarrierMission(sim.mission.id) || sim.mission.carrier?.phase !== 3) return false;
+  const floor = TUNING.missions.m5.checkpointHeartFloor * TUNING.heart.hp;
+  if (sim.heartHp >= floor) return false;
+  sim.heartHp = floor;
+  return true;
+}
+
 /** M7 13.4: Kampagne geprüft – done nur mit m5 in missionsWon; Zahlen ≥ 0 und gedeckelt */
 export function parseCampaign(raw: unknown, won: readonly string[]): CampaignSave {
   const c = freshCampaign();

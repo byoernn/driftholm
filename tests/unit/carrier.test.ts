@@ -4,7 +4,7 @@ import { BaseSim } from '../../src/systems/base';
 import { callInterval, carrierSpeed, partMax } from '../../src/systems/carrier';
 import { CombatSim, enemyHitRadius, type CombatWorld } from '../../src/systems/combat';
 import { Mission, missionWaves, type MissionEvent } from '../../src/systems/mission';
-import { applySave, serialize, snapshot } from '../../src/systems/save';
+import { applyCheckpointHeartFloor, applySave, serialize, snapshot } from '../../src/systems/save';
 import { chainHitDamage } from '../../src/systems/storm';
 
 /**
@@ -290,6 +290,32 @@ describe('M7 Mission 5 – Sturmträger', () => {
     expect(s.sim.dropped.some((d) => d.key === 'lightningRod:glut' && d.reward)).toBe(true);
     expect(s.sim.mission.carrier ?? null).toBeNull();
     expect(s.combat.reserve).toBe(0);
+  });
+
+  it('Lead-Entscheidung 11: Phase-3-Checkpoint hebt den Herzstein beim Laden auf ≥ checkpointHeartFloor (nie senken)', () => {
+    const s = setup(); toCarrier(s);
+    const L = partOf(s, 'podL')!, R = partOf(s, 'podR')!;
+    s.combat.damageEnemy(L.id, L.hp + 1); s.combat.damageEnemy(R.id, R.hp + 1);
+    step(s, 0.1);
+    const core = partOf(s, 'core')!;
+    s.combat.damageEnemy(core.id, core.maxHp * 0.7);
+    step(s, 0.1);
+    expect(s.sim.mission.carrier?.phase).toBe(3);
+    const HP = TUNING.heart.hp, floor = M5.checkpointHeartFloor * HP;
+    for (const [at, want] of [[0.1 * HP, floor], [0.39 * HP, floor], [0.8 * HP, 0.8 * HP]] as const) {
+      s.sim.heartHp = at;
+      const cp = snapshot(s.sim, 1) as unknown as Record<string, Record<string, unknown>>;
+      cp.mission.phase = 'warning';
+      const s2 = setup();
+      expect(applySave(s2.sim, cp, true)).toBe(true);
+      expect(applyCheckpointHeartFloor(s2.sim)).toBe(at < floor);
+      expect(s2.sim.heartHp).toBeCloseTo(want, 5);
+    }
+    // Phase 2 (kein Phase-3-Checkpoint): unverändert
+    const s3 = setup();
+    s3.sim.heartHp = 0.1 * HP;
+    expect(applyCheckpointHeartFloor(s3.sim)).toBe(false);
+    expect(s3.sim.heartHp).toBeCloseTo(0.1 * HP, 5);
   });
 
   it('Speicher: manipulierte Sturmträger-Stände (13.4) werden begrenzt bzw. verworfen', () => {

@@ -1572,6 +1572,8 @@ export const TUNING = {
       calmFirst: 120,
       carrierDelay: 20,
       phase3At: 0.35,
+      /** Lead-Entscheidung (Korrekturrunde): Phase-3-Checkpoint hebt den Herzstein beim Laden auf mindestens diesen Anteil (nie senken) */
+      checkpointHeartFloor: 0.4,
       /** Härte des Sturmträgers (Messung V10/V11/V15, Kap. 27): 3,0 – Spec-Lage 1,0 endete mit dem aktiven Bot nach ≈ 2 min */
       hpMul: 3.0,
       list: [
