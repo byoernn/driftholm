@@ -411,3 +411,57 @@ den PO nötig.
 - Gebäude, Herzstein, Steg und Figur noch im alten Stil (Stufe 2–3, nach M7).
 - Qualitätsstufe „Einfach“ = alter Stil: Schalter im Einstellungen-Menü verdrahten, sobald der neue Stil Standard wird.
 - Trümmer schweben still – leichtes Wippen (wie die Ferninseln) wäre die nächste Belebung.
+
+---
+
+## 18. Runde 3: Saum, Trümmer, Großformen, Unterseite (umgesetzt, `?art=neu`)
+
+**Kritik des Leads an der Collage aus Runde 2:** dunkler Saum an der Oberkante der Unterseite; Trümmer wie grünes Konfetti;
+Oberseite aus der Ferne fast flach; Unterseite zu einheitlich dunkelbraun und tropfenförmig; Pixel-7-Budget überschritten.
+
+### 18.1 Ursachen und Lösungen
+| Punkt | Ursache | Lösung |
+|---|---|---|
+| Dunkler Saum | Erdband mit dunkler Erdtextur, 0,3 m Überhang, nach unten gewandt → nur Himmelsaufhellung von unten, dazu eine Normalen-Naht zwischen Erdband und Fels | Überhang 0,12 m, Erdkante im Felsmaterial (warm-hell getönt), Erdkante und Bruchwand in **einem** Gitter (gemeinsame Normalen) |
+| Konfetti-Trümmer | viele kleine Kegel mit flacher Graskappe | 3 Größenstufen (an der Bruchkante 2 groß / 4 mittel / 6 klein, groß = nah an der Kante), Brocken wie kleine Inseln: Graskappe, Erdband, Schichtfels mit Absätzen, kurze Spitze, schräg gekippt, Würzelchen; Wippen und Drehen im Vertex-Shader (Attribut `bob`) – keine Matrix-Updates, keine Allokationen; 2 Zeichnungen je Insel |
+| Flache Oberseite | Relief 1–2 m, Fels nur bei > 30° Steigung | Großformen: 1–4 Felsrücken/Kuppen je Insel (2–3,3 m nach der Begrenzung) mit steiler Seite; freiliegender Fels über das Attribut `rocky` mit derselben Schichtfolge wie die Bruchwände; Felsblöcke (Heimatinsel 7) mit Collider-Hülle im Trimesh |
+| Einheitliche Unterseite | Lagen ähnlich hell, starke Abdunklung nach unten | Kalk- und Sandsteinlagen deutlich heller, Helligkeit je Lage, Moos auf Absätzen, Flechten, Tropfspuren; Silhouette mit tiefen Einschnitten (wachsen nach unten) und zwei Absätzen statt Tropfenform; Ranken mit Laub an der Bruchkante; wärmere Aufhellung von unten |
+| Pixel-7-Budget | Kronen-Büschel und Grasbüschel | Touch-Geräte: Kronen-Büschel gröber (Ikosaeder Stufe 0), 60 % Grasbüschel, weniger Ranken |
+| Rinnsal (optional) | – | Quelle an der höchsten Bruchkante der Heimatinsel, frei fallendes Band (16 m), Streifen laufen im Shader; 1 Zeichnung, keine Textur |
+
+### 18.2 Gameplay-Absicherung
+- Steigungsbegrenzung auf dem Netz: je Kante (27°) und je Dreieck (34°), **nur absenken**, Schutzzonen und Rand stehen fest
+  → Unit-Test `artTerrain`: alle Inseln < 42° (Figur klettert bis 50°), Bauplätze/Herzstein/Start auf alter Höhe.
+- Felsblöcke nur außerhalb der ebenen Kerne der Schutzzonen (rIn + 2,2 m), Bäume weichen ihnen aus; Collider = grobe Hülle,
+  etwas kleiner als die Darstellung.
+- E2E „Inselform“: Bauplätze eben, Figur läuft in 6 Richtungen über 12 m.
+
+### 18.3 Iterationen
+1. Saum, Trümmer neu, Felsrücken, lebendigere Unterseite, Touch-Sparstufe – Selbstkritik: Rinnsal fehlt, Trümmer noch kegelig,
+   Fels auf den Rücken zu glatt.
+2. Rinnsal, hellere Lagen, blockigere Trümmer, Ranken ruhiger – Selbstkritik: Rinnsal-Streifen als Zickzack, Naht unter dem
+   Grasrand, keine Felsblöcke auf der Heimatinsel.
+3. Erdkante und Wand in einem Gitter, Felsblöcke auch auf der Heimatinsel – Selbstkritik: Draw-Calls über Budget (523), Blöcke
+   wirken wie Grashügel.
+4. Blöcke in die Trümmer-Zeichnung eingebacken (515 Draw-Calls), Moos auf Blöcken gedämpft.
+5. Steigungsbegrenzung ohne Allokationen und mit vorab berechneten Kantenlängen/Basis-Gradienten (Heimatinsel 150 → 60–90 ms).
+
+Collage: `docs/qa/grafik-shots/iteration-collage-r3.jpg` (Alter Stil | Runde 2 | Runde 3; Totale, Unterseite, Spielsicht,
+Trümmer nah).
+
+### 18.4 Messung Runde 3
+SwiftShader-WebGL2 ohne GPU, Maschine geteilt – Startzeiten schwanken stark (Pixel 7 kalt zwischen 8 und 23 s, in Runde 2 7–25 s).
+
+| Wert | alt | Runde 2 | Runde 3 |
+|---|---|---|---|
+| Draw-Calls Totale | 485 | 514 | 515–519 (Budget ≤ 520) |
+| Dreiecke Totale Desktop | 129 k | 316 k | 323–328 k (≤ 400 k) |
+| Dreiecke Totale Pixel 7 | 129 k | 316 k | 269 k (≤ 300 k, Touch-Sparstufe) |
+| CPU-Bildzeit Totale Desktop | 3,8–4,7 ms | 3,9–6,1 ms | 4,5–5,8 ms |
+| CPU-Bildzeit Totale Pixel 7 (4× Drossel) | 21–22 ms | 23–38 ms | 22–27 ms |
+| Start Desktop kalt / warm | 2,4 s | 3,6–4,7 / 3,2–3,5 s | 3,9–4,5 / 3,6–3,9 s |
+| Start Pixel 7 kalt / warm | 7,8–9,5 s | 7,2–25 / 5,8 s | 8,4–23 / 5,8–7,7 s |
+| gzip Hauptpaket / Stil-Paket | 2 080,4 kB | 2 081,8 / 20,1 kB | 2 081,9 / 24,1 kB |
+
+Ehrliche Einordnung: Der Kaltstart auf schwachen Geräten bleibt der teuerste Punkt (Texturen backen, Shader übersetzen, Netze bauen);
+der Textur-Cache hilft beim zweiten Start. Gerätetest auf einem echten Handy steht aus.

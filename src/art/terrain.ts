@@ -229,52 +229,70 @@ export function buildTerrain(seed: number, radius: number, oldEdge: (a: number) 
     fixed[k] = i === R || mask(PX[k], PZ[k]) <= 0 ? 1 : 0;
   }
   const maxT = Math.tan(27 * DEG);
-  const lim = (k1: number, k2: number) => {
-    const dh = H[k1] - H[k2], cap = maxT * Math.hypot(PX[k1] - PX[k2], PZ[k1] - PZ[k2]);
-    if (Math.abs(dh) <= cap) return;
-    const ex = Math.abs(dh) - cap, sg = Math.sign(dh);
+  // Kantenlängen (× maxT) vorab: je Punkt zur Nachbarspalte, zum nächsten Ring, diagonal
+  const capJ = new Float32Array(R * S), capI = new Float32Array(R * S), capD = new Float32Array(R * S);
+  for (let i = 1; i <= R; i++) for (let j = 0; j < S; j++) {
+    const k = (i - 1) * S + j, kj = (i - 1) * S + ((j + 1) % S);
+    capJ[k] = maxT * Math.hypot(PX[k] - PX[kj], PZ[k] - PZ[kj]);
+    if (i < R) { capI[k] = maxT * Math.hypot(PX[k] - PX[k + S], PZ[k] - PZ[k + S]); capD[k] = maxT * Math.hypot(PX[kj] - PX[k + S], PZ[kj] - PZ[k + S]); }
+  }
+  let moved = 0;
+  const lim = (k1: number, k2: number, cap: number) => {
+    const dh = H[k1] - H[k2], ad = dh < 0 ? -dh : dh;
+    if (ad <= cap) return;
+    const ex = ad - cap;
     if (fixed[k1] && fixed[k2]) return;
+    if (ex > 2e-3) moved++;
     // der höhere Punkt gibt nach (nur absenken, sonst wandern Hügel in die Schutzzonen); ist er fest, hebt sich der tiefere
-    const hi = sg > 0 ? k1 : k2, lo = sg > 0 ? k2 : k1;
+    const hi = dh > 0 ? k1 : k2, lo = dh > 0 ? k2 : k1;
     if (!fixed[hi]) H[hi] -= ex; else H[lo] += ex;
   };
-  // zweiter Durchgang je Dreieck (schiefe Dreiecke am Rand): Gefälle der Ebene begrenzen, feste Punkte bleiben
-  const maxG = Math.tan(34 * DEG);
-  const tri = (k0: number, k1: number, k2: number) => {
-    const x0 = PX[k0], z0 = PZ[k0], ax = PX[k1] - x0, az = PZ[k1] - z0, bx = PX[k2] - x0, bz = PZ[k2] - z0;
+  // zweiter Durchgang je Dreieck (schiefe Dreiecke am Rand): Gefälle der Ebene begrenzen, feste Punkte bleiben.
+  // Basis-Gradienten je Dreieck vorab (2 Dreiecke je Zelle: a,b,c und b,d,c)
+  const maxG = Math.tan(34 * DEG), maxG2 = maxG * maxG;
+  const TG = new Float32Array(R * S * 2 * 4);
+  const prep = (t: number, k0: number, k1: number, k2: number) => {
+    const ax = PX[k1] - PX[k0], az = PZ[k1] - PZ[k0], bx = PX[k2] - PX[k0], bz = PZ[k2] - PZ[k0];
     const det = ax * bz - az * bx;
     if (Math.abs(det) < 1e-6) return;
-    // Gradient der Ebenen-Basisfunktion je Ecke
-    const g1x = bz / det, g1z = -bx / det, g2x = -az / det, g2z = ax / det;
-    const basis = [[-g1x - g2x, -g1z - g2z], [g1x, g1z], [g2x, g2z]];
-    const ks = [k0, k1, k2];
+    TG[t] = bz / det; TG[t + 1] = -bx / det; TG[t + 2] = -az / det; TG[t + 3] = ax / det;
+  };
+  for (let i = 1; i < R; i++) for (let j = 0; j < S; j++) {
+    const a = (i - 1) * S + j, b2 = (i - 1) * S + ((j + 1) % S), c = a + S, d = b2 + S;
+    prep(a * 8, a, b2, c); prep(a * 8 + 4, b2, d, c);
+  }
+  const tri = (t: number, k0: number, k1: number, k2: number) => {
+    const g1x = TG[t], g1z = TG[t + 1], g2x = TG[t + 2], g2z = TG[t + 3];
     for (let q = 0; q < 3; q++) {
-      const k = ks[q];
+      const k = q === 0 ? k0 : q === 1 ? k1 : k2;
       if (fixed[k]) continue;
       const dh1 = H[k1] - H[k0], dh2 = H[k2] - H[k0];
       const gx = dh1 * g1x + dh2 * g2x, gz = dh1 * g1z + dh2 * g2z;
       const gg = gx * gx + gz * gz;
-      if (gg <= maxG * maxG) return;
+      if (gg <= maxG2) return;
       // H[k] um t verschieben: g(t) = g + t·basis; kleinstes |t| mit |g(t)| = maxG (sonst bis zum Minimum)
-      const [dx, dz] = basis[q], dd = dx * dx + dz * dz, gd = gx * dx + gz * dz;
-      const tMin = -gd / dd;
-      const disc = gd * gd - dd * (gg - maxG * maxG);
-      let t = tMin;
-      if (disc > 0) { const r1 = (-gd - Math.sqrt(disc)) / dd, r2 = (-gd + Math.sqrt(disc)) / dd; t = Math.abs(r1) < Math.abs(r2) ? r1 : r2; }
-      H[k] += Math.max(-0.04, Math.min(0.04, t));
+      const dx = q === 0 ? -g1x - g2x : q === 1 ? g1x : g2x, dz = q === 0 ? -g1z - g2z : q === 1 ? g1z : g2z;
+      const dd = dx * dx + dz * dz, gd = gx * dx + gz * dz;
+      const disc = gd * gd - dd * (gg - maxG2);
+      let tt = -gd / dd;
+      if (disc > 0) { const sq = Math.sqrt(disc), r1 = (-gd - sq) / dd, r2 = (-gd + sq) / dd; tt = Math.abs(r1) < Math.abs(r2) ? r1 : r2; }
+      H[k] += tt > 0.08 ? 0.08 : tt < -0.08 ? -0.08 : tt;
+      if (tt > 2e-3 || tt < -2e-3) moved++;
     }
   };
-  for (let it = 0; it < 160; it++) {
+  for (let it = 0; it < 70; it++) {
+    moved = 0;
     for (let i = 1; i <= R; i++) for (let j = 0; j < S; j++) {
       const k = (i - 1) * S + j, kj = (i - 1) * S + ((j + 1) % S);
-      lim(k, kj);
-      if (i < R) { lim(k, k + S); lim(kj, k + S); }
+      lim(k, kj, capJ[k]);
+      if (i < R) { lim(k, k + S, capI[k]); lim(kj, k + S, capD[k]); }
     }
-    if (it < 40) continue;
+    if (it < 30) { if (!moved) it = 29; continue; }
     for (let i = 1; i < R; i++) for (let j = 0; j < S; j++) {
       const a = (i - 1) * S + j, b2 = (i - 1) * S + ((j + 1) % S), c = a + S, d = b2 + S;
-      tri(a, b2, c); tri(b2, d, c);
+      tri(a * 8, a, b2, c); tri(a * 8 + 4, b2, d, c);
     }
+    if (!moved) break;
   }
   const v = (i: number, j: number) => (i === 0 ? center : H[(i - 1) * S + (j % S)]);
   /** Höhe im Dreieck des Netzes (gleiche Teilung wie die Indizes a,b,c / b,d,c) */
