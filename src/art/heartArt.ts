@@ -38,29 +38,29 @@ export function heartArt() {
   for (let i = 0; i < 4; i++) {
     const a = (i / 4) * Math.PI * 2 + Math.PI / 4;
     const c = Math.cos(a), s = Math.sin(a);
-    const pr: [number, number][] = [[0.95, 1.18], [1.22, 1.85], [1.26, 2.55], [1.06, 3.25], [0.7, 3.82], [0.46, 4.08]];
+    const pr: [number, number][] = [[0.95, 1.18], [1.26, 1.95], [1.32, 2.78], [1.12, 3.58], [0.74, 4.22], [0.44, 4.56]];
     const path = pr.map(([r, y]) => new THREE.Vector3(c * r, y, s * r));
-    k.add(taperTube(path, [0.14, 0.13, 0.12, 0.1, 0.07, 0.035], 6), 'brass', { uv: 'keep', tint: '#c89870' });
-    k.add(lathe([[0, -0.08], [0.09, -0.02], [0.05, 0.1], [0, 0.16]], 6), 'brass', { pos: [c * 0.46, 4.08, s * 0.46], rot: [0, 0, 0], occlude: false });
-    for (const [rr, yy] of [[1.24, 2.2], [1.08, 3.22]] as const) k.add(band(0.12, 0.12, 0.035, 8), 'iron', { pos: [c * rr, yy, s * rr], uv: 'cyl', occlude: false });
+    k.add(taperTube(path, [0.14, 0.13, 0.12, 0.1, 0.07, 0.035], 6), 'brass', { uv: 'keep', tint: '#fff4e0' });
+    k.add(lathe([[0, -0.08], [0.09, -0.02], [0.05, 0.1], [0, 0.16]], 6), 'brass', { pos: [c * 0.44, 4.56, s * 0.44], occlude: false });
+    for (const [rr, yy] of [[1.29, 2.3], [1.13, 3.55]] as const) k.add(band(0.12, 0.12, 0.035, 8), 'iron', { pos: [c * rr, yy, s * rr], uv: 'cyl', occlude: false });
     // Fuß der Klaue: Eisenschuh auf der Deckplatte
     k.add(lathe([[0, 0], [0.2, 0], [0.16, 0.14], [0, 0.16]], 6), 'iron', { pos: [c * 0.95, 1.17, s * 0.95] });
   }
-  k.add(band(1.02, 0.06, 0.03, 28), 'brass', { pos: [0, 3.28, 0], uv: 'cyl', occlude: false });
+  k.add(band(1.08, 0.06, 0.03, 28), 'brass', { pos: [0, 3.6, 0], uv: 'cyl', occlude: false });
   // Wurzeln: greifen über den Sockel ins Gelände (nicht zum Steuerpult hin)
   const helmA = Math.atan2(TUNING.travel.helm.z, TUNING.travel.helm.x);
-  for (let i = 0; i < 6; i++) {
-    const a = (i / 6) * Math.PI * 2 + 0.4;
+  for (let i = 0; i < 4; i++) {
+    const a = (i / 4) * Math.PI * 2 + 0.1;
     const d = Math.atan2(Math.sin(a - helmA), Math.cos(a - helmA));
     if (Math.abs(d) < 0.55) continue;
     const pts: THREE.Vector3[] = [];
     for (let j = 0; j <= 5; j++) {
       const t = j / 5;
-      const r = 1.3 + t * 1.1, y = 0.5 - t * 0.7 + Math.sin(t * 3.1) * 0.12;
+      const r = 1.45 + t * 0.95, y = 0.32 - t * 0.5 + Math.sin(t * 3.1) * 0.06;
       const aa = a + Math.sin(t * 2.3 + i) * 0.18;
       pts.push(new THREE.Vector3(Math.cos(aa) * r, y, Math.sin(aa) * r));
     }
-    k.add(taperTube(pts, [0.22, 0.2, 0.17, 0.13, 0.09, 0.05], 6), 'bark', { uv: 'keep', tint: '#d8c0a8' });
+    k.add(taperTube(pts, [0.2, 0.18, 0.15, 0.11, 0.08, 0.04], 5), 'bark', { uv: 'keep', tint: '#e8d4bc' });
   }
   const g = toAtlas(k.finish({ ground: 0 }));
   const base = new THREE.Mesh(g, atlasMaterial());
@@ -85,7 +85,7 @@ export function heartArt() {
     }
     lg.dispose();
   };
-  crystal([[0, -1.02], [0.56, -0.38], [0.52, 0.58], [0, 1.28]], 6, 1, new THREE.Matrix4().makeRotationY(0.3));
+  crystal([[0, -1.02], [0.64, -0.36], [0.6, 0.6], [0, 1.32]], 6, 1, new THREE.Matrix4().makeRotationY(0.3));
   for (let i = 0; i < 3; i++) {
     const a = (i / 3) * Math.PI * 2 + 0.6;
     const m = new THREE.Matrix4().makeRotationY(-a).premultiply(new THREE.Matrix4().makeTranslation(Math.cos(a) * 0.42, -0.62, Math.sin(a) * 0.42));

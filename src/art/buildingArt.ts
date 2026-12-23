@@ -260,6 +260,14 @@ function generator(v: Variant): ModelGeo {
   // Akzent: Glimmspalt in der Feuertür-Fuge oben
   k2.add(chamferBox(0.5, 0.035, 0.02, 0.008), 'glow', glowOpts(v, { pos: [0, 0.86, 0.81] }));
   rodBetween(k2, [-0.25, by + 0.82, 0], [-0.25, by + 1.0, 0], 0.035, 'brass', {}, 6);
+  // Holzstapel neben dem Feuerkasten (Scheite, Stirnseiten hell), Schaufel angelehnt
+  for (let i = 0; i < 7; i++) {
+    const row = i < 4 ? 0 : i < 6 ? 1 : 2, j = i < 4 ? i : i < 6 ? i - 4 : 0;
+    const x = 0.78 + (j - (row === 0 ? 1.5 : row === 1 ? 0.5 : 0)) * 0.19, y = 0.09 + row * 0.16;
+    k2.add(bevelCyl(0.085, 0.62 + ((i * 3) % 3) * 0.05, 0.02, 7), 'wood', { pos: [x, y, 1.12], rot: [Math.PI / 2, 0, (i * 0.7) % 0.3], tint: i % 2 ? T.mid : T.light, grain: 1 });
+  }
+  beam(k2, [-0.62, 0.0, 1.05], [-0.5, 1.0, 0.86], 0.035, 0.035, 'wood', { tint: T.dark }, true);
+  k2.add(chamferBox(0.2, 0.26, 0.03, 0.01), 'iron', { pos: [-0.64, 0.12, 1.08], rot: [-0.2, 0, 0.1] });
   // Schwungrad (dreht um x, Scheibe außen bei x = 1,32): Eisenkranz, Messingspeichen, Gegengewicht
   const kf = new Kit(224);
   const fx = 1.32;

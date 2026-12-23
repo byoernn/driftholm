@@ -1,5 +1,5 @@
 import * as THREE from 'three/webgpu';
-import { attribute, dFdx, dFdy, float, floor, fract, mix, normalMap, step, texture, uv, vec2, vec3, vertexColor } from 'three/tsl';
+import { attribute, dFdx, dFdy, float, floor, fract, mix, normalMap, normalWorld, smoothstep, step, texture, uv, vec2, vec3, vertexColor } from 'three/tsl';
 import { ART } from './config';
 import { tex, type TexKey } from './textures';
 import type { MatKey } from './kit';
@@ -72,7 +72,11 @@ export function atlasMaterial(): THREE.MeshStandardNodeMaterial {
   const isWood = float(1).sub(step(float(0.5), cell));
   const lum = alb.r.mul(0.3).add(alb.g.mul(0.55)).add(alb.b.mul(0.15));
   const weathered = mix(alb.rgb, vec3(lum.mul(1.04), lum, lum.mul(0.9)), 0.3).mul(1.32);
-  m.colorNode = mix(mix(alb.rgb, weathered, isWood), vec3(1, 1, 1), glow);
+  // Stein und Fels: Moos in den Fugen nach oben zeigender Flächen (dunkle Stellen der Textur), nicht auf Kanten
+  const isStone = step(float(0.5), cell).mul(float(1).sub(step(float(1.5), cell))).add(step(float(3.5), cell).mul(float(1).sub(step(float(4.5), cell))));
+  const moss = smoothstep(float(0.62), float(0.92), normalWorld.y).mul(smoothstep(float(0.5), float(0.28), lum)).mul(isStone).mul(0.75);
+  const base = mix(mix(alb.rgb, weathered, isWood), vec3(0.3, 0.36, 0.16), moss);
+  m.colorNode = mix(base, vec3(1, 1, 1), glow);
   m.normalNode = normalMap(texture(atlas.normal, auv).grad(gx, gy));
   m.roughnessNode = mix(orm.g, float(0.35), glow);
   // ohne Umgebungsbild wirken volle Metalle im Schatten schwarz – Messing/Eisen bleiben halb matt

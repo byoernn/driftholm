@@ -75,11 +75,13 @@ function waterfallMaterial() {
   if (wfMat) return wfMat;
   const m = new THREE.MeshBasicNodeMaterial({ transparent: true, depthWrite: false, side: THREE.DoubleSide, fog: true });
   const u = uv();
-  const col = hash(floor(u.x.mul(11)));
-  const streak = smoothstep(float(0.45), float(0.95), fract(u.y.mul(5).add(time.mul(float(0.9).add(col.mul(0.5)))).add(col)));
-  m.colorNode = mix(vec3(0.6, 0.78, 0.88), vec3(1, 1, 1), streak.mul(0.8).add(smoothstep(float(0.25), float(0), u.y).mul(0.6)));
-  const edge = smoothstep(float(0), float(0.18), u.x).mul(smoothstep(float(1), float(0.82), u.x));
-  m.opacityNode = float(0.5).add(streak.mul(0.35)).mul(edge).mul(smoothstep(float(0), float(0.3), u.y));
+  // feine, gegeneinander versetzte Fäden (24 Spalten), lang gezogen; oben dichter, unten zerstäubt
+  const col = hash(floor(u.x.mul(24)));
+  const fall = fract(u.y.mul(2.2).add(time.mul(float(0.55).add(col.mul(0.35)))).add(col.mul(3.1)));
+  const streak = smoothstep(float(0.55), float(0.98), fall).mul(float(0.55).add(col.mul(0.45)));
+  m.colorNode = mix(vec3(0.62, 0.78, 0.86), vec3(0.97, 0.99, 1), streak.add(smoothstep(float(0.3), float(0), u.y).mul(0.5)).min(1));
+  const edge = smoothstep(float(0), float(0.22), u.x).mul(smoothstep(float(1), float(0.78), u.x));
+  m.opacityNode = float(0.22).add(streak.mul(0.4)).add(smoothstep(float(0.8), float(1), u.y).mul(0.25)).mul(edge).mul(smoothstep(float(0), float(0.35), u.y));
   m.name = 'art:waterfall';
   wfMat = m;
   return m;

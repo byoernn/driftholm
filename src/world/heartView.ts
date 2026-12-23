@@ -81,7 +81,7 @@ export class HeartView {
     this.stoneMat = new THREE.MeshStandardMaterial({ color: '#d98a2b', emissive: H.colorFull, emissiveIntensity: 1.0, flatShading: true, roughness: 0.35, metalness: 0.05 });
     const geo: THREE.BufferGeometry = (art?.stone as THREE.BufferGeometry | undefined) ?? new THREE.IcosahedronGeometry(0.85, 1);
     if (!art) geo.scale(1, 1.35, 1);
-    if (art) { this.glowK = 0.62; this.stoneMat.roughness = 0.22; this.stoneMat.color.set('#e8a040'); }
+    if (art) { this.glowK = 0.36; this.stoneMat.roughness = 0.12; this.stoneMat.metalness = 0; this.stoneMat.color.set('#ffc060'); }
     this.stone = new THREE.Mesh(geo, this.stoneMat);
     this.stone.position.y = art ? art.stoneY : 1.62 + H.floatHeight + 0.85 * 1.35 * 0.8;
     this.stone.castShadow = true;

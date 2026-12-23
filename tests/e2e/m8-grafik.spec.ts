@@ -32,7 +32,7 @@ const SCENES: Record<string, number[]> = {
   truemmer: [-8, -3, 44, -27, -5, 27],
   rinnsal: [12, 0, 42, 3.6, -5, 25],
   // Runde 4: Herzstein nah, Gebäudegruppen (Windrad/Generator/Kraftmast bzw. Hagelturm/Truhenhaus/Turm), Steg
-  herz: [4.6, 3.4, 5.8, 0, 2.0, 0],
+  herz: [-3.2, 3.2, -6.4, 0, 2.0, 0],
   gruppe: [17, 5.5, 21, 4.5, 1.8, 8.5],
   gruppe2: [-17, 5, -18, -7, 1.4, -9.5],
   steg: [21, 2.5, -11.5, 26, 0.2, -6.5],
@@ -66,6 +66,14 @@ async function shoot(page: Page, backend: string, device: string) {
     const info = await call(page, 'renderInfo');
     log(`M8 ${ART} ${backend} ${device} ${name}`, info);
     await page.locator('canvas').first().screenshot({ path: `${DIR}/${ART}-${backend}-${device}-${name}.jpg`, quality: 82, type: 'jpeg' });
+  }
+  if (ONLY?.includes('wasserfall')) {
+    // Stille Bucht (Knoten E) liegt am Anleger (135°); Wasserfall auf der Seite zur Heimatinsel
+    await call(page, 'travelTo', 'E', { instant: true, force: true });
+    await adv(page, 30);
+    await call(page, 'photoCam', -12, 1, 22, -27, -9, 34);
+    await adv(page, 3);
+    await page.locator('canvas').first().screenshot({ path: `${DIR}/${ART}-${backend}-${device}-wasserfall.jpg`, quality: 82, type: 'jpeg' });
   }
   if (ONLY && !ONLY.includes('spielsicht')) return;
   // Spielsicht (Figur, Fußkamera)
