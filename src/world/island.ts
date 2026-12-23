@@ -1,5 +1,6 @@
 import * as THREE from 'three/webgpu';
 import { fbm, makeNoise2D, rng } from '../core/math';
+import { artHooks } from '../art/hooks';
 
 export interface IslandData {
   group: THREE.Group;
@@ -155,7 +156,10 @@ export function createIsland(seed: number, radius: number, opts: { plateau?: num
     return best;
   };
 
-  return { group, colliderVertices, colliderIndices, rockVertices, rockIndices, heightAt, edge, radius, rimReach };
+  const data: IslandData = { group, colliderVertices, colliderIndices, rockVertices, rockIndices, heightAt, edge, radius, rimReach };
+  // M8 ?art=neu: neue Darstellung, gleiche Collider-Daten
+  artHooks.island?.(data, seed);
+  return data;
 }
 
 /** Deko: Bäume, Felsen, hängende Wurzeln, Wasserfall. */
@@ -177,6 +181,7 @@ function makeDecoShared() {
  * Gibt die Positionen (lokal) der platzierten Bäume/Felsen zurück; Baumkronen werden in `opts.crowns` gesammelt.
  */
 export function decorateIsland(data: IslandData, seed: number, avoid: { x: number; z: number; r: number }[], opts: { count?: number; roots?: number; crowns?: THREE.Mesh[] } = {}): { x: number; z: number }[] {
+  if (artHooks.decorate) return artHooks.decorate(data, seed, avoid, opts);
   const r = rng(seed);
   const D = (decoShared ??= makeDecoShared());
   const { trunkMat, leafMats, rockMat, trunkGeo, leafGeo, rockGeo } = D;

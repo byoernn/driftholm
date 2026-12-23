@@ -1,0 +1,178 @@
+/**
+ * M8 Grafik-Neubau (docs/specs/M8-grafik-neubau.md): Vorher/Nachher-Aufnahmen und Messwerte, nur auf Anforderung.
+ * `SHOTS=1 ART=alt|neu npx playwright test m8-grafik --workers 1` legt Bilder in docs/qa/grafik-shots/ ab
+ * (Name: <art>-<backend>-<gerät>-<szene>.jpg) und schreibt Zeichenaufrufe/Dreiecke/Bildzeit ins Log.
+ * Ohne SHOTS läuft nur der Rauchtest: ?art=neu startet fehlerfrei in WebGL2, Fotokamera und Zeicheninfo antworten.
+ */
+/* eslint-disable @typescript-eslint/no-explicit-any */
+import { test, expect, devices, type Page } from '@playwright/test';
+import { boot, call, adv, log } from './m3-qa-helpers';
+
+const ENV = (globalThis as { process?: { env: Record<string, string | undefined> } }).process?.env ?? {};
+const SHOTS = !!ENV.SHOTS && !ENV.CI;
+const ART = ENV.ART === 'neu' ? 'neu' : 'alt';
+const ONLY = ENV.SCENES ? ENV.SCENES.split(',') : null;
+const DIR = 'docs/qa/grafik-shots';
+const strip = <T extends object>(d: T) => { const { defaultBrowserType: _d, ...rest } = d as T & { defaultBrowserType?: string }; void _d; return rest; };
+
+/** Szenen: Kamera [x, y, z, zielX, zielY, zielZ] (Heimatinsel: Türme an Sockel 0/1, Gleiter am Steg) */
+const SCENES: Record<string, number[]> = {
+  total: [52, 14, 40, 0, -4, 0],
+  unterseite: [34, -30, 42, 0, -14, 0],
+  turm: [16.2, 3.1, -4.2, 11, 1.4, -9],
+  turmnah: [13.4, 2.4, -6.4, 11, 1.7, -9],
+  gleiter: [22.6, 2.6, -3.0, 25.5, 0.9, -6.8],
+  gebaeude: [22, 7, 18, 6, 1.5, 6],
+  rand: [-24, 3, -26, -14, 0, -16],
+  gegner: [6, 5, -20, 11, 8, -32],
+  himmel: [0, 6, 18, -40, 30, -60],
+  boden: [-1, 2.2, -5, -6, 0.4, -12],
+  wurzeln: [12, -9, 40, 4, -13, 20],
+  saum: [31, -7, 33, 20, -1, 20],
+  truemmer: [-8, -3, 44, -27, -5, 27],
+  rinnsal: [12, 0, 42, 3.6, -5, 25],
+};
+
+async function prepare(page: Page) {
+  for (const [s, t, v] of [[2, 'windmill', 'crystal'], [3, 'generator', 'crystal'], [4, 'pylon', 'glut'], [5, 'hailTower', 'crystal'], [6, 'vault', 'glut'], [7, 'turret', 'glut']] as const) {
+    await call(page, 'build', s, t, v, { instant: true, free: true });
+  }
+  await call(page, 'spawnEnemy', 'swarmer', { x: 11, y: 9, z: -30 });
+  await call(page, 'spawnEnemy', 'bomber', { x: 15, y: 12, z: -38 });
+  await call(page, 'setEnemyAI', false).catch(() => null);
+  // Baustaub der Sofort-Bauten verfliegen lassen
+  await adv(page, 300);
+  await page.addStyleTag({ content: 'body *:not(canvas):not(#app){visibility:hidden !important}' });
+}
+
+async function shoot(page: Page, backend: string, device: string) {
+  for (const [name, c] of Object.entries(SCENES)) {
+    if (ONLY && !ONLY.includes(name)) continue;
+    await call(page, 'photoCam', ...c);
+    await adv(page, 3);
+    const info = await call(page, 'renderInfo');
+    log(`M8 ${ART} ${backend} ${device} ${name}`, info);
+    await page.locator('canvas').first().screenshot({ path: `${DIR}/${ART}-${backend}-${device}-${name}.jpg`, quality: 82, type: 'jpeg' });
+  }
+  if (ONLY && !ONLY.includes('spielsicht')) return;
+  // Spielsicht (Figur, Fußkamera)
+  await call(page, 'photoCam');
+  await call(page, 'teleport', 8, 2, -3);
+  await call(page, 'setCameraYaw', 0.9);
+  await adv(page, 60);
+  await page.locator('canvas').first().screenshot({ path: `${DIR}/${ART}-${backend}-${device}-spielsicht.jpg`, quality: 82, type: 'jpeg' });
+}
+
+/** Bildzeit (ms je advance-Bild mit Zeichnen) über n Bilder, Median aus 3 */
+async function frameTime(page: Page, n = 40) {
+  const runs: number[] = [];
+  for (let i = 0; i < 3; i++) {
+    runs.push(await page.evaluate((n) => { const d = (window as any).__driftholm; const t = performance.now(); for (let k = 0; k < n; k++) d.advance(1); return (performance.now() - t) / n; }, n));
+  }
+  return +[...runs].sort((a, b) => a - b)[1].toFixed(2);
+}
+
+const DEVICES = (ENV.DEVICES ?? 'desktop,pixel7').split(',');
+const BACKENDS = (ENV.BACKENDS ?? 'webgpu,webgl').split(',');
+/**
+ * Echtes WebGPU nur mit GPU=1 (Chromium mit --enable-unsafe-webgpu). In der Container-Umgebung verliert SwiftShader-WebGPU das
+ * Gerät (alt wie neu) – ohne GPU=1 nimmt „webgpu“ den automatischen Weg des Spiels, also den WebGL2-Rückfall ohne Adapter.
+ */
+const LOCAL_CHROMIUM = '/opt/pw-browsers/chromium';
+const gpuLaunch = { launchOptions: { executablePath: LOCAL_CHROMIUM, args: ['--enable-unsafe-webgpu', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] } };
+// ?webgl erzwingt WebGL2 auch mit dem Schalter, daher gilt er für alle Aufnahmen
+if (SHOTS && ENV.GPU) test.use(gpuLaunch);
+for (const [device, use] of [['desktop', {}], ['pixel7', strip(devices['Pixel 7 landscape'] ?? devices['Pixel 7'])]] as const) {
+  if (!DEVICES.includes(device)) continue;
+  for (const backend of BACKENDS) {
+    test.describe(`M8 Grafik ${device} ${backend}`, () => {
+      test.use(use as object);
+      test(`Aufnahmen ${backend}`, async ({ page }) => {
+        test.skip(!SHOTS, 'Aufnahmen nur mit SHOTS=1');
+        test.setTimeout(300_000);
+        const q = `?test${backend === 'webgl' ? '&webgl' : ''}${ART === 'neu' ? '&art=neu' : ''}`;
+        const t0 = Date.now();
+        // Pixel 7: CPU 4× gedrosselt wie in m6-perf (Backzeit/Startzeit als grobe Handy-Schätzung)
+        if (device === 'pixel7') await (await page.context().newCDPSession(page)).send('Emulation.setCPUThrottlingRate', { rate: 4 });
+        const errors = await boot(page, q);
+        log(`M8 ${ART} ${backend} ${device} Start bis Debug-API (ms)`, Date.now() - t0);
+        log(`M8 ${ART} ${backend} ${device} Renderer`, await page.evaluate(() => (window as any).__driftholm.backend));
+        log(`M8 ${ART} ${backend} ${device} Stil-Info`, await call(page, 'artInfo'));
+        if (ART === 'neu') {
+          // zweiter Start im selben Browser: Texturen aus dem Cache (IndexedDB)
+          await adv(page, 30);
+          const t1 = Date.now();
+          const errors2 = await boot(page, q);
+          log(`M8 ${ART} ${backend} ${device} Start warm (ms)`, Date.now() - t1);
+          log(`M8 ${ART} ${backend} ${device} Stil-Info warm`, await call(page, 'artInfo'));
+          expect(errors2).toEqual([]);
+        }
+        await prepare(page);
+        if (!ONLY) {
+          await call(page, 'photoCam', ...SCENES.total);
+          log(`M8 ${ART} ${backend} ${device} Bildzeit total (ms)`, await frameTime(page));
+          await call(page, 'photoCam', ...SCENES.turm);
+          log(`M8 ${ART} ${backend} ${device} Bildzeit turm (ms)`, await frameTime(page));
+        }
+        if (!ENV.PERFONLY) await shoot(page, backend, device);
+        expect(errors).toEqual([]);
+      });
+    });
+  }
+}
+
+test('M8 Rauchtest: ?art=neu startet in WebGL2 ohne Fehler', async ({ page }) => {
+  test.setTimeout(120_000);
+  const errors = await boot(page, '?test&webgl&art=neu');
+  await prepare(page);
+  await call(page, 'photoCam', ...SCENES.turm);
+  await adv(page, 3);
+  const info = await call(page, 'renderInfo');
+  expect(info.triangles).toBeGreaterThan(0);
+  await call(page, 'photoCam');
+  await adv(page, 3);
+  expect(errors).toEqual([]);
+});
+
+test('M8 Inselform (?art=neu): Figur läuft über das Relief, Bauplätze sind eben', async ({ page }) => {
+  test.setTimeout(180_000);
+  const errors = await boot(page, '?test&webgl&art=neu');
+  // Bauplätze: Höhenspanne über der Sockelscheibe klein (wie im alten Stil, Unit-Test vergleicht genau)
+  const spans = await page.evaluate(() => {
+    const d = (window as any).__driftholm;
+    const T = d.tuning?.build;
+    const socks: { x: number; z: number }[] = T?.sockets ?? [{ x: 11, z: -9 }, { x: -12, z: 6 }, { x: 13.52, z: 3.62 }, { x: 5.92, z: 12.69 }, { x: -4.79, z: 13.16 }, { x: -13.16, z: -4.79 }, { x: -5.92, z: -12.69 }, { x: 3.62, z: -13.52 }];
+    return socks.map((s) => {
+      let lo = Infinity, hi = -Infinity;
+      for (let k = 0; k < 16; k++) for (const r of [0.5, 1, 1.6]) { const h = d.homeGround(s.x + Math.cos(k / 16 * 6.283) * r, s.z + Math.sin(k / 16 * 6.283) * r); lo = Math.min(lo, h); hi = Math.max(hi, h); }
+      return hi - lo;
+    });
+  });
+  log('M8 Sockel-Höhenspanne (m)', spans.map((v: number) => +v.toFixed(2)));
+  for (const v of spans) expect(v).toBeLessThan(0.45);
+  // Laufen: von einem Punkt nahe der Mitte in 6 Richtungen bis über das Relief am Rand
+  const walks: { moved: number; gap: number; grounded: boolean }[] = [];
+  for (let k = 0; k < 6; k++) {
+    const yaw = (k / 6) * Math.PI * 2;
+    const sx = Math.cos(yaw + 1) * 4, sz = Math.sin(yaw + 1) * 4;
+    await page.evaluate(([x, z]) => { const d = (window as any).__driftholm; d.teleport(x, d.homeGround(x, z) + 1.2, z); }, [sx, sz]);
+    await call(page, 'setCameraYaw', yaw);
+    await adv(page, 30);
+    const a = (await call(page, 'state')).player;
+    await page.evaluate(() => (window as any).__driftholm.press('KeyW'));
+    await adv(page, 150);
+    await page.evaluate(() => (window as any).__driftholm.release('KeyW'));
+    await adv(page, 30);
+    const b = (await call(page, 'state')).player;
+    const g = await page.evaluate(([x, z]) => (window as any).__driftholm.homeGround(x, z), [b.x, b.z]);
+    walks.push({ moved: Math.hypot(b.x - a.x, b.z - a.z), gap: b.y - g, grounded: b.grounded });
+  }
+  log('M8 Laufen über das Relief', walks.map((w) => ({ m: +w.moved.toFixed(1), gap: +w.gap.toFixed(2), g: w.grounded })));
+  for (const w of walks) {
+    expect(w.moved).toBeGreaterThan(5);
+    // Füße auf dem Netz (Kapselmitte über dem Boden, nicht durchgefallen, nicht schwebend)
+    expect(w.gap).toBeGreaterThan(0.3);
+    expect(w.gap).toBeLessThan(2.2);
+  }
+  expect(errors).toEqual([]);
+});

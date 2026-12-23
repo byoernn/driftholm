@@ -1,6 +1,7 @@
 import * as THREE from 'three/webgpu';
 import { rng } from '../core/math';
 import { createIsland } from './island';
+import { artHooks } from '../art/hooks';
 import { TUNING } from '../config/tuning';
 
 /** Warmer Spätnachmittagshimmel: Farbverlauf, Sonnenscheibe, Wolkenbänke, ferne Inseln. */
@@ -53,8 +54,10 @@ export function createSky(scene: THREE.Scene, shadowMapSize = 2048) {
 
   // Wolken: Instanzen kleiner Puffs, zu Wolkenbänken gruppiert
   const r = rng(42);
-  const puffGeo = new THREE.IcosahedronGeometry(1, 1);
-  const puffMat = new THREE.MeshStandardMaterial({ color: '#fff7ee', flatShading: true, roughness: 1, emissive: '#f3dcc4', emissiveIntensity: 0.35 });
+  // M8 ?art=neu: weiche Wolken (gleiche Instanzen und Bewegung, nur Form und Material)
+  const artClouds = artHooks.clouds?.();
+  const puffGeo: THREE.BufferGeometry = artClouds?.geometry ?? new THREE.IcosahedronGeometry(1, 1);
+  const puffMat: THREE.Material = artClouds?.material ?? new THREE.MeshStandardMaterial({ color: '#fff7ee', flatShading: true, roughness: 1, emissive: '#f3dcc4', emissiveIntensity: 0.35 });
   const N = 900;
   const clouds = new THREE.InstancedMesh(puffGeo, puffMat, N);
   const m = new THREE.Matrix4(), q = new THREE.Quaternion(), s = new THREE.Vector3(), v = new THREE.Vector3();
