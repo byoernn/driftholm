@@ -4,7 +4,7 @@ import type { IslandData } from '../world/island';
 import { buildTerrain, terrainCollider, terrainRes, terrainSpec } from './terrain';
 import { ART, ART_RUNTIME, ART_STATS, tris } from './config';
 import { Kit, chamferBox, taperTube, type MatKey } from './kit';
-import { artMaterial, artMaterials } from './materials';
+import { artMaterial, artMaterials, streamMaterial } from './materials';
 import { hash2, mixn, smooth } from './noise';
 
 
@@ -20,7 +20,7 @@ const TAU = Math.PI * 2;
 /** Tönung je Lage (multipliziert die neutrale Felstextur): warmbraun, hellgrau, ocker-Sandstein, dunkelgrau, rotbraun, Kalk, graubeige */
 const BAND = [[0.62, 0.4, 0.27], [0.86, 0.83, 0.76], [0.95, 0.76, 0.46], [0.5, 0.5, 0.5], [0.66, 0.37, 0.26], [1.0, 0.94, 0.8], [0.74, 0.66, 0.55]];
 /** Helligkeit je Lage (zusätzlich zur Farbe): helle Sandstein-/Kalkbänder neben dunklen Lagen */
-const BAND_L = [0.9, 1.12, 1.08, 0.78, 0.92, 1.2, 1.0];
+const BAND_L = [0.88, 1.2, 1.15, 0.74, 0.9, 1.32, 1.02];
 /** Gemeinsame Schichtfolge aller Inseln (lokale Höhe): Dicke und Farbe je Lage – Nachbarn zeigen dieselben Lagen */
 const STRATA = (() => {
   const r = rng(4242);
@@ -179,7 +179,7 @@ export function artIsland(data: IslandData, seed: number) {
     out[0] = cx + (rad > 1e-4 ? dx * nr / rad : 0); out[1] = y; out[2] = cz + (rad > 1e-4 ? dz * nr / rad : 0);
     const ci = STRATA[L0].c, B = BAND[ci];
     const shade = (0.78 + 0.22 * smooth(-0.3, 0.4, disp / Math.max(0.2, A.ledge))) * (0.92 + bh * 0.16) * (1 - 0.16 * smooth(0.6, 1, fr)) * (1 - 0.34 * hol);
-    const depthK = mixn(1.04, 0.86, smooth(0, D, -y));
+    const depthK = mixn(1.06, 0.9, smooth(0, D, -y));
     const drip = smooth(0.66, 0.82, noise(a * Math.max(8, rad * 1.1), 3.7)) * smooth(0.05, 0.5, fr) * 0.32;
     const w = (0.94 + noise(a * 7, y * 0.3) * 0.12) * shade * depthK * BAND_L[ci] * (1 - drip);
     cout[0] = B[0] * w; cout[1] = B[1] * w; cout[2] = B[2] * w;
@@ -301,6 +301,9 @@ export function artIsland(data: IslandData, seed: number) {
   data.rockVertices = new Float32Array(rv);
   data.rockIndices = new Uint32Array(ri);
 
+  // ---------- Rinnsal: eine Quelle tritt an der höchsten Bruchkante der Heimatinsel aus und fällt frei ----------
+  if (seed === 3) addStream(data, T, spec, bodyAt);
+
   // ---------- Felsblöcke an den Felsrücken (mit Collider: grobe Hülle im Trimesh der Oberseite) ----------
   if (!far) addBoulders(data, seed, T);
 
@@ -357,7 +360,7 @@ function addDebris(data: IslandData, seed: number, facing: number[], rimY: (a: n
   const root = new THREE.Vector3();
   chunks.forEach((c, ci) => {
     const rot = r() * TAU, phase = r(), amp = 0.06 + 0.16 / (1 + c.s);
-    const H = c.s * (1.0 + r() * 1.0), off = r() * 40;
+    const H = c.s * (0.75 + r() * 0.8), off = r() * 40;
     // leichte Schräglage: jeder Brocken kippt anders (Kippachse um den Drehpunkt)
     const tiltA = r() * TAU, tilt = (r() - 0.3) * 0.35, tc = Math.cos(tilt), ts = Math.sin(tilt), kx = Math.cos(tiltA), kz = Math.sin(tiltA);
     const rad: number[] = [];
@@ -368,7 +371,7 @@ function addDebris(data: IslandData, seed: number, facing: number[], rimY: (a: n
     const ringPt = (k: number, row: number, out: number[]) => {
       const a = rot + (k / SIDES) * TAU, u = row / K;
       const step = mixn(1, 0.78, smooth(0.36, 0.42, u)) * mixn(1, 0.8, smooth(0.66, 0.72, u));
-      const rr = c.s * rad[k % SIDES] * Math.pow(1 - u, 0.5) * step * (0.86 + 0.28 * n(k * 1.7 + ci * 3, row * 0.9));
+      const rr = c.s * rad[k % SIDES] * (u > 0.99 ? 0.08 : Math.pow(1 - u, 0.38)) * step * (0.82 + 0.36 * n(k * 1.7 + ci * 3, row * 0.9));
       const y = row === 0 ? 0 : row === 1 ? -0.16 * c.s : -H * Math.pow(u, 1.1);
       // lokal → gekippt (Drehung um die waagrechte Achse (−kz, kx))
       const lx = Math.cos(a) * rr + tipX * u * u, lz = Math.sin(a) * rr + tipZ * u * u;
@@ -458,6 +461,36 @@ function addDebris(data: IslandData, seed: number, facing: number[], rimY: (a: n
     t += tris(grassM.geometry);
   }
   ART_STATS[`insel ${seed} trümmer`] = t;
+}
+
+function addStream(data: IslandData, T: ReturnType<typeof buildTerrain>, spec: ReturnType<typeof terrainSpec>, bodyAt: (a: number, u: number, out: number[]) => void) {
+  const angD = (a: number, b: number) => Math.abs(((a - b) % TAU + TAU * 1.5) % TAU - Math.PI);
+  let best = -1, bestY = -Infinity;
+  for (let k = 0; k < 180; k++) {
+    const a = (k / 180) * TAU;
+    if (spec.quietAng.some((q) => angD(a, q.a) < q.half * 2) || spec.facing.some((f) => angD(a, f) < 0.9)) continue;
+    if (T.rimY(a) > bestY) { bestY = T.rimY(a); best = a; }
+  }
+  if (best < 0) return;
+  const a = best, ca = Math.cos(a), sa = Math.sin(a), tx = -sa, tz = ca;
+  const tmp = [0, 0, 0];
+  bodyAt(a, -1, tmp);
+  const r0 = Math.hypot(tmp[0], tmp[2]) + 0.12, y0 = tmp[1] - 0.1, drop = 16;
+  const pos: number[] = [], uv: number[] = [], idx: number[] = [];
+  const N = 14;
+  for (let i = 0; i <= N; i++) {
+    const t = i / N, out = r0 + 0.25 * t + 1.6 * t * t, w = 0.28 + 0.45 * t, y = y0 - drop * Math.pow(t, 1.15);
+    for (const side of [-1, 1]) { pos.push(ca * out + tx * w * side, y, sa * out + tz * w * side); uv.push(side * 0.5 + 0.5, t); }
+    if (i < N) { const b = i * 2; idx.push(b, b + 2, b + 1, b + 1, b + 2, b + 3); }
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  g.setIndex(idx);
+  const m = new THREE.Mesh(g, streamMaterial());
+  m.name = 'art:stream';
+  m.renderOrder = 2;
+  data.group.children[0].add(m);
 }
 
 const BOULDERS = new WeakMap<IslandData, { x: number; z: number; r: number }[]>();
@@ -725,8 +758,8 @@ export function artDecorate(data: IslandData, seed: number, avoid: { x: number; 
       kit.add(taperTube(path, radii, 3), 'grass', { uv: 'keep', tint: '#4f6a30', occlude: false, wear: 0, vary: 0.2 });
       // Blattbüschel entlang der Ranke (Laub-Material mit Alpha: lockere Blätter statt Kugeln)
       for (let k = 0; k < 5; k++) {
-        if (r() < 0.35) continue;
-        const p = path[k], s = (0.3 + r() * 0.25) * (1 - k * 0.12);
+        if (r() < 0.55) continue;
+        const p = path[k], s = (0.2 + r() * 0.18) * (1 - k * 0.12);
         kit.add(new THREE.IcosahedronGeometry(s, 0), 'leaves', { pos: [p.x + ox * s * 0.4, p.y - s * 0.3, p.z + oz * s * 0.4], scale: [1, 1.4, 1], tint: LEAF_TINTS[i % 3], occlude: false, wear: 0, vary: 0.2 });
       }
     }

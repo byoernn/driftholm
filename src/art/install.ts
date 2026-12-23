@@ -29,7 +29,7 @@ export function tuneArtScene(scene: THREE.Scene, sun: THREE.DirectionalLight) {
   sun.shadow.normalBias = 0.03;
   scene.traverse((o) => {
     const h = o as THREE.HemisphereLight;
-    if (h.isHemisphereLight) { h.color.set('#bcdcff'); h.groundColor.set('#cdb79c'); h.intensity = 0.95; }
+    if (h.isHemisphereLight) { h.color.set('#bcdcff'); h.groundColor.set('#dcc6a6'); h.intensity = 1.05; }
   });
 }
 

@@ -1,5 +1,5 @@
 import * as THREE from 'three/webgpu';
-import { mix, normalWorld, smoothstep, texture, uv, vec2, vec3, float, positionLocal, attribute, time, sin, cos } from 'three/tsl';
+import { mix, normalWorld, smoothstep, texture, uv, vec2, vec3, float, positionLocal, attribute, time, sin, cos, fract, hash, floor } from 'three/tsl';
 import { ART } from './config';
 import { tex, type TexKey } from './textures';
 import type { MatKey } from './kit';
@@ -104,4 +104,19 @@ export function artMaterial(key: MatKey, variant: 'crystal' | 'glut' = 'crystal'
 /** Materialliste passend zu den Gruppen einer Kit-Geometrie */
 export function artMaterials(keys: readonly MatKey[], variant: 'crystal' | 'glut' = 'crystal'): THREE.Material[] {
   return keys.map((k) => artMaterial(k, variant));
+}
+
+let stream: THREE.Material | null = null;
+/** Rinnsal: helles, durchscheinendes Band, Streifen laufen nach unten, Rand und Ende blenden aus (keine Textur) */
+export function streamMaterial() {
+  if (stream) return stream;
+  const m = new THREE.MeshBasicNodeMaterial({ transparent: true, depthWrite: false, side: THREE.DoubleSide });
+  const u = uv();
+  const streak = smoothstep(float(0.55), float(0.95), fract(u.y.mul(9).sub(time.mul(1.6)).add(hash(floor(u.x.mul(7))))));
+  m.colorNode = mix(vec3(0.62, 0.8, 0.9), vec3(1, 1, 1), streak);
+  const edge = smoothstep(float(0), float(0.3), u.x).mul(smoothstep(float(1), float(0.7), u.x));
+  m.opacityNode = float(0.45).add(streak.mul(0.4)).mul(edge).mul(smoothstep(float(1), float(0.7), u.y)).mul(smoothstep(float(0), float(0.04), u.y));
+  m.name = 'art:stream';
+  stream = m;
+  return m;
 }

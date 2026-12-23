@@ -30,6 +30,7 @@ const SCENES: Record<string, number[]> = {
   wurzeln: [12, -9, 40, 4, -13, 20],
   saum: [31, -7, 33, 20, -1, 20],
   truemmer: [-8, -3, 44, -27, -5, 27],
+  rinnsal: [12, 0, 42, 3.6, -5, 25],
 };
 
 async function prepare(page: Page) {
