@@ -37,7 +37,7 @@ function clampGlowGeo() {
 
 export class ClampView {
   readonly group = new THREE.Group();
-  private body: THREE.InstancedMesh;
+  readonly body: THREE.InstancedMesh;
   private glow: THREE.InstancedMesh;
   private sparks: THREE.InstancedMesh;
   private readonly m = new THREE.Matrix4();

@@ -26,7 +26,9 @@ async function t1(page: Page, label: string) {
     return { glow: g?.innerText ?? '', glowColor: g ? getComputedStyle(g).color : '', news: n?.innerText ?? '' };
   });
   expect(ep.glow).toBe(TUNING.campaign.lines[TUNING.campaign.lines.length - 1]);
-  expect(ep.glowColor).toBe('rgb(255, 138, 60)');
+  // Einblendung per CSS-Übergang (Echtzeit) – auf langsamen CI-Läufern noch unterwegs: bis 8 s warten
+  await expect.poll(() => page.evaluate(() => { const g = document.querySelector('#panel .ep-glow') as HTMLElement | null; return g ? getComputedStyle(g).color : ''; }), { timeout: 8000 }).toBe('rgb(255, 138, 60)');
+  void ep.glowColor;
   expect(ep.news).toBe(C2.epilogNew);
   await page.screenshot({ path: `${SHOTS}/m9-epilog-${label}.png` });
   // „Zur Himmelskarte“ ⇒ Blatt 2, Randknoten I pulsiert 6 s, Schloss weg

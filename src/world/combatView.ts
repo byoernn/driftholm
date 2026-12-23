@@ -236,10 +236,12 @@ export class CombatView {
   private readonly rimOff = new THREE.Color(0, 0, 0);
   private artRim: ((c: THREE.Color, k: number) => void) | null = null;
   private artRimLevel: (() => number) | null = null;
+  /** M9 8.2: weitere Gegner-Rümpfe mit demselben Material (Krampen, ClampView) – zählen für den Sturm-Glanz als Rumpf */
+  readonly extraHulls: THREE.Object3D[] = [];
   /** Debug/Tests: wirksamer Sturm-Glanz der Gegner-Rümpfe (Summe RGB × Stärke) und das Material, das die Rümpfe zeichnet */
   stormRimInfo() {
     const e = this.enemyMat.emissive;
-    return { level: this.artRimLevel ? this.artRimLevel() : (e.r + e.g + e.b) * this.enemyMat.emissiveIntensity, material: this.swarmers.material as THREE.Material, hulls: [this.swarmers, this.bombers, this.soarers] as THREE.Object3D[] };
+    return { level: this.artRimLevel ? this.artRimLevel() : (e.r + e.g + e.b) * this.enemyMat.emissiveIntensity, material: this.swarmers.material as THREE.Material, hulls: [this.swarmers, this.bombers, this.soarers, ...this.extraHulls] as THREE.Object3D[] };
   }
   /**
    * M7 4.4: Lesbarkeit im Sturm – Feind-Rümpfe bekommen ab Stufe 1 einen kalt-türkisen Glanz (storm.enemyRim), damit sie sich

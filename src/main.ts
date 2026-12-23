@@ -468,6 +468,7 @@ async function boot() {
   const combatView = new CombatView(scene, touchDevice);
   // M9 8.2: Krampen (fliegend, festgekrallt, fallend)
   const clampView = new ClampView(scene, combatView.bodyMaterial);
+  combatView.extraHulls.push(clampView.body);
   /** M7 8: Sturmträger (Darstellung; Logik in systems/carrier.ts) */
   const carrierView = new CarrierView(scene);
   const threatHud = { podL: 1, core: 1, podR: 1, shell: true, hatch: false, phase3: false };
