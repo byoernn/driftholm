@@ -35,7 +35,7 @@ export type CarrierEvent =
 
 /** Teil-HP-Höchstwerte bei Härte hpMul */
 export function partMax(part: CarrierPart, hpMul: number = TUNING.missions.m5.hpMul): number {
-  return TUNING.enemies.carrier.parts[part].hp * hpMul;
+  return TUNING.enemies.carrier.parts[part].hp * TUNING.mission.difficulty.enemyHp * hpMul;
 }
 export function freshCarrierData(hpMul: number = TUNING.missions.m5.hpMul): CarrierData {
   return { phase: 2, hp: { podL: partMax('podL', hpMul), podR: partMax('podR', hpMul), hatch: partMax('hatch', hpMul), core: partMax('core', hpMul) }, hatchDown: 0 };
@@ -195,8 +195,9 @@ export class Carrier {
         const got = this.sim.credit(C.podRewardE);
         const o = this.partPos(p, tmpP);
         this.events.push({ kind: 'podDown', part: p, x: o.x, y: o.y, z: o.z, energy: got });
-        // Blitzruf: Abstand wächst sofort (nicht erst beim nächsten Ruf)
-        if (this.podsUp > 0) this.nextCall += C.podStrikeDelay; else { this.nextCall = Infinity; this.glowT = 0; }
+        // Blitzruf: Abstand wächst sofort (nicht erst beim nächsten Ruf) – außer der Ruf ist schon angekündigt (Segel leuchten):
+        // dann folgt er wie angekündigt, der längere Abstand gilt ab dem nächsten Ruf (callInterval nach podsUp)
+        if (this.podsUp <= 0) { this.nextCall = Infinity; this.glowT = 0; } else if (this.glowT <= 0) this.nextCall += C.podStrikeDelay;
       } else if (p === 'hatch') {
         this.hatchOpenT = 0; this.hatchDownT = C.hatchClosed; this.hp.hatch = this.max.hatch;
         this.events.push({ kind: 'hatchClose', destroyed: true });
@@ -262,11 +263,11 @@ export class Carrier {
     const r = Math.hypot(this.x, this.z);
     let want = this.yaw, speed = carrierSpeed(2 - this.podsUp);
     if (this.state === 'approach') {
-      speed = Math.max(speed, C.approachSpeed * Math.min(1, (r - C.radius[1]) / C.approachBrake + 0.25));
+      speed = Math.max(speed, C.approachSpeed * Math.min(1, (r - C.radius[1]) / C.approachBrake + C.approachMinFrac));
       // Anflug auf einen Punkt der Bahn (Tangente, links herum)
-      const a = Math.atan2(this.z, this.x) + 0.5;
+      const a = Math.atan2(this.z, this.x) + C.approachLead;
       want = Math.atan2(Math.sin(a) * R0 - this.z, Math.cos(a) * R0 - this.x);
-      if (r <= C.radius[1] + 4) this.state = 'orbit';
+      if (r <= C.radius[1] + C.approachReach) this.state = 'orbit';
     } else if (this.state === 'orbit') {
       const a = Math.atan2(this.z, this.x);
       this.orbitA = a;
@@ -282,7 +283,7 @@ export class Carrier {
       // nach dem Überflug geradeaus, bis die Bahn wieder erreicht ist
       if (this.carpetI >= TUNING.enemies.carrier.carpetBombs && r >= R0) this.state = 'orbit';
     }
-    const turn = C.turnDeg * DEG * h * (this.state === 'approach' ? 2 : 1);
+    const turn = C.turnDeg * DEG * h * (this.state === 'approach' ? C.approachTurnMul : 1);
     this.yaw += clamp(angleDelta(this.yaw, want), -turn, turn);
     this.v = speed;
     this.vx = Math.cos(this.yaw) * speed; this.vz = Math.sin(this.yaw) * speed;
@@ -322,8 +323,8 @@ export class Carrier {
   private openHatch() {
     const C = TUNING.enemies.carrier;
     this.spawnPart('hatch');
-    if (this.ids.hatch < 0) { this.nextHatch = 1; return; }
-    this.hatchOpenT = C.hatchOpen; this.hatchOut = 0; this.hatchGap = 0.3;
+    if (this.ids.hatch < 0) { this.nextHatch = C.hatchRetry; return; }
+    this.hatchOpenT = C.hatchOpen; this.hatchOut = 0; this.hatchGap = C.hatchFirstGap;
     this.hatches++;
     this.events.push({ kind: 'hatchOpen' });
   }
@@ -355,14 +356,19 @@ export class Carrier {
     if (this.carpetI < 0) {
       this.carpetT += h;
       // zu lange ohne gerade Linie: zurück auf die Bahn, nächster Versuch nach dem Abstand
-      if (this.carpetT > C.carpetGiveUp) { this.carpetI = n; return; }
+      // Review M7 (4): carpetGiveUp > Abstand – ohne Anheben begänne gleich nach der Rückkehr auf die Bahn der nächste Anflug
+      if (this.carpetT > C.carpetGiveUp) {
+        this.carpetI = n;
+        this.nextCarpet = Math.max(this.nextCarpet, this.phase === 3 ? C.carpetEveryP3 : C.carpetEvery);
+        return;
+      }
       // Abstand längs des Kurses bis über den Herzstein, abzüglich Wurfweite; Reihe mittig. Erst scharf, wenn der Kurs auf den
       // Herzstein zeigt (seitlich ≤ carpetLateral) – sonst kreist er weiter darauf zu
       const along = -(this.x * hx + this.z * hz) - this.v * T;
       const lead = ((n - 1) / 2) * gap * this.v;
       const lat = Math.abs(this.x * hz - this.z * hx);
       if (this.carpetLeg === 0 || lat >= C.carpetLateral || along + this.v * T < 0) { this.carpetWarned = false; return; }
-      if (!this.carpetWarned && along - lead <= C.carpetWarn * this.v && along - lead > (C.carpetWarn - 0.3) * this.v) {
+      if (!this.carpetWarned && along - lead <= C.carpetWarn * this.v && along - lead > (C.carpetWarn - C.carpetWarnWindow) * this.v) {
         this.carpetWarned = true;
         const t0 = Math.max(0, (along - lead) / Math.max(1e-6, this.v));
         for (let k = 0; k < n; k++) {
@@ -380,7 +386,11 @@ export class Carrier {
     if (this.carpetI < n) {
       this.carpetGap -= h;
       if (this.carpetGap <= 0) {
-        this.combat.dropBombAt(this.x, yb, this.z, this.vx, this.vz, this.wave, C.carpetBombMul);
+        // Review M7 (5): Wurf auf den angekündigten Bodenkreis – Kurs-Abweichung seit der Warnung und Böen-Versatz vorgehalten
+        const k3 = this.carpetI * 3, st = this.sim.storm, tf = Math.max(1e-3, T);
+        const drift = st.bombDrift(tf, TUNING.physics.fixedStep);
+        const bvx = (this.carpetPts[k3] - this.x - st.ux * drift) / tf, bvz = (this.carpetPts[k3 + 2] - this.z - st.uz * drift) / tf;
+        this.combat.dropBombAt(this.x, yb, this.z, bvx, bvz, this.wave, C.carpetBombMul);
         this.events.push({ kind: 'carpetDrop', i: this.carpetI });
         this.carpetI++;
         this.carpetGap += gap;

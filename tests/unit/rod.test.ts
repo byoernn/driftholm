@@ -263,6 +263,14 @@ describe('M7 Blitzfänger: Ladungen nach Vorrang (5.3, A14–A16)', () => {
 });
 
 describe('M7 Lichtsicherheit (4.5, V17)', () => {
+  it('Review 14: FlashLimiter mit max = 0 lässt nichts durch (kein NaN-Index)', () => {
+    const L = new FlashLimiter(0);
+    expect(L.allow(0)).toBe(false);
+    expect(L.allow(5)).toBe(false);
+    expect(L.shown).toBe(0);
+    expect(L.dropped).toBe(2);
+  });
+
   it('höchstens 3 Aufhellungen in jedem 1-s-Fenster', () => {
     const L = new FlashLimiter(3);
     const shown: number[] = [];

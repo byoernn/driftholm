@@ -101,8 +101,14 @@ export class FlashLimiter {
   private ring: number[];
   private i = 0;
   shown = 0; dropped = 0;
-  constructor(private max: number = TUNING.storm.strike.maxFlashesPerSec) { this.ring = new Array(max).fill(-Infinity); }
+  private readonly max: number;
+  constructor(max: number = TUNING.storm.strike.maxFlashesPerSec) {
+    this.max = Math.max(0, Math.floor(max));
+    this.ring = new Array<number>(Math.max(1, this.max)).fill(-Infinity);
+  }
   allow(t: number): boolean {
+    // max = 0: keine Aufhellung erlaubt (sonst Index % 0 = NaN)
+    if (this.max === 0) { this.dropped++; return false; }
     // ältester der letzten max Einträge muss ≥ 1 s zurückliegen
     if (t - this.ring[this.i] < 1 - 1e-9) { this.dropped++; return false; }
     this.ring[this.i] = t; this.i = (this.i + 1) % this.max; this.shown++;
@@ -344,6 +350,26 @@ export class Storm {
     const a = (this.dir + 180) * DEG;
     this.ux = Math.cos(a); this.uz = Math.sin(a);
     this.warnedNow = true; this.warns++;
+  }
+
+  /**
+   * Review M7 (5): Versatz (m, längs ux/uz) einer jetzt geworfenen Bombe nach T s Fall – aus dem festen Ablauf der laufenden Böe
+   * (Vorwarnung → Böe mit Hüllkurve). Eine neue Böe weht frühestens nach ihrer Vorwarnung (warn s): bei T ≤ warn ist der Versatz
+   * aus dem jetzigen Stand vollständig bestimmt. Gleiche Schrittweite wie die Simulation (v += a·h; x += v·h), keine Allokation.
+   */
+  bombDrift(T: number, h: number): number {
+    if (this.level === 0 || this.phase === 'idle' || T <= 0) return 0;
+    const G = TUNING.storm.gust;
+    const A = TUNING.storm.levels[this.gustLevel].gustAccel * G.bombMul * this.mul;
+    // Zeit seit Beginn der Böe beim ersten Schritt (Vorwarnung: negativ bis zum Beginn)
+    let tb = this.phase === 'warn' ? this.t - G.warn : this.t;
+    let v = 0, d = 0;
+    for (let s = h; s <= T + 1e-9; s += h) {
+      tb += h;
+      v += A * gustEnvelope(tb) * h;
+      d += v * h;
+    }
+    return d;
   }
 
   /** Querbeschleunigung der Böe für Gleiter und Geschosse (m/s², Betrag; Richtung ux/uz) */

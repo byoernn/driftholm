@@ -153,6 +153,39 @@ describe('M7 Mission 5 – Sturmträger', () => {
     expect(warns.every((w) => w.warn === C.callWarn)).toBe(true);
   });
 
+  it('Review 10: Segelwerk fällt nach der Ankündigung (Segel leuchten) – der angekündigte Ruf folgt, danach der längere Abstand', () => {
+    const s = setup();
+    for (const id of [2, 3, 4, 5, 6, 7]) s.sim.build(id, 'generator', 'crystal', { instant: true, free: true });
+    toCarrier(s);
+    let glowAt = -1, t = 0, killed = false, callAt = -1, nextAfter = 0;
+    for (let i = 0; i < 80 / H && callAt < 0; i++) {
+      s.sim.beginStep(H); s.combat.step(H); s.mission.step(H); s.sim.endStep(H);
+      s.sim.heartHp = TUNING.heart.hp;
+      t += H;
+      for (const e of s.mission.events) if (e.kind === 'carrier') {
+        if (e.e.kind === 'callGlow' && glowAt < 0) glowAt = t;
+        if (e.e.kind === 'call') { callAt = t; nextAfter = s.mission.carrier.nextCall; }
+      }
+      s.mission.events = []; s.combat.events = [];
+      // mitten in der Ankündigung fällt das linke Segelwerk
+      if (glowAt >= 0 && !killed && t >= glowAt + C.callGlow / 2) { s.combat.killEnemy(partOf(s, 'podL')!.id); killed = true; }
+    }
+    expect(killed).toBe(true);
+    expect(callAt - glowAt).toBeCloseTo(C.callGlow, 1);
+    // ab dem nächsten Ruf gilt der Abstand für ein stehendes Segelwerk
+    expect(nextAfter).toBeCloseTo(callInterval(1), 5);
+  });
+
+  it('Review 14: Teil-HP folgen der Schwierigkeit (enemyHp) wie alle Gegner', () => {
+    const D = TUNING.mission.difficulty as { enemyHp: number };
+    const old = D.enemyHp;
+    try {
+      D.enemyHp = 1.5;
+      expect(partMax('core', 2)).toBeCloseTo(TUNING.enemies.carrier.parts.core.hp * 1.5 * 2);
+    } finally { D.enemyHp = old; }
+    expect(partMax('core', 2)).toBeCloseTo(TUNING.enemies.carrier.parts.core.hp * 2);
+  });
+
   it('Bombenteppich: 8 Bomben im Abstand 0,3 s über dem Herzstein, Bodenkreise 1,5 s vorher', () => {
     const s = setup(); toCarrier(s);
     let warnAt = -1, firstDrop = -1, t = 0, drops = 0;
@@ -173,6 +206,59 @@ describe('M7 Mission 5 – Sturmträger', () => {
     let best = Infinity;
     for (let k = 0; k < C.carpetBombs; k++) best = Math.min(best, Math.hypot(pts[k * 3], pts[k * 3 + 2]));
     expect(best).toBeLessThan(6);
+  });
+
+  it('Review 4: abgebrochener Teppich (carpetGiveUp) – der nächste Anflug kommt erst nach dem vollen Abstand', () => {
+    const s = setup(); toCarrier(s);
+    const c = s.mission.carrier;
+    // Teppich beginnt, Einflugpunkt unerreichbar weit draußen: nach carpetGiveUp s Abbruch
+    c.nextCarpet = 0;
+    expect(step(s, 2, { killNonCarrier: true, until: () => c.state === 'carpet' })).toBe(true);
+    c.carpetEx = 5000; c.carpetEz = 5000;
+    const n0 = c.carpets;
+    expect(step(s, C.carpetGiveUp + 2, { killNonCarrier: true, until: () => c.carpetI >= C.carpetBombs })).toBe(true);
+    expect(c.carpets).toBe(n0);
+    expect(c.nextCarpet).toBeGreaterThanOrEqual(C.carpetEvery - 0.1);
+    // zurück auf die Bahn; kein neuer Anflug vor Ablauf des Abstands
+    expect(step(s, 120, { killNonCarrier: true, until: () => c.state === 'orbit' })).toBe(true);
+    let t = 0;
+    step(s, C.carpetEvery + 5, { killNonCarrier: true, until: () => { t += H; return c.state === 'carpet'; } });
+    expect(t).toBeGreaterThan(C.carpetEvery * 0.5);
+  });
+
+  it('Review 5: Teppich bei Sturmstufe 3 mit Böe – jede Bombe schlägt in ihrem Bodenkreis ein (Böen-Versatz vorgehalten)', () => {
+    const R = TUNING.enemies.bomb.falloffRadius * 0.7; // kleinster gezeichneter Kreis (pulsiert 0,7–1 × falloffRadius)
+    let worstAll = 0;
+    // lag: Böe s nach der Teppich-Warnung erzwingen; null = schon beim Ausrichten auf den Herzstein (weht beim Wurf)
+    for (const lag of [null, 0, 0.6, 1.2, 2.0, 3.0]) {
+      const s = setup(); toCarrier(s);
+      s.sim.storm.forced = 3;
+      let warnT = -1, t = 0, forced = false;
+      const pts: number[] = [], hits: { x: number; z: number }[] = [];
+      let gustSeen = 0;
+      for (let i = 0; i < 200 / H && hits.length < C.carpetBombs; i++) {
+        // Böe so legen, dass sie während Wurf und Fall weht (Vorwarnung 2,5 s; lag relativ zur Teppich-Warnung)
+        if (!forced && (lag === null ? s.mission.carrier.carpetLeg === 1 && s.mission.carrier.state === 'carpet' : warnT >= 0 && t >= warnT + lag)) { s.sim.storm.force(250, 3); forced = true; }
+        s.sim.beginStep(H); s.combat.step(H); s.mission.step(H); s.sim.endStep(H);
+        s.sim.heartHp = TUNING.heart.hp;
+        t += H;
+        if (s.sim.storm.env > 0) gustSeen++;
+        for (const e of s.mission.events) if (e.kind === 'carrier' && e.e.kind === 'carpetWarn' && warnT < 0) {
+          warnT = t; pts.push(...e.e.pts);
+        }
+        for (const e of s.combat.events) if (e.kind === 'bombExploded' && !e.air && warnT >= 0) hits.push({ x: e.x, z: e.z });
+        s.mission.events = []; s.combat.events = [];
+        for (const e of s.combat.enemies) if (e.alive && !e.carrierPart) s.combat.killEnemy(e.id);
+      }
+      expect(hits.length).toBe(C.carpetBombs);
+      expect(gustSeen).toBeGreaterThan(0);
+      for (let k = 0; k < C.carpetBombs; k++) {
+        const d = Math.hypot(hits[k].x - pts[k * 3], hits[k].z - pts[k * 3 + 2]);
+        worstAll = Math.max(worstAll, d);
+        expect(d, `Böe ${lag} s, Bombe ${k}`).toBeLessThan(R);
+      }
+    }
+    expect(worstAll).toBeLessThan(1.5);
   });
 
   it('Phase 3 bei Kiel < 35 %: sinkt auf altitudeP3, Sturmstufe 3; Checkpoint trägt Teil-HP; Kiel 0 ⇒ Absturz, Sieg, Belohnung', () => {

@@ -152,7 +152,8 @@ export class CombatSim {
   readonly strikeStats = { ground: 0, building: 0, rod: 0, buildingAimed: 0, caught: 0, damage: 0, chainDamage: 0, chainKills: 0, chains: 0, domes: 0, energy: 0, overflow: 0, nudges: 0, sparks: 0 };
   private readonly heights: number[] = [];
   private readonly rodSpots: { x: number; z: number; r: number }[] = [];
-  private readonly chainIdx: number[] = [0, 0, 0, 0, 0, 0, 0, 0];
+  /** Kettenblitz: erstes Ziel + hops Sprünge (Länge aus den Spielwerten, einmal angelegt) */
+  private readonly chainIdx: number[] = new Array<number>(TUNING.combat.rod.chain.hops + 1).fill(0);
   private serial = 0;
   private nextId = 1;
   /**

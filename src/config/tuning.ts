@@ -1341,6 +1341,12 @@ export const TUNING = {
       /** Bahnregler (rad je m Abweichung), Teppich nur bei seitlichem Versatz ≤ carpetLateral m, erste Luke/Teppich/Ruf nach
        *  diesem Anteil des Abstands; Anflug: doppelte Kurvenrate, bremst ab approachBrake m vor der Bahn */
       orbitGain: 0.08, carpetLateral: 12, firstHatch: 0.6, firstCarpet: 0.7, firstCall: 0.5, approachBrake: 60, /** Dröhnen: Puls alle humEvery s */ humEvery: 1.2,
+      /**
+       * Anflug: Zielpunkt auf der Bahn approachLead rad voraus (links herum), Kreisbahn ab radius[1] + approachReach m, Tempo
+       * mindestens approachMinFrac × approachSpeed; Kurvenrate × approachTurnMul. Luke: erster Ausstieg hatchFirstGap s nach dem
+       * Öffnen, voller Pool ⇒ neuer Versuch nach hatchRetry s. Teppich-Warnung fällt in ein Fenster von carpetWarnWindow s.
+       */
+      approachLead: 0.5, approachReach: 4, approachMinFrac: 0.25, approachTurnMul: 2, hatchFirstGap: 0.3, hatchRetry: 1, carpetWarnWindow: 0.3,
       hp: 1, hitRadius: 3, loot: 0,
     },
     bomb: {
