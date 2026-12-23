@@ -246,12 +246,9 @@ let stormMat: { material: THREE.MeshStandardNodeMaterial; storm: { value: THREE.
  * addiert. Runde 9: einmal gebaut (der Sturmträger nutzt das Material ohne Sturm-Glanz – auf der großen Fläche wäre er zu stark). */
 function foeStormMaterial() {
   if (stormMat) return stormMat;
-  const base = foeMaterial();
-  const material = base.clone();
-  const storm = uniform(new THREE.Color(0, 0, 0));
-  const ndv = normalView.dot(positionViewDirection).abs();
-  material.emissiveNode = (base.emissiveNode as ReturnType<typeof float>).add(storm.mul(pow(float(1).sub(ndv), 2).mul(1.4).add(0.6)));
-  stormMat = { material, storm };
+  // Runde 14: der Sturm-Glanz ist Teil des gemeinsamen Atlas-Shaders (Uniform), hier nur ein eigenes Material mit eigener Uniform
+  const material = atlasMaterial({ rim: FOE.rim, rimPow: 4, rimK: 0.7, lift: 1.0, metal: 0.2, own: 'sturm' });
+  stormMat = { material, storm: { value: (material.userData.atlas as { storm: THREE.Color }).storm } };
   return stormMat;
 }
 

@@ -107,16 +107,20 @@ export function createSky(scene: THREE.Scene, shadowMapSize = 2048) {
     scene.add(holder);
     far.push(holder);
   }
-  let farBuilt = false;
-  const buildFar = () => {
-    if (farBuilt) return;
-    farBuilt = true;
-    farSpec.forEach((f, i) => {
-      const isl = createIsland(f.seed, f.rad, { depth: f.depth });
-      isl.group.traverse((o) => { o.castShadow = false; });
-      far[i].add(isl.group);
-    });
+  const FAR_RISE = TUNING.render.farRise;
+  // Runde 14: einzeln nachbauen (je Bild eine Insel), dann kurz aus der Tiefe aufsteigen lassen statt aufzuploppen
+  let farNext = 0, skyT = 0;
+  const buildOne = (rise: boolean) => {
+    const i = farNext++, f = farSpec[i];
+    const isl = createIsland(f.seed, f.rad, { depth: f.depth });
+    isl.group.traverse((o) => { o.castShadow = false; });
+    far[i].add(isl.group);
+    if (rise) { far[i].userData.riseT0 = skyT; isl.group.position.y = -FAR_RISE.drop; isl.group.scale.setScalar(FAR_RISE.scale0); }
   };
+  /** alle fernen Inseln sofort (Debug/Aufnahmen) */
+  const buildFar = () => { while (farNext < farSpec.length) buildOne(false); };
+  /** nächste ferne Insel bauen (nach dem ersten Bild, eine je Bild); false = alle gebaut */
+  const buildFarNext = () => { if (farNext >= farSpec.length) return false; buildOne(true); return true; };
 
   const farBase = far.map((g) => ({ x: g.position.x, z: g.position.z }));
   const V = TUNING.travel.visual;
@@ -216,11 +220,13 @@ export function createSky(scene: THREE.Scene, shadowMapSize = 2048) {
     puffAt: (i: number) => (i < k ? { x: pp[i * 3], y: pp[i * 3 + 1], z: pp[i * 3 + 2], s: ps[i], rot: clouds.rotation.y } : null),
     /** ferne Inseln bauen (einmal; main ruft es nach dem ersten Bild) */
     buildFar,
+    buildFarNext,
     /** Debug/Aufnahmen: Lage und Radius der fernen Inseln */
     farIslands: () => far.map((g) => ({ x: g.position.x, y: g.position.y, z: g.position.z, r: (g.userData.radius as number | undefined) ?? 0 })),
     /** M5 4.3: Verschiebung der vorbeiziehenden Welt (m, Weltachsen); 0,0 = Lage wie bisher */
     setTravelOffset(x: number, z: number) { ox = x; oz = z; },
     update(t: number) {
+      skyT = t;
       const rot = t * 0.002;
       const moved = ox !== 0 || oz !== 0;
       // nur umschreiben, wenn sich die Verschiebung geändert hat (in Ruhe und an einem Wegpunkt: nichts zu tun)
@@ -230,6 +236,14 @@ export function createSky(scene: THREE.Scene, shadowMapSize = 2048) {
         const g = far[i];
         const b = g.userData.bob;
         g.position.y = b.baseY + Math.sin(t * 0.25 + b.phase) * b.amp;
+        const r0 = g.userData.riseT0 as number | undefined;
+        if (r0 !== undefined) {
+          const q = Math.min(1, Math.max(0, (t - r0) / FAR_RISE.time)), e = 1 - (1 - q) * (1 - q) * (1 - q);
+          const c = g.children[0];
+          c.position.y = -FAR_RISE.drop * (1 - e);
+          c.scale.setScalar(FAR_RISE.scale0 + (1 - FAR_RISE.scale0) * e);
+          if (q >= 1) g.userData.riseT0 = undefined;
+        }
         if (changed) {
           const fx = moved ? wrap(farBase[i].x + ox) : farBase[i].x, fz = moved ? wrap(farBase[i].z + oz) : farBase[i].z;
           g.position.x = fx; g.position.z = fz;

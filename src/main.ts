@@ -91,6 +91,8 @@ async function boot() {
   /** M8 Runde 11: Start-Etappen (ms seit artT0) – artInfo().boot */
   const bootMarks: Record<string, number> = {};
   const mark = (n: string) => { bootMarks[n] = Math.round(performance.now() - artT0); };
+  /** Runde 14: Abstand Seitenaufruf → Start von boot() (Laden und Auswerten des Hauptpakets) */
+  bootMarks.seite = Math.round(artT0);
   // M8 Runde 10: Stil aus ?art=…, sonst aus der Einstellung „Grafikstil“ (vor dem Laden der Einstellungen gelesen)
   const artPick = peekArtStyle((() => { try { return window.localStorage; } catch { return null; } })(), location.search, testMode);
   const artLoad = artPick.style === 'neu' ? import('./art/install').then(async (m) => { await m.prebakeArt(); return m; }) : null;
@@ -131,6 +133,26 @@ async function boot() {
   document.getElementById('app')!.appendChild(renderer.domElement);
   await renderer.init();
   mark('renderer');
+  // M8 Runde 14 (Startzeit): ?probe misst Knotenbau und Shader-Übersetzung je Material (Debug probe())
+  const PROBE: Record<string, { n: number; ms: number }> = {};
+  const PROBE_T: number[] = [];
+  if (params.has('probe')) {
+    const add = (k: string, ms: number) => { const e = (PROBE[k] ??= { n: 0, ms: 0 }); e.n++; e.ms += ms; };
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const keyOf = (ro: any) => `${ro.material.name || ro.material.type + (params.has('probe2') ? '<' + (ro.object.name || '') + '/' + (ro.object.parent?.name || ro.object.parent?.type || '?') + '/' + (ro.object.parent?.parent?.name || ro.object.parent?.parent?.type || '') + ' ' + ro.geometry.type + ' ' + (ro.material.color ? '#' + ro.material.color.getHexString() : '') + (ro.material.transparent ? ' T' : '') + (ro.material.side === 2 ? ' DS' : '') : '')}|${ro.object.isInstancedMesh ? 'inst' : ro.object.isSprite ? 'sprite' : 'mesh'}|${ro.camera.isOrthographicCamera ? 'schatten' : 'bild'}`;
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const r = renderer as any, nodes = r._nodes, be = r.backend;
+    const gf = nodes.getForRender.bind(nodes);
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    nodes.getForRender = (ro: any) => { const t = performance.now(); const x = gf(ro); const dt = performance.now() - t; if (dt > 0.5) add('knoten ' + keyOf(ro), dt); return x; };
+    const rd = r.render.bind(r);
+    let nr = 0;
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    r.render = (...a: any[]) => { const t = performance.now(); const x = rd(...a); if (PROBE_T.length < 400) PROBE_T.push(Math.round(t), Math.round(performance.now() - t)); if (nr < 4) add(`render #${nr++}`, performance.now() - t); return x; };
+    const cp = be.createRenderPipeline.bind(be);
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    be.createRenderPipeline = (ro: any, pr: any) => { const t = performance.now(); const x = cp(ro, pr); add('pipeline ' + keyOf(ro), performance.now() - t); return x; };
+  }
   const backendName = (renderer.backend as { isWebGPUBackend?: boolean }).isWebGPUBackend ? 'WebGPU' : 'WebGL2';
 
   // ---------- M6 Stufe 1: Einstellungen (getrennt vom Spielstand, docs/specs/M6-klang-einstellungen.md 11.2) ----------
@@ -151,7 +173,7 @@ async function boot() {
   const camera = new THREE.PerspectiveCamera(settings.s.camera.fovFoot, innerWidth / innerHeight, 0.1, 4000);
   const sky = createSky(scene, shadowApplied || (touchDevice ? TUNING.render.shadowMapSizeTouch : TUNING.render.shadowMapSize));
   sky.sun.castShadow = shadowApplied > 0;
-  if (art) { art.tuneArtScene(scene, sky.sun); sky.rebase(); }
+  if (art) { art.tuneArtScene(scene, sky.sun); art.shareShadowNodes(renderer); sky.rebase(); }
 
   // Physik
   const world = new RAPIER.World({ x: 0, y: TUNING.physics.gravity, z: 0 });
@@ -2133,7 +2155,7 @@ async function boot() {
   let travelOx = 0, travelOz = 0;
   const carry = new THREE.Vector3();
   let anchorsDirty = false;
-  let mapUiTimer = 0, mapFrame = 0, renderCount = 0;
+  let mapUiTimer = 0, mapFrame = 0, renderCount = 0, farPending = true, revealT = 0;
   const onHomeNow = () => mode !== 'glider' && !player.dead && onHomeIsland(player.position.x, player.position.z, island.edge);
   const blockReason = () => departBlock({ phase: sim.mission.phase, onHome: onHomeNow(), trip: !!voyage.trip });
   let driveHintShown = false;
@@ -3505,7 +3527,13 @@ async function boot() {
     if (draw && mapFrame === 0) {
       renderer.render(scene, camera); renderCount++;
       // M8 Runde 11 (Startzeit): ferne Inseln erst nach dem ersten Bild bauen (Bild steht früher)
-      if (renderCount === 1) { mark('erstesBild'); setTimeout(() => sky.buildFar(), 0); }
+      if (renderCount === 1) mark('erstesBild');
+    }
+    // Runde 14: nach dem ersten Bild je Schritt eine Gruppe einblenden, danach je Schritt eine ferne Insel (statt aller auf einmal);
+    // Übergänge laufen in Spielzeit (auch bei advance ohne Zeichnen)
+    if (renderCount >= 1) {
+      if (reveal?.busy) { revealT += dt; reveal.step(revealT); if (!reveal.busy) mark('eingeblendet'); }
+      else if (farPending && renderCount >= 2) { const t = performance.now(); farPending = sky.buildFarNext(); bootMarks.fernMs = (bootMarks.fernMs ?? 0) + Math.round(performance.now() - t); if (!farPending) mark('fern'); }
     }
     input.endFrame();
     for (const c of releaseNext.splice(0)) input.simulate(c, false);
@@ -4130,6 +4158,10 @@ async function boot() {
     void loadDiag(diagOpts).then((rt) => { bindDiag(rt); rt.start(); });
   }
 
+  // Runde 14: Texturen/Wolken-Atlas backten parallel zum Weltbau – vor dem ersten Bild müssen sie da sein
+  if (art) { await art.artBakeDone(); mark('texturen'); }
+  // Runde 14: Wolken, Gras und Trümmer erst nach dem ersten Bild zeigen (je Bild eine Gruppe, weich) – ?reveal=0 schaltet ab
+  const reveal = art && params.get('reveal') !== '0' ? art.createReveal(scene) : null;
   renderer.setAnimationLoop(frame);
 
   addEventListener('resize', () => {
@@ -4536,6 +4568,8 @@ async function boot() {
     artInfo: () => ({ art: art ? 'neu' : 'alt', boot: { ...bootMarks }, styleSource: artPick.source, styleFallback: settings.s.graphics.styleFallback, ...(art ? art.artInfo() : {}), worldMs: Math.round(worldMs) }),
     /** M8: Dreiecke je Material/Name der sichtbaren Meshes im Blickfeld (Schatten-Werfer extra), größte zuerst */
     farIslands: () => { sky.buildFar(); return sky.farIslands(); },
+    /** Runde 14: alles Nachgeladene sofort zeigen (Aufnahmen): eingeblendete Gruppen, ferne Inseln */
+    revealAll: async () => { reveal?.finish(); sky.buildFar(); farPending = false; if (art) await art.artBakeFull(); return true; },
     /** M8 Runde 13 (Aufnahmen): Weltlage des Wolken-Puffs i (Umlauf der Wolkenschicht eingerechnet) */
     cloudPuff: (i: number) => { const p = sky.puffAt(i); if (!p) return null; const c = Math.cos(p.rot), s = Math.sin(p.rot); return { x: c * p.x + s * p.z, y: p.y, z: -s * p.x + c * p.z, s: p.s }; },
     cloudTint: (color: string, k: number) => { sky.setCloudTint(color, k); return true; },
@@ -4569,6 +4603,8 @@ async function boot() {
       });
       return [...m.entries()].sort().map(([k, n]) => `${k} ×${n}`);
     },
+    probeFrames: () => PROBE_T.slice(),
+    probe: () => Object.entries(PROBE).sort((a, b) => b[1].ms - a[1].ms).map(([k, v]) => `${Math.round(v.ms)} ms ×${v.n} ${k}`),
     renderInfo: () => { renderer.info.reset(); renderer.render(scene, camera); const r = renderer.info.render; return { calls: r.drawCalls, triangles: r.triangles, textures: renderer.info.memory.textures, geometries: renderer.info.memory.geometries, programs: (renderer.info.memory as { programs?: number }).programs ?? 0, pipelines: ((renderer as unknown as { _pipelines?: { caches?: Map<unknown, unknown> } })._pipelines?.caches?.size) ?? 0 }; },
     setStick: (x: number, y: number) => { input.stickOverride = { x, y }; },
     clearStick: () => { input.stickOverride = null; },

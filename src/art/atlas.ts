@@ -1,5 +1,5 @@
 import * as THREE from 'three/webgpu';
-import { attribute, color, dFdx, dFdy, float, floor, fract, mix, normalMap, normalView, normalWorld, positionViewDirection, positionWorld, pow, sin, smoothstep, step, texture, uv, vec2, vec3, vertexColor } from 'three/tsl';
+import { attribute, dFdx, dFdy, float, floor, fract, mix, normalMap, normalView, normalWorld, positionViewDirection, positionWorld, pow, sin, smoothstep, step, texture, uniform, uv, vec2, vec3, vertexColor } from 'three/tsl';
 import { ART } from './config';
 import { tex, type TexKey } from './textures';
 import type { MatKey } from './kit';
@@ -69,16 +69,20 @@ function buildAtlas() {
 
 const mats = new Map<string, THREE.MeshStandardNodeMaterial>();
 
+/** Werte je Atlas-Material (Randglanz, Fülllicht, Metall, Sturm-Glanz); der Shader liest sie je Objekt aus `material.userData.atlas` */
+export interface AtlasParams { rim: THREE.Color; rimPow: number; rimK: number; lift: number; metal: number; storm: THREE.Color }
+type AtlasGraph = Pick<THREE.MeshStandardNodeMaterial, 'colorNode' | 'normalNode' | 'roughnessNode' | 'metalnessNode' | 'aoNode' | 'emissiveNode'>;
+let graph: AtlasGraph | null = null;
+
 /**
- * Das eine Material aller Bauwerke (Stufen, Sockel, Gerüst, Steg, Herz-Fassung, Figur). `rim` (Runde 5): kalter Randglanz für die
- * Gegner (Silhouette auf große Distanz), `side` für doppelseitige Tuchflächen.
+ * Runde 14 (Startzeit): EIN Knotengraph für alle Atlas-Materialien. Die Unterschiede (Randglanz der Figur/Gegner, Fülllicht,
+ * Metall, Sturm-Glanz) sind Uniforms, die je gezeichnetem Objekt aus `material.userData.atlas` gelesen werden. Gleiche Knoten ⇒
+ * gleicher Cache-Schlüssel: three.js baut den Shader nur einmal (je Seite/Instanzierung) statt je Variante, und alle Varianten
+ * teilen sich Programm und Pipeline.
  */
-export function atlasMaterial(o: { rim?: string; side?: THREE.Side; rimPow?: number; rimK?: number; lift?: number; metal?: number } = {}): THREE.MeshStandardNodeMaterial {
-  const key = `${o.rim ?? ''}:${o.side ?? 0}:${o.rimPow ?? 5}:${o.rimK ?? 0.6}:${o.lift ?? 0}:${o.metal ?? 0.55}`;
-  const have = mats.get(key);
-  if (have) return have;
+function atlasGraph(): AtlasGraph {
+  if (graph) return graph;
   atlas ??= buildAtlas();
-  const m = new THREE.MeshStandardNodeMaterial({ vertexColors: true, roughness: 1, metalness: 1, side: o.side ?? THREE.FrontSide });
   const cell = attribute('cell', 'float');
   const raw = uv();
   const scale = vec2(1 / COLS, 1 / ROWS).mul(1 - 2 * INSET);
@@ -103,20 +107,53 @@ export function atlasMaterial(o: { rim?: string; side?: THREE.Side; rimPow?: num
   const moss = up.mul(smoothstep(float(0.35), float(0.65), patch).mul(0.8).add(smoothstep(float(0.5), float(0.28), lum).mul(0.6))).min(0.9).mul(isStone);
   const mossC = mix(vec3(0.22, 0.34, 0.1), vec3(0.38, 0.48, 0.16), patch);
   const base = mix(mix(alb.rgb, weathered, isWood), mossC, moss);
-  m.colorNode = mix(base, vec3(1, 1, 1), flat);
-  m.normalNode = normalMap(mix(texture(atlas.normal, auv).grad(gx, gy).rgb, vec3(0.5, 0.5, 1), flat));
-  m.roughnessNode = mix(mix(orm.g, float(1), moss), mix(float(0.35), float(0.62), plain), flat);
-  // ohne Umgebungsbild wirken volle Metalle im Schatten schwarz – Messing/Eisen bleiben halb matt
-  m.metalnessNode = orm.b.mul(float(1).sub(flat)).mul(o.metal ?? 0.55);
-  m.aoNode = mix(orm.r, float(1), flat);
+  const colorNode = mix(base, vec3(1, 1, 1), flat);
+  // Werte je Objekt (aus dem Material des gerade gezeichneten Objekts)
+  const P = (m: THREE.Material | null) => (m?.userData.atlas as AtlasParams | undefined) ?? NO_PARAMS;
+  const U = {
+    rim: uniform(new THREE.Color()).onObjectUpdate(({ material }) => P(material).rim),
+    rimPow: uniform(5).onObjectUpdate(({ material }) => P(material).rimPow),
+    rimK: uniform(0).onObjectUpdate(({ material }) => P(material).rimK),
+    lift: uniform(0).onObjectUpdate(({ material }) => P(material).lift),
+    metal: uniform(0.55).onObjectUpdate(({ material }) => P(material).metal),
+    storm: uniform(new THREE.Color()).onObjectUpdate(({ material }) => P(material).storm),
+  };
+  const ndv = float(1).sub(normalView.dot(positionViewDirection).abs());
   let em = vertexColor().rgb.mul(glow).mul(1.3);
-  if (o.rim) {
-    const ndv = normalView.dot(positionViewDirection).abs();
-    em = em.add(color(o.rim).mul(pow(float(1).sub(ndv), o.rimPow ?? 5).mul(o.rimK ?? 0.6)));
-  }
+  em = em.add(U.rim.mul(pow(ndv, U.rimPow).mul(U.rimK)));
   // Runde 7: Fülllicht (Eigenhelligkeit aus der Albedo) – Figur bleibt im Gegenlicht lesbar
-  if (o.lift) em = em.add(m.colorNode.mul(vertexColor().rgb).mul(o.lift));
-  m.emissiveNode = em;
+  em = em.add(colorNode.mul(vertexColor().rgb).mul(U.lift));
+  // M7 4.4 Sturm-Glanz der Gegner (sonst 0)
+  em = em.add(U.storm.mul(ndv.mul(ndv).mul(1.4).add(0.6)));
+  graph = {
+    colorNode,
+    normalNode: normalMap(mix(texture(atlas.normal, auv).grad(gx, gy).rgb, vec3(0.5, 0.5, 1), flat)),
+    roughnessNode: mix(mix(orm.g, float(1), moss), mix(float(0.35), float(0.62), plain), flat),
+    // ohne Umgebungsbild wirken volle Metalle im Schatten schwarz – Messing/Eisen bleiben halb matt
+    metalnessNode: orm.b.mul(float(1).sub(flat)).mul(U.metal),
+    aoNode: mix(orm.r, float(1), flat),
+    emissiveNode: em,
+  };
+  return graph;
+}
+const NO_PARAMS: AtlasParams = { rim: new THREE.Color(0, 0, 0), rimPow: 5, rimK: 0, lift: 0, metal: 0.55, storm: new THREE.Color(0, 0, 0) };
+
+/**
+ * Das eine Material aller Bauwerke (Stufen, Sockel, Gerüst, Steg, Herz-Fassung, Figur). `rim` (Runde 5): kalter Randglanz für die
+ * Gegner (Silhouette auf große Distanz), `side` für doppelseitige Tuchflächen. `own`: eigenes Material (z. B. eigener Sturm-Glanz).
+ */
+export function atlasMaterial(o: { rim?: string; side?: THREE.Side; rimPow?: number; rimK?: number; lift?: number; metal?: number; own?: string } = {}): THREE.MeshStandardNodeMaterial {
+  const key = `${o.rim ?? ''}:${o.side ?? 0}:${o.rimPow ?? 5}:${o.rimK ?? 0.6}:${o.lift ?? 0}:${o.metal ?? 0.55}:${o.own ?? ''}`;
+  const have = mats.get(key);
+  if (have) return have;
+  const g = atlasGraph();
+  const m = new THREE.MeshStandardNodeMaterial({ vertexColors: true, roughness: 1, metalness: 1, side: o.side ?? THREE.FrontSide });
+  Object.assign(m, g);
+  const params: AtlasParams = {
+    rim: new THREE.Color(o.rim ?? '#000000'), rimPow: o.rimPow ?? 5, rimK: o.rim ? o.rimK ?? 0.6 : 0,
+    lift: o.lift ?? 0, metal: o.metal ?? 0.55, storm: new THREE.Color(0, 0, 0),
+  };
+  m.userData.atlas = params;
   m.name = 'art:atlas' + (o.rim ? ':rim' : '');
   mats.set(key, m);
   return m;

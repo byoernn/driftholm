@@ -76,9 +76,27 @@ function wrap(r: RawTex): TexSet {
   return { map: tex(r.alb, true), normal: tex(r.nrm, false), orm: tex(r.orm, false), size: r.size };
 }
 
-/** Textur holen (fehlt sie, wird sie jetzt im Hauptthread gebacken). */
+/**
+ * Runde 14 (Startzeit): Texturen, die noch im Worker gebacken werden, bekommen sofort einen leeren Platzhalter (gleiche Größe);
+ * die Welt wird parallel zum Backen gebaut, die Daten werden beim Eintreffen eingesetzt (vor dem ersten Bild, siehe bakeDone).
+ */
+const pending = new Set<TexKey>();
+function fill(set: TexSet, r: RawTex) {
+  for (const [t, d] of [[set.map, r.alb], [set.normal, r.nrm], [set.orm, r.orm]] as const) { t.image.data = d; t.needsUpdate = true; }
+}
+function land(r: RawTex) {
+  pending.delete(r.key);
+  const have = cache[r.key];
+  if (have) fill(have, r); else cache[r.key] = wrap(r);
+}
+
+/** Textur holen (fehlt sie, wird sie jetzt im Hauptthread gebacken; backt sie noch im Worker: Platzhalter, später gefüllt). */
 export function tex(key: TexKey): TexSet {
   let t = cache[key];
+  if (!t && pending.has(key)) {
+    const n = texSize(key) * texSize(key) * 4;
+    return (cache[key] = wrap({ key, size: texSize(key), alb: new Uint8Array(n), nrm: new Uint8Array(n), orm: new Uint8Array(n) }));
+  }
   if (!t) {
     const t0 = performance.now();
     t = cache[key] = wrap(bakeRaw(key, texSize(key)));
@@ -92,7 +110,31 @@ export function tex(key: TexKey): TexSet {
  * Alle Texturen in Workern backen (große zuerst, auf bis zu 4 Worker verteilt). Löst auf, sobald alle da sind;
  * bei Fehlern fällt `tex()` auf das Backen im Hauptthread zurück.
  */
+let doneP: Promise<void> = Promise.resolve();
+let fullP: Promise<void> = Promise.resolve();
+/** Runde 14: Zeit bis alle Texturen in voller Auflösung da sind (kalter Start; ms) */
+export let bakeFullMs = 0;
+/** alle Texturen in voller Auflösung eingesetzt (nach Vorschauen beim allerersten Start) */
+export const bakeFull = () => fullP;
+/** alle Backaufträge fertig (Texturen, Wolken-Atlas) – vor dem ersten Bild abwarten */
+export const bakeDone = () => doneP;
+/** Wolken-Atlas eingetroffen (Rückruf; cloudArt setzt die Daten ein) */
+export let onCloudRaw: ((d: Uint8Array) => void) | null = null;
+export const setOnCloudRaw = (f: ((d: Uint8Array) => void) | null) => { onCloudRaw = f; };
+export let cloudPending = false;
+
+/**
+ * Runde 14: löst auf, sobald der Weltbau beginnen kann (Cache gelesen, Geometrie-Cache geladen); das Backen in Workern läuft
+ * weiter (`bakeDone`).
+ */
 export async function prebakeTextures(): Promise<void> {
+  let ready!: () => void;
+  const readyP = new Promise<void>((r) => { ready = r; });
+  doneP = prebakeAll(ready).finally(() => ready());
+  return readyP;
+}
+
+async function prebakeAll(ready: () => void): Promise<void> {
   const t0 = performance.now();
   const db = await openDb();
   let keys = [...TEX_KEYS].sort((a, b) => texSize(b) - texSize(a));
@@ -106,52 +148,73 @@ export async function prebakeTextures(): Promise<void> {
   }
   // Runde 13: Geometrie-Cache (Bauwerke/Modelle) parallel in den Speicher holen
   const geoJob = geoCacheLoad(db, STORE);
+  // Runde 14: was jetzt noch fehlt, wird im Worker gebacken – der Weltbau darf schon beginnen (Platzhalter in tex())
+  if (typeof Worker !== 'undefined') for (const k of keys) pending.add(k);
+  cloudPending = typeof Worker !== 'undefined';
   // Wolken-Atlas parallel: aus dem Cache oder in einem eigenen Worker (nach dem Cache-Abgleich, der den Speicher ggf. leert)
   const cloudJob = (async () => {
     const ck = cloudVersion();
     if (db) {
       try {
         const r = await req(db.transaction(STORE, 'readonly').objectStore(STORE).get(ck) as IDBRequest<Uint8Array | undefined>);
-        if (r instanceof Uint8Array && r.length > 0) { cloudRaw = r; bakeEach.cloud = 0; return; }
+        if (r instanceof Uint8Array && r.length > 0) { cloudRaw = r; cloudPending = false; onCloudRaw?.(r); bakeEach.cloud = 0; return; }
       } catch { /* weiter ohne Cache */ }
     }
     if (typeof Worker === 'undefined') return;
+    await geoJob; ready();
     await new Promise<void>((resolve) => {
       try {
         const w = new Worker(new URL('./cloudWorker.ts', import.meta.url), { type: 'module' });
         w.onmessage = (e: MessageEvent<{ data: Uint8Array; ms: number }>) => {
-          cloudRaw = e.data.data; bakeEach.cloud = Math.round(e.data.ms);
+          cloudRaw = e.data.data; cloudPending = false; onCloudRaw?.(cloudRaw); bakeEach.cloud = Math.round(e.data.ms);
           if (db) { try { db.transaction(STORE, 'readwrite').objectStore(STORE).put(cloudRaw, ck); } catch { /* optional */ } }
           w.terminate(); resolve();
         };
-        w.onerror = () => { w.terminate(); resolve(); };
+        w.onerror = () => { w.terminate(); cloudPending = false; resolve(); };
         w.postMessage(0);
-      } catch { resolve(); }
+      } catch { cloudPending = false; resolve(); }
     });
   })();
-  if (!keys.length) { await cloudJob; await geoJob; bakeMode = 'cache'; bakeMs = performance.now() - t0; return; }
-  if (typeof Worker === 'undefined') return;
+  if (!keys.length) { await geoJob; ready(); await cloudJob; bakeMode = 'cache'; bakeMs = performance.now() - t0; return; }
+  if (typeof Worker === 'undefined') { await geoJob; return; }
+  await geoJob; ready();
   const n = Math.max(1, Math.min(4, (navigator.hardwareConcurrency || 2) - 1, keys.length));
   const lanes: TexKey[][] = Array.from({ length: n }, () => []);
   keys.forEach((k, i) => lanes[i % n].push(k));
+  // Runde 14: erst Vorschauen (¼ Kantenlänge, hochgerechnet) – sie reichen für das erste Bild –, dann volle Auflösung im
+  // Hintergrund (eingesetzt, sobald da; nur sie kommen in den Cache)
+  let previewsLeft = keys.length, fullLeft = keys.length;
+  let previewsDone!: () => void, fullDone!: () => void;
+  const previewP = new Promise<void>((r) => { previewsDone = r; });
+  fullP = new Promise<void>((r) => { fullDone = r; });
+  const fullHave = new Set<TexKey>();
+  const fallback = () => { for (const k of keys) if (!fullHave.has(k)) { fullHave.add(k); land(bakeRaw(k, texSize(k))); } previewsDone(); fullDone(); };
   try {
-    await Promise.all(lanes.map((lane) => new Promise<void>((resolve, reject) => {
+    for (const lane of lanes) {
       const w = new Worker(new URL('./bakeWorker.ts', import.meta.url), { type: 'module' });
-      let left = lane.length;
-      w.onmessage = (e: MessageEvent<RawTex & { ms: number }>) => {
+      w.onmessage = (e: MessageEvent<RawTex & { ms: number; stage: 'preview' | 'full' }>) => {
         const r = e.data;
+        if (r.stage === 'preview') {
+          if (!fullHave.has(r.key)) land(r);
+          if (--previewsLeft === 0) previewsDone();
+          return;
+        }
         if (db) cachePut(db, { key: r.key, size: r.size, alb: r.alb, nrm: r.nrm, orm: r.orm });
-        cache[r.key] = wrap(r);
+        fullHave.add(r.key);
+        land(r);
         bakeEach[r.key] = Math.round(r.ms);
-        if (--left === 0) { w.terminate(); resolve(); }
+        if (--fullLeft === 0) { bakeFullMs = performance.now() - t0; fullDone(); }
+        if (fullHave.size === keys.length || lane.every((k) => fullHave.has(k))) w.terminate();
       };
-      w.onerror = (e) => { w.terminate(); reject(e); };
-      w.postMessage(lane.map((key) => ({ key, size: texSize(key) })));
-    })));
+      w.onerror = (e) => { w.terminate(); console.warn('M8: Texturen im Worker nicht gebacken, Rückfall auf Hauptthread', e); fallback(); };
+      w.postMessage({ jobs: lane.map((key) => ({ key, size: texSize(key) })), preview: ART.texPreview });
+    }
+    await previewP;
     await cloudJob; await geoJob;
     bakeMode = cacheHits ? 'cache+worker' : 'worker';
   } catch (e) {
     console.warn('M8: Texturen im Worker nicht gebacken, Rückfall auf Hauptthread', e);
+    fallback();
   }
   bakeMs = performance.now() - t0;
 }

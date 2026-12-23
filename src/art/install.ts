@@ -15,8 +15,9 @@ import { findMossRock, findRock } from './findArt';
 import { padArt, waterfallArt } from './padArt';
 import { ART_RUNTIME, ART_STATS } from './config';
 import { geoHits, geoMisses } from './geoCache';
+export { createReveal } from './reveal';
 import { isTouchDevice } from '../input/touch';
-import { bakeEach, bakeMode, bakeMs, cacheHits, prebakeTextures } from './textures';
+import { bakeDone, bakeFull, bakeFullMs, bakeEach, bakeMode, bakeMs, cacheHits, prebakeTextures } from './textures';
 
 /**
  * M8 `?art=neu`: neuen Stil einhängen (vor dem Bau der Welt aufrufen). Wird per dynamischem Import geladen,
@@ -71,7 +72,32 @@ export function tuneArtScene(scene: THREE.Scene, sun: THREE.DirectionalLight) {
   });
 }
 
-export const artInfo = () => ({ bakeMs: Math.round(bakeMs), bakeMode, cacheHits, geoCache: { hits: geoHits, misses: geoMisses }, bakeEach: { ...bakeEach }, tris: { ...ART_STATS }, homeGap: { ...GAP_CHECK }, hookMs: Object.fromEntries(Object.entries(HOOK_MS).map(([k, v]) => [k, `${Math.round(v)} ms × ${HOOK_N[k]}`])) });
+export const artInfo = () => ({ bakeMs: Math.round(bakeMs), bakeMode, cacheHits, bakeFullMs: Math.round(bakeFullMs), geoCache: { hits: geoHits, misses: geoMisses }, bakeEach: { ...bakeEach }, tris: { ...ART_STATS }, homeGap: { ...GAP_CHECK }, hookMs: Object.fromEntries(Object.entries(HOOK_MS).map(([k, v]) => [k, `${Math.round(v)} ms × ${HOOK_N[k]}`])) });
 
 /** Texturen vorab in Workern backen (parallel zum Start von Physik und Renderer) */
 export const prebakeArt = () => prebakeTextures();
+/** Runde 14: alle Backaufträge fertig (vor dem ersten Bild abwarten; der Weltbau lief parallel) */
+export const artBakeDone = () => bakeDone();
+/** Runde 14: alle Texturen in voller Auflösung (Aufnahmen/Tests) */
+export const artBakeFull = () => bakeFull();
+
+/**
+ * Runde 14 (Startzeit): Schattendurchgang – undurchsichtige Materialien brauchen dort keine Farbe. three.js übernimmt sonst für jedes
+ * Material mit `map`/`colorNode` dessen ganzen Farbgraphen (Atlas, Rauschen …) in den Schatten-Shader, nur um Alpha zu lesen: ein
+ * eigenes Schattenprogramm je Material. Ohne Alphatest/Transparenz/Maske teilen sie sich jetzt einen Tiefen-Shader (je Lageknoten).
+ */
+export function shareShadowNodes(renderer: unknown) {
+  type Nodes = { version: number; colorNode: unknown; depthNode: unknown; positionNode: unknown };
+  const r = renderer as { _getShadowNodes?: (m: THREE.Material) => Nodes };
+  const orig = r._getShadowNodes?.bind(r);
+  if (!orig) return;
+  const plain = new WeakMap<Nodes, Nodes>();
+  r._getShadowNodes = (m: THREE.Material) => {
+    const c = orig(m);
+    const n = m as THREE.Material & { castShadowNode?: unknown; maskNode?: unknown; maskShadowNode?: unknown; alphaMap?: unknown };
+    if (!c.colorNode || m.transparent || m.alphaTest > 0 || m.alphaHash || n.castShadowNode || n.maskNode || n.maskShadowNode || n.alphaMap) return c;
+    let p = plain.get(c);
+    if (!p) { p = { ...c, colorNode: null }; plain.set(c, p); }
+    return p;
+  };
+}
