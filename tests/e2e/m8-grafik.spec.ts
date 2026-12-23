@@ -56,9 +56,9 @@ async function prepare(page: Page) {
   // Schildkuppel aus (verdeckt sonst die Totale und die Gebäudegruppen)
   await call(page, 'togglePylon', 3).catch(() => null);
   await call(page, 'spawnEnemy', 'swarmer', { x: 11, y: 9, z: -30 });
-  await call(page, 'spawnEnemy', 'bomber', { x: 15, y: 12, z: -38 });
-  // Runde 5: Gegnergruppe auf Distanz (Kampfszene)
-  for (const [t, x, y, z, yaw] of [['swarmer', -22, 15, -44, 0.6], ['swarmer', -26, 17, -42, 0.9], ['swarmer', -19, 13.5, -47, 0.4], ['swarmer', -29, 14, -47, 0.8],
+  await call(page, 'spawnEnemy', 'bomber', { x: 15, y: 12, z: -38, yaw: 2.4 });
+  // Runde 5: Gegnergruppe auf Distanz (nur für die Kampfszene – Messwerte der Totale bleiben mit Runde 4 vergleichbar)
+  if (!ONLY || ONLY.includes('kampf')) for (const [t, x, y, z, yaw] of [['swarmer', -22, 15, -44, 0.6], ['swarmer', -26, 17, -42, 0.9], ['swarmer', -19, 13.5, -47, 0.4], ['swarmer', -29, 14, -47, 0.8],
     ['swarmer', -24, 19, -50, 0.7], ['bomber', -31, 15, -55, 0.5], ['bomber', -18, 17.5, -58, 0.7]] as const) {
     await call(page, 'spawnEnemy', t, { x, y, z, yaw });
   }
@@ -99,6 +99,18 @@ async function shoot(page: Page, backend: string, device: string) {
       await adv(page, 3);
       await page.locator('canvas').first().screenshot({ path: `${DIR}/${ART}-${backend}-${device}-${nm}.jpg`, quality: 82, type: 'jpeg' });
     }
+    // Laufen und Triebwerk in der Spielkamera (Posen)
+    await call(page, 'photoCam');
+    await call(page, 'setCameraYaw', 0.9);
+    await press(page, 'KeyW'); await adv(page, 34);
+    await page.locator('canvas').first().screenshot({ path: `${DIR}/${ART}-${backend}-${device}-figurlauf.jpg`, quality: 82, type: 'jpeg' });
+    await press(page, 'Space'); await adv(page, 50);
+    await page.locator('canvas').first().screenshot({ path: `${DIR}/${ART}-${backend}-${device}-figurjet.jpg`, quality: 82, type: 'jpeg' });
+    await release(page, 'Space'); await release(page, 'KeyW'); await adv(page, 90);
+    // Herz bei wenig Leben (Signalfarbe)
+    await call(page, 'setHeartHp', 120);
+    await call(page, 'photoCam', ...SCENES.herzstein); await adv(page, 3);
+    await page.locator('canvas').first().screenshot({ path: `${DIR}/${ART}-${backend}-${device}-herzschwach.jpg`, quality: 82, type: 'jpeg' });
   }
   if (ONLY?.includes('geist')) {
     // Bauansicht mit Geister-Vorschau (Windrad aus dem Gürtel)

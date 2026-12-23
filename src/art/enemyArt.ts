@@ -114,11 +114,11 @@ function swarmerBody() {
   spindle(k, [[0, -1.25], [0.13, -1.0], [0.26, -0.35], [0.28, 0.25], [0.18, 0.85], [0, 1.25]], { sides: 5, squash: 0.62 });
   rib(k, 0.15, 0.27, { sides: 5, squash: 0.62, w: 0.1, t: 0.04 });
   for (const s of [-1, 1]) {
-    blade(k, [[0.35, 0, s * 0.12], [0.05, 0.06, s * 0.75], [-0.45, 0.1, s * 1.3], [-1.15, 0.02, s * 1.62], [-1.75, -0.12, s * 1.48]], [0.36, 0.34, 0.27, 0.15, 0.02], { flat: 0.2 });
+    blade(k, [[0.35, 0, s * 0.12], [0.05, 0.06, s * 0.75], [-0.45, 0.16, s * 1.3], [-1.15, 0.34, s * 1.62], [-1.75, 0.62, s * 1.48]], [0.36, 0.34, 0.27, 0.15, 0.02], { flat: 0.2 });
     // Segelhaut zwischen Klinge und Rumpf (füllt die Sichel zur Halbmond-Fläche)
-    membrane(k, [[0.0, 0.02, s * 0.25], [-0.45, 0.06, s * 1.2], [-1.15, 0.0, s * 1.5], [-1.6, -0.08, s * 1.3], [-1.2, -0.02, s * 0.15]]);
+    membrane(k, [[0.0, 0.02, s * 0.25], [-0.45, 0.12, s * 1.2], [-1.15, 0.3, s * 1.5], [-1.6, 0.52, s * 1.32], [-1.2, 0.05, s * 0.15]]);
     // Rückenflosse je Seite (Zacken über der Klinge)
-    spike(k, [-0.45, 0.08, s * 1.28], [-0.95, 0.42, s * 1.45], 0.08, { sides: 3, tint: FOE.slateLight });
+    spike(k, [-0.45, 0.14, s * 1.28], [-0.95, 0.62, s * 1.45], 0.08, { sides: 3, tint: FOE.slateLight });
   }
   spike(k, [0.1, 0.12, 0], [-0.75, 0.62, 0], 0.13, { sides: 3 });
   spike(k, [-1.0, 0, 0], [-1.85, -0.02, 0], 0.1, { sides: 4 });
@@ -128,12 +128,12 @@ function swarmerBody() {
 }
 function swarmerGlow() {
   const g = new GlowParts();
-  g.eye([1.04, 0.03, 0], 0.2, FOE.white, [1.3, 0.75, 1]);
+  g.eye([1.04, 0.03, 0], 0.24, FOE.white, [1.3, 0.75, 1]);
   for (const s of [-1, 1]) {
     // Leuchtnaht entlang der Klingenvorderkante
-    g.seam([0.2, 0.06, s * 0.5], [-0.45, 0.13, s * 1.33], 0.045);
-    g.seam([-0.45, 0.13, s * 1.33], [-1.15, 0.05, s * 1.66], 0.04);
-    g.seam([-1.15, 0.05, s * 1.66], [-1.72, -0.08, s * 1.5], 0.03);
+    g.seam([0.2, 0.06, s * 0.5], [-0.45, 0.19, s * 1.33], 0.06);
+    g.seam([-0.45, 0.19, s * 1.33], [-1.15, 0.37, s * 1.66], 0.055);
+    g.seam([-1.15, 0.37, s * 1.66], [-1.72, 0.64, s * 1.52], 0.04);
   }
   g.eye([-1.9, -0.02, 0], 0.11);
   return g.finish('feind:schwärmer-glimmen');
@@ -175,17 +175,17 @@ function bomberBody() {
 function bomberGlow() {
   const g = new GlowParts();
   // Schacht (türkis, wie die Bomben), Auge und Rückennähte (violett), Glut im Schubkragen
-  g.box([0.3, -1.08, 0], [2.0, 0.07, 0.85], FOE.turquoise);
-  g.eye([3.92, 0.05, 0], 0.24, FOE.violet, [1.2, 0.7, 1]);
+  g.box([0.3, -1.1, 0], [2.1, 0.1, 0.95], FOE.turquoise);
+  g.eye([3.9, 0.05, 0], 0.36, FOE.violet, [1.2, 0.75, 1.1]);
   for (const s of [-1, 1]) {
-    g.seam([2.2, 0.55, s * 0.92], [-3.0, 0.62, s * 1.18], 0.04, FOE.violet);
-    g.seam([0.3, 0.35, s * 3.6], [-1.2, 0.2, s * 3.75], 0.035, FOE.violet);
+    g.seam([2.2, 0.6, s * 0.95], [-3.0, 0.68, s * 1.22], 0.08, FOE.violet);
+    g.seam([0.4, 0.4, s * 3.62], [-1.3, 0.2, s * 3.78], 0.07, FOE.violet);
   }
   g.ring([-3.75, 0, 0], 0.66, 0.12, FOE.violet);
   // Kiemen: drei schräge Leuchtschlitze je Flanke
   for (const s of [-1, 1]) for (let i = 0; i < 3; i++) {
     const x = 1.6 - i * 0.55;
-    g.seam([x, 0.25, s * 1.04], [x - 0.35, -0.3, s * 1.0], 0.06, FOE.violet);
+    g.seam([x, 0.3, s * 1.06], [x - 0.4, -0.35, s * 1.02], 0.09, FOE.violet);
   }
   return g.finish('feind:bomber-glimmen');
 }
