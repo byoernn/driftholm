@@ -1,7 +1,7 @@
 import * as THREE from 'three/webgpu';
 import { Kit, bevelCyl, chamferBox, lathe, rodBetween, taperTube, type MatKey, type PartOpts } from './kit';
 import { atlasMaterial, toAtlas } from './atlas';
-import { ART, ART_STATS, tris } from './config';
+import { ART, ART_RUNTIME, ART_STATS, tris } from './config';
 
 /**
  * M8 Runde 5 – Spielfigur „Bastler“: erwachsene Handwerkerin/Handwerker in Arbeitskleidung. Lederschürze über dem Hemd,
@@ -16,6 +16,9 @@ const C = {
   skin: '#d6a07c', hair: '#4a3020', scarf: '#c0503a', lens: '#20303a', brass: '#ffe2b0', iron: '#c8ccd4', wood: '#c89a6a',
 };
 const F = () => ART.figure;
+/** Touch-Sparstufe: weniger Segmente an Drehkörpern und Kugeln */
+const LO = () => ART_RUNTIME.touch;
+const sg = (n: number) => (LO() ? Math.max(4, Math.round(n * 0.7)) : n);
 
 function part(k: Kit, geo: THREE.BufferGeometry, mat: MatKey, o: PartOpts) { k.add(geo, mat, { wear: 0.3, ...o }); }
 
@@ -23,10 +26,10 @@ function part(k: Kit, geo: THREE.BufferGeometry, mat: MatKey, o: PartOpts) { k.a
 function bodyGeo() {
   const k = new Kit(5);
   // Becken (Hose) und Rumpf (Hemd) als Drehkörper, vorn-hinten abgeflacht
-  part(k, lathe([[0, 0.78], [0.2, 0.8], [0.235, 0.9], [0.22, 0.99], [0, 1.0]], 8), 'canvas', { scale: [1, 1, 0.78], tint: C.trousers, uv: 'cyl', grain: 1 });
-  part(k, lathe([[0, 0.96], [0.215, 0.98], [0.235, 1.12], [0.265, 1.3], [0.255, 1.4], [0.17, 1.47], [0.07, 1.5], [0, 1.5]], 8), 'canvas', { scale: [1, 1, 0.74], tint: C.shirt, uv: 'cyl', grain: 1 });
+  part(k, lathe([[0, 0.78], [0.2, 0.8], [0.235, 0.9], [0.22, 0.99], [0, 1.0]], sg(8)), 'canvas', { scale: [1, 1, 0.78], tint: C.trousers, uv: 'cyl', grain: 1 });
+  part(k, lathe([[0, 0.96], [0.215, 0.98], [0.235, 1.12], [0.265, 1.3], [0.255, 1.4], [0.17, 1.47], [0.07, 1.5], [0, 1.5]], sg(8)), 'canvas', { scale: [1, 1, 0.74], tint: C.shirt, uv: 'cyl', grain: 1 });
   // Gurt mit Schnalle
-  part(k, lathe([[0.232, 0.94], [0.255, 0.94], [0.255, 1.02], [0.232, 1.02]], 10), 'canvas', { scale: [1, 1, 0.8], tint: C.leatherDark, uv: 'cyl' });
+  part(k, lathe([[0.232, 0.94], [0.255, 0.94], [0.255, 1.02], [0.232, 1.02]], sg(10)), 'canvas', { scale: [1, 1, 0.8], tint: C.leatherDark, uv: 'cyl' });
   part(k, chamferBox(0.09, 0.07, 0.03, 0.01), 'brass', { pos: [0, 0.98, -0.205], tint: C.brass });
   // Werkzeug am Gurt: Taschen links/rechts, Hammer links, Schlüssel rechts
   for (const s of [-1, 1]) part(k, chamferBox(0.12, 0.14, 0.08, 0.02), 'canvas', { pos: [s * 0.22, 0.92, -0.06], rot: [0, s * 0.3, 0], tint: C.leather });
@@ -51,34 +54,34 @@ function bodyGeo() {
   }
   // Hals, Kopf (leicht oval), Nase, Ohren
   part(k, bevelCyl(0.065, 0.12, 0.01, 7), 'plain', { pos: [0, 1.53, 0], tint: C.skin });
-  part(k, new THREE.SphereGeometry(1, 9, 7), 'plain', { pos: [0, 1.665, -0.01], scale: [0.1, 0.125, 0.11], tint: C.skin });
+  part(k, new THREE.SphereGeometry(1, sg(9), sg(7)), 'plain', { pos: [0, 1.665, -0.01], scale: [0.1, 0.125, 0.11], tint: C.skin });
   part(k, new THREE.ConeGeometry(0.022, 0.06, 4), 'plain', { pos: [0, 1.65, -0.125], rot: [-Math.PI / 2, 0, 0], tint: C.skin });
   for (const s of [-1, 1]) {
-    part(k, new THREE.SphereGeometry(1, 4, 3), 'plain', { pos: [s * 0.1, 1.655, 0.0], scale: [0.015, 0.03, 0.022], tint: C.skin });
+    part(k, new THREE.SphereGeometry(1, sg(4), sg(3)), 'plain', { pos: [s * 0.1, 1.655, 0.0], scale: [0.015, 0.03, 0.022], tint: C.skin });
     // Augen und Brauen (freundlich: Brauen leicht gehoben)
-    part(k, new THREE.SphereGeometry(1, 5, 4), 'plain', { pos: [s * 0.036, 1.68, -0.113], scale: [0.013, 0.016, 0.012], tint: '#2a1e18' });
+    part(k, new THREE.SphereGeometry(1, sg(5), sg(4)), 'plain', { pos: [s * 0.036, 1.68, -0.113], scale: [0.013, 0.016, 0.012], tint: '#2a1e18' });
     part(k, chamferBox(0.04, 0.009, 0.012, 0.003), 'canvas', { pos: [s * 0.037, 1.705, -0.112], rot: [0, 0, s * -0.18], tint: C.hair });
   }
   part(k, chamferBox(0.045, 0.008, 0.01, 0.003), 'plain', { pos: [0, 1.618, -0.111], tint: '#9a5a4a' });
   // Haar im Nacken, Lederkappe mit Schirmrand, Brille auf der Stirn (Riemen rundum)
-  part(k, new THREE.SphereGeometry(1, 8, 4, 0, Math.PI * 2, Math.PI * 0.35, Math.PI * 0.4), 'canvas', { pos: [0, 1.66, 0.015], scale: [0.107, 0.12, 0.112], tint: C.hair });
-  part(k, new THREE.SphereGeometry(1, 9, 4, 0, Math.PI * 2, 0, Math.PI * 0.5), 'canvas', { pos: [0, 1.7, 0.0], scale: [0.115, 0.1, 0.122], tint: C.leather });
-  part(k, lathe([[0.112, 1.695], [0.13, 1.695], [0.13, 1.71], [0.112, 1.715]], 10), 'canvas', { scale: [1, 1, 1.06], tint: C.leatherDark });
-  part(k, lathe([[0.118, 1.725], [0.126, 1.725], [0.126, 1.75], [0.118, 1.75]], 10), 'canvas', { scale: [1, 1, 1.06], tint: '#3a2a20' });
+  part(k, new THREE.SphereGeometry(1, sg(8), sg(4), 0, Math.PI * 2, Math.PI * 0.35, Math.PI * 0.4), 'canvas', { pos: [0, 1.66, 0.015], scale: [0.107, 0.12, 0.112], tint: C.hair });
+  part(k, new THREE.SphereGeometry(1, sg(9), sg(4), 0, Math.PI * 2, 0, Math.PI * 0.5), 'canvas', { pos: [0, 1.7, 0.0], scale: [0.115, 0.1, 0.122], tint: C.leather });
+  part(k, lathe([[0.112, 1.695], [0.13, 1.695], [0.13, 1.71], [0.112, 1.715]], sg(10)), 'canvas', { scale: [1, 1, 1.06], tint: C.leatherDark });
+  part(k, lathe([[0.118, 1.725], [0.126, 1.725], [0.126, 1.75], [0.118, 1.75]], sg(10)), 'canvas', { scale: [1, 1, 1.06], tint: '#3a2a20' });
   for (const s of [-1, 1]) {
     part(k, new THREE.TorusGeometry(0.036, 0.012, 4, 8), 'brass', { pos: [s * 0.045, 1.745, -0.122], rot: [-0.35, 0, 0], tint: C.brass });
     part(k, bevelCyl(0.03, 0.02, 0.004, 8), 'plain', { pos: [s * 0.045, 1.745, -0.12], rot: [Math.PI / 2 - 0.35, 0, 0], tint: C.lens });
   }
   // Schal: Wulst um den Hals, Knoten hinten mit zwei wehenden Enden
   part(k, new THREE.TorusGeometry(0.1, 0.04, 5, 10), 'canvas', { pos: [0, 1.5, 0], rot: [Math.PI / 2, 0, 0], scale: [1, 0.85, 1], tint: C.scarf });
-  part(k, new THREE.SphereGeometry(0.045, 5, 4), 'canvas', { pos: [0.03, 1.49, 0.1], tint: C.scarf });
+  part(k, new THREE.SphereGeometry(0.045, sg(5), sg(4)), 'canvas', { pos: [0.03, 1.49, 0.1], tint: C.scarf });
   k.add(taperTube([new THREE.Vector3(0.03, 1.49, 0.1), new THREE.Vector3(0.07, 1.38, 0.16), new THREE.Vector3(0.05, 1.24, 0.2)], [0.04, 0.035, 0.02], 4), 'canvas', { scale: [1, 1, 0.5], tint: C.scarf });
   // Rückentriebwerk: Holzgestell, zwei Messingkessel mit Eisenbändern, Ventilrad, Düsen
   part(k, chamferBox(0.36, 0.5, 0.06, 0.015), 'wood', { pos: [0, 1.13, 0.2], tint: C.wood, grain: 1 });
   for (const s of [-1, 1]) {
     part(k, bevelCyl(0.095, 0.46, 0.03, 9), 'brass', { pos: [s * 0.11, 1.12, 0.31], tint: C.brass });
-    part(k, new THREE.SphereGeometry(0.095, 9, 3, 0, Math.PI * 2, 0, Math.PI / 2), 'brass', { pos: [s * 0.11, 1.35, 0.31], tint: C.brass });
-    for (const y of [0.97, 1.27]) part(k, lathe([[0.096, y - 0.02], [0.108, y - 0.02], [0.108, y + 0.02], [0.096, y + 0.02]], 9), 'iron', { pos: [s * 0.11, 0, 0.31], tint: C.iron });
+    part(k, new THREE.SphereGeometry(0.095, sg(9), sg(3), 0, Math.PI * 2, 0, Math.PI / 2), 'brass', { pos: [s * 0.11, 1.35, 0.31], tint: C.brass });
+    for (const y of [0.97, 1.27]) part(k, lathe([[0.096, y - 0.02], [0.108, y - 0.02], [0.108, y + 0.02], [0.096, y + 0.02]], sg(9)), 'iron', { pos: [s * 0.11, 0, 0.31], tint: C.iron });
     part(k, new THREE.CylinderGeometry(0.035, 0.07, 0.1, 7), 'iron', { pos: [s * 0.11, 0.81, 0.31], tint: '#9aa0a8' });
     part(k, bevelCyl(0.04, 0.06, 0.01, 7), 'iron', { pos: [s * 0.11, 0.88, 0.31], tint: C.iron });
   }
@@ -103,10 +106,10 @@ function legGeo(s: number) {
 function armGeo(s: number) {
   const k = new Kit(13 + s);
   k.add(taperTube([new THREE.Vector3(0, 0.03, 0), new THREE.Vector3(s * 0.02, -0.26, 0)], [0.07, 0.06], 7), 'canvas', { tint: C.sleeve, uv: 'cyl' });
-  part(k, lathe([[0.058, -0.3], [0.072, -0.3], [0.072, -0.25], [0.058, -0.25]], 7), 'canvas', { pos: [s * 0.02, 0, 0], tint: C.shirt });
+  part(k, lathe([[0.058, -0.3], [0.072, -0.3], [0.072, -0.25], [0.058, -0.25]], sg(7)), 'canvas', { pos: [s * 0.02, 0, 0], tint: C.shirt });
   k.add(taperTube([new THREE.Vector3(s * 0.02, -0.28, 0), new THREE.Vector3(s * 0.025, -0.5, -0.03)], [0.05, 0.04], 6), 'plain', { tint: C.skin });
   part(k, chamferBox(0.08, 0.11, 0.07, 0.02), 'canvas', { pos: [s * 0.025, -0.56, -0.03], tint: C.leatherDark });
-  part(k, lathe([[0.045, -0.51], [0.058, -0.51], [0.058, -0.47], [0.045, -0.47]], 6), 'canvas', { pos: [s * 0.025, 0, -0.03], tint: C.leatherDark });
+  part(k, lathe([[0.045, -0.51], [0.058, -0.51], [0.058, -0.47], [0.045, -0.47]], sg(6)), 'canvas', { pos: [s * 0.025, 0, -0.03], tint: C.leatherDark });
   return finish(k, 'figur:arm');
 }
 
@@ -129,7 +132,7 @@ function flameObj() {
     c.position.set(s * 0.11, 0.1, 0); g.add(c);
   }
   // Drehpunkt an den Düsen: Kegel zeigen nach unten (Gruppe um x gedreht), Ursprung bei der Düsenmündung
-  for (const o of g.children) o.position.y -= 0.25;
+  for (const o of g.children) o.position.y += 0.25;
   g.position.set(0, 0.76, 0.31);
   g.rotation.x = Math.PI;
   return g;

@@ -1,6 +1,7 @@
 import * as THREE from 'three/webgpu';
 import { TUNING } from '../config/tuning';
 import { COLORS } from './buildingModels';
+import { artHooks } from '../art/hooks';
 
 /**
  * M4 2.5: Kniff-Funde – Pergamentrolle mit zwei Messingkappen und rotbrauner Kordel, schwebt und wippt, warmes Glimmen,
@@ -64,6 +65,11 @@ export class KniffFindsView {
     m.position.set(x, topY - thickness / 2, z);
     m.castShadow = true; m.receiveShadow = true;
     const cap = new THREE.Mesh(new THREE.CylinderGeometry(radius * 0.92, radius, 0.08, 9), moss);
+    // M8 ?art=neu: gleiche Form, Fels und Moos im neuen Stil
+    if (artHooks.findRock) {
+      const a = artHooks.findRock(geo, 'ledge'), b = artHooks.findRock(cap.geometry, 'cap');
+      m.geometry = a.geometry; m.material = a.material; cap.geometry = b.geometry; cap.material = b.material;
+    }
     cap.position.set(x, topY + 0.02, z);
     cap.receiveShadow = true;
     this.scene.add(m, cap);
@@ -85,6 +91,7 @@ export class KniffFindsView {
     }
     geo.computeVertexNormals();
     const m = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color: '#7a6250', flatShading: true, roughness: 0.95 }));
+    if (artHooks.findRock) { const a = artHooks.findRock(geo, 'wall'); m.geometry = a.geometry; m.material = a.material; }
     m.position.set(w.x, w.y, w.z);
     m.rotation.y = w.yaw;
     m.castShadow = true; m.receiveShadow = true;
@@ -104,6 +111,16 @@ export class KniffFindsView {
     moss.position.set(x, y + size * 1.05, z);
     moss.rotation.y = 0.4;
     m.userData.noCollider = moss.userData.noCollider = true;
+    if (artHooks.findMossRock) {
+      // M8 ?art=neu: zerklüfteter Block mit Moospolster (Fuß bei y, kein Collider wie bisher)
+      const a = artHooks.findMossRock(size);
+      const r = new THREE.Mesh(a.geometry, a.material);
+      r.position.set(x, y, z); r.rotation.y = 0.7;
+      r.castShadow = r.receiveShadow = true;
+      r.userData.noCollider = true;
+      parent.add(r);
+      return;
+    }
     parent.add(m, moss);
   }
 

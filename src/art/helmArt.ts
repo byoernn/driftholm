@@ -2,7 +2,10 @@ import * as THREE from 'three/webgpu';
 import { Kit, bevelCyl, chamferBox, lathe, rodBetween } from './kit';
 import { atlasMaterial, toAtlas } from './atlas';
 import { fieldstone } from './buildingArt';
-import { ART_STATS, tris } from './config';
+import { ART_RUNTIME, ART_STATS, tris } from './config';
+
+/** Touch-Sparstufe: weniger Segmente */
+const sg = (n: number) => (ART_RUNTIME.touch ? Math.max(4, Math.round(n * 0.6)) : n);
 
 /**
  * M8 Runde 5 – Steuerpult am Herz und Werkbock. Eigene Form, weil das Pult wie ein Schiffs-Kartentisch auf einem
@@ -36,8 +39,8 @@ export function helmArt(mh: number) {
   // Fuß: zwei Feldsteine, Pfosten mit Messingbändern
   fieldstone(k, 0, 0.1, 0, 0.6, 0.26, 0.5, 0.2);
   fieldstone(k, -0.4, 0.08, 0.05, 0.5, 0.2, 0.42, -0.5);
-  k.add(lathe([[0, 0.2], [0.15, 0.2], [0.13, 0.32], [0.1, 0.4], [0.1, 0.9], [0.13, 0.98], [0.11, 1.02], [0, 1.02]], 8), 'wood', { tint: T.wood, uv: 'cyl', grain: 1 });
-  for (const y of [0.38, 0.88]) k.add(lathe([[0.105, y - 0.025], [0.125, y - 0.025], [0.125, y + 0.025], [0.105, y + 0.025]], 8), 'brass', { tint: T.brass });
+  k.add(lathe([[0, 0.2], [0.15, 0.2], [0.13, 0.32], [0.1, 0.4], [0.1, 0.9], [0.13, 0.98], [0.11, 1.02], [0, 1.02]], sg(8)), 'wood', { tint: T.wood, uv: 'cyl', grain: 1 });
+  for (const y of [0.38, 0.88]) k.add(lathe([[0.105, y - 0.025], [0.125, y - 0.025], [0.125, y + 0.025], [0.105, y + 0.025]], sg(8)), 'brass', { tint: T.brass });
   // Kartentisch: schräger Rahmen mit Leisten, Karte, Kompass-Kuppel
   const tm = new THREE.Matrix4().compose(new THREE.Vector3(0, 1.08, 0), new THREE.Quaternion().setFromEuler(new THREE.Euler(-0.35, 0, 0)), new THREE.Vector3(1, 1, 1));
   k.add(chamferBox(0.9, 0.06, 0.6, 0.02), 'wood', { m: tm, tint: T.dark });
@@ -52,7 +55,7 @@ export function helmArt(mh: number) {
   // Radlager am Pfosten
   k.add(bevelCyl(0.06, 0.16, 0.015, 8), 'iron', { pos: [0.16, 0.75, 0], rot: [0, 0, Math.PI / 2], tint: T.iron });
   // Mast mit Rah und Toppstange, Wanten zu den Steinen
-  k.add(lathe([[0, 0], [0.075, 0], [0.06, mh * 0.5], [0.045, mh], [0, mh + 0.02]], 7), 'wood', { pos: [-0.35, 0, 0], tint: T.wood, uv: 'cyl', grain: 1 });
+  k.add(lathe([[0, 0], [0.075, 0], [0.06, mh * 0.5], [0.045, mh], [0, mh + 0.02]], sg(7)), 'wood', { pos: [-0.35, 0, 0], tint: T.wood, uv: 'cyl', grain: 1 });
   k.add(bevelCyl(0.035, 1.5, 0.01, 6), 'wood', { pos: [-0.3, mh * 0.62, 0], rot: [Math.PI / 2, 0, 0], tint: T.dark });
   k.add(bevelCyl(0.028, 1.0, 0.01, 6), 'wood', { pos: [-0.3, mh * 0.93, 0], rot: [Math.PI / 2, 0, 0], tint: T.dark });
   k.add(bevelCyl(0.065, 0.06, 0.01, 7), 'brass', { pos: [-0.35, mh * 0.62, 0], tint: T.brass });
@@ -66,11 +69,12 @@ export function helmArt(mh: number) {
   root.add(pult);
   // Rad: Messingkranz, sechs Holzspeichen, Griffe, Nabe (dreht um die lokale z-Achse)
   const w = new Kit(62);
-  w.add(new THREE.TorusGeometry(0.34, 0.035, 5, 18), 'brass', { tint: T.brass });
+  const lo = ART_RUNTIME.touch;
+  w.add(new THREE.TorusGeometry(0.34, 0.035, sg(5), sg(18)), 'brass', { tint: T.brass });
   for (let i = 0; i < 3; i++) w.add(chamferBox(0.86, 0.04, 0.04, 0.01), 'wood', { rot: [0, 0, i * Math.PI / 3], tint: T.wood });
-  for (let i = 0; i < 6; i++) {
+  for (let i = 0; i < (lo ? 0 : 6); i++) {
     const a = i * Math.PI / 3;
-    w.add(lathe([[0, 0], [0.032, 0.01], [0.028, 0.08], [0.036, 0.11], [0, 0.13]], 6), 'wood', { pos: [Math.cos(a) * 0.37, Math.sin(a) * 0.37, 0], rot: [0, 0, a - Math.PI / 2], tint: T.dark });
+    w.add(lathe([[0, 0], [0.032, 0.01], [0.028, 0.08], [0.036, 0.11], [0, 0.13]], sg(6)), 'wood', { pos: [Math.cos(a) * 0.37, Math.sin(a) * 0.37, 0], rot: [0, 0, a - Math.PI / 2], tint: T.dark });
   }
   w.add(bevelCyl(0.08, 0.1, 0.02, 8), 'brass', { rot: [Math.PI / 2, 0, 0], tint: T.brass });
   const wheel = new THREE.Group();

@@ -38,6 +38,9 @@ export interface ArtHooks {
   bench?: () => any;
   /** Runde 5 – Herzkristall-Material (liest emissive/emissiveIntensity wie das alte) */
   heartStoneMaterial?: () => any;
+  /** Runde 6 – Fundort-Steine: vorhandene Form in neuen Fels übersetzen bzw. Moosfels neu bauen */
+  findRock?: (geo: any, kind: 'ledge' | 'cap' | 'wall') => { geometry: any; material: any };
+  findMossRock?: (size: number) => { geometry: any; material: any };
 }
 
 export const artHooks: ArtHooks = {};

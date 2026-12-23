@@ -9,6 +9,7 @@ import { heartArt, heartStoneMaterial } from './heartArt';
 import { enemyArt } from './enemyArt';
 import { playerArt } from './playerArt';
 import { benchArt, helmArt } from './helmArt';
+import { findMossRock, findRock } from './findArt';
 import { padArt, waterfallArt } from './padArt';
 import { ART_RUNTIME, ART_STATS } from './config';
 import { isTouchDevice } from '../input/touch';
@@ -38,6 +39,8 @@ export function installArt() {
   artHooks.helm = helmArt;
   artHooks.bench = benchArt;
   artHooks.heartStoneMaterial = heartStoneMaterial;
+  artHooks.findRock = findRock;
+  artHooks.findMossRock = findMossRock;
 }
 
 /** Licht des neuen Stils: etwas wärmere Sonne, kühlere Himmelsaufhellung, weichere Schattenkante */

@@ -19,7 +19,7 @@ export const FOE = {
   slate: '#4a5468', slateDark: '#30374a', slateLight: '#6c7890', plate: '#56447e', plateDark: '#3a2e5c',
   membrane: '#3a3058', glass: '#141a26', rim: '#7fd8ff',
   /** Leuchtakzente je Typ */
-  turquoise: '#5ff0e0', violet: '#c58cff', white: '#ffffff',
+  turquoise: '#5ff0e0', violet: '#d49cff', white: '#ffffff',
 };
 
 const R = (deg: number) => (deg * Math.PI) / 180;
@@ -178,10 +178,14 @@ function bomberGlow() {
   g.box([0.3, -1.1, 0], [2.1, 0.1, 0.95], FOE.turquoise);
   g.eye([3.9, 0.05, 0], 0.36, FOE.violet, [1.2, 0.75, 1.1]);
   for (const s of [-1, 1]) {
-    g.seam([2.2, 0.6, s * 0.95], [-3.0, 0.68, s * 1.22], 0.08, FOE.violet);
+    g.seam([2.2, 0.6, s * 0.95], [-3.0, 0.68, s * 1.22], 0.1, FOE.violet);
     g.seam([0.4, 0.4, s * 3.62], [-1.3, 0.2, s * 3.78], 0.07, FOE.violet);
   }
-  g.ring([-3.75, 0, 0], 0.66, 0.12, FOE.violet);
+  g.ring([-3.75, 0, 0], 0.66, 0.14, FOE.violet);
+  // Runde 6: leuchtender Rückenkamm über den Panzerschuppen (violetter Akzent auch auf Distanz)
+  g.seam([2.6, 1.3, 0], [1.0, 1.4, 0], 0.12, FOE.violet);
+  g.seam([1.0, 1.7, 0], [-0.9, 1.72, 0], 0.13, FOE.violet);
+  g.seam([-0.8, 1.75, 0], [-2.9, 1.62, 0], 0.13, FOE.violet);
   // Kiemen: drei schräge Leuchtschlitze je Flanke
   for (const s of [-1, 1]) for (let i = 0; i < 3; i++) {
     const x = 1.6 - i * 0.55;

@@ -3667,7 +3667,7 @@ async function boot() {
           return { hp: sim.heartHp, max: HT.hp, ratio: hr, crackStage: crackStage(hr), shielded: combat.coveringPylon(0, 0) >= 0, repairing: sim.heartRepairing, x: 0, y: heartBase, z: 0, near: nearHeartNow };
         })(),
         enemies: combat.enemies.filter((q) => q.alive).map((q) => ({
-          id: q.id, type: q.type, x: q.x, y: q.y, z: q.z, vx: q.vx, vy: q.vy, vz: q.vz, hp: q.hp, maxHp: q.maxHp, state: q.state, target: q.target, wave: q.wave,
+          id: q.id, type: q.type, x: q.x, y: q.y, z: q.z, yaw: q.yaw, vx: q.vx, vy: q.vy, vz: q.vz, hp: q.hp, maxHp: q.maxHp, state: q.state, target: q.target, wave: q.wave,
           bombsLeft: q.bombsLeft, countedOut: q.countedOut,
         })),
         combat: {
@@ -3842,6 +3842,24 @@ async function boot() {
     /** M8: Zeichenaufrufe und Dreiecke des letzten Bilds */
     /** M8: Stil-Info (art = neu|alt, Backzeit der Texturen, Zeit für Stil + Welt bis zur Debug-API in ms) */
     artInfo: () => ({ art: art ? 'neu' : 'alt', ...(art ? art.artInfo() : {}), worldMs: Math.round(worldMs) }),
+    /** M8: Dreiecke je Material/Name der sichtbaren Meshes im Blickfeld (Schatten-Werfer extra), größte zuerst */
+    farIslands: () => sky.farIslands(),
+    triBreakdown: () => {
+      const fr = new THREE.Frustum().setFromProjectionMatrix(new THREE.Matrix4().multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
+      const out: Record<string, number> = {};
+      scene.updateMatrixWorld(true);
+      scene.traverseVisible((o) => {
+        const m = o as THREE.Mesh;
+        if (!m.isMesh || !m.geometry) return;
+        if (m.frustumCulled && !fr.intersectsObject(m)) return;
+        const g = m.geometry, n = (g.index ? g.index.count : g.getAttribute('position').count) / 3;
+        const inst = (m as THREE.InstancedMesh).isInstancedMesh ? (m as THREE.InstancedMesh).count : 1;
+        const mat = Array.isArray(m.material) ? m.material[0] : m.material;
+        const k = `${m.name || mat?.name || m.parent?.name || '?'}${m.castShadow ? ' [S]' : ''}`;
+        out[k] = (out[k] ?? 0) + Math.round(n * inst);
+      });
+      return Object.entries(out).sort((a, b) => b[1] - a[1]).slice(0, 40);
+    },
     renderInfo: () => { renderer.info.reset(); renderer.render(scene, camera); const r = renderer.info.render; return { calls: r.drawCalls, triangles: r.triangles, textures: renderer.info.memory.textures, geometries: renderer.info.memory.geometries }; },
     setStick: (x: number, y: number) => { input.stickOverride = { x, y }; },
     clearStick: () => { input.stickOverride = null; },
