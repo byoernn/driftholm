@@ -276,7 +276,7 @@ export function enemyArt() {
 // gespannte Sturmsegel als Häute. Keine Kanzel, keine Besatzung. Achsen wie carrierModel.ts (+X vorn, +Y oben, +Z rechts);
 // Teil-Lagen aus TUNING.enemies.carrier.parts. Gleiche Teile und Drehpunkte wie das alte Modell (austauschbar).
 // ---------------------------------------------------------------------------------------------------------------
-const CAR = { hull: '#8692ac', hullDark: '#5e6884', light: '#aab6ce', plate: '#8468c0', plateDark: '#624c98' };
+const CAR = { hull: '#7a8cbc', hullDark: '#56648e', light: '#a6b8dc', plate: '#8a6cd0', plateDark: '#664ea6' };
 
 function carrierHull(): THREE.BufferGeometry {
   const P = TUNING.enemies.carrier.parts, lo = ART_RUNTIME.touch;
@@ -367,8 +367,22 @@ function carrierSail(): THREE.BufferGeometry {
       for (const p of [A, B, C, A, C, D]) { pos.push(...p); col.push(1, 1, 1); }
     }
   };
-  quad([[-2.9, 2.55, 0], [3.1, 2.55, 0], [2.4, 5.0, 0], [-2.0, 4.8, 0]], 0.5);
-  quad([[-2.2, 0.9, 0], [2.0, 0.9, 0], [2.6, 2.35, 0], [-2.7, 2.35, 0]], 0.35);
+  // Haut zwischen Rah und Mast: oberer Rand als Bogen (gespannt), untere Haut mit gezackter Hinterkante
+  const skin = (base: [number, number], tip: [number, number], y0: number, y1: number, bulge: number, ragged: boolean) => {
+    const N = 6;
+    for (let i = 0; i < N; i++) {
+      const u0 = i / N, u1 = (i + 1) / N;
+      const x0 = base[0] + (base[1] - base[0]) * u0, x1 = base[0] + (base[1] - base[0]) * u1;
+      const t0 = tip[0] + (tip[1] - tip[0]) * u0, t1 = tip[0] + (tip[1] - tip[0]) * u1;
+      const h0 = y1 + Math.sin(u0 * Math.PI) * 0.7 - (ragged && i % 2 ? 0.35 : 0), h1 = y1 + Math.sin(u1 * Math.PI) * 0.7 - (ragged && i % 2 === 0 ? 0.35 : 0);
+      const z0 = Math.sin(u0 * Math.PI) * bulge, z1 = Math.sin(u1 * Math.PI) * bulge;
+      const A: V3 = [x0, y0, z0 * 0.4], B: V3 = [x1, y0, z1 * 0.4], C: V3 = [t1, h1, z1], D: V3 = [t0, h0, z0];
+      for (const p of [A, B, C, A, C, D]) { pos.push(...p); col.push(1, 1, 1); }
+    }
+  };
+  skin([-3.0, 3.1], [-2.2, 2.6], 2.6, 4.6, 0.6, false);
+  skin([-2.3, 2.1], [-2.8, 2.7], 0.95, 1.9, 0.4, true);
+  void quad;
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
   g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));

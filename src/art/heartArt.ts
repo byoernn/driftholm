@@ -159,26 +159,28 @@ export function heartStoneMaterial() {
   const ndv = nL.dot(dir.negate()).max(0);
   const up = nL.y.mul(0.5).add(0.5);
   // 1. Facettenton
-  const tone = pow(seed, float(1.6)).mul(0.8).add(up.mul(0.15)).add(0.03);
-  const deep = life.mul(vec3(0.16, 0.035, 0.01));
+  const tone = pow(seed, float(2.2)).mul(0.85).add(up.mul(0.12)).add(0.02);
+  const deep = life.mul(vec3(0.05, 0.008, 0.002));
   const honey = life.mul(vec3(0.95, 0.62, 0.3));
   // zugewandte Flächen dunkler (man sieht ins Innere), schräge Flächen heller (Randlicht) – Tiefe statt Lack
   const facetCol = mix(deep, honey, tone.mul(float(1.15).sub(ndv.mul(0.5))));
   // Himmelsspiegelung je Facette (Oberfläche, kühl-hell), nur an nach oben spiegelnden Flächen
   const refl = reflect(dir, nL);
   const sky = vec3(0.95, 0.9, 0.8).mul(pow(refl.y.max(0), float(8.0))).mul(0.3);
-  // 2. Glut: Blickstrahl an der Facette gebrochen, 0,55 m ins Innere; weicher Abstand zur Achse
+  // 2. Glut: Blickstrahl an der Facette gebrochen, 0,35 m ins Innere (Kristallradius ~0,65); weicher Abstand zur Achse
   const dirR = refract(dir, nL, float(0.66));
-  const inner = positionLocal.add(dirR.mul(0.55));
+  const inner = positionLocal.add(dirR.mul(0.35));
   const r2 = inner.x.mul(inner.x).add(inner.z.mul(inner.z));
   const band = smoothstep(float(-1.0), float(-0.1), inner.y).mul(float(1).sub(smoothstep(float(0.4), float(1.4), inner.y)));
-  const glow = pow(float(1).sub(r2.mul(5.0)).max(0), float(2.0)).mul(band);
-  const ember = life.mul(vec3(1.0, 0.46, 0.1)).mul(glow).mul(0.4);
+  const glow = pow(float(1).sub(r2.mul(7.0)).max(0), float(1.6)).mul(band);
+  // je Facette anders stark gebrochen (Sitz der Glut wandert von Fläche zu Fläche) – sonst wirkt die Glut wie eine Lackschicht
+  const hot = vec3(1.0, 0.86, 0.6).mul(life.x);
+  const ember = mix(life.mul(vec3(1.0, 0.5, 0.12)), hot, glow).mul(glow).mul(seed.mul(0.8).add(0.35)).mul(0.62);
   // 3. transluzenter Rand
   const fres = pow(float(1).sub(ndv), float(2.5));
   const rim = life.mul(vec3(1.0, 0.72, 0.36)).mul(fres).mul(0.32);
   const glint = smoothstep(float(0.92), float(1.0), sin(time.mul(0.8).add(seed.mul(40.0))).mul(0.5).add(0.5));
-  m.emissiveNode = facetCol.mul(0.3).add(sky).add(ember).add(rim).add(life.mul(vec3(1.0, 0.8, 0.5)).mul(glint).mul(0.25));
+  m.emissiveNode = facetCol.mul(0.5).add(sky).add(ember).add(rim).add(life.mul(vec3(1.0, 0.8, 0.5)).mul(glint).mul(0.25));
   m.name = 'art:herzkristall';
   return m;
 }

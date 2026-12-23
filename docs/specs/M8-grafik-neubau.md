@@ -766,3 +766,24 @@ Bomber/Inselrand).
 | Dreiecke Totale Desktop | 385,1 k | 386,5 k |
 | Dreiecke Totale Pixel 7 | 266,3 k | **263,9 k** (Ziel ≤ 265 k) |
 | gzip Hauptpaket / Stil-Paket | 2 083,1 / 45,0 kB | 2 083,1 / 44,8 kB |
+
+## 24. Runde 9: Sturmträger, Blitzfänger, Sturmlaterne, Herzkristall mit Tiefe, Abbruchwand, Randschollen
+
+Alles nur hinter `?art=neu`. Collage: `docs/qa/grafik-shots/iteration-collage-r9.jpg`, Zwischenstand `r9-iteration1.jpg`.
+
+- **Sturmträger** (`carrierArt` in `src/art/enemyArt.ts`, Hook `carrier`, genutzt in `CarrierView`): langer Achtkant-Rumpf in kaltem Schiefer, Rückenreihe aus violetten Panzerschuppen mit Dornenkamm, Bauchkiel vor und hinter der Luke, Heck mit Schubkragen und drei Sichelflossen, vorn ein Kielring mit drei Fangzangen um das Kernglas. Segelwerke: Spindelgondeln mit Ansaugring, Mast und Rah, gespannte Sturmhäute (Instanzfarbe wie bisher). Luke: Panzerplatte mit Rippen und türkiser Kante. Keine Kanzel, keine Besatzung. Gleiche Teile und Drehpunkte wie `carrierModel.ts` – Zeichenaufrufe unverändert (7 in der Aufnahme, Grenze 9). Touch: 6 statt 8 Seiten, weniger Schuppen und Nähte. Ringe/Markierungen auch in Sturmstufe 3 lesbar (Aufnahme `traegersturm`).
+- **Blitzfänger** (`lightningRod` in `buildingArt.ts`): Feldsteinfuß, Dreibein aus Kantholz mit Eisenbändern, Eisenmast mit Kupfermanschetten und Abspannseilen, Zickzack-Fahne in Variantenfarbe, Korb aus fünf gebogenen Kupferzinken um die Glaskugel. Liefert `orb`, `orbY` (H − 0,75) und `tips`; `BaseView` nimmt das Modell nur, wenn alle drei vorhanden sind.
+- **Sturmlaterne** (`src/art/lanternArt.ts`, Hook `lanternFrame`): Bruchstein-Sockel mit Bohlendeck, Kantholzpfosten mit Kopfbändern und wechselnden Streben, eisenbeschlagene Holzkränze, Kupferhaube mit Gratleisten. Glaskammern, Lichtsäule und Hof unverändert.
+- **Herzkristall:** keine Drahtkanten; Facettenton je Fläche von Tiefrot bis Honig, Glut im Inneren über den gebrochenen Blickstrahl (je Facette anders stark), warmer Fresnel-Rand, Himmelsglanz auf nach oben spiegelnden Flächen.
+- **Abbruchwand der Heimat:** Der Gleiter-Collider folgt unter dem Rand der Wandebene (`facetClamp(…, onlyGap)`); Wege und begehbare Fläche unverändert. Kennwert `artInfo().homeGap.colliderExcess` (vorher mehrere Meter, jetzt ≈ 0), E2E „Abbruchwand der Heimat“ prüft ≤ 0,05 m.
+- **Randschollen:** drei Arten (schräges Randstück, steil gekippt und tiefer hängend, losgebrochener Klotz weiter draußen mit Gier-Drehung und stärkerem Wippen) statt gleichförmiger Simse.
+
+| Messwert | r8 | r9 | Grenze |
+|---|---|---|---|
+| Dreiecke Pixel 7 (Totale) | 263,9 k | 262,6 k | ≤ 270 k |
+| Dreiecke Desktop (Totale) | 386,5 k | 381,3 k | – |
+| Draw-Calls (Totale) | 386 | 382 | ≤ 520 |
+| Sturmträger Draw-Calls | – | 7 | ≤ 9 |
+| Sturmträger Dreiecke Rumpf/Gondel/Luke (Desktop) | – | 1 241 / 306 / 220 | – |
+| gzip Hauptpaket | 2 083,1 kB | 2 120,3 kB (inkl. M7 von main) | – |
+| gzip Stil-Paket | 44,8 kB | 48,3 kB | – |
