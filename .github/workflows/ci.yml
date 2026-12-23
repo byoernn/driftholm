@@ -21,6 +21,10 @@ jobs:
       - run: npm ci
       - run: npm run typecheck
       - run: npm test
+      # Worker und wrangler.jsonc wie in Cloudflare Workers Builds prüfen (Bündeln, Bindings), ohne Upload
+      - run: npm run build
+      - run: npx wrangler deploy --dry-run --outdir "$RUNNER_TEMP/wrangler-dry"
+        env: { WRANGLER_SEND_METRICS: 'false' }
 
   # E2E in drei Teilen parallel: ein Runner allein brauchte seit M5 über 90 min (1 Worker, SwiftShader)
   e2e:
