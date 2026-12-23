@@ -418,7 +418,7 @@ function fractureFar(top: THREE.BufferGeometry, under: THREE.BufferGeometry, see
       const bx = nx * (d0 + 0.1) + tx * along, bz = nz * (d0 + 0.1) + tz * along;
       const by = rimY(Math.atan2(bz, bx)) - 0.5 - r() * 2.5 * size;
       const k = Math.max(0.8, size);
-      strand(pos, col, uv, [bx, by, bz], [nx, nz], (6 + r() * 9) * k, (0.45 + r() * 0.3) * k, [0.95, 0.74, 0.5], r);
+      strand(pos, col, uv, [bx, by, bz], [nx, nz], (6 + r() * 9) * k, (0.45 + r() * 0.3) * k, [0.86, 0.64, 0.42], r);
       if (i % 2 === 0) strand(pos, col, uv, [bx + tx * 0.5, by - 0.2, bz + tz * 0.5], [nx, nz], (4 + r() * 5) * k, 0.4 * k, [0.72, 0.92, 0.42], r);
     }
     // weitere Wurzeln und Moosbärte rundum unter dem Rand (aus jeder Blickrichtung sichtbar)
@@ -426,7 +426,7 @@ function fractureFar(top: THREE.BufferGeometry, under: THREE.BufferGeometry, see
       const a = (i / 6) * TAU + r() * 0.8, ca = Math.cos(a), sa = Math.sin(a);
       if (ca * nx + sa * nz > 0.5) continue; // nicht im abgetrennten Teil
       const R = radius * (0.62 + r() * 0.12), k = Math.max(0.8, size);
-      strand(pos, col, uv, [ca * R, rimY(a) - 1.0 - r() * 1.5 * size, sa * R], [ca, sa], (5 + r() * 7) * k, (0.4 + r() * 0.25) * k, i % 2 ? [0.95, 0.74, 0.5] : [0.72, 0.92, 0.42], r);
+      strand(pos, col, uv, [ca * R, rimY(a) - 1.0 - r() * 1.5 * size, sa * R], [ca, sa], (5 + r() * 7) * k, (0.4 + r() * 0.25) * k, i % 2 ? [0.86, 0.64, 0.42] : [0.72, 0.92, 0.42], r);
     }
   };
   return { top: cut(top), under: cut(under, roots), tilt: [(r() - 0.5) * 0.2, (r() - 0.5) * 0.2] as [number, number] };
@@ -437,12 +437,16 @@ function fractureFar(top: THREE.BufferGeometry, under: THREE.BufferGeometry, see
  * schwingt seitlich. Nicht-indiziert in pos/col/uv; Rückgabe = Anzahl Ecken.
  */
 function strand(pos: number[], col: number[], uv: number[], base: number[], out: [number, number], len: number, rad: number, c: number[], r: () => number) {
-  const sides = 4, segs = 5, ox = out[0], oz = out[1], tx = -oz, tz = ox;
-  const sway = (r() - 0.5) * 0.3 * len, curl = 0.12 + r() * 0.12;
+  const sides = ART_RUNTIME.touch ? 3 : 4, segs = ART_RUNTIME.touch ? 3 : 5, ox = out[0], oz = out[1], tx = -oz, tz = ox;
+  const sway = (r() - 0.5) * 0.5 * len, curl = 0.12 + r() * 0.12;
+  // Knicke je Ring (wurzelartig statt gerader Zapfen)
+  const kink: number[] = [];
+  for (let i = 0; i <= segs; i++) kink.push(i === 0 ? 0 : (r() - 0.5) * rad * 3, i === 0 ? 0 : (r() - 0.5) * rad * 3);
   const ring = (u: number) => {
-    const px = base[0] + ox * curl * len * Math.sin(u * 1.4) + tx * sway * u * u;
-    const pz = base[2] + oz * curl * len * Math.sin(u * 1.4) + tz * sway * u * u;
-    const py = base[1] - u * len, rr = rad * (1 - u * 0.8);
+    const ki = Math.round(u * segs) * 2;
+    const px = base[0] + ox * (curl * len * Math.sin(u * 1.4) + kink[ki]) + tx * (sway * u * u + kink[ki + 1]);
+    const pz = base[2] + oz * (curl * len * Math.sin(u * 1.4) + kink[ki]) + tz * (sway * u * u + kink[ki + 1]);
+    const py = base[1] - u * len, rr = rad * (1 - u * 0.75);
     const pts: number[][] = [];
     for (let k = 0; k < sides; k++) { const a = (k / sides) * TAU; pts.push([px + (Math.cos(a) * tx + Math.sin(a) * ox) * rr, py, pz + (Math.cos(a) * tz + Math.sin(a) * oz) * rr]); }
     return pts;
@@ -471,12 +475,12 @@ function addAnchorBreaks(up: number[], uuv: number[], ucol: number[], uidx: numb
     for (let i = 0; i < pos.length / 3; i++) { up.push(pos[i * 3], pos[i * 3 + 1], pos[i * 3 + 2]); ucol.push(col[i * 3], col[i * 3 + 1], col[i * 3 + 2]); uuv.push(uv[i * 2], uv[i * 2 + 1]); uidx.push(base + i); }
   };
   // Schollen: abgeplatzte, nach außen gekippte Bruchstücke – unregelmäßiges Vieleck oben (Moos), darunter spitz zulaufender Fels
-  const nS = Math.round(3 + radius * 0.2), K = Math.max(0.8, radius / 14);
+  const nS = Math.round(4 + radius * 0.25), K = Math.max(0.8, radius / 18);
   for (let i = 0; i < nS; i++) {
     const a = r() * TAU, e = edge(a), ca = Math.cos(a), sa = Math.sin(a);
-    const S = (0.8 + r() * 0.9) * K, H = S * (0.9 + r() * 0.6);
-    const cx = ca * (e - S * 0.1), cz = sa * (e - S * 0.1), cy = rimY(a) - 0.9 - S * 0.5 - r() * 1.2;
-    const tilt = 0.3 + r() * 0.35, n = 5 + Math.floor(r() * 2);
+    const S = (0.7 + r() * 0.8) * K, H = S * (1.4 + r() * 0.8);
+    const cx = ca * (e - S * 0.45), cz = sa * (e - S * 0.45), cy = rimY(a) - 0.7 - S * 0.4 - r() * 1.0;
+    const tilt = 0.12 + r() * 0.2, n = 5 + Math.floor(r() * 2);
     // lokales Gerüst: out (nach außen), tan, up; Kippung um tan nach außen-unten
     const ct = Math.cos(tilt), st = Math.sin(tilt);
     const W = (lx: number, ly: number, lt: number): number[] => {
@@ -501,7 +505,7 @@ function addAnchorBreaks(up: number[], uuv: number[], ucol: number[], uidx: numb
     };
     for (let j = 0; j < n; j++) {
       const j2 = (j + 1) % n, sh = 0.85 + r() * 0.3;
-      tri(top, ring[j], ring[j2], [0.6, 0.7, 0.38]);
+      tri(top, ring[j], ring[j2], [0.8, 0.72, 0.56]);
       const side = [0.92 * sh, 0.78 * sh, 0.6 * sh];
       tri(ring[j], low[j], ring[j2], side);
       tri(ring[j2], low[j], low[j2], side);

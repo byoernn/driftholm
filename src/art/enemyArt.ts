@@ -84,6 +84,26 @@ export function plate(k: Kit, size: V3, o: PartOpts = {}) {
   k.add(chamferBox(size[0], size[1], size[2], Math.min(0.06, Math.min(...size) * 0.3)), 'iron', { tint: FOE.slate, ...o });
 }
 
+/** flaches Prisma aus einem sternförmigen Umriss (x, z), Dicke t um y = 0 – Fächer von der Mitte aus, ohne Shape/Earcut */
+export function flatPrism(P: [number, number][], t: number): THREE.BufferGeometry {
+  const cx = P.reduce((a, p) => a + p[0], 0) / P.length, cz = P.reduce((a, p) => a + p[1], 0) / P.length;
+  const pos: number[] = [];
+  const area = P.reduce((a, p, i) => { const q = P[(i + 1) % P.length]; return a + p[0] * q[1] - q[0] * p[1]; }, 0);
+  const ccw = area > 0; // in (x, z) gegen den Uhrzeigersinn → von oben (+y) gesehen im Uhrzeigersinn
+  const h = t / 2;
+  for (let i = 0; i < P.length; i++) {
+    const a = P[i], b = P[(i + 1) % P.length];
+    const [A, B] = ccw ? [b, a] : [a, b];
+    pos.push(cx, h, cz, A[0], h, A[1], B[0], h, B[1]); // oben
+    pos.push(cx, -h, cz, B[0], -h, B[1], A[0], -h, A[1]); // unten
+    pos.push(A[0], h, A[1], A[0], -h, A[1], B[0], -h, B[1], A[0], h, A[1], B[0], -h, B[1], B[0], h, B[1]); // Seite
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.computeVertexNormals();
+  return g;
+}
+
 /** Bausatz-Ergebnis → Atlas-Geometrie (ohne Bodenschatten) */
 export function finishFoe(k: Kit, name: string): THREE.BufferGeometry {
   const g = toAtlas(k.finish({ ground: null, aoScale: 0.8 }));
@@ -163,13 +183,8 @@ function bomberBody() {
   for (const s of [-1, 1]) {
     // Runde 7: gepfeilter Stummelflügel statt Kiste – flache Grundplatte, Spanten-Rippen unten, Schuppenreihe oben, Endflosse
     const wm = bomberWing(s);
-    const sh = new THREE.Shape();
     const P: [number, number][] = [[1.35, 0.25], [0.55, 2.2], [0.05, 3.05], [-0.75, 3.1], [-0.95, 2.3], [-1.45, 1.6], [-1.25, 0.9], [-1.7, 0.25]];
-    sh.moveTo(P[0][0], P[0][1] * s);
-    for (const [x, z] of P.slice(1)) sh.lineTo(x, z * s);
-    const wg = new THREE.ExtrudeGeometry(sh, { depth: 0.16, bevelEnabled: false });
-    wg.rotateX(Math.PI / 2); // Form-y → z, Extrusion → -y
-    wg.translate(0, 0.08, 0);
+    const wg = flatPrism(P.map(([x, z]) => [x, z * s] as [number, number]), 0.16);
     k.add(wg, 'iron', { m: wm, tint: BOM.wing, uv: 'box', wear: 1 });
     // Spanten unter dem Flügel: fächern von der Wurzel zur Hinterkante (von der Seite als Rippen lesbar)
     for (const [ex, ez] of [[0.5, 2.3], [-0.2, 3.0], [-0.95, 2.35], [-1.4, 1.5]] as [number, number][]) {
