@@ -13,6 +13,8 @@ import { benchArt, helmArt } from './helmArt';
 import { findMossRock, findRock } from './findArt';
 import { padArt, waterfallArt } from './padArt';
 import { ART_RUNTIME, ART_STATS } from './config';
+import { emberColumnMaterial, emberGroundMaterial, glutRockNeedle } from './materials';
+import { TUNING } from '../config/tuning';
 import { isTouchDevice } from '../input/touch';
 import { bakeEach, bakeMode, bakeMs, cacheHits, prebakeTextures } from './textures';
 
@@ -44,6 +46,8 @@ export function installArt() {
   artHooks.heartStoneMaterial = heartStoneMaterial;
   artHooks.findRock = findRock;
   artHooks.findMossRock = findMossRock;
+  // M9 12.2: Glutriff – Basalt der Nadeln, Riffsäule (Fresnel, Schlieren), Glutgrund
+  artHooks.ember = () => ({ basalt: glutRockNeedle(), column: emberColumnMaterial(TUNING.ember.view.columnOpacity * 2.2), ground: emberGroundMaterial() });
 }
 
 /** Licht des neuen Stils: etwas wärmere Sonne, kühlere Himmelsaufhellung, weichere Schattenkante */

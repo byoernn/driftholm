@@ -18,7 +18,7 @@ const v4 = (sim: BaseSim, over: Record<string, unknown> = {}) => {
 
 describe('M5 Speicher v5', () => {
   it('Version 5; Reise rund: Wegpunkt, besucht, befahren, Seed und Plan unverändert (R14 Teil)', () => {
-    expect(TUNING.save.version).toBe(6); // M7: Version 6
+    expect(TUNING.save.version).toBe(7); // M9: Version 7
     const sim = wonSim();
     sim.voyage.setSeed(12345);
     sim.voyage.depart('B', 'calm');
@@ -95,7 +95,7 @@ describe('M5 Speicher v5', () => {
     expect(f2.voyage.legsDone).toEqual([]);
     expect(f2.collected.has('N1')).toBe(false);
     expect(f2.missionStart).not.toBeNull();
-    expect((f2.missionStart as { version: number }).version).toBe(6); // M7: v5 → v6 im selben Zug
+    expect((f2.missionStart as { version: number }).version).toBe(7); // M9: v5 → v6 → v7 im selben Zug
   });
 
   it('R44: Migration behält Bauten, Gürtel, Kniffe', () => {

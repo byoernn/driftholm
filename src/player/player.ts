@@ -122,6 +122,8 @@ export class Player {
 
   /** M7 4.2: Böen-Beschleunigung (m/s², Welt xz) – vom Spiel je Schritt aus dem Sturm gesetzt; wirkt nur in der Luft */
   gustX = 0; gustZ = 0;
+  /** M9 4.2: Thermik-Anteil 0..1 und Stufenfaktor – vom Spiel je Schritt aus der Glut gesetzt; wirkt nur in der Luft */
+  liftFrac = 0; liftMul = 1;
   /** M7 4.3: sanfter Schubs vom Blitz weg – Restzeit (s) und Geschwindigkeit (m/s, Welt xz); läuft über den Controller (kein Sturz) */
   private nudgeT = 0; private nudgeVx = 0; private nudgeVz = 0;
   nudge(nx: number, nz: number, dist: number, time = 0.25) {
@@ -143,6 +145,7 @@ export class Player {
     inp.dirZ = rz * move.x + fz * move.y;
     inp.sprint = sprint; inp.jumpPressed = jumpPressed; inp.jumpHeld = jumpHeld;
     inp.gustX = this.gustX; inp.gustZ = this.gustZ;
+    inp.liftFrac = this.liftFrac; inp.liftMul = this.liftMul;
     const res = stepMovement(this.state, inp, dt, this.controller.computedGrounded());
     if (this.nudgeT > 0) {
       const k = Math.min(dt, this.nudgeT);

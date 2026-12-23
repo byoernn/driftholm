@@ -643,6 +643,12 @@ export function symbolGeo(type: BuildingType): THREE.BufferGeometry {
       for (const s of [-1, 1]) p.add(new THREE.BoxGeometry(0.07, 0.45, 0.07), c, [s * 0.14, -0.32, 0], [0, 0, s * 0.5]);
       p.add(new THREE.OctahedronGeometry(0.17, 0), c, [0, 0.36, 0]);
       break;
+    case 'vent':
+      // M9: Steigschlot – nach oben verjüngter Schlot, schräge Klappe, zwei Aufwind-Bögen
+      p.add(new THREE.CylinderGeometry(0.16, 0.28, 0.55, 6), c, [0, -0.2, 0]);
+      p.add(new THREE.BoxGeometry(0.34, 0.06, 0.1), c, [0.1, 0.14, 0], [0, 0, 0.6]);
+      for (const x of [-0.2, 0.2]) p.add(new THREE.TorusGeometry(0.1, 0.035, 4, 8, Math.PI), c, [x, 0.34, 0]);
+      break;
   }
   g = p.merge();
   symbolCache.set(type, g);

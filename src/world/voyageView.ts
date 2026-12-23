@@ -2,7 +2,7 @@ import * as THREE from 'three/webgpu';
 import type RAPIER_NS from '@dimforge/rapier3d-compat';
 import { TUNING, type NodeId } from '../config/tuning';
 import type { Voyage } from '../systems/voyage';
-import { legDef } from '../systems/voyage';
+import { clampDir, tripHeading } from '../systems/voyage';
 import type { IslandData } from './island';
 import { edgeGap } from '../systems/geometry';
 
@@ -28,21 +28,8 @@ export interface Anchor {
 /** Punkt (Relikt-/Fundort) auf einer Ankerinsel: lokale Lage + ursprüngliche Weltlage am Ankerplatz (bitgleich). */
 interface AnchoredPoint { p: { x: number; y: number; z: number; hidden?: boolean }; anchor: Anchor; lx: number; ly: number; lz: number; x0: number; y0: number; z0: number }
 
-/** Richtung (Polarwinkel, Grad) in den Bereich ± approachMaxDeg um den Ankerplatz klemmen – Ankerinseln kreuzen nie die Heimatinsel. */
-export function clampDir(deg: number): number {
-  const K = TUNING.travel.dock;
-  let d = deg - K.angleDeg;
-  d = ((d + 540) % 360) - 180;
-  return K.angleDeg + Math.max(-K.approachMaxDeg, Math.min(K.approachMaxDeg, d));
-}
-
-/** Kurs des laufenden Teilstücks (Grad; Gegenrichtung bei Fahrt b→a) */
-export function tripHeading(v: Voyage): number {
-  const tr = v.trip;
-  if (!tr) return 0;
-  const h = legDef(tr.leg).heading;
-  return tr.dir === 1 ? h : h + 180;
-}
+// M9: clampDir/tripHeading liegen jetzt DOM-frei in systems/voyage.ts (Glut-Säulen im Harness)
+export { clampDir, tripHeading };
 
 /**
  * Ankerplatz (4.5): genau eine Ankerinsel am Platz, während des Übergangs die alte und die neue. Collider sind elternlose statische

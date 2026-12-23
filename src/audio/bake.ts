@@ -411,6 +411,28 @@ export const R: Record<string, Recipe> = {
     tone(k, 0, 'sine', 880, 880, 1.0, 0.12, sw);
     tone(k, 0, 'sine', 440 * 3.01, 440 * 3.01, 0.7, 0.05, sw);
   }),
+  /**
+   * M9 13.1 Rohrblatt-Lead (Glutriff): Pulswelle (Tastgrad duty) durch einen Tiefpass, der beim Anblasen kurz aufgeht (lp → lpPeak),
+   * leiser Atem, Vibrato setzt verzögert ein; eine Oktave unter der Flöte (A3, Tonhöhe über die Abspielrate wie Flöte/Glas)
+   */
+  reedLead: r(3, 1.5, 0, 'mus', (k) => {
+    const R = TUNING.music.reed, c = k.c, t = k.t, f = 440 * Math.pow(2, R.octave);
+    const n = 24, re = new Float32Array(n + 1), im = new Float32Array(n + 1);
+    for (let h = 1; h <= n; h++) re[h] = (2 / (h * Math.PI)) * Math.sin(h * Math.PI * R.duty);
+    const o = c.createOscillator(); o.setPeriodicWave(c.createPeriodicWave(re, im)); o.frequency.value = f;
+    const lfo = c.createOscillator(), lg = c.createGain();
+    lfo.frequency.value = R.vibHz; lg.gain.setValueAtTime(0, t); lg.gain.setValueAtTime(0, t + R.vibDelay);
+    lg.gain.linearRampToValueAtTime(f * (Math.pow(2, R.vibCent / 1200) - 1), t + R.vibDelay + 0.25);
+    lfo.connect(lg).connect(o.frequency);
+    const lp = c.createBiquadFilter(); lp.type = 'lowpass'; lp.Q.value = 1.6;
+    lp.frequency.setValueAtTime(R.lp, t); lp.frequency.linearRampToValueAtTime(R.lpPeak, t + R.attack + 0.05); lp.frequency.linearRampToValueAtTime(R.lp, t + 0.8);
+    const env = c.createGain();
+    env.gain.setValueAtTime(0.0001, t); env.gain.linearRampToValueAtTime(0.5, t + R.attack); env.gain.setValueAtTime(0.4, t + 1.0);
+    env.gain.linearRampToValueAtTime(0.0001, t + 1.0 + R.decay);
+    o.connect(lp).connect(env).connect(k.o);
+    o.start(t); o.stop(t + 1.48); lfo.start(t); lfo.stop(t + 1.48);
+    noise(k, 0, 1.36, 'bandpass', R.breathHz, R.breathHz, 1.5, Math.pow(10, R.breathDb / 20), 0.06, env);
+  }),
   /** Sturmträger-Dröhnen: tiefer Puls mit Ringmodulation (Familie Feind, kalte Schwebung) */
   carrierHum: r(2, 1.3, 0, 'fx', (k) => {
     const c = k.c, t = k.t, o = c.createOscillator(), m = c.createOscillator(), rg = c.createGain(), g = c.createGain();

@@ -9,7 +9,7 @@ import { rng } from '../core/math';
  * Teppich (PAD): a = Akkord-Tonstufe (Dreiklang über semis()), b = Pegel 0/1, c = 1 im Sturm (dunkler); Perkussion: a = Variante.
  */
 export type MusicState = 'drift' | 'storm' | 'silence' | 'victory' | 'defeat';
-export const PLUCK = 0, FLUTE = 1, DRUM = 2, BLOCK = 3, SHAKER = 4, CHIME = 5, BELL = 6, PAD = 7, HEART = 8, GLASS = 9, PULSE = 10;
+export const PLUCK = 0, FLUTE = 1, DRUM = 2, BLOCK = 3, SHAKER = 4, CHIME = 5, BELL = 6, PAD = 7, HEART = 8, GLASS = 9, PULSE = 10, REED = 11;
 export type Emit = (t: number, inst: number, a: number, b: number, c: number) => void;
 
 const M = TUNING.music;
@@ -79,7 +79,9 @@ export class Sequencer {
   /** M7 9: Epilog – Heimkehr-Motiv voll mit Zupf, Glocke und Glas-Lead, danach campaign.silenceAfter s Stille, dann Drift */
   epilog() { if (this.state !== 'defeat') { this.want = 'epilog'; this.fadeEnd = 0; } }
   /** Lead-Stimme der Region */
-  private get lead(): number { return M.regionLead[this.region] === 'glass' ? GLASS : FLUTE; }
+  private get lead(): number { const l = M.regionLead[this.region]; return l === 'glass' ? GLASS : l === 'reed' ? REED : FLUTE; }
+  /** M9 13.1: Name der Lead-Stimme (Debug state().music.lead) */
+  get leadName(): string { return M.regionLead[this.region] ?? 'flute'; }
   /** Niederlage: Sequenzer schweigt bis reset() (der Abbruch der klingenden Noten ist Sache des Abspielers) */
   defeat() { this.state = 'defeat'; this.want = null; this.motifPos = -1; this.fadeEnd = 0; }
   /** neuer Zeitbezug (anderer Kontext): Raster beginnt beim nächsten advance() neu */

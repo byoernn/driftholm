@@ -1,0 +1,219 @@
+import * as THREE from 'three/webgpu';
+import { TUNING } from '../config/tuning';
+import { artHooks } from '../art/hooks';
+import type { Ember } from '../systems/ember';
+
+/**
+ * M9 12.2 Glutriff-Darstellung: Riffsäulen (ein InstancedMesh, offener Zylinder), aufsteigende Aschewirbel/Funken (ein InstancedMesh),
+ * Glutgrund tief unten (eine Fläche, folgt der Kamera), Fernsäule an H (ein Mesh), Steigfund-Bündel mit Lichtsäule. Basaltnadeln für
+ * die Hochfunde (needleGeometry). Keine Allokation je Bild.
+ */
+
+const V = () => TUNING.ember.view;
+
+/** Basaltnadel: Stapel sechskantiger Säulenstücke (versetzt, leicht verjüngt), Fuß bei y = 0, begehbare Spitze bei y = height */
+export function needleGeometry(height: number): THREE.BufferGeometry {
+  const parts: THREE.BufferGeometry[] = [];
+  const n = Math.max(3, Math.round(height / 6));
+  const rb = V().needleBase, rt = V().needleTop;
+  // Fuß: etwas unter das Plateau gezogen, damit kein Spalt bleibt
+  let y = -2;
+  for (let i = 0; i < n; i++) {
+    const t0 = i / n, t1 = (i + 1) / n;
+    const h = (height + 2) / n;
+    const g = new THREE.CylinderGeometry(rb + (rt - rb) * t1, rb + (rt - rb) * t0, h, 6, 1, false);
+    g.rotateY((i % 2) * 0.35 + i * 0.13);
+    g.translate(Math.sin(i * 2.1) * 0.25, y + h / 2, Math.cos(i * 1.7) * 0.25);
+    parts.push(g.toNonIndexed());
+    y += h;
+  }
+  // abgeschrägte Kappe als Stand
+  const cap = new THREE.CylinderGeometry(rt * 0.92, rt, 0.4, 6);
+  cap.translate(0, height + 0.2, 0);
+  parts.push(cap.toNonIndexed());
+  const pos: number[] = [], col: number[] = [];
+  const c = new THREE.Color(), a = new THREE.Color('#463f42'), b = new THREE.Color('#2a2628'), glow = new THREE.Color('#b8502a');
+  for (const g of parts) {
+    const p = g.attributes.position as THREE.BufferAttribute;
+    for (let i = 0; i < p.count; i++) {
+      pos.push(p.getX(i), p.getY(i), p.getZ(i));
+      const t = Math.max(0, Math.min(1, p.getY(i) / Math.max(1, height)));
+      c.copy(b).lerp(a, t);
+      // Fugen dicht über den Stoßkanten glimmen
+      if (p.getY(i) < 0.5) c.lerp(glow, 0.35);
+      col.push(c.r, c.g, c.b);
+    }
+    g.dispose();
+  }
+  const out = new THREE.BufferGeometry();
+  out.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  out.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  out.computeVertexNormals();
+  return out;
+}
+
+let basaltMat: THREE.Material | null = null;
+/** Basalt-Werkstoff der Nadeln (neuer Stil über artHooks.ember, sonst schlichter Flat-Shading-Fels) */
+export function basaltMaterial(): THREE.Material {
+  if (!basaltMat) basaltMat = artHooks.ember?.().basalt ?? new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 0.95 });
+  return basaltMat!;
+}
+
+const MAX_COLS = 16;
+
+export class EmberView {
+  readonly group = new THREE.Group();
+  private cols: THREE.InstancedMesh;
+  private flakes: THREE.InstancedMesh;
+  private ground: THREE.Mesh;
+  private groundMat: THREE.Material;
+  readonly beam: THREE.Mesh;
+  private beamMat: THREE.MeshBasicMaterial;
+  /** Steigfund-Bündel (Kiste unter Ascheschirm) und seine Lichtsäule */
+  readonly bundle = new THREE.Group();
+  private bundleBeam: THREE.Mesh;
+  private flakeN = 0;
+  /** je Flocke: Säule (Index in der sichtbaren Folge), Winkel, Abstand, Phase */
+  private fa: Float32Array; private fr: Float32Array; private fp: Float32Array;
+  private m = new THREE.Matrix4(); private q = new THREE.Quaternion(); private s = new THREE.Vector3(); private v = new THREE.Vector3();
+  private e = new THREE.Euler();
+  private visIdx = new Int16Array(MAX_COLS);
+  private visN = 0;
+  /** Debug: sichtbare Säulen und Flocken */
+  shown = { columns: 0, flakes: 0 };
+
+  constructor(touch: boolean) {
+    const art = artHooks.ember?.();
+    // Säule: offener 16-Seiten-Zylinder, Fuß bei y = 0, Höhe 1; Alpha läuft oben und unten aus (Fassung „Einfach“)
+    const cg = new THREE.CylinderGeometry(1, 1, 1, 16, 4, true);
+    cg.translate(0, 0.5, 0);
+    const cp = cg.attributes.position as THREE.BufferAttribute, ca: number[] = [];
+    for (let i = 0; i < cp.count; i++) {
+      const y = cp.getY(i), k = Math.min(1, y / 0.15) * Math.min(1, (1 - y) / 0.3);
+      ca.push(1, 0.62 + 0.2 * y, 0.32 + 0.2 * y, Math.max(0, k));
+    }
+    cg.setAttribute('color', new THREE.Float32BufferAttribute(ca, 4));
+    const colMat = art?.column ?? new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, opacity: V().columnOpacity, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending });
+    this.cols = new THREE.InstancedMesh(cg, colMat, MAX_COLS);
+    this.cols.count = 0; this.cols.frustumCulled = false; this.cols.renderOrder = 5;
+    this.cols.name = 'ember:columns';
+    // Flocken: kleine Funken/Aschestücke, steigen in der Säule auf
+    const per = touch ? V().flakesTouch : V().flakesPerColumn;
+    const nF = per * 8;
+    const fg = new THREE.OctahedronGeometry(0.22, 0);
+    const fm = new THREE.MeshBasicMaterial({ color: '#ffb070', transparent: true, opacity: 0.85, depthWrite: false, blending: THREE.AdditiveBlending, toneMapped: false });
+    this.flakes = new THREE.InstancedMesh(fg, fm, nF);
+    this.flakes.count = 0; this.flakes.frustumCulled = false; this.flakes.renderOrder = 5;
+    this.flakes.name = 'ember:flakes';
+    this.flakeN = nF;
+    this.fa = new Float32Array(nF); this.fr = new Float32Array(nF); this.fp = new Float32Array(nF);
+    let seed = 12345;
+    const rnd = () => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 4294967296; };
+    for (let i = 0; i < nF; i++) { this.fa[i] = rnd() * Math.PI * 2; this.fr[i] = Math.sqrt(rnd()); this.fp[i] = rnd(); }
+    this.flakePer = per;
+    // Glutgrund: große Fläche tief unten (Nebel blendet sie zu Glutschimmer)
+    const G = V().groundSize;
+    const gg = new THREE.PlaneGeometry(G, G, 1, 1);
+    gg.rotateX(-Math.PI / 2);
+    this.groundMat = art?.ground ?? new THREE.MeshBasicMaterial({ color: '#7a3020', fog: true });
+    this.ground = new THREE.Mesh(gg, this.groundMat);
+    this.ground.name = 'ember:ground';
+    this.ground.frustumCulled = false;
+    this.ground.renderOrder = -5;
+    // Fernsäule an H (2.2.3): nebelfrei, additiv
+    const F = TUNING.campaign.chapter2.farBeam;
+    this.beamMat = new THREE.MeshBasicMaterial({ color: F.color, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, fog: false, toneMapped: false, side: THREE.DoubleSide });
+    const bg = new THREE.CylinderGeometry(F.radius * 0.6, F.radius, F.height, 12, 1, true);
+    bg.translate(0, F.height / 2, 0);
+    this.beam = new THREE.Mesh(bg, this.beamMat);
+    this.beam.visible = false; this.beam.frustumCulled = false; this.beam.renderOrder = 6;
+    this.beam.name = 'ember:farBeam';
+    // Steigfund-Bündel: Kiste, Ascheschirm (flacher Kegel), Leinen; Lichtsäule wie Treibgut (nebelfrei)
+    const crate = new THREE.Mesh(new THREE.BoxGeometry(1.4, 1.1, 1.4), new THREE.MeshStandardMaterial({ color: '#8a5a32', flatShading: true, roughness: 0.9 }));
+    const shade = new THREE.Mesh(new THREE.ConeGeometry(2.6, 1.2, 8, 1, true), new THREE.MeshStandardMaterial({ color: '#6f6660', flatShading: true, side: THREE.DoubleSide, roughness: 1 }));
+    shade.position.y = 3.4;
+    const lines = new THREE.Mesh(new THREE.CylinderGeometry(1.9, 0.6, 2.4, 4, 1, true), new THREE.MeshBasicMaterial({ color: '#3a2a20', wireframe: true }));
+    lines.position.y = 1.8;
+    const glowM = new THREE.MeshBasicMaterial({ color: '#ffd08a', transparent: true, opacity: 0.35, blending: THREE.AdditiveBlending, depthWrite: false, fog: false, toneMapped: false });
+    this.bundleBeam = new THREE.Mesh(new THREE.CylinderGeometry(0.5, 0.9, 80, 8, 1, true), glowM);
+    this.bundleBeam.position.y = 40;
+    this.bundle.add(crate, shade, lines, this.bundleBeam);
+    this.bundle.visible = false;
+    this.bundle.name = 'ember:updraft';
+    this.group.add(this.cols, this.flakes, this.ground, this.beam, this.bundle);
+  }
+  private flakePer: number;
+
+  /**
+   * Je Bild: Säulen und Flocken aus dem Glut-Zustand (Stufe 0 ⇒ alles aus), Glutgrund unter der Kamera. y0 = Höhe des Herzstein-Fußes
+   * (Säulenhöhen sind relativ dazu), t = Echtzeit für das Aufsteigen der Flocken.
+   */
+  update(ember: Ember, camX: number, camZ: number, y0: number, t: number, flakesOn: boolean) {
+    const on = ember.level > 0;
+    this.ground.visible = on;
+    if (!on) {
+      this.cols.count = 0; this.flakes.count = 0; this.shown.columns = 0; this.shown.flakes = 0;
+      return;
+    }
+    this.ground.position.set(camX, y0 - V().groundDepth, camZ);
+    // sichtbare Säulen (höchstens MAX_COLS, nächste zur Kamera zuerst wäre teurer – die Belegung ist klein)
+    let n = 0;
+    for (let i = 0; i < ember.count && n < MAX_COLS; i++) {
+      const c = ember.columns[i];
+      if (!c.on) continue;
+      this.visIdx[n] = i;
+      const r = (c.core + c.outer) * 0.5;
+      this.v.set(c.x, y0 + c.bottom, c.z);
+      this.q.identity();
+      this.s.set(r, c.top - c.bottom, r);
+      this.m.compose(this.v, this.q, this.s);
+      this.cols.setMatrixAt(n, this.m);
+      n++;
+    }
+    this.visN = n;
+    this.cols.count = n;
+    if (n) this.cols.instanceMatrix.needsUpdate = true;
+    this.shown.columns = n;
+    // Flocken: je Säule flakePer, steigen von der Basis (Insel-Nähe, −30 m) bis +60 m und kehren zurück
+    let f = 0;
+    if (flakesOn) {
+      const per = this.flakePer, rise = TUNING.ember.ash.rise * 4;
+      for (let k = 0; k < this.visN && f + per <= this.flakeN; k++) {
+        const c = ember.columns[this.visIdx[k]];
+        const cr = c.core * 1.1;
+        for (let j = 0; j < per; j++, f++) {
+          const ph = (this.fp[f] + t * rise / 90) % 1;
+          const a = this.fa[f] + t * 0.6 * (1 - ph);
+          const rr = this.fr[f] * cr;
+          this.v.set(c.x + Math.cos(a) * rr, y0 - 30 + ph * 90, c.z + Math.sin(a) * rr);
+          this.e.set(t * 2 + f, t * 1.3 + f * 0.7, 0);
+          this.q.setFromEuler(this.e);
+          const sc = 0.6 + 0.8 * Math.sin(ph * Math.PI);
+          this.s.set(sc, sc, sc);
+          this.m.compose(this.v, this.q, this.s);
+          this.flakes.setMatrixAt(f, this.m);
+        }
+      }
+    }
+    this.flakes.count = f;
+    if (f) this.flakes.instanceMatrix.needsUpdate = true;
+    this.shown.flakes = f;
+  }
+
+  /** Fernsäule an H (Kurs headingDeg, Abstand dist m) oder aus */
+  setBeam(on: boolean, headingDeg = 0, dist = 0, y0 = 0, realT = 0) {
+    this.beam.visible = on;
+    if (!on) return;
+    const h = headingDeg * Math.PI / 180, d = Math.max(260, dist);
+    this.beam.position.set(Math.cos(h) * d, y0 - 80, Math.sin(h) * d);
+    this.beamMat.opacity = 0.38 * (0.9 + 0.1 * Math.sin(realT * 1.1));
+  }
+
+  /** Steigfund-Bündel an (x, y, z) zeigen (oder ausblenden); Lichtsäule nur solange es steigt */
+  setBundle(on: boolean, x = 0, y = 0, z = 0, beam = true) {
+    this.bundle.visible = on;
+    if (!on) return;
+    this.bundle.position.set(x, y, z);
+    this.bundleBeam.visible = beam;
+  }
+}

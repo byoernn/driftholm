@@ -17,6 +17,8 @@ export const ICONS: Record<BuildingType, string> = {
   hailTower: '<svg viewBox="0 0 24 24"><rect x="6" y="14" width="12" height="7" rx="2" fill="currentColor"/><g fill="currentColor"><rect x="7" y="4" width="2.2" height="10" rx="1"/><rect x="10.9" y="2.5" width="2.2" height="11.5" rx="1"/><rect x="14.8" y="4" width="2.2" height="10" rx="1"/></g></svg>',
   // M7 5.4: Blitzfänger – Dreibein-Mast mit Kugel und Zickzack
   lightningRod: '<svg viewBox="0 0 24 24"><g stroke="currentColor" stroke-width="2" stroke-linecap="round" fill="none"><path d="M12 9v12M12 13l-5 8M12 13l5 8"/><path d="M8 6l2-3M16 6l-2-3"/></g><circle cx="12" cy="6.5" r="2.6" fill="currentColor"/><path d="M19.5 8.5l-2 3h2.4l-2 3.5" stroke="currentColor" stroke-width="1.5" fill="none" stroke-linejoin="round"/></svg>',
+  // M9: Steigschlot – verjüngter Schlot mit Klappe, darüber Aufwind-Bögen
+  vent: '<svg viewBox="0 0 24 24"><path d="M6 21l2.5-11h7L18 21z" fill="currentColor"/><path d="M8 9l8-3" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path d="M7 5c0-2 3-2 3 0M14 4c0-2 3-2 3 0" stroke="currentColor" stroke-width="1.6" fill="none" stroke-linecap="round"/></svg>',
 };
 export const LOCK_ICON = '<svg viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="10" rx="2" fill="currentColor"/><path d="M8 11V8a4 4 0 0 1 8 0v3" fill="none" stroke="currentColor" stroke-width="2.4"/></svg>';
 /** M4: kleiner Messing-Hammer (eigenes Symbol) */
@@ -778,6 +780,20 @@ export class Hud {
   /** zurückgehaltene Toasts übernehmen (älteste zuerst) */
   takeHeld(): { text: string; time: number }[] { const h = this.held; this.held = []; return h; }
   get heldToasts(): readonly string[] { return this.held.map((h) => h.text); }
+
+  /** M9 2.2: Kapitel-Tafel zeigen/verbergen (Zeit und Überspringen steuert main) */
+  private chapterEl = document.getElementById('chapter');
+  chapter(title: string | null, line = '') {
+    const el = this.chapterEl;
+    if (!el) return;
+    if (title === null) { el.classList.remove('open', 'shown'); return; }
+    (el.querySelector('.ch-title') as HTMLElement).textContent = title;
+    (el.querySelector('.ch-line') as HTMLElement).textContent = line;
+    el.classList.add('open');
+    requestAnimationFrame(() => el.classList.add('shown'));
+  }
+  get chapterOpen(): boolean { return !!this.chapterEl?.classList.contains('open'); }
+  onChapterClick(fn: () => void) { this.chapterEl?.addEventListener('pointerdown', fn); }
 
   toast(text: string, time: number = TUNING.ui.toastTime) {
     if (this.holding) {

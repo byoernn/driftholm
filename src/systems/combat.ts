@@ -385,7 +385,9 @@ export class CombatSim {
     b.vx = vx; b.vy = 0; b.vz = vz; b.age = 0; b.wave = wave;
     b.damage = TUNING.enemies.bomb.damage * TUNING.mission.difficulty.enemyDamage * dmgMul;
     b.serial = this.serial++;
-    b.fallTime = Math.sqrt(Math.max(0, 2 * (b.y - this.world.heartBase) / TUNING.enemies.bomb.gravity));
+    // M9 4.2: über warmer Luft zeigt der Bombenkreis die längere Fallzeit
+    const gm = this.sim.ember.level > 0 ? this.sim.ember.bombGravMul(x, y - this.world.heartBase, z) : 1;
+    b.fallTime = Math.sqrt(Math.max(0, 2 * (b.y - this.world.heartBase) / (TUNING.enemies.bomb.gravity * gm)));
     this.events.push({ kind: 'bombDropped', x: b.x, y: b.y, z: b.z, fallTime: b.fallTime });
     return true;
   }
@@ -908,7 +910,9 @@ export class CombatSim {
     const gb = this.sim.storm.bombAccel * h;
     for (const b of this.bombs) {
       if (!b.alive) continue;
-      b.vy -= B.gravity * h;
+      // M9 4.2: über warmer Luft (innerhalb des Säulenrands) fällt die Bombe langsamer – nur im Glutriff (Stufe ≥ 1, sonst bitgleich)
+      if (this.sim.ember.level > 0) b.vy -= B.gravity * this.sim.ember.bombGravMul(b.x, b.y - this.world.heartBase, b.z) * h;
+      else b.vy -= B.gravity * h;
       if (gb > 0) { b.vx += this.sim.storm.ux * gb; b.vz += this.sim.storm.uz * gb; }
       const ax = b.x, ay = b.y, az = b.z;
       b.x += b.vx * h; b.y += b.vy * h; b.z += b.vz * h;

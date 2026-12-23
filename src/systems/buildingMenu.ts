@@ -43,6 +43,8 @@ export function rateText(type: BuildingType, variant: Variant, wind?: number): s
       return `${H.energyPerBurst} E je Salve · ${H.rangeMin}–${H.rangeMax} m · ${Math.round(st.hp)} HP`;
     }
     case 'lightningRod': return `Fängt Blitze ${fmt(rodRadius(variant), 0)} m · ${rodMaxCharges(variant)} Ladung${rodMaxCharges(variant) > 1 ? 'en' : ''} · ${Math.round(st.hp)} HP`;
+    // M9 Stufe 1: nur Relikt – Bau folgt mit Stufe 2
+    case 'vent': return `+${fmt(st.output)} E/s im Glutriff · Aufwind · Bau folgt`;
   }
 }
 

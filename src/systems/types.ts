@@ -1,15 +1,16 @@
 import { TUNING } from '../config/tuning';
 
 /** Gebäudetypen und Varianten (M2, docs/specs/M2-aufbau.md 2.1/2.2). */
-export type BuildingType = 'windmill' | 'generator' | 'turret' | 'pylon' | 'vault' | 'hailTower' | 'lightningRod';
+/** M9: 'vent' (Steigschlot) – in Stufe 1 nur als Relikt (nicht baubar, `build.buildings.vent.buildable`) */
+export type BuildingType = 'windmill' | 'generator' | 'turret' | 'pylon' | 'vault' | 'hailTower' | 'lightningRod' | 'vent';
 export type Variant = 'crystal' | 'glut';
 export type RelicKey = `${BuildingType}:${Variant}`;
 
-export const BUILDING_TYPES: readonly BuildingType[] = ['turret', 'windmill', 'generator', 'pylon', 'vault', 'hailTower', 'lightningRod'];
+export const BUILDING_TYPES: readonly BuildingType[] = ['turret', 'windmill', 'generator', 'pylon', 'vault', 'hailTower', 'lightningRod', 'vent'];
 export const VARIANTS: readonly Variant[] = ['crystal', 'glut'];
 
 export const BUILDING_NAMES: Record<BuildingType, string> = {
-  turret: 'Geschützturm', windmill: 'Windrad', generator: 'Generator', pylon: 'Schildpylon', vault: 'Truhenhaus', hailTower: 'Hagelturm', lightningRod: 'Blitzfänger',
+  turret: 'Geschützturm', windmill: 'Windrad', generator: 'Generator', pylon: 'Schildpylon', vault: 'Truhenhaus', hailTower: 'Hagelturm', lightningRod: 'Blitzfänger', vent: 'Steigschlot',
 };
 export const VARIANT_NAMES: Record<Variant, string> = { crystal: 'Kristall', glut: 'Glut' };
 
@@ -66,6 +67,8 @@ export function buildingStats(type: BuildingType, variant: Variant): BuildingSta
       return { ...base, hp: B.hailTower.hp * (glut ? G.hailHpMul : 1), output: 0, capacity: 0, drain: 0, domeRadius: 0, heatMul: 1 };
     case 'lightningRod':
       return { ...base, hp: B.lightningRod.hp * (glut ? G.rodHpMul : 1), output: 0, capacity: 0, drain: 0, domeRadius: 0, heatMul: 1 };
+    case 'vent':
+      return { ...base, hp: B.vent.hp * (glut ? G.ventHpMul : 1), output: B.vent.output * (glut ? G.ventOutputMul : 1), capacity: 0, drain: 0, domeRadius: 0, heatMul: 1 };
   }
 }
 
@@ -80,6 +83,7 @@ export function rodMaxCharges(variant: Variant): number {
 
 /** M4: höchstens so viele Gebäude dieses Typs je Insel (Truhenhaus 1), sonst unbegrenzt */
 export function maxCount(type: BuildingType): number {
+  if (type === 'vent') return TUNING.build.buildings.vent.maxCount;
   return type === 'vault' ? TUNING.build.buildings.vault.maxCount : Infinity;
 }
 
@@ -97,6 +101,8 @@ export function atMaxCount(sockets: readonly { state: string; type: BuildingType
 
 /** Darf dieser Gebäudetyp auf dem Sockel stehen (Kraftlinien-Sockel)? */
 export function allowedOnSocket(type: BuildingType, socket: number): boolean {
+  // M9 Stufe 1: Steigschlot noch nicht baubar (nur Relikt)
+  if (type === 'vent' && !TUNING.build.buildings.vent.buildable) return false;
   const only = type === 'pylon' ? TUNING.build.buildings.pylon.onlySockets : null;
   return !only || only.includes(socket);
 }

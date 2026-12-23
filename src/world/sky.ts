@@ -67,6 +67,8 @@ export function createSky(scene: THREE.Scene, shadowMapSize = 2048) {
   const banks = 60;
   // M5 4.3: je Puff Lage, Größe, Drehung und Mitte seiner Wolkenbank (Umlauf je Bank, damit Bänke zusammenbleiben)
   const pp = new Float32Array(N * 3), ps = new Float32Array(N), pr = new Float32Array(N), pc = new Float32Array(N * 2);
+  // M9 12.6 Spar-Hebel: ein Teil der unteren Bänke (≈ 1 − cloudsBelowMul) liegt hinten im Puffer und fällt im Glutriff weg (count)
+  const bankOf = new Int16Array(N), drop = new Uint8Array(N);
   for (let b = 0; b < banks && k < N; b++) {
     const a = r() * Math.PI * 2;
     const d = 90 + r() * 650;
@@ -83,10 +85,27 @@ export function createSky(scene: THREE.Scene, shadowMapSize = 2048) {
       q.setFromEuler(new THREE.Euler(0, ry, 0));
       m.compose(v, q, s);
       pp[k * 3] = v.x; pp[k * 3 + 1] = v.y; pp[k * 3 + 2] = v.z; ps[k] = sz; pr[k] = ry; pc[k * 2] = cx; pc[k * 2 + 1] = cz;
+      bankOf[k] = b; drop[k] = layerBelow && (b * 7) % 10 < Math.round((1 - TUNING.ember.view.cloudsBelowMul) * 10) ? 1 : 0;
       clouds.setMatrixAt(k, m);
     }
   }
+  // umsortieren: wegfallende Puffs ans Ende (stabil; Lage und Größe unverändert)
+  let keepN = 0;
+  {
+    const order: number[] = [];
+    for (let i = 0; i < k; i++) if (!drop[i]) order.push(i);
+    keepN = order.length;
+    for (let i = 0; i < k; i++) if (drop[i]) order.push(i);
+    const cpp = pp.slice(), cps = ps.slice(), cpr = pr.slice(), cpc = pc.slice(), mm = new THREE.Matrix4();
+    const mats = order.map((src) => { clouds.getMatrixAt(src, mm); return mm.clone(); });
+    order.forEach((src, i) => {
+      pp[i * 3] = cpp[src * 3]; pp[i * 3 + 1] = cpp[src * 3 + 1]; pp[i * 3 + 2] = cpp[src * 3 + 2];
+      ps[i] = cps[src]; pr[i] = cpr[src]; pc[i * 2] = cpc[src * 2]; pc[i * 2 + 1] = cpc[src * 2 + 1];
+      clouds.setMatrixAt(i, mats[i]);
+    });
+  }
   clouds.count = k;
+  const cloudsAll = k;
   scene.add(clouds);
 
   // ferne Inseln
@@ -115,21 +134,35 @@ export function createSky(scene: THREE.Scene, shadowMapSize = 2048) {
 
   // M7 4.4: Sicht je Sturmstufe – Überblendung über storm.blendTime (Nebel, Farbe, Sonne, Himmelskuppel abgedunkelt)
   const skyMat = sky.material as THREE.MeshBasicMaterial;
-  type Look = { near: number; far: number; r: number; g: number; b: number; sun: number; cool: number };
+  // M9 4.4: Glutriff-Sicht – em (Gewicht 0..1), Himmel-Tönung (Faktor auf die Kuppel), Unterlicht (Halbkugel-Boden in Glutfarbe)
+  type Look = { near: number; far: number; r: number; g: number; b: number; sun: number; cool: number; em: number; sr: number; sg: number; sb: number; under: number };
   const fog0 = fog.color.clone(), sunColor0 = sun.color.clone();
   let sun0 = sun.intensity;
   const coolTint = new THREE.Color('#bcd2ff'), skyStorm = new THREE.Color('#77839a');
   let hemi0 = hemi.intensity;
   const hemiSky0 = hemi.color.clone(), hemiGround0 = hemi.groundColor.clone(), hemiGroundStorm = new THREE.Color('#7f8a8e');
+  const zenith0 = zenith.clone();
+  const underC = new THREE.Color(TUNING.ember.underColor), warmC = new THREE.Color(TUNING.ember.sunWarm), skyE = new THREE.Color();
   const lookOf = (lv: number, out: Look): Look => {
+    out.em = 0; out.sr = 1; out.sg = 1; out.sb = 1; out.under = 0;
     if (lv <= 0) { out.near = 180; out.far = 1300; out.r = fog0.r; out.g = fog0.g; out.b = fog0.b; out.sun = 1; out.cool = 0; return out; }
+    if (lv > 10) {
+      // Glutriff (10 + Glutstufe): Aschrosé-Nebel, wärmere schwächere Sonne, Dämmerviolett oben, Licht von unten
+      const E = TUNING.ember.fog[Math.min(3, lv - 10) as 1 | 2 | 3];
+      tmpC.set(E.color); skyE.set(E.sky);
+      out.near = E.near; out.far = E.far; out.r = tmpC.r; out.g = tmpC.g; out.b = tmpC.b; out.sun = E.sun; out.cool = 0;
+      out.em = 1; out.sr = skyE.r / zenith0.r; out.sg = skyE.g / zenith0.g; out.sb = skyE.b / zenith0.b; out.under = E.under;
+      return out;
+    }
     const F = TUNING.storm.fog[Math.min(3, lv) as 1 | 2 | 3];
     tmpC.set(F.color);
     out.near = F.near; out.far = F.far; out.r = tmpC.r; out.g = tmpC.g; out.b = tmpC.b; out.sun = F.sun; out.cool = F.cool;
     return out;
   };
   const tmpC = new THREE.Color();
-  const from: Look = { near: 180, far: 1300, r: 0, g: 0, b: 0, sun: 1, cool: 0 }, to: Look = { ...from }, cur: Look = { ...from };
+  const from: Look = { near: 180, far: 1300, r: 0, g: 0, b: 0, sun: 1, cool: 0, em: 0, sr: 1, sg: 1, sb: 1, under: 0 }, to: Look = { ...from }, cur: Look = { ...from };
+  /** M9: Stufe-3-Puls des Unterlichts (vom Spiel je Bild gesetzt, 0 = aus) */
+  let underPulse = 0;
   lookOf(0, from); lookOf(0, to); lookOf(0, cur);
   let target = 0, blend = 1;
   /** M7 4.5: Aufhellung (Einschlag, Wetterleuchten) – Anteil zusätzliche Helligkeit, vom Spiel je Bild gesetzt */
@@ -143,19 +176,23 @@ export function createSky(scene: THREE.Scene, shadowMapSize = 2048) {
     /** M7: aktuelle Sicht (Debug state().storm.fog) */
     fogState: cur,
     /** M7 4.4: Sturmstufe setzen (Wechsel überblendet in storm.blendTime s Simulationszeit); dt = Simulationszeit dieses Bilds */
-    setStorm(level: number, dt: number) {
+    setStorm(level: number, dt: number, ember = 0) {
+      // M9: Glutriff als eigene Sicht (10 + Stufe); Sturm hat Vorrang (beide nie zugleich)
+      if (level === 0 && ember > 0) level = 10 + ember;
       if (level !== target) {
         target = level;
         Object.assign(from, cur);
         lookOf(level, to);
         blend = 0;
       }
-      if (blend >= 1 && level === 0 && cur.near === 180 && flash <= 0 && gloom <= 0) return;
+      if (blend >= 1 && level === 0 && cur.near === 180 && cur.em === 0 && flash <= 0 && gloom <= 0) return;
       blend = Math.min(1, blend + dt / TUNING.storm.blendTime);
       const k = blend;
       cur.near = from.near + (to.near - from.near) * k; cur.far = from.far + (to.far - from.far) * k;
       cur.r = from.r + (to.r - from.r) * k; cur.g = from.g + (to.g - from.g) * k; cur.b = from.b + (to.b - from.b) * k;
       cur.sun = from.sun + (to.sun - from.sun) * k; cur.cool = from.cool + (to.cool - from.cool) * k;
+      cur.em = from.em + (to.em - from.em) * k; cur.under = from.under + (to.under - from.under) * k;
+      cur.sr = from.sr + (to.sr - from.sr) * k; cur.sg = from.sg + (to.sg - from.sg) * k; cur.sb = from.sb + (to.sb - from.sb) * k;
       fog.near = cur.near; fog.far = cur.far; fog.color.setRGB(cur.r, cur.g, cur.b);
       sun.intensity = sun0 * cur.sun;
       sun.color.copy(sunColor0).lerp(coolTint, cur.cool);
@@ -166,6 +203,15 @@ export function createSky(scene: THREE.Scene, shadowMapSize = 2048) {
       hemi.intensity = hemi0 * (0.55 + 0.45 * cur.sun);
       hemi.color.copy(hemiSky0).lerp(coolTint, cur.cool);
       hemi.groundColor.copy(hemiGround0).lerp(hemiGroundStorm, d * 0.7);
+      if (cur.em > 0) {
+        // Glutriff: Kuppel getönt (oben Dämmerviolett), Sonne wärmer, Halbkugel-Boden glüht (Licht von unten)
+        skyMat.color.setRGB(cur.sr, cur.sg, cur.sb);
+        sun.color.copy(sunColor0).lerp(warmC, cur.em * 0.6);
+        hemi.color.lerp(skyE.set('#8a8ab8'), cur.em * 0.35);
+        const u = cur.under + underPulse;
+        hemi.groundColor.copy(hemiGround0).lerp(underC, Math.min(1, cur.em));
+        hemi.intensity = hemi0 * ((0.55 + 0.45 * cur.sun) * (1 - cur.em) + cur.em * (0.6 + u * 1.4));
+      }
       if (gloom > 0) {
         // Himmel und Licht ziehen sich kurz zusammen – der folgende Strahl hebt sich klar ab
         hemi.intensity *= 1 - gloom;
@@ -195,6 +241,11 @@ export function createSky(scene: THREE.Scene, shadowMapSize = 2048) {
     setFlash(f: number) { flash = Math.max(0, f); },
     /** M7 Stufe 3: Abdunkeln 0..1 vor einem Einschlag (vom Spiel je Bild gesetzt) */
     setGloom(g: number) { gloom = Math.max(0, Math.min(0.6, g)); },
+    /** M9 4.4: Puls des Unterlichts (Stufe 3, ± Anteil; 0 = aus) */
+    setUnderPulse(u: number) { underPulse = u; },
+    /** M9 12.6: untere Wolkenbänke im Glutriff ausdünnen (Spar-Hebel) */
+    setCloudsThin(on: boolean) { clouds.count = on ? keepN : cloudsAll; },
+    get cloudCount() { return clouds.count; },
     get gloom() { return gloom; },
     get flash() { return flash; },
     /** Debug/Aufnahmen: Lage und Radius der fernen Inseln */

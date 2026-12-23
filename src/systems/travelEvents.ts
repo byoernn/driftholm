@@ -1,4 +1,4 @@
-import { TUNING, type KniffId } from '../config/tuning';
+import { TUNING, type KniffId, type SheetId } from '../config/tuning';
 import { DEG } from '../core/math';
 import { KNIFF_IDS, kniffCost, kniffLevels, kniffName } from './progress';
 import { BUILDING_NAMES, parseRelicKey, VARIANT_NAMES, type RelicKey } from './types';
@@ -76,9 +76,11 @@ export function wreckParts(seed: number, first: boolean): WreckPart[] {
 }
 
 /** Händler-Angebot (7.2): Kauf-Relikt aus buyPool per Ereignis-Seed */
-export function traderOffer(seed: number, storm = false): RelicKey {
-  // M7 6.3: im Sturmgürtel eigener Pool (mit Glut-Blitzfänger); Wolkenmeer bitgleich
-  const P = storm ? TUNING.travel.trader.buyPoolStorm : TUNING.travel.trader.buyPool;
+export function traderOffer(seed: number, storm: boolean | SheetId = false): RelicKey {
+  // M7 6.3: im Sturmgürtel eigener Pool (mit Glut-Blitzfänger); Wolkenmeer bitgleich. M9 5.3: Glutriff eigener Pool – Arten, die es
+  // in dieser Stufe noch nicht gibt (Schwingenhalle), fallen heraus
+  const T = TUNING.travel.trader;
+  const P = storm === 'ember' ? T.buyPoolEmber.filter((k) => !!parseRelicKey(k)) : storm === true || storm === 'storm' ? T.buyPoolStorm : T.buyPool;
   const rnd = mulberry32((seed ^ 0x85ebca6b) >>> 0);
   return P[Math.floor(rnd() * P.length) % P.length] as RelicKey;
 }
@@ -498,4 +500,113 @@ export class CargoState {
     this.hooked.length = 0;
   }
   returning(i: number) { return this.back[i]?.t >= 0; }
+}
+
+/**
+ * M9 5.1 Steigfund: ein Bündel unter einem Ascheschirm in einer Riffsäule neben der Fahrstrecke. Die Säule liegt weltfest `ahead` m
+ * voraus (Strecke s ab Fahrtbeginn) und `lateral` m seitlich; das Bündel steigt von `start` mit `rise` m/s und ist bei `top` weg.
+ * Inhalt: items Relikte verschiedener Arten aus pool (Arten, die es in dieser Stufe noch nicht gibt, fallen heraus); der erste
+ * Steigfund enthält firstKey, falls `firstKeyDue` (I1 noch nicht gefunden).
+ */
+export interface UpdraftPart { id: string; keys: string[]; s: number; lat: number }
+export function updraftPart(seed: number, first: boolean, startDist: number, firstKeyDue: boolean): UpdraftPart {
+  const U = TUNING.travel.updraft;
+  const rnd = mulberry32((seed ^ 0x165667b1) >>> 0);
+  const pool = U.pool.filter((k) => !!parseRelicKey(k));
+  const keys = first && firstKeyDue ? [U.firstKey, ...pickDistinct(pool.filter((k) => k !== U.firstKey), U.items - 1, rnd)] : pickDistinct(pool, U.items, rnd);
+  const side = rnd() < 0.5 ? 1 : -1;
+  const lat = side * (U.lateral[0] + (U.lateral[1] - U.lateral[0]) * rnd());
+  return { id: 'u0', keys, s: startDist + U.ahead, lat };
+}
+
+/** Höhe des Bündels nach t s Steigen (relativ zum Herzstein-Fuß) und ob es oben angekommen ist */
+export const updraftHeight = (t: number) => TUNING.travel.updraft.start + TUNING.travel.updraft.rise * t;
+export const updraftTopTime = () => (TUNING.travel.updraft.top - TUNING.travel.updraft.start) / TUNING.travel.updraft.rise;
+
+/**
+ * Steigfund-Zustand: Lage der Säule (weltfest, die Insel fährt vorbei), Höhe des Bündels aus der Steigzeit (Ereignis-Zeit ev.t).
+ * Fanghaken wie Sturmgut (Radius glider.snag.radius), Abliefern bei der Landung. Listen taken/hooked/gone gehören dem Ereignis.
+ */
+export class UpdraftState {
+  part: UpdraftPart | null = null;
+  /** Lage der Säulenmitte und des Bündels (Welt, m) */
+  readonly col = { x: 0, z: 0 };
+  readonly pos = { x: 0, y: 0, z: 0 };
+  /** Rückweg nach Zerstörung des Gleiters (s, < 0 = keiner) */
+  readonly back = { t: -1, x: 0, y: 0, z: 0 };
+  taken: string[] = [];
+  hooked: string[] = [];
+  gone: string[] = [];
+  seed = -1;
+
+  setup(seed: number, part: UpdraftPart, taken: string[], hooked: string[], gone: string[]) {
+    this.seed = seed; this.part = part;
+    this.taken = taken; this.hooked = hooked; this.gone = gone;
+    this.back.t = -1;
+  }
+  clear() { this.part = null; this.taken = []; this.hooked = []; this.gone = []; this.seed = -1; this.back.t = -1; }
+  get active() { return this.part !== null; }
+  /** Bündel steigt noch (nicht geborgen, nicht am Haken, nicht weg) */
+  get open() { const id = 'u0'; return !!this.part && !this.taken.includes(id) && !this.hooked.includes(id) && !this.gone.includes(id); }
+  /** Säule wirkt (solange das Ereignis läuft) */
+  get columnOn() { return !!this.part; }
+
+  /**
+   * Lage fortschreiben: dist = gefahrene Strecke, headingDeg = Kurs, t = Steigzeit. Oben angekommen ⇒ weg (Rückgabe true in diesem
+   * Schritt). Keine Allokation.
+   */
+  step(h: number, dist: number, headingDeg: number, t: number, bob = 0): boolean {
+    const p = this.part;
+    if (!p) return false;
+    const a = headingDeg * DEG, fx = Math.cos(a), fz = Math.sin(a);
+    const rel = p.s - dist;
+    this.col.x = fx * rel - fz * p.lat; this.col.z = fz * rel + fx * p.lat;
+    const hy = updraftHeight(t) + Math.sin(bob) * TUNING.travel.updraft.bobAmp;
+    const b = this.back, q = this.pos;
+    if (b.t >= 0) {
+      b.t -= h;
+      if (b.t <= 1e-9) b.t = -1;
+      else {
+        const S = TUNING.glider.snag, u = 1 - b.t / S.returnTime, e = u * u * (3 - 2 * u);
+        q.x = b.x + (this.col.x - b.x) * e; q.y = b.y + (hy - b.y) * e + Math.sin(u * Math.PI) * S.returnArc; q.z = b.z + (this.col.z - b.z) * e;
+        return false;
+      }
+    }
+    if (this.hooked.includes(p.id)) return false;
+    q.x = this.col.x; q.y = hy; q.z = this.col.z;
+    if (this.open && t >= updraftTopTime() - 1e-9) { this.gone.push(p.id); return true; }
+    return false;
+  }
+
+  /** Fanghaken: fliegender Gleiter näher als snag.radius am steigenden Bündel → am Haken */
+  snag(gx: number, gy: number, gz: number, hookedElsewhere: number): boolean {
+    const S = TUNING.glider.snag;
+    if (!this.open || this.back.t >= 0 || hookedElsewhere >= S.max) return false;
+    const q = this.pos;
+    if (Math.hypot(q.x - gx, q.y - gy, q.z - gz) < S.radius) { this.hooked.push(this.part!.id); return true; }
+    return false;
+  }
+
+  /** Bündel am Haken mitführen; offset: Anzahl anderer Teile am Seil */
+  carry(gx: number, gy: number, gz: number, offset = 0) {
+    if (!this.part || !this.hooked.includes(this.part.id)) return;
+    const S = TUNING.glider.snag;
+    this.pos.x = gx; this.pos.y = gy - S.ropeDrop - offset * S.ropeGap; this.pos.z = gz;
+  }
+
+  /** Abliefern (Landung): Relikt-Schlüssel des Bündels, sonst [] */
+  deliver(): string[] {
+    if (!this.part || !this.hooked.includes(this.part.id)) return [];
+    this.hooked.length = 0;
+    if (!this.taken.includes(this.part.id)) this.taken.push(this.part.id);
+    return [...this.part.keys];
+  }
+
+  /** Gleiter zerstört: Bündel segelt zurück in seine Säule */
+  release() {
+    if (!this.part || !this.hooked.includes(this.part.id)) return;
+    this.hooked.length = 0;
+    const b = this.back, q = this.pos;
+    b.t = TUNING.glider.snag.returnTime; b.x = q.x; b.y = q.y; b.z = q.z;
+  }
 }

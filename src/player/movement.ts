@@ -16,6 +16,8 @@ export interface MoveState {
   jumpedThisAirtime: boolean;
   /** M7 4.2: in diesem Schritt wirkende Böen-Beschleunigung (m/s², Betrag; am Boden 0) */
   gustAccel: number;
+  /** M9 4.2: in diesem Schritt wirkende Thermik (Ziel-Steigrate m/s × Anteil; am Boden 0) */
+  lift: number;
 }
 
 export interface MoveInput {
@@ -26,13 +28,21 @@ export interface MoveInput {
   jumpHeld: boolean;
   /** M7 4.2: Böen-Beschleunigung (m/s², Welt xz) – wirkt nur in der Luft; fehlt = 0 */
   gustX?: number; gustZ?: number;
+  /**
+   * M9 4.2: Thermik-Anteil 0..1 an der Figur (Kern 1, Rand 0, oben auslaufend) – nur in der Luft. Ohne Jetpack nähert sich die
+   * senkrechte Geschwindigkeit thermal.figure.lift (τ), mit dem Anteil zwischen Schwerkraft und Aufwind gemischt; mit Jetpack Ziel
+   * maxRiseSpeed + lift und Verbrauch × (1 − (1 − jetBurnMul) · Anteil). Fehlt/0 = keine Wirkung (bitgleich).
+   */
+  liftFrac?: number;
+  /** Stufenfaktor der Glut (1 / 1,1 / 1,2) */
+  liftMul?: number;
 }
 
 export function createMoveState(): MoveState {
   return {
     vx: 0, vy: 0, vz: 0, grounded: false, timeSinceGrounded: 0,
     jumpBufferTimer: 0, jumpHeldTime: 0, fuel: TUNING.jetpack.fuelMax,
-    timeSinceJetpack: 99, jetpackActive: false, jetLatched: false, jumpedThisAirtime: false, gustAccel: 0,
+    timeSinceJetpack: 99, jetpackActive: false, jetLatched: false, jumpedThisAirtime: false, gustAccel: 0, lift: 0,
   };
 }
 
@@ -97,12 +107,21 @@ export function stepMovement(s: MoveState, inp: MoveInput, dt: number, grounded:
     (inp.jumpPressed && s.timeSinceGrounded > P.coyoteTime) ||
     s.jumpHeldTime >= J.holdThreshold)) s.jetLatched = true;
   s.jetpackActive = s.jetLatched && inp.jumpHeld && s.fuel > 0;
+  // M9 4.2: Thermik nur in der Luft (Sprung zählt als Luft)
+  const lf = inAir && inp.liftFrac ? inp.liftFrac : 0;
+  const TF = TUNING.ember.thermal.figure;
+  const liftV = lf > 0 ? TF.lift * (inp.liftMul ?? 1) : 0;
+  s.lift = lf * liftV;
 
   if (s.jetpackActive) {
-    s.fuel = Math.max(0, s.fuel - J.burnPerSec * dt);
+    s.fuel = Math.max(0, s.fuel - (lf > 0 ? J.burnPerSec * (1 - (1 - TF.jetBurnMul) * lf) : J.burnPerSec) * dt);
     s.timeSinceJetpack = 0;
-    // sanfter Schub: gegen Schwerkraft + Auftrieb, gedeckelt
-    s.vy = approach(s.vy, J.maxRiseSpeed, (J.thrust) * dt);
+    // sanfter Schub: gegen Schwerkraft + Auftrieb, gedeckelt (im Aufwind höher: maxRiseSpeed + lift)
+    s.vy = approach(s.vy, lf > 0 ? J.maxRiseSpeed + lf * liftV : J.maxRiseSpeed, (J.thrust) * dt);
+  } else if (lf > 0 && !grounded) {
+    s.timeSinceJetpack += dt;
+    // Schwerkraft mit dem Anteil ausgeblendet, Annäherung an die Steigrate mit dem Anteil eingeblendet (Kern: genau lift, τ)
+    s.vy += g * dt * (1 - lf) + (liftV - s.vy) * (1 - Math.exp(-dt / TF.tau)) * lf;
   } else {
     s.timeSinceJetpack += dt;
     if (!grounded) s.vy += g * dt;

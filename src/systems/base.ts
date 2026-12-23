@@ -7,6 +7,7 @@ import { Progress, kniffCost, kniffTime, recordFindIn } from './progress';
 import { Vault } from './vault';
 import { Voyage, legDef, voyageRegion } from './voyage';
 import { Storm, stormWind, type StormContext } from './storm';
+import { Ember, emberWind, type EmberContext } from './ember';
 import { allowedOnSocket, atMaxCount, buildingStats, relicKey, rodMaxCharges, typeCount, type BuildingType, type RelicKey, type Variant } from './types';
 
 /**
@@ -202,6 +203,18 @@ export type SimEvent =
   | { kind: 'stored'; key: RelicKey }
   | { kind: 'unstored'; key: RelicKey };
 
+/**
+ * M9 15.1: Kapitel 2 (Glutriff). unlocked = Blatt 3 frei (Sieg M5), titleSeen = Kapitel-Tafel gezeigt, pulseSeen = Randknoten I hat
+ * einmal pulsiert, notice = Toast „Hinter dem Sturmauge glimmt ein Weg“ steht aus (Migration v6). done/epilogSeen/stats ab Stufe 5.
+ */
+export interface Chapter2Data {
+  unlocked: boolean; done: boolean; doneAt: number; epilogSeen: boolean; titleSeen: boolean; pulseSeen: boolean; notice: boolean;
+  stats: { kills: number; soarers: number; clampsFreed: number };
+}
+export interface CampaignData { done: boolean; doneAt: number; epilogSeen: boolean; stats: { kills: number; relics: number }; chapter2: Chapter2Data }
+export const freshChapter2 = (): Chapter2Data => ({ unlocked: false, done: false, doneAt: 0, epilogSeen: false, titleSeen: false, pulseSeen: false, notice: false, stats: { kills: 0, soarers: 0, clampsFreed: 0 } });
+export const freshCampaignData = (): CampaignData => ({ done: false, doneAt: 0, epilogSeen: false, stats: { kills: 0, relics: 0 }, chapter2: freshChapter2() });
+
 export interface CrystalReturn { key: RelicKey; remaining: number; socket: number }
 
 /** Abgelegtes Relikt (Spezifikation 5.2). */
@@ -264,13 +277,17 @@ export class BaseSim {
   readonly voyage = new Voyage();
   /** M7 4: Sturm (Stufe, Böen) – abgeleitet, nicht gespeichert; Schritt in endStep */
   readonly storm = new Storm();
+  /** M9 4: Glut (Glutstufe, Riffsäulen, Flaute) */
+  readonly ember = new Ember();
+  /** M9 5.1: Steigfund-Säule (vom Spiel/Harness je Schritt gesetzt) */
+  readonly emberCtx: EmberContext = { fighting: false, final: false, extra: { on: false, x: 0, z: 0 } };
   /** Debug setStorm: wiederverwendeter Kontext (keine Allokation je Schritt) */
   private readonly stormCtx: StormContext = { region: 'cloud', fighting: false, legLevel: 0, gustMul: 1, place: '', wave: 0, seed: 0, cell: false, damageMul: 1, firstGround: 0, strikeOk: false };
   /** M4 8.3: gewonnene Missionen und Missions-Startstand (vollständiger Stand ohne missionStart/checkpoint) */
   missionsWon: string[] = [];
   missionStart: Record<string, unknown> | null = null;
   /** M7 9: Kampagnenstand (gespeichert; der Epilog folgt in Stufe 4) */
-  campaign: { done: boolean; doneAt: number; epilogSeen: boolean; stats: { kills: number; relics: number } } = { done: false, doneAt: 0, epilogSeen: false, stats: { kills: 0, relics: 0 } };
+  campaign: CampaignData = freshCampaignData();
   /** Debug setReserve({ max, regenPerSec }): überschreibt die abgeleiteten Werte (nicht gespeichert) */
   reserveOverride: { max: number | null; regen: number | null } = { max: null, regen: null };
   /** Zeitreserve (M4 6): Kapazität (s) und Aufladerate (s/s) – abgeleitet aus den Kniffen */
@@ -378,8 +395,9 @@ export class BaseSim {
     this.progress.reset();
     this.vault.reset();
     this.voyage.reset();
-    this.campaign = { done: false, doneAt: 0, epilogSeen: false, stats: { kills: 0, relics: 0 } };
+    this.campaign = freshCampaignData();
     this.storm.reset();
+    this.ember.reset();
     this.missionsWon = [];
     this.missionStart = null;
     this.reserveOverride = { max: null, regen: null };
@@ -648,7 +666,12 @@ export class BaseSim {
   }
 
   /** M7 4.1: im Sturmgürtel weht es stärker (storm.windMean); sonst unverändert */
-  get wind(): number { return this.windOverride ?? (this.storm.region === 'storm' ? stormWind(this.time) : windAt(this.time)); }
+  get wind(): number {
+    if (this.windOverride !== null) return this.windOverride;
+    // M9 4.5: Flaute im Glutriff
+    if (this.ember.region === 'ember') return emberWind(this.time);
+    return this.storm.region === 'storm' ? stormWind(this.time) : windAt(this.time);
+  }
 
   get capacity(): number {
     let c: number = TUNING.energy.baseCapacity;
@@ -945,6 +968,14 @@ export class BaseSim {
     this.storm.step(h, c);
   }
 
+  /** M9 4.1: Glut-Schritt – Region aus der Reise, Kampf = Vorwarnung/Angriff (Mission oder Hinterhalt) */
+  stepEmber(h: number) {
+    const c = this.emberCtx, m = this.mission;
+    c.fighting = m.phase === 'warning' || m.phase === 'attack';
+    c.final = false;
+    this.ember.step(h, this.voyage, c);
+  }
+
   // ---------- M7 5: Blitzfänger ----------
 
   /** Fertige Blitzfänger (Sockel-IDs) – Schleife ohne Allokation über die Sockel ist dem Aufrufer überlassen */
@@ -1161,6 +1192,7 @@ export class BaseSim {
   /** Schritt 4 + 5: Bau und Reparatur (Kreis Wartung, automatische Aufträge im Kampf wartend), Abriss, Relikt-Rückkehr, Zeit, Bilanz, Kreise. */
   endStep(h: number) {
     this.stepStorm(h);
+    this.stepEmber(h);
     if (this.rodHold > 0) this.rodHold = Math.max(0, this.rodHold - h);
     if (this.chargeBind > 0) this.chargeBind = this.inCombat ? Math.max(0, this.chargeBind - h) : 0;
     // M5 5.4: Zugsegel senkt den Antriebs-Bedarf (exakt 1 ohne Ausbau)
@@ -1224,6 +1256,8 @@ export class BaseSim {
     const paid = want > 0 ? this.draw('maintenance', want) : 0;
     const ratio = want > 0 ? paid / want : 0;
     if (this.voyage.trip) { this.voyage.feed(driveWant * ratio, driveWant, h); this.voyage.step(h); }
+    // M9: Säulen-Lagen nach dem Fahrtschritt fortschreiben (gleicher Stand wie die Ankerinseln in diesem Schritt)
+    if (this.ember.count > 0 && this.voyage.trip) this.ember.step(h, this.voyage, this.emberCtx);
     if (this.heartRepairing) {
       const got = heartWant * ratio;
       this.heartWaiting = got < heartWant - EPS;

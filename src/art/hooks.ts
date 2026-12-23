@@ -6,7 +6,9 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 export interface ArtHooks {
   /** nach createIsland: Darstellung der Insel ersetzen (Collider-Daten bleiben unverändert) */
-  island?: (data: any, seed: number) => void;
+  island?: (data: any, seed: number, opts?: { glut?: boolean }) => void;
+  /** M9 12.2: Glutriff – Basaltsäulen-Material (Kanten, Nadeln), Riffsäulen-Material, Glutgrund-Material */
+  ember?: () => { basalt: any; column?: any; ground?: any };
   /** statt decorateIsland: gleiche Plätze und Zufallsfolge, neue Modelle */
   decorate?: (data: any, seed: number, avoid: { x: number; z: number; r: number }[], opts: any) => { x: number; z: number }[];
   /** Geschützturm: Geometrien/Materialien je Teil (gleiche Knoten, gleiche Drehpunkte) */
