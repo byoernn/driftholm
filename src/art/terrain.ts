@@ -58,11 +58,13 @@ export function terrainSpec(seed: number, radius: number): TerrainSpec {
     return spec;
   }
   // Ankerinseln (Mooszahn = A, B–E), Wrack: Fundorte, Mitte, Abbruch zur Heimatinsel
-  spec.protect.push({ x: 0, z: 0, rIn: 2, rOut: 6 });
+  const mid = { x: 0, z: 0, rIn: 2, rOut: 6 };
+  spec.protect.push(mid);
   const id = seed === TUNING.neighborIsland.seed ? 'A' : TUNING.travel.nodes.find((n) => n.anchor?.seed === seed)?.id;
   if (id) {
     const isl = id === 'A' ? 'neighbor' : id;
-    for (const r of TUNING.relics.spawns) if (r.island === isl) polar(r.r, r.angleDeg, 1.5, 5);
+    // Fundorte im Übergang der Mitte (z. B. E1): breiterer Übergang, sonst entsteht zwischen den beiden flachen Kreisen ein Steilstück
+    for (const r of TUNING.relics.spawns) if (r.island === isl) polar(r.r, r.angleDeg, 1.5, r.r < mid.rOut ? 8 : 5);
     for (const f of TUNING.progress.finds) if (f.island === isl && !f.ledge) polar(f.r, f.deg, 1.5, 5);
     const WF = TUNING.travel.visual.waterfall;
     if (WF.node === id) spec.quietAng.push({ a: wrapA(dock + Math.PI + WF.offsetDeg * DEG), half: 14 * DEG });
