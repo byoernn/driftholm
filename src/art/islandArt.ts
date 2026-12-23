@@ -208,24 +208,23 @@ export function artIsland(data: IslandData, seed: number) {
       into.push(a, b, c2, b, d, c2);
     }
   };
-  // Erdkante unter dem Grasüberhang
-  grid(soilRows.length + 1, (r, c, a) => {
-    const e = T.edge(a), ry = T.rimY(a);
-    let x: number, y: number, z: number, shade: number;
-    if (r < soilRows.length) {
+  // Erdkante unter dem Grasüberhang und darunter Bruchwand + Körper in EINEM Gitter (gemeinsame Normalen, keine Naht)
+  const nS = soilRows.length;
+  grid(nS + rows.length, (r, c, a) => {
+    if (r < nS) {
+      const e = T.edge(a), ry = T.rimY(a);
       const rr2 = e + soilRows[r][0] + (noise(c * 0.7, r) - 0.5) * 0.1;
-      x = Math.cos(a) * rr2; z = Math.sin(a) * rr2; y = ry + soilRows[r][1]; shade = 1.5 - r * 0.1;
-    } else { bodyAt(a, -1, tmp); x = tmp[0]; y = tmp[1]; z = tmp[2]; shade = 1.1; }
-    up.push(x, y, z);
-    uuv.push((a / TAU) * nU, y / tR);
-    const w = (0.94 + noise(c * 0.37, r * 0.53) * 0.12) * shade * 0.62;
-    ucol.push(w * 1.08, w * 0.86, w * 0.66);
-  }, uidx);
-  // Bruchwand + Körper
-  grid(rows.length, (r, c, a) => {
-    bodyAt(a, rows[r], tmp);
-    const cxz = rows[r] > 0 ? Math.pow(rows[r], 1.6) : 0;
-    rockVert(tmp[0], tmp[1], tmp[2], tipX * cxz, tipZ * cxz, rows[r] > 0.97 ? 0 : 1, tmp, cc);
+      const x = Math.cos(a) * rr2, z = Math.sin(a) * rr2, y = ry + soilRows[r][1];
+      up.push(x, y, z);
+      uuv.push((a / TAU) * nU, y / tR);
+      const w = (0.94 + noise(c * 0.37, r * 0.53) * 0.12) * (1.5 - r * 0.1) * 0.62;
+      ucol.push(w * 1.08, w * 0.86, w * 0.66);
+      return;
+    }
+    const u = rows[r - nS];
+    bodyAt(a, u, tmp);
+    const cxz = u > 0 ? Math.pow(u, 1.6) : 0;
+    rockVert(tmp[0], tmp[1], tmp[2], tipX * cxz, tipZ * cxz, u > 0.97 ? 0 : 1, tmp, cc);
     const e = T.edge(a), rad = Math.hypot(tmp[0], tmp[2]);
     if (rad > e - 0.06) { tmp[0] *= (e - 0.06) / rad; tmp[2] *= (e - 0.06) / rad; }
     up.push(tmp[0], tmp[1], tmp[2]);
@@ -504,7 +503,7 @@ function addBoulders(data: IslandData, seed: number, T: ReturnType<typeof buildT
       const along = (r() * 2 - 1) * f.len, side = r() < 0.75 ? f.ws * (0.75 + r() * 0.5) : -f.wg * (0.2 + r() * 0.3);
       const x = f.x + f.ux * along - f.uz * side, z = f.z + f.uz * along + f.ux * side;
       const a = Math.atan2(z, x);
-      if (Math.hypot(x, z) > T.edge(a) * 0.86 || prot.some((p) => Math.hypot(p.x - x, p.z - z) < p.rOut + 1)) continue;
+      if (Math.hypot(x, z) > T.edge(a) * 0.86 || prot.some((p) => Math.hypot(p.x - x, p.z - z) < p.rIn + 2.2)) continue;
       const s = 0.8 + r() * 1.1;
       if (spots.some((p) => Math.hypot(p.x - x, p.z - z) < (p.s + s) * 0.8)) continue;
       spots.push({ x, z, s, y: T.heightAt(x, z) }); i++;
@@ -534,6 +533,7 @@ function addBoulders(data: IslandData, seed: number, T: ReturnType<typeof buildT
   im.name = 'art:boulders';
   data.group.children[0].add(im);
   BOULDERS.set(data, avoid);
+  ART_STATS[`insel ${seed} blöcke`] = spots.length;
 }
 
 /** Höhe der Unterseite unter dem Punkt im Abstand d (Richtung a) – für Wurzeln */
@@ -759,8 +759,8 @@ export function artDecorate(data: IslandData, seed: number, avoid: { x: number; 
       // Blattbüschel entlang der Ranke (Laub-Material mit Alpha: lockere Blätter statt Kugeln)
       for (let k = 0; k < 5; k++) {
         if (r() < 0.55) continue;
-        const p = path[k], s = (0.2 + r() * 0.18) * (1 - k * 0.12);
-        kit.add(new THREE.IcosahedronGeometry(s, 0), 'leaves', { pos: [p.x + ox * s * 0.4, p.y - s * 0.3, p.z + oz * s * 0.4], scale: [1, 1.4, 1], tint: LEAF_TINTS[i % 3], occlude: false, wear: 0, vary: 0.2 });
+        const p = path[k], s = (0.13 + r() * 0.13) * (1 - k * 0.1);
+        kit.add(new THREE.IcosahedronGeometry(s, 0), 'leaves', { pos: [p.x + ox * s * 0.4, p.y - s * 0.3, p.z + oz * s * 0.4], scale: [1, 1.3, 1], tint: ['#5c8a3a', '#6f8f3e', '#4e7a36'][i % 3], occlude: false, wear: 0, vary: 0.2 });
       }
     }
   }
