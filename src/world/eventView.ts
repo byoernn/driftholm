@@ -133,7 +133,8 @@ export class EventView {
     this.raftDock.set(ux * rc, yEdge + T.yOffset, uz * rc);
     this.raftPos.copy(this.raftDock);
     this.raftGap = rc - T.raftRadius - e;
-    this.buildRaft(T.raftRadius, T.dockGap + T.plankLength * 0.5, a);
+    // M8 Runde 13 (Startzeit): Floß-Modell erst beim ersten Erscheinen bauen (selten gebraucht, im neuen Stil ~0,1 s)
+    this.raftBuild = () => this.buildRaft(T.raftRadius, T.dockGap + T.plankLength * 0.5, a);
     this.raft.visible = false;
     scene.add(this.raft);
   }
@@ -304,7 +305,10 @@ export class EventView {
     return d.heightAt(lx, lz) + this.wreckPos.y;
   }
 
+  private raftBuild: (() => void) | null = null;
+
   showRaft(on: boolean) {
+    if (on && this.raftBuild) { const b = this.raftBuild; this.raftBuild = null; b(); }
     if (this.raft.visible === on) return;
     this.raft.visible = on;
     if (on && !this.raftCollider) {

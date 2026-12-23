@@ -208,8 +208,12 @@ export function createSky(scene: THREE.Scene, shadowMapSize = 2048) {
     setFlash(f: number) { flash = Math.max(0, f); },
     /** M7 Stufe 3: Abdunkeln 0..1 vor einem Einschlag (vom Spiel je Bild gesetzt) */
     setGloom(g: number) { gloom = Math.max(0, Math.min(0.6, g)); },
+    /** M8 Runde 13: Wolken tönen (Himmel/Region, z. B. M9 Glutriff warm): Farbe, Anteil 0 … 1; nur im neuen Stil wirksam */
+    setCloudTint(color: THREE.ColorRepresentation, k: number) { artClouds?.setTint?.(color, k); },
     get gloom() { return gloom; },
     get flash() { return flash; },
+    /** Debug/Aufnahmen: Lage und Größe des Puffs i (Ruhelage, ohne Umlauf) */
+    puffAt: (i: number) => (i < k ? { x: pp[i * 3], y: pp[i * 3 + 1], z: pp[i * 3 + 2], s: ps[i], rot: clouds.rotation.y } : null),
     /** ferne Inseln bauen (einmal; main ruft es nach dem ersten Bild) */
     buildFar,
     /** Debug/Aufnahmen: Lage und Radius der fernen Inseln */

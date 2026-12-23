@@ -241,29 +241,67 @@ export function wreckDecoArt(seed: number, heightAt: (x: number, z: number) => n
   barrelInto(k, new THREE.Matrix4().makeRotationFromEuler(new THREE.Euler(Math.PI / 2, 0.7, 0)).setPosition(bx, heightAt(bx, bz) + 0.3, bz), 0.8, 0.35, true);
   k.add(new THREE.TorusGeometry(0.3, 0.06, 5, 14), 'rope', { pos: [0.4, heightAt(0.4, -0.3) + 0.07, -0.3], rot: [Math.PI / 2, 0, 0.3] });
   k.add(new THREE.TorusGeometry(0.22, 0.055, 5, 12), 'rope', { pos: [0.45, heightAt(0.4, -0.3) + 0.17, -0.25], rot: [Math.PI / 2 + 0.2, 0, 0] });
-  // zerrissenes Segel: unterteilte Fläche, gewellt, mit Löchern und ausgefranstem Rand (eigenes, beidseitiges Material)
-  const sw = 2.6, sh = 2.0, nx = lo2(10), ny = lo2(8);
-  const sail = new THREE.PlaneGeometry(sw, sh, nx, ny).toNonIndexed();
-  const P = sail.attributes.position;
-  const keep: number[] = [];
-  for (let t = 0; t < P.count / 3; t++) {
-    let cx = 0, cy = 0;
-    for (let v = 0; v < 3; v++) { cx += P.getX(t * 3 + v) / 3; cy += P.getY(t * 3 + v) / 3; }
-    const edge = Math.min(sw / 2 - Math.abs(cx), sh / 2 - Math.abs(cy));
-    const hole = Math.hypot(cx - 0.4, cy + 0.2) < 0.35 + r() * 0.15 || Math.hypot(cx + 0.7, cy - 0.5) < 0.2 + r() * 0.1;
-    if (hole || (edge < 0.25 && r() < 0.45)) continue;
-    keep.push(t);
+  // zerrissenes Segel (Runde 13): Bahnen mit Nähten, Faltenwurf (hängt von der Rah, unten durchgesackt und eingerollt),
+  // Liektau als Saum an Ober- und Vorderkante, Riss von der Ecke her mit fein gezacktem Rand und losen Fäden
+  // (eigenes, beidseitiges Material)
+  // hängt senkrecht an einer schräg gebrochenen Rah am Masttopp (nicht mehr als steife Tafel im Raum)
+  const sw = 2.4, sh = 1.7, nx = lo2(20), ny = lo2(14), panels = 4;
+  const sm = new THREE.Matrix4().makeRotationFromEuler(new THREE.Euler(0, 0.9, 0.12)).setPosition(mt.x + 0.15, mt.y - 0.1 - sh / 2, mt.z + 0.2);
+  { const ya = new THREE.Vector3(-sw / 2 - 0.2, sh / 2 + 0.05, 0).applyMatrix4(sm), yb = new THREE.Vector3(sw / 2 + 0.1, sh / 2 + 0.05, 0).applyMatrix4(sm);
+    k.add(taperTube([ya, ya.clone().lerp(yb, 0.5), yb], [0.06, 0.07, 0.04], 6), 'wood', { uv: 'keep', tint: '#9a7048' }); }
+  // Lage eines Segelpunkts (u, v ∈ 0..1, v = 1 oben an der Rah)
+  const drape = (u: number, v: number) => {
+    const hang = 1 - v;
+    // unten zusammengerafft (Tuch hängt durch und zieht sich zur Mitte)
+    const x = (u - 0.5) * sw * (1 - hang * 0.18) + Math.sin(u * 8 + v * 1.5) * 0.05 * hang;
+    const y = (v - 0.5) * sh - hang * hang * 0.25;
+    // Falten (senkrechte Wellen, unten tiefer), Bauch, unten eingerollte Kante
+    const z = Math.sin(u * 8 + v * 1.5) * 0.24 * (0.25 + hang) + Math.sin(u * 3.1 - 0.4) * 0.35 * hang + hang * hang * hang * 0.6 * (u - 0.2);
+    return new THREE.Vector3(x, y, z);
+  };
+  // Riss: von unten rechts schräg nach oben, Rand fein gezackt; ein kleineres Loch links. Ecken jenseits des Risses werden auf
+  // die Risslinie gezogen (Rand folgt der Linie statt Gitter-Treppen); Dreiecke ganz im Riss entfallen
+  const tearU = (v: number) => 0.62 + v * 0.2 + Math.sin(v * 31) * 0.02 + Math.sin(v * 13 + 1) * 0.035;
+  const torn = (u: number, v: number) => u > tearU(v) + 1e-4 || Math.hypot((u - 0.22) * 1.3, v - 0.35) < 0.09 + Math.sin(Math.atan2(v - 0.35, u - 0.22) * 7) * 0.012 - 1e-4;
+  const clampUV = (u: number, v: number): [number, number] => {
+    u = Math.min(u, tearU(v));
+    const du = (u - 0.22) * 1.3, dv = v - 0.35, d = Math.hypot(du, dv), R = 0.09 + Math.sin(Math.atan2(dv, du) * 7) * 0.012;
+    if (d < R && d > 1e-6) { u = 0.22 + (du / d) * R / 1.3; v = 0.35 + (dv / d) * R; }
+    return [u, v];
+  };
+  const verts = (u0: number, v0: number, u1: number, v1: number, tri: number[][]) => tri.map(([iu, iv]) => { const [u, v] = clampUV(iu ? u1 : u0, iv ? v1 : v0); return drape(u, v); });
+  for (let pnl = 0; pnl < panels; pnl++) {
+    const sp: number[] = [];
+    const ia = Math.round((pnl / panels) * nx), ib = Math.round(((pnl + 1) / panels) * nx);
+    for (let j = 0; j < ny; j++) for (let i = ia; i < ib; i++) {
+      const u0 = i / nx, u1 = (i + 1) / nx, v0 = j / ny, v1 = (j + 1) / ny;
+      for (const t of [[[0, 0], [1, 0], [1, 1]], [[0, 0], [1, 1], [0, 1]]]) {
+        if (t.every((p) => torn(p[0] ? u1 : u0, p[1] ? v1 : v0))) continue;
+        for (const v of verts(u0, v0, u1, v1, t)) sp.push(v.x, v.y, v.z);
+      }
+    }
+    if (!sp.length) continue;
+    const sg = new THREE.BufferGeometry();
+    sg.setAttribute('position', new THREE.Float32BufferAttribute(sp, 3));
+    sg.computeVertexNormals();
+    c.add(sg, 'canvas', { m: sm, tint: pnl % 2 ? '#e2d6b6' : '#dccfac', vary: 0.02, occlude: false });
   }
-  const sp: number[] = [];
-  for (const t of keep) for (let v = 0; v < 3; v++) {
-    const i = t * 3 + v, x = P.getX(i), y = P.getY(i);
-    sp.push(x, y, Math.sin(x * 2.1 + y * 1.3) * 0.18 + Math.sin(x * 5.3) * 0.05 - (y + sh / 2) * 0.15);
+  // Liektau (Saum) oben und an der Vorderkante, jeweils nur über erhaltenem Tuch
+  const line = (pts: THREE.Vector3[], rad: number, mat: 'rope' | 'canvas', tint?: string) => {
+    for (let q = 0; q + 1 < pts.length; q++) {
+      const a0 = pts[q].clone().applyMatrix4(sm), a1 = pts[q + 1].clone().applyMatrix4(sm);
+      rodBetween(c, [a0.x, a0.y, a0.z], [a1.x, a1.y, a1.z], rad, mat, { occlude: false, tint }, 3);
+    }
+  };
+  const run = (f: (t: number) => [number, number], n: number) => { const out: THREE.Vector3[] = []; for (let q = 0; q <= n; q++) { const [u, v] = f(q / n); if (torn(u, v)) break; out.push(drape(u, v)); } return out; };
+  line(run((t) => [t, 1], 12), 0.025, 'rope');
+  line(run((t) => [0, 1 - t], 10), 0.022, 'rope');
+  // lose Fäden am Riss
+  for (let q = 0; q < 5; q++) {
+    const v = 0.15 + q * 0.15, u = tearU(v) - 0.01;
+    const p0 = drape(u, v).applyMatrix4(sm), p1 = p0.clone().add(new THREE.Vector3(0.05, -0.18 - r() * 0.15, 0.03));
+    rodBetween(c, [p0.x, p0.y, p0.z], [p1.x, p1.y, p1.z], 0.006, 'rope', { occlude: false, tint: '#d9c8a2' }, 3);
   }
-  const sg = new THREE.BufferGeometry();
-  sg.setAttribute('position', new THREE.Float32BufferAttribute(sp, 3));
-  sg.computeVertexNormals();
-  const sm = new THREE.Matrix4().makeRotationFromEuler(new THREE.Euler(0.3, 0.8, 0.4)).setPosition(-1.6, heightAt(-0.8, -1.4) + 2.2, -1.2);
-  c.add(sg, 'canvas', { m: sm, tint: '#d9c8a2', vary: 0.04, occlude: false });
   // Ballonhülle, eingefallen über den Felsen gelegt (Bahnen, Flicken)
   const dx = 1.6, dz = 1.8, dy = heightAt(dx, dz);
   for (let i = 0; i < 6; i++) {

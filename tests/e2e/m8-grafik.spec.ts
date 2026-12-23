@@ -27,6 +27,7 @@ const SCENES: Record<string, number[]> = {
   rand: [-24, 3, -26, -14, 0, -16],
   gegner: [6, 5, -20, 11, 8, -32],
   himmel: [0, 6, 18, -40, 30, -60],
+  wolkenfix: [-53.2, 6.13, -7.35, -147.3, 0.126, -20.36],
   boden: [-1, 2.2, -5, -6, 0.4, -12],
   wurzeln: [12, -9, 40, 4, -13, 20],
   saum: [31, -7, 33, 20, -1, 20],
@@ -195,6 +196,26 @@ async function shoot(page: Page, backend: string, device: string) {
     await adv(page, 1);
     await shot('schirme');
   }
+  if (ONLY && ONLY.includes('wolken')) {
+    // Runde 13: Wolken nah (Puffs überlagern sich ohne Innenkonturen), sehr nah (sanft ausgeblendet), getönt (Schnittstelle für M9)
+    let best: any = null;
+    for (let i = 0; i < 900; i++) {
+      const p = await call(page, 'cloudPuff', i);
+      if (!p) break;
+      const d = Math.hypot(p.x, p.z);
+      if (p.y > 0 && d > 120 && d < 300 && (!best || p.s > best.s)) best = p;
+    }
+    log('M8 Wolke nah', best);
+    if (best) {
+      const l = Math.hypot(best.x, best.z), ux = best.x / l, uz = best.z / l;
+      const shot = async (nm: string) => { await adv(page, 3); await page.locator('canvas').first().screenshot({ path: `${DIR}/${ART}-${backend}-${device}-${nm}.jpg`, quality: 82, type: 'jpeg' }); };
+      await call(page, 'photoCam', best.x - ux * 95, best.y + 6, best.z - uz * 95, best.x, best.y, best.z); await shot('wolkennah');
+      await call(page, 'photoCam', best.x - ux * 24, best.y + 2, best.z - uz * 24, best.x, best.y, best.z); await shot('wolkendurch');
+      await call(page, 'cloudTint', '#ff9a5a', 0.6);
+      await call(page, 'photoCam', best.x - ux * 95, best.y + 6, best.z - uz * 95, best.x, best.y, best.z); await shot('wolkentoenung');
+      await call(page, 'cloudTint', '#ffffff', 0);
+    }
+  }
   if (ONLY && ONLY.includes('ereignisse')) {
     // Runde 12: Reise-Ereignisse am Ankerplatz – Wrack und Krämerfloß (vorher|nachher mit ART=alt|neu)
     const shotAt = async (nm: string, p: number[], dist: number, side: number, up: number) => {
@@ -206,6 +227,10 @@ async function shoot(page: Page, backend: string, device: string) {
     const w = await call(page, 'eventShow', 'wreck');
     await adv(page, 2);
     await shotAt('wrack', w, 3, -8, 6.5);
+    // Runde 13: Segel nah (Saum, Faltenwurf)
+    await call(page, 'photoCam', w[0] + 3.0, w[1] + 3.6, w[2] + 3.6, w[0] - 2.2, w[1] + 2.6, w[2] - 1.2);
+    await adv(page, 3);
+    await page.locator('canvas').first().screenshot({ path: `${DIR}/${ART}-${backend}-${device}-wracksegel.jpg`, quality: 82, type: 'jpeg' });
     const f = await call(page, 'eventShow', 'trader');
     await adv(page, 2);
     await shotAt('floss', f, 9, 6, 3.5);

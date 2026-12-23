@@ -3505,7 +3505,7 @@ async function boot() {
     if (draw && mapFrame === 0) {
       renderer.render(scene, camera); renderCount++;
       // M8 Runde 11 (Startzeit): ferne Inseln erst nach dem ersten Bild bauen (Bild steht früher)
-      if (renderCount === 1) setTimeout(() => sky.buildFar(), 0);
+      if (renderCount === 1) { mark('erstesBild'); setTimeout(() => sky.buildFar(), 0); }
     }
     input.endFrame();
     for (const c of releaseNext.splice(0)) input.simulate(c, false);
@@ -4536,6 +4536,9 @@ async function boot() {
     artInfo: () => ({ art: art ? 'neu' : 'alt', boot: { ...bootMarks }, styleSource: artPick.source, styleFallback: settings.s.graphics.styleFallback, ...(art ? art.artInfo() : {}), worldMs: Math.round(worldMs) }),
     /** M8: Dreiecke je Material/Name der sichtbaren Meshes im Blickfeld (Schatten-Werfer extra), größte zuerst */
     farIslands: () => { sky.buildFar(); return sky.farIslands(); },
+    /** M8 Runde 13 (Aufnahmen): Weltlage des Wolken-Puffs i (Umlauf der Wolkenschicht eingerechnet) */
+    cloudPuff: (i: number) => { const p = sky.puffAt(i); if (!p) return null; const c = Math.cos(p.rot), s = Math.sin(p.rot); return { x: c * p.x + s * p.z, y: p.y, z: -s * p.x + c * p.z, s: p.s }; },
+    cloudTint: (color: string, k: number) => { sky.setCloudTint(color, k); return true; },
     triBreakdown: () => {
       const fr = new THREE.Frustum().setFromProjectionMatrix(new THREE.Matrix4().multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
       const out: Record<string, number> = {};
@@ -4552,7 +4555,21 @@ async function boot() {
       });
       return Object.entries(out).sort((a, b) => b[1] - a[1]).slice(0, 40);
     },
-    renderInfo: () => { renderer.info.reset(); renderer.render(scene, camera); const r = renderer.info.render; return { calls: r.drawCalls, triangles: r.triangles, textures: renderer.info.memory.textures, geometries: renderer.info.memory.geometries }; },
+    /** M8 Runde 13 (Startzeit): Materialien der Szene (sichtbar), gruppiert nach Typ/Name/Objektart – Shader-Varianten zählen */
+    materialList: () => {
+      const m = new Map<string, number>();
+      scene.traverseVisible((o) => {
+        const mm = (o as THREE.Mesh).material as THREE.Material | THREE.Material[] | undefined;
+        if (!mm) return;
+        for (const q of Array.isArray(mm) ? mm : [mm]) {
+          const kind = (o as THREE.InstancedMesh).isInstancedMesh ? 'inst' : (o as THREE.SkinnedMesh).isSkinnedMesh ? 'skin' : (o as THREE.Points).isPoints ? 'pts' : (o as THREE.Line).isLine ? 'line' : (o as THREE.Sprite).isSprite ? 'sprite' : 'mesh';
+          const k = `${q.type}|${q.name || '-'}|${kind}|${q.uuid.slice(0, 4)}`;
+          m.set(k, (m.get(k) ?? 0) + 1);
+        }
+      });
+      return [...m.entries()].sort().map(([k, n]) => `${k} ×${n}`);
+    },
+    renderInfo: () => { renderer.info.reset(); renderer.render(scene, camera); const r = renderer.info.render; return { calls: r.drawCalls, triangles: r.triangles, textures: renderer.info.memory.textures, geometries: renderer.info.memory.geometries, programs: (renderer.info.memory as { programs?: number }).programs ?? 0, pipelines: ((renderer as unknown as { _pipelines?: { caches?: Map<unknown, unknown> } })._pipelines?.caches?.size) ?? 0 }; },
     setStick: (x: number, y: number) => { input.stickOverride = { x, y }; },
     clearStick: () => { input.stickOverride = null; },
     save: () => doSave(true),

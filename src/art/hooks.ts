@@ -15,7 +15,7 @@ export interface ArtHooks {
   /** Gleiter: Segel, Rahmen, Propeller */
   glider?: () => { canvas: any; frame: any; prop: any };
   /** Wolken: Puff-Geometrie und -Material (gleiche Instanzen, gleiche Bewegung) */
-  clouds?: (sunDir?: any) => { geometry: any; material: any };
+  clouds?: (sunDir?: any) => { geometry: any; material: any; setTint?: (color: any, k: number) => void };
   /** Runde 4 – Bauwerke: Modell je Typ/Variante (gleiche Schnittstelle wie modelGeo), Materialsatz, Gerüst */
   buildingGeo?: (type: any, variant: any) => any;
   buildingMats?: () => any;
