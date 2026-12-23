@@ -2,7 +2,7 @@ import { TUNING } from '../config/tuning';
 import { clamp, DEG, Rng } from '../core/math';
 import type { BaseSim } from './base';
 import { newEnemy, stepBomber, stepSwarmer, type Enemy, type EnemyCtx, type EnemyType, type GliderTarget, type TargetGeo, type TargetRef } from './enemies';
-import { chainDamage, chainTargets, pickWeighted, redirectToRod, type StrikeTarget } from './storm';
+import { chainHitDamage, chainTargets, pickWeighted, redirectToRod, type StrikeTarget } from './storm';
 import { buildingStats, rodRadius } from './types';
 
 /**
@@ -27,6 +27,8 @@ export interface Bomb { alive: boolean; x: number; y: number; z: number; vx: num
 /** M7: 'chain' = Kettenblitz eines Blitzfängers */
 export type ShotSource = 'manned' | 'auto' | 'glider' | 'hail' | 'chain';
 /** M4 5: Hagel-Geschoss mit Zeitzünder (fliegt gerade, platzt nach fuse s) */
+/** M7 Stufe 3 (V3): Funkenflug – Glut einer Bombe, die in einer Böe nach Lee getragen wird und dort landet */
+export interface Ember { alive: boolean; x: number; y: number; z: number; tx: number; ty: number; tz: number; t: number; time: number; wave: number }
 export interface HailShell { alive: boolean; x: number; y: number; z: number; vx: number; vy: number; vz: number; fuse: number; socket: number; serial: number }
 export interface Shot {
   alive: boolean; x: number; y: number; z: number; vx: number; vy: number; vz: number; life: number; gravity: number;
@@ -36,6 +38,8 @@ export interface Shot {
 }
 
 export type DamageTarget = { kind: 'heart' } | { kind: 'socket'; id: number } | { kind: 'glider' };
+/** M7 Stufe 3: Herkunft eines Schadens (V3 misst nur Bomben- und Funkenflug-Treffer, nicht Blitze) */
+export type DamageSource = 'bomb' | 'bolt' | 'strike' | 'ember' | 'debug';
 
 export type CombatEvent =
   | { kind: 'enemyHit'; id: number; type: EnemyType; x: number; y: number; z: number; source: ShotSource | 'debug'; kill: boolean }
@@ -46,7 +50,7 @@ export type CombatEvent =
   | { kind: 'bombDropped'; x: number; y: number; z: number; fallTime: number }
   | { kind: 'bombExploded'; x: number; y: number; z: number; air: boolean }
   | { kind: 'boltImpact'; x: number; y: number; z: number }
-  | { kind: 'damage'; target: DamageTarget; amount: number; absorbed: number; pylon: number; x: number; y: number; z: number }
+  | { kind: 'damage'; target: DamageTarget; amount: number; absorbed: number; pylon: number; x: number; y: number; z: number; src: DamageSource }
   | { kind: 'domePass'; pylon: number; x: number; y: number; z: number }
   // M4 5: Hagelturm
   | { kind: 'hailFired'; socket: number; x: number; y: number; z: number }
@@ -61,7 +65,12 @@ export type CombatEvent =
   | { kind: 'rodCharge'; socket: number; overflow: boolean; energy: number; x: number; y: number; z: number }
   | { kind: 'chain'; socket: number; pts: number[]; hits: number }
   | { kind: 'sparkDome'; socket: number; time: number; x: number; y: number; z: number }
-  | { kind: 'rodEnergy'; socket: number; energy: number; x: number; y: number; z: number };
+  | { kind: 'rodEnergy'; socket: number; energy: number; x: number; y: number; z: number }
+  /** M7 7.2: Ladung als Funke in die Sturmlaterne (Lichtbogen Mast → Laterne) */
+  | { kind: 'lanternSpark'; socket: number; x: number; y: number; z: number }
+  /** M7 Stufe 3: Funkenflug – Glut fliegt von (x,y,z) nach (tx,ty,tz) in time s; landet (hit = Gebäude getroffen) */
+  | { kind: 'emberThrown'; x: number; y: number; z: number; tx: number; ty: number; tz: number; time: number }
+  | { kind: 'emberLand'; x: number; y: number; z: number; hit: boolean };
 
 /** Abstand eines Punkts zur Oberfläche eines senkrechten Zylinders (0 im Inneren). */
 export function distToCylinder(px: number, py: number, pz: number, c: TargetGeo): number {
@@ -117,6 +126,8 @@ export class CombatSim {
   readonly bombs: Bomb[] = [];
   readonly shots: Shot[] = [];
   readonly hailShells: HailShell[] = [];
+  /** M7 Stufe 3: Funkenflug (Pool storm.gust.embers.pool) */
+  readonly embers: Ember[] = [];
   /** M4 5: abgefangene Bomben, Salven-Treffer je Sockel (Debug state().hail) */
   readonly hailBombs: number[] = [];
   readonly hailHits: number[] = [];
@@ -133,10 +144,12 @@ export class CombatSim {
   absorbedEnergy = 0;
   lastDamage: { target: string; amount: number; absorbed: number } | null = null;
   shotsFired = 0;
+  /** M7 7.2: Sturmlaterne (Mission 4) – nimmt Ladungen bei Vorrang Wartung als Funken an (gesetzt von Mission) */
+  sparkSink: { accepts(): boolean; add(socket: number): boolean } | null = null;
   /** M7 4.3: Lage der Figur (Blitz-Abstand, Schubs) – null = keine Figur auf der Insel */
   player: { x: number; y: number; z: number } | null = null;
   /** M7 Statistik: Blitze nach Ziel, gefangene Gebäude-Blitze, Kettenblitz-Schaden/-Abschüsse, Funkenkuppeln, Wartungs-E */
-  readonly strikeStats = { ground: 0, building: 0, rod: 0, buildingAimed: 0, caught: 0, damage: 0, chainDamage: 0, chainKills: 0, chains: 0, domes: 0, energy: 0, overflow: 0, nudges: 0 };
+  readonly strikeStats = { ground: 0, building: 0, rod: 0, buildingAimed: 0, caught: 0, damage: 0, chainDamage: 0, chainKills: 0, chains: 0, domes: 0, energy: 0, overflow: 0, nudges: 0, sparks: 0 };
   private readonly heights: number[] = [];
   private readonly rodSpots: { x: number; z: number; r: number }[] = [];
   private readonly chainIdx: number[] = [0, 0, 0, 0, 0, 0, 0, 0];
@@ -149,6 +162,7 @@ export class CombatSim {
     for (let i = 0; i < C.maxEnemies; i++) this.enemies.push(newEnemy(-1));
     for (let i = 0; i < C.maxEnemyShots; i++) this.bolts.push({ alive: false, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, life: 0, damage: 0, serial: 0, wave: 0 });
     for (let i = 0; i < C.maxBombs; i++) this.bombs.push({ alive: false, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, age: 0, damage: 0, serial: 0, fallTime: 0, wave: 0 });
+    for (let i = 0; i < TUNING.storm.gust.embers.pool; i++) this.embers.push({ alive: false, x: 0, y: 0, z: 0, tx: 0, ty: 0, tz: 0, t: 0, time: 0, wave: 0 });
     for (let i = 0; i < C.hail.maxShells; i++) this.hailShells.push({ alive: false, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, fuse: 0, socket: -1, serial: 0 });
     for (let i = 0; i < sim.sockets.length; i++) { this.hailBombs.push(0); this.hailHits.push(0); this.heights.push(0); this.rodSpots.push({ x: 0, z: 0, r: 0 }); }
     // M7 4.3: Blitz-Zielwahl und -Einschlag liefert der Kampf (Sturm plant nur die Zeit)
@@ -229,6 +243,7 @@ export class CombatSim {
     let n = 0;
     for (const b of this.bolts) if (b.alive && b.wave === wave) n++;
     for (const b of this.bombs) if (b.alive && b.wave === wave) n++;
+    for (const e of this.embers) if (e.alive && e.wave === wave) n++;
     return n;
   }
 
@@ -280,6 +295,7 @@ export class CombatSim {
     for (const b of this.bombs) b.alive = false;
     for (const s of this.shots) s.alive = false;
     for (const s of this.hailShells) s.alive = false;
+    for (const e of this.embers) e.alive = false;
   }
 
   /** Treffer auf den Herzstein seit Beginn (Schaden nach Schild > 0), auch wenn er unten begrenzt wurde */
@@ -478,7 +494,7 @@ export class CombatSim {
    * Schaden an einem Ziel nach Kuppel-Regel (M3 5.3, M3.1 4.3): in versorgter Kuppel −60 % × Versorgung, Kosten 0,05 E je
    * abgefangenem HP über den Kreis Schild; nur der bezahlbare Teil wird gedämpft. Mehrere Kuppeln stapeln nicht.
    */
-  applyDamage(target: DamageTarget, amount: number): { applied: number; absorbed: number } {
+  applyDamage(target: DamageTarget, amount: number, src: DamageSource = 'debug'): { applied: number; absorbed: number } {
     if (amount <= 0) return { applied: 0, absorbed: 0 };
     const g = tmpGeo2;
     const ref: TargetRef = target.kind === 'heart' ? 'heart' : target.kind === 'glider' ? 'glider' : target.id;
@@ -513,7 +529,7 @@ export class CombatSim {
     else this.onGliderHit?.(dmg);
     const name = target.kind === 'socket' ? String(target.id) : target.kind;
     this.lastDamage = { target: name, amount: dmg, absorbed };
-    this.events.push({ kind: 'damage', target, amount: dmg, absorbed, pylon: absorbed > 0 ? pylon : -1, x: g.x, y: g.y + g.h * 0.5, z: g.z });
+    this.events.push({ kind: 'damage', target, amount: dmg, absorbed, pylon: absorbed > 0 ? pylon : -1, x: g.x, y: g.y + g.h * 0.5, z: g.z, src });
     return { applied: dmg, absorbed };
   }
 
@@ -557,16 +573,62 @@ export class CombatSim {
     const g = tmpGeo;
     if (this.targetGeo('heart', g)) {
       const d = bombDamage(distToCylinder(b.x, b.y, b.z, g), b.damage);
-      if (d > 0) this.applyDamage({ kind: 'heart' }, d);
+      if (d > 0) this.applyDamage({ kind: 'heart' }, d, 'bomb');
     }
     for (const s of this.sim.sockets) {
       if (!this.targetGeo(s.id, g)) continue;
       const d = bombDamage(distToCylinder(b.x, b.y, b.z, g), b.damage);
-      if (d > 0) this.applyDamage({ kind: 'socket', id: s.id }, d);
+      if (d > 0) this.applyDamage({ kind: 'socket', id: s.id }, d, 'bomb');
     }
     if (this.glider && this.glider.present && this.targetGeo('glider', g)) {
       const d = bombDamage(distToCylinder(b.x, b.y, b.z, g), b.damage);
-      if (d > 0) this.applyDamage({ kind: 'glider' }, d);
+      if (d > 0) this.applyDamage({ kind: 'glider' }, d, 'bomb');
+    }
+    this.throwEmbers(b);
+  }
+
+  /**
+   * M7 Stufe 3 – Funkenflug (V3 „Bomben treiben nach Lee“): Platzt eine Bombe am Boden, während eine Böe weht, trägt der Sturm
+   * count Glutstücke nach Lee – fächerförmig (± spreadDeg) in dist[0]…dist[1] m (× Hüllkurve der Böe), Flugzeit flight s. Keine
+   * Zufallszüge (V1: Kampf-Zufallsstrom unverändert); außerhalb einer Böe nichts.
+   */
+  private throwEmbers(b: Bomb) {
+    const st = this.sim.storm, E = TUNING.storm.gust.embers;
+    if (!(st.env >= E.minEnv) || E.count <= 0) return;
+    const base = Math.atan2(st.uz, st.ux);
+    for (let i = 0; i < E.count; i++) {
+      const k = E.count > 1 ? i / (E.count - 1) : 0.5;
+      // Fächer: abwechselnd links/rechts, je Bombe um einen Bruchteil versetzt (serial), weit und nah gemischt
+      const a = base + (k * 2 - 1) * E.spreadDeg * DEG + (((b.serial * 7 + i * 3) % 5) - 2) * E.jitterDeg * DEG;
+      const d = (E.dist[0] + (E.dist[1] - E.dist[0]) * ((i * 2 + b.serial) % E.count) / Math.max(1, E.count - 1)) * st.env;
+      const tx = b.x + Math.cos(a) * d, tz = b.z + Math.sin(a) * d;
+      const gy = this.world.groundAt(tx, tz);
+      const e = this.embers.find((q) => !q.alive);
+      if (!e) return;
+      e.alive = true; e.x = b.x; e.y = b.y; e.z = b.z; e.tx = tx; e.tz = tz; e.ty = gy ?? b.y - 30;
+      e.t = 0; e.time = E.flight; e.wave = b.wave;
+      this.events.push({ kind: 'emberThrown', x: e.x, y: e.y, z: e.z, tx: e.tx, ty: e.ty, tz: e.tz, time: e.time });
+    }
+  }
+
+  /** Funkenflug landen: Schaden an Gebäuden, deren Collider höchstens radius m entfernt ist (Kuppeln dämpfen wie immer). */
+  private stepEmbers(h: number) {
+    const E = TUNING.storm.gust.embers, g = tmpGeo;
+    for (const e of this.embers) {
+      if (!e.alive) continue;
+      e.t += h;
+      if (e.t < e.time - 1e-9) continue;
+      e.alive = false;
+      let hit = false;
+      if (this.world.groundAt(e.tx, e.tz) !== null) {
+        for (const s of this.sim.sockets) {
+          if (!this.targetGeo(s.id, g)) continue;
+          if (Math.max(0, Math.hypot(e.tx - g.x, e.tz - g.z) - g.r) > E.radius) continue;
+          hit = true;
+          this.applyDamage({ kind: 'socket', id: s.id }, E.damage * TUNING.mission.difficulty.enemyDamage, 'ember');
+        }
+      }
+      this.events.push({ kind: 'emberLand', x: e.tx, y: e.ty, z: e.tz, hit });
     }
   }
 
@@ -650,7 +712,7 @@ export class CombatSim {
     if (id < 0) return false;
     this.updateRods();
     const s = this.sim.sockets[id];
-    const rod = redirectToRod(s.x, s.z, this.rodSpots);
+    const rod = redirectToRod(s.x, s.z, this.rodSpots, TUNING.storm.strike.rodEdge ? TUNING.build.buildings[s.type!].collider.radius : 0);
     const t = rod >= 0 ? rod : id;
     out.kind = rod >= 0 ? 'rod' : 'building'; out.socket = t; out.from = id;
     out.x = this.sim.sockets[t].x; out.z = this.sim.sockets[t].z; out.y = this.world.socketBase(t) + TUNING.build.socketHeight;
@@ -674,7 +736,7 @@ export class CombatSim {
       } else if (alive) {
         st.building++;
         damage = S.damage * mul;
-        st.damage += this.applyDamage({ kind: 'socket', id: t.socket }, damage).applied;
+        st.damage += this.applyDamage({ kind: 'socket', id: t.socket }, damage, 'strike').applied;
       } else st.ground++;
     } else st.ground++;
     const p = this.player;
@@ -697,7 +759,18 @@ export class CombatSim {
     for (const s of sim.sockets) {
       if (s.charges <= 0 || s.state !== 'ready' || s.type !== 'lightningRod') continue;
       const top = this.world.socketBase(s.id) + TUNING.build.socketHeight + TUNING.build.buildings.lightningRod.collider.height;
-      const pr = sim.inCombat ? sim.priority : 'maintenance';
+      // M7 7.2: in Mission 4 folgen Ladungen auch in der Ruhe dem Vorrang (Wartung = Funke, sonst bleiben sie im Mast)
+      const lantern = this.sparkSink?.accepts() ?? false;
+      const pr = sim.inCombat || lantern ? sim.priority : 'maintenance';
+      if (pr === 'maintenance' && lantern) {
+        while (s.charges > 0 && this.sparkSink!.accepts()) {
+          s.charges--;
+          this.sparkSink!.add(s.id);
+          this.strikeStats.sparks++;
+          this.events.push({ kind: 'lanternSpark', socket: s.id, x: s.x, y: top, z: s.z });
+        }
+        if (s.charges <= 0) continue;
+      }
       if (pr === 'maintenance') {
         while (s.charges > 0) {
           s.charges--;
@@ -714,7 +787,7 @@ export class CombatSim {
         for (let k = 0; k < n; k++) {
           const e = this.enemies[this.chainIdx[k]];
           pts.push(e.x, e.y, e.z);
-          const d = chainDamage(k);
+          const d = chainHitDamage(k, e);
           this.strikeStats.chainDamage += Math.min(d, Math.max(0, e.hp));
           if (this.damageEnemy(e.id, d, 'chain')) kills++;
         }
@@ -750,6 +823,7 @@ export class CombatSim {
     this.stepBombs(h);
     this.stepShots(h);
     this.stepHail(h);
+    this.stepEmbers(h);
     this.stepRods();
     // M5 QA F1: Untergrenze nach der Plünderung endet, sobald die Räuber fort und ihre Geschosse weg sind
     if (this.heartFloor > 0 && this.count(this.heartFloorWave) === 0 && this.projectiles(this.heartFloorWave) === 0) { this.heartFloor = 0; this.heartFloorWave = -1; }
@@ -779,7 +853,7 @@ export class CombatSim {
       }
       if (hit) {
         b.alive = false;
-        this.applyDamage(hit, b.damage);
+        this.applyDamage(hit, b.damage, 'bolt');
         this.events.push({ kind: 'boltImpact', x: b.x, y: b.y, z: b.z });
         continue;
       }

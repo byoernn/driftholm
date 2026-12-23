@@ -76,7 +76,13 @@ export interface MissionData {
    * Tor). Strecke und Tor-Zustand stehen in der Fahrt (voyage.trip).
    */
   passage?: { time: number; lastEnd: number; skipped: number[]; gateT?: number } | null;
+  /**
+   * M7 7: Sturmlaterne (Mission 4) – Funken 0…lanternNeed, davon auto Selbst-Funken (Wellenende); finalDue = Laterne voll, die
+   * Schlusswelle folgt nach der laufenden Welle bzw. Ruhe; final = die Schlusswelle läuft (Vorwarnung/Angriff/Niederlage).
+   */
+  lantern?: LanternData | null;
 }
+export interface LanternData { sparks: number; auto: number; finalDue: boolean; final: boolean }
 
 export interface SideWave { kind: 'ambush'; dirOffset: number; reward: string; prev: MissionPhase; /** Etappe 3: Härte nach Streckenfortschritt (fehlt = travel.ambush.hpMul) */ hpMul?: number }
 
@@ -909,6 +915,8 @@ export class BaseSim {
     c.fighting = m.phase === 'warning' || m.phase === 'attack';
     const l = v.trip ? legDef(v.trip.leg) : null;
     c.legLevel = l?.storm?.level ?? 0;
+    // M7 4.1/7.3: Schlusswelle der Gewitterwacht = Sturmruf (Stufe 3)
+    if (c.fighting && m.lantern?.final && !m.side) c.legLevel = 3;
     c.gustMul = l?.storm?.gustMul ?? 1;
     c.place = l ? l.id : v.node;
     c.wave = c.fighting ? (m.side ? TUNING.travel.ambush.wave : m.wavesDone + 1) : 0;

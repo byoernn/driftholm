@@ -55,14 +55,15 @@ it('M7 V3: Bomben in Böen – Herz-Treffer je Bombe, Lee/Luv-Streutreffer an Ge
   };
   const c = row(calm), g = row(gust), z = row(sched);
   const ratio = c.perBomb > 0 ? g.perBomb / c.perBomb : 1;
-  const leeLuv = g.luv > 0 ? g.lee / g.luv : Infinity;
-  const leeLuv0 = c.luv > 0 ? c.lee / c.luv : Infinity;
+  /** Stufe 3: Streutreffer = Bombensplitter und Funkenflug (Kap. 26); Luv 0 ⇒ Verhältnis als „Luv 0“ ausgewiesen */
+  const ll = (lee: number, luv: number) => (luv > 0 ? `× ${f(lee / luv, 2)}` : lee > 0 ? 'Luv 0' : '–');
+  const leeOk = (lee: number, luv: number) => lee > 0 && lee >= 1.5 * luv;
   console.log([
     '[M7 V3] Szenario | Bomben | Herz-Treffer (je Bombe) | Gebäude-Bombentreffer Lee / Luv',
-    `ohne Böe | ${c.bombs} | ${c.heart} (${f(c.perBomb, 3)}) | ${c.lee} / ${c.luv} (× ${f(leeLuv0, 2)})`,
-    `Dauerböe 2 | ${g.bombs} | ${g.heart} (${f(g.perBomb, 3)}) | ${g.lee} / ${g.luv} (× ${f(leeLuv, 2)})`,
-    `Stufe 2 (Böen-Zeitplan) | ${z.bombs} | ${z.heart} (${f(z.perBomb, 3)}) | ${z.lee} / ${z.luv}`,
-    `[M7 V3] Herz je Bombe ${f(ratio * 100)} % des Werts ohne Böe (Ziel ≥ 60 %) ${ratio >= 0.6 ? '✓' : '✗'} · Lee/Luv ${g.lee + g.luv + z.lee + z.luv === 0 ? 'nicht messbar (keine Bombe trifft ein Gebäude)' : `× ${f(leeLuv, 2)} (Ziel ≥ 1,5) ${leeLuv >= 1.5 ? '✓' : '✗'}`}`,
+    `ohne Böe | ${c.bombs} | ${c.heart} (${f(c.perBomb, 3)}) | ${c.lee} / ${c.luv} (${ll(c.lee, c.luv)})`,
+    `Dauerböe 2 | ${g.bombs} | ${g.heart} (${f(g.perBomb, 3)}) | ${g.lee} / ${g.luv} (${ll(g.lee, g.luv)})`,
+    `Stufe 2 (Böen-Zeitplan) | ${z.bombs} | ${z.heart} (${f(z.perBomb, 3)}) | ${z.lee} / ${z.luv} (${ll(z.lee, z.luv)})`,
+    `[M7 V3] Herz je Bombe ${f(ratio * 100)} % des Werts ohne Böe (Ziel ≥ 60 %) ${ratio >= 0.6 ? '✓' : '✗'} · Lee/Luv Dauerböe ${g.lee} / ${g.luv} (Ziel Lee ≥ 1,5 × Luv) ${leeOk(g.lee, g.luv) ? '✓' : '✗'}, Zeitplan ${z.lee} / ${z.luv} ${leeOk(z.lee, z.luv) ? '✓' : '✗'}`,
   ].join('\n'));
 });
 
@@ -104,6 +105,28 @@ it('M7 V5: Fang-Anteil – 1000 Gebäude-Einschläge je Aufstellung (ein Mast 45
     const sh = caught / n;
     rows.push(`${c.name} | ${n} | ${caught} | ${f(sh * 100)} % ${c.hi === 0 ? '' : sh >= c.lo && sh <= c.hi ? '✓' : '✗'}`);
   }
+  // Stufe 3 (Kap. 26): Robustheit – jedes Paar Kristall-Masten mit ≥ 130° Winkelabstand (Sockel 0–7, Festung), je 1000 Gebäude-Blitze
+  const share = (rods: { socket: number; variant: Variant }[]) => {
+    const { combat } = stormIsland(rods);
+    const t = newStrikeTarget(), r = mulberry32(4242);
+    let n = 0, caught = 0;
+    while (n < 1000) { combat.pickStrike(t, false, r); if (t.kind === 'ground') continue; n++; if (t.kind === 'rod') caught++; }
+    return caught / n;
+  };
+  const { sim: probe } = stormIsland();
+  const ang = (i: number) => Math.atan2(probe.sockets[i].z, probe.sockets[i].x);
+  let pairs = 0, pairsOk = 0, worst = 1, worstName = '';
+  const singles: string[] = [];
+  for (let i = 0; i < probe.sockets.length; i++) singles.push(`${i}: ${f(share([{ socket: i, variant: 'crystal' }]) * 100)} %`);
+  for (let i = 0; i < probe.sockets.length; i++) for (let j = i + 1; j < probe.sockets.length; j++) {
+    let d = Math.abs(ang(i) - ang(j)) * 180 / Math.PI; if (d > 180) d = 360 - d;
+    if (d < 130) continue;
+    const sh = share([{ socket: i, variant: 'crystal' }, { socket: j, variant: 'crystal' }]);
+    pairs++; if (sh >= 0.85) pairsOk++;
+    if (sh < worst) { worst = sh; worstName = `${i} + ${j} (${f(d)}°)`; }
+  }
+  rows.push(`[M7 V5] Einzelmast je Sockel: ${singles.join(', ')}`);
+  rows.push(`[M7 V5] Paare ≥ 130°: ${pairsOk}/${pairs} ≥ 85 %, schwächstes ${worstName} ${f(worst * 100)} % ${pairsOk === pairs ? '✓' : '✗'}`);
   console.log(rows.join('\n'));
 });
 

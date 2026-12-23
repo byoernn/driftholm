@@ -41,8 +41,11 @@ describe('M7 Blitze: Zielwahl (4.3)', () => {
     expect(redirectToRod(10, -10, rods)).toBe(1);
     expect(redirectToRod(5, 0, rods)).toBe(0); // gleich weit ⇒ erster
     expect(redirectToRod(60, 0, rods)).toBe(-1);
-    expect(rodRadius('crystal')).toBe(18);
-    expect(rodRadius('glut')).toBeCloseTo(23.4, 6);
+    // M7 Stufe 3 (V5): gemessen bis zur Gebäudekante – Mitte 18,8 m entfernt, Radius 1 ⇒ ragt hinein
+    expect(redirectToRod(0, 32.8, [{ x: 0, z: 14, r: 18 }])).toBe(-1);
+    expect(redirectToRod(0, 32.8, [{ x: 0, z: 14, r: 18 }], 1)).toBe(0);
+    expect(rodRadius('crystal')).toBe(TUNING.build.buildings.lightningRod.radius);
+    expect(rodRadius('glut')).toBeCloseTo(TUNING.build.buildings.lightningRod.radius * TUNING.build.glut.pylonRadiusMul, 6);
     expect([rodMaxCharges('crystal'), rodMaxCharges('glut')]).toEqual([1, 2]);
     expect(buildingStats('lightningRod', 'glut').hp).toBe(300);
   });
@@ -85,9 +88,9 @@ describe('M7 Blitze: Zielwahl (4.3)', () => {
     let rod = 0;
     for (let i = 0; i < 400; i++) {
       combat.pickStrike(t, false, r);
-      // Türme auf 0 (11/−9) und 1 (−12/6) liegen außerhalb der 18 m um Sockel 3 (5,9/12,7)
-      if (t.kind === 'building') expect([0, 1]).toContain(t.socket);
-      if (t.kind === 'rod') { rod++; expect(t.socket).toBe(3); expect([2, 3]).toContain(t.from); }
+      // Turm auf 0 (11/−9) liegt außerhalb der 19 m (+ Gebäudekante) um Sockel 3 (5,9/12,7); Turm 1 (−12/6, 19,1 m) ragt hinein
+      if (t.kind === 'building') expect(t.socket).toBe(0);
+      if (t.kind === 'rod') { rod++; expect(t.socket).toBe(3); expect([1, 2, 3]).toContain(t.from); }
     }
     expect(rod).toBeGreaterThan(150);
     t.kind = 'rod'; t.socket = 3; t.from = 2; t.x = sim.sockets[3].x; t.z = sim.sockets[3].z; t.y = 0.3;
@@ -134,7 +137,7 @@ describe('M7 Blitze: Einschlag (4.3 Schritt 4)', () => {
 
 describe('M7 Blitze: Zeitplan (4.3, A12)', () => {
   const stormRun = (sim: BaseSim, combat: CombatSim, sec: number) => { for (let i = 0, n = Math.round(sec / H); i < n; i++) { sim.beginStep(H); combat.step(H); sim.endStep(H); } };
-  it('nur im Kampf (Stufe ≥ 2) und erst mit dem Blitzfänger-Relikt; Blitzmal 2 s vor dem Einschlag, Abstand 10–16 s', () => {
+  it('nur im Kampf (Stufe ≥ 2) und erst mit dem Blitzfänger-Relikt; Blitzmal 2 s vor dem Einschlag, Abstand strikeEvery Stufe 2 (Stufe 3: 12–18 s)', () => {
     const { sim, combat } = setup('calm');
     sim.voyage.node = 'F';
     sim.build(2, 'windmill', 'crystal', { instant: true, free: true });
@@ -155,8 +158,9 @@ describe('M7 Blitze: Zeitplan (4.3, A12)', () => {
     expect(warnAt.length).toBeLessThanOrEqual(14);
     for (let i = 0; i < hitAt.length; i++) expect(hitAt[i] - warnAt[i]).toBeCloseTo(S.warn, 1);
     for (let i = 1; i < warnAt.length; i++) {
-      expect(warnAt[i] - warnAt[i - 1]).toBeGreaterThanOrEqual(10 - 0.05);
-      expect(warnAt[i] - warnAt[i - 1]).toBeLessThanOrEqual(16 + 0.05);
+      const ev = TUNING.storm.levels[2].strikeEvery!;
+      expect(warnAt[i] - warnAt[i - 1]).toBeGreaterThanOrEqual(ev[0] - 0.05);
+      expect(warnAt[i] - warnAt[i - 1]).toBeLessThanOrEqual(ev[1] + 0.05);
     }
   });
   it('Wolkenmeer: nie Blitze, auch im Kampf', () => {

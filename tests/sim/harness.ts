@@ -134,7 +134,19 @@ export interface Scenario {
   gustAlways?: 1 | 2 | 3;
   /** Bemannter Bot hält die Böe vor (Zielpunkt um −½·a·t² in Schubrichtung) */
   aimGust?: boolean;
+  // ----- M7 15.1 (Stufe 3) -----
+  /**
+   * Mission 4 „Gewitterwacht“ wie im Spiel: Insel liegt am Laternenfels (G, Sturmgürtel), Mission 3 gewonnen, Blitzfänger-Relikt
+   * gefunden; Mission.begin('m4') mit Ruhe 150 s, Wellen bis zur Schlusswelle (oder Niederlage). Ladungs-Regel des Bots (15.1):
+   * lanternFirst = Vorrang Wartung, sobald eine Ladung im Mast ist (danach zurück auf active); defense = nie Wartung (Regel active);
+   * rhythm = Wartung nur bei Speicher > rhythmStored, Herz > rhythmHeart und keiner Bombe in der Luft, sonst active.
+   */
+  lantern?: 'lanternFirst' | 'defense' | 'rhythm';
+  /** Abbruch nach so vielen s Simulationszeit (Standard 1500) */
+  lanternMaxTime?: number;
 }
+/** M7 15.1: Schwellen der Ladungs-Regel rhythm (Anteile; keine Spielwerte) */
+export const RHYTHM_CHARGE = { stored: 0.5, heart: 0.6 };
 
 export interface CircleStats {
   /** Zeit gedrosselt mit Bedarf (s, nur Angriff) */
@@ -220,7 +232,10 @@ export interface Result {
    * (Ruhe / Kampf), Speicher am Tor, Herz am Ende (HP)
    */
   /** M7: Böen und Bombentreffer an Gebäuden nach Lage (Lee = Seite in Schubrichtung der Hauptrichtung fromDeg + 180°) */
-  storm: { gusts: number; leeHits: number; luvHits: number; heartBombHits: number };
+  storm: { gusts: number; leeHits: number; luvHits: number; heartBombHits: number; emberHits: number; strikeHits: number };
+  /** M7 Stufe 3: Laterne (Funken aus Ladungen / Selbst-Funken, Wellen bis zur Schlusswelle, Dauer s) und Blitzfänger-Statistik */
+  lantern: { sparks: number; auto: number; rodSparks: number; wavesBeforeFinal: number; time: number; won: boolean; finalReached: boolean } | null;
+  rod: { strikes: number; caught: number; chains: number; chainKills: number; domes: number; energy: number; buildingDmg: number; destroyed: number } | null;
   passage: { arriveTime: number; gateTime: number; wavesFaced: number; wavesSkipped: number; lootE: number; rewardsTaken: number; supplyCalm: number; supplyCombat: number; storedAtGate: number; heartEnd: number; heartGate: number; heartMin: number; won: boolean; /** Stufe und Räuber der Torwache (gateGrow) */ gateGrown: number; gateSize: number; /** QA-Nachbesserung: Fahrzeit bei Vorwarnung/Ende je Welle (Torwelle zuletzt) */ waveTimes: { wave: number; warn: number; end: number }[] } | null;
 }
 
@@ -327,7 +342,7 @@ export async function runScenario(sc: Scenario): Promise<Result> {
     gliderHeldAtEnd: false, gliderRebuildStart: -1, switches: 0, shieldTime: 0, combats: 0, heartBy: { bomb: 0, bolt: 0, absorbed: 0 },
     hail: { bursts: 0, swarmerHits: 0, bomberHits: 0, bombsDowned: 0, energy: 0, byKind: {}, watchTime: 0, idleTime: 0, busyTime: 0 }, bombsDropped: 0, waveStats: [], kniffeDone: [], kniffLog: [],
     heartRepairDeferred: 0, calmIncome: 0, kniffSpent: 0, energyUsed: 0, rebuilt: 0, ambush: null, passage: null,
-    storm: { gusts: 0, leeHits: 0, luvHits: 0, heartBombHits: 0 },
+    storm: { gusts: 0, leeHits: 0, luvHits: 0, heartBombHits: 0, emberHits: 0, strikeHits: 0 }, lantern: null, rod: null,
   };
   // Energieverbrauch messen: jede Abbuchung läuft über draw (Kreise der Weiche)
   {
@@ -476,12 +491,26 @@ export async function runScenario(sc: Scenario): Promise<Result> {
       v.drive = wave ? (share >= R.lowMin ? R.waveDrive : 'drift') : share >= R.fullMin ? 'full' : R.calmLow;
     }
   };
+  /** M7 Stufe 3: Ladungs-Bot (lanternFirst / rhythm) – überschreibt die Vorrang-Regel, solange er eine Ladung abgeben will */
+  const chargeWants = (): boolean => {
+    if (!sc.lantern || sc.lantern === 'defense' || sim.rodCharges <= 0 || !mission.lanternOpen) return false;
+    if (sc.lantern === 'lanternFirst') return true;
+    let bomb = false;
+    for (const b of combat.bombs) if (b.alive) { bomb = true; break; }
+    return !bomb && sim.stored > RHYTHM_CHARGE.stored * sim.capacity && sim.heartHp > RHYTHM_CHARGE.heart * TUNING.heart.hp;
+  };
   const bot = () => {
     kniffBot();
     rebuildBot();
     reserveBot();
     passageBot();
+    if (sc.lantern && mission.phase !== 'attack') {
+      // Ruhe: Ladung abgeben (Wartung) bzw. zurück auf Abwehr
+      if (chargeWants()) setPrio('maintenance'); else if (sim.priority === 'maintenance') setPrio('defense');
+      if (sc.repairHeartInCalm && mission.phase === 'calm' && !sim.heartRepairing && sim.heartHp < TUNING.heart.hp - 1e-6) sim.repairHeart();
+    }
     if (mission.phase !== 'attack') return;
+    if (chargeWants()) { setPrio('maintenance'); return; }
     const sp = sc.priorityScript;
     while (sp && scriptI < sp.length && sp[scriptI].t <= atk + 1e-9) setPrio(sp[scriptI++].priority);
     if (sc.priorityRule === 'active') {
@@ -502,7 +531,7 @@ export async function runScenario(sc: Scenario): Promise<Result> {
     }
     if (sc.repairHeartAt !== undefined && Math.abs(atk - sc.repairHeartAt) < h / 2) sim.repairHeart();
   };
-  let gateGrown = -1, gateSize = -1;
+  let gateGrown = -1, gateSize = -1, destroyedN = 0;
   const waveTimes: { wave: number; warn: number; end: number }[] = [];
   let lootE = 0, rewardsTaken = 0, gateTime = -1, storedAtGate = -1, wavesFaced = 0, heartGate = -1, heartMin = Infinity;
   const supC = { calm: 0, calmN: 0, combat: 0, combatN: 0 };
@@ -540,6 +569,7 @@ export async function runScenario(sc: Scenario): Promise<Result> {
     sc.probe?.(sim, atk, simT);
     if (sc.trace) for (const ev of sim.events) if (ev.kind === 'circleWarn' || ev.kind === 'circleThrottled') sc.trace.push(`${atk.toFixed(1)} W${sim.mission.wavesDone + 1} E${sim.stored.toFixed(0)} net${sim.netSmoothed.toFixed(1)} ${sim.priority[0]} ${ev.kind} ${ev.circle}`);
     for (const ev of sim.events) {
+      if (ev.kind === 'destroyed') destroyedN++;
       const calmIdx = sim.mission.wavesDone;
       if (ev.kind === 'kniffLearned') {
         const have = res.kniffLog.reduce((m, q) => (q.id === ev.id ? Math.max(m, q.level) : m), sc.kniffe?.[ev.id] ?? 0);
@@ -567,7 +597,9 @@ export async function runScenario(sc: Scenario): Promise<Result> {
       }
       else if (ev.kind === 'damage' && ev.target.kind === 'socket') {
         res.buildingDmg += ev.amount;
-        if (ev.amount + ev.absorbed > TUNING.enemies.swarmer.boltDamage + 0.5) { if (ev.x * leeX + ev.z * leeZ > 0) res.storm.leeHits++; else res.storm.luvHits++; }
+        // Stufe 3: nur Bomben- und Funkenflug-Treffer (vorher zählten Blitze mit – Schaden 60 > Bolzen, V3 × 0,31 war ein Messfehler)
+        if (ev.src === 'bomb' || ev.src === 'ember') { if (ev.x * leeX + ev.z * leeZ > 0) res.storm.leeHits++; else res.storm.luvHits++; if (ev.src === 'ember') res.storm.emberHits++; }
+        if (ev.src === 'strike') res.storm.strikeHits++;
       }
       else if (ev.kind === 'damage' && ev.target.kind === 'heart') {
         const bomb = ev.amount + ev.absorbed > TUNING.enemies.swarmer.boltDamage + 0.5;
@@ -691,6 +723,34 @@ export async function runScenario(sc: Scenario): Promise<Result> {
       heartEnd: sim.heartHp, heartGate, heartMin, won: mission.phase === 'won', gateGrown, gateSize,
     };
     t = mt;
+  } else if (sc.lantern) {
+    // M7 7: Gewitterwacht am Laternenfels – wie im Spiel nach der Ankunft an G (Mission 3 gewonnen, E1 gefunden)
+    sim.missionsWon = ['m1', 'm2', 'm3'];
+    sim.voyage.node = 'G';
+    sim.voyage.visited = ['A', 'D', 'E', 'G'];
+    sim.voyage.driveUnlocked = true;
+    sim.collected.add('E1');
+    sim.mission.id = 'm4';
+    mission.begin('m4');
+    if (sc.energy !== undefined) sim.setEnergy(sc.energy);
+    const maxL = (sc.lanternMaxTime ?? 1500) / h;
+    let mt = 0, before = -1;
+    const st0 = { ...combat.strikeStats };
+    for (let guard = 0; guard < maxL; guard++) {
+      const ph0 = mission.phase;
+      const fin0 = !!sim.mission.lantern?.final;
+      if (ph0 === 'attack') runAttack();
+      else step();
+      if (!fin0 && sim.mission.lantern?.final && before < 0) before = sim.mission.wavesDone;
+      if (mission.phase === 'won' || mission.phase === 'lost') break;
+      mt += h;
+    }
+    if (mission.phase === 'lost') res.lostWave = sim.mission.wavesDone + 1;
+    const L = sim.mission.lantern;
+    const cs = combat.strikeStats;
+    res.lantern = { sparks: L?.sparks ?? 0, auto: L?.auto ?? 0, rodSparks: cs.sparks - st0.sparks, wavesBeforeFinal: before, time: sim.mission.stats.time, won: mission.phase === 'won', finalReached: before >= 0 };
+    res.rod = { strikes: cs.ground + cs.building + cs.rod, caught: cs.caught, chains: cs.chains, chainKills: cs.chainKills, domes: cs.domes, energy: cs.energy, buildingDmg: cs.damage, destroyed: destroyedN };
+    t = sim.mission.stats.time;
   } else if (sc.ambush) {
     // M5 8: Mission gewonnen (Fahrt), Nebenwelle wie beim Beidrehen; Vorwarnung läuft mit (Kuppeln fahren hoch)
     sim.mission.phase = 'won';

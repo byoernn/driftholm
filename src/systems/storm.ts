@@ -43,16 +43,17 @@ export function pickWeighted(heights: ArrayLike<number>, r: number): number {
 }
 
 /**
- * Umlenken (4.3 Schritt 2): Liegt der Zielpunkt (x, z) im Fangradius eines fertigen Blitzfängers, schlägt der Blitz dort ein; bei
- * mehreren der nächstgelegene. rods: Lage und Radius je Mast (r ≤ 0 = kein Mast). −1 = keiner.
+ * Umlenken (4.3 Schritt 2): Ragt das Zielgebäude (Mitte x, z; Collider-Radius reach) in den Fangradius eines fertigen Blitzfängers,
+ * schlägt der Blitz dort ein; bei mehreren der nächstgelegene. rods: Lage und Radius je Mast (r ≤ 0 = kein Mast). −1 = keiner.
+ * M7 Stufe 3 (V5): gemessen bis zur Gebäudekante (reach), nicht bis zur Mitte – „was den Fangkreis berührt, ist geschützt“.
  */
-export function redirectToRod(x: number, z: number, rods: readonly { x: number; z: number; r: number }[]): number {
+export function redirectToRod(x: number, z: number, rods: readonly { x: number; z: number; r: number }[], reach = 0): number {
   let best = -1, bestD = Infinity;
   for (let i = 0; i < rods.length; i++) {
     const q = rods[i];
     if (q.r <= 0) continue;
     const d = Math.hypot(x - q.x, z - q.z);
-    if (d <= q.r + 1e-9 && d < bestD) { bestD = d; best = i; }
+    if (d - reach <= q.r + 1e-9 && d < bestD) { bestD = d; best = i; }
   }
   return best;
 }
@@ -85,6 +86,12 @@ export function chainTargets(x: number, y: number, z: number, enemies: readonly 
 
 /** Schaden des Sprungs k (0 = erstes Ziel): damage · falloff^k */
 export const chainDamage = (k: number) => TUNING.combat.rod.chain.damage * Math.pow(TUNING.combat.rod.chain.falloff, k);
+/**
+ * M7 Stufe 3 (Vorbereitung 8.2): Schaden des Sprungs k an einem Ziel – Teile des Sturmträgers (carrierPart gesetzt) nehmen
+ * × chain.carrierMul. Der Abfall je Sprung bleibt; der Bonus gilt je getroffenem Teil.
+ */
+export const chainHitDamage = (k: number, target: { carrierPart: unknown }) =>
+  chainDamage(k) * (target.carrierPart ? TUNING.combat.rod.chain.carrierMul : 1);
 
 /**
  * Lichtsicherheit (4.5, V17): höchstens maxFlashesPerSec Aufhellungen in jedem 1-s-Fenster (Echtzeit). Ring der letzten Zeitpunkte;

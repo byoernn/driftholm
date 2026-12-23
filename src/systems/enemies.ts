@@ -1,4 +1,4 @@
-import { TUNING } from '../config/tuning';
+import { TUNING, type CarrierPart } from '../config/tuning';
 import { angleDelta, clamp, DEG, type Rng } from '../core/math';
 
 /**
@@ -44,6 +44,11 @@ export interface Enemy {
   flash: number; bayGlow: number;
   /** Alter (s) – für Darstellung/Klang */
   age: number;
+  /**
+   * M7 Stufe 3 (Vorbereitung Sturmträger, 8.2): Trefferteil des Sturmträgers (Segelwerk, Luke, Kiel) oder null. Der Kettenblitz
+   * trifft Teile × combat.rod.chain.carrierMul („Der Sturmträger zieht Blitze an – auch die eigenen“). Gesetzt ab Stufe 4.
+   */
+  carrierPart: CarrierPart | null;
 }
 
 export function newEnemy(id: number): Enemy {
@@ -51,7 +56,7 @@ export function newEnemy(id: number): Enemy {
     id, alive: false, type: 'swarmer', x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, yaw: 0, facingYaw: 0, facingPitch: 0,
     hp: 0, maxHp: 0, state: 'approach', target: 'heart', wave: 0, countedOut: false, lateral: 0,
     orbitR: 18, orbitUp: 6, orbitDir: 1, jink: 0, jinkTimer: 0, weavePhase: 0, weaveRate: 0, threat: 0, evadeCooldown: 0, fireTimer: 0, aggroTimer: 0, groundTimer: 0, groundMin: -Infinity,
-    bombsLeft: 0, passBombs: 0, bombTimer: 0, overshoot: 0, flash: 0, bayGlow: 0, age: 0,
+    bombsLeft: 0, passBombs: 0, bombTimer: 0, overshoot: 0, flash: 0, bayGlow: 0, age: 0, carrierPart: null,
   };
 }
 

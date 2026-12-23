@@ -1,6 +1,6 @@
 import { TUNING, type KniffId } from '../config/tuning';
-import { BaseSim, freshMission, type CrystalReturn, type MissionData, type SideWave, type SocketSim } from './base';
-import { isMissionId, isPassageMission, missionCalm, missionWarning, missionWaves } from './mission';
+import { BaseSim, freshMission, type CrystalReturn, type LanternData, type MissionData, type SideWave, type SocketSim } from './base';
+import { freshLantern, isLanternMission, isMissionId, isPassageMission, missionCalm, missionWarning, missionWaves } from './mission';
 import { buildingStats, isBuildingType, isVariant, parseRelicKey, rodMaxCharges, type RelicKey } from './types';
 import { migrateVoyage, stormPlan, type VoyageSave } from './voyage';
 
@@ -34,7 +34,7 @@ export interface SaveData {
   crystalReturns: CrystalReturn[];
   sockets: SaveSocket[];
   /** M3: Missionsstand (gespeichert nur in calm/won; im Checkpoint warning) */
-  mission?: { id: string; wavesDone: number; phase: string; calmLeft: number; heartHp: number; heartRepairing?: boolean; stats: MissionData['stats']; side?: SideWave; passage?: NonNullable<MissionData['passage']> };
+  mission?: { id: string; wavesDone: number; phase: string; calmLeft: number; heartHp: number; heartRepairing?: boolean; stats: MissionData['stats']; side?: SideWave; passage?: NonNullable<MissionData['passage']>; lantern?: LanternData };
   /** M3: Turm-Automatik je Sockel */
   turretAuto?: Record<string, boolean>;
   /** M3: Gleiter (steht nach dem Laden am Steg oder wird nachgebaut) */
@@ -66,7 +66,7 @@ export function snapshot(sim: BaseSim, savedAt: number): SaveData {
   for (const s of sim.sockets) if (s.type === 'turret' || s.type === 'hailTower') turretAuto[String(s.id)] = s.auto;
   return {
     ...serializeBase(sim, savedAt),
-    mission: { id: m.id, wavesDone: m.wavesDone, phase: m.phase, calmLeft: m.timer, heartHp: sim.heartHp, heartRepairing: sim.heartRepairing, stats: { ...m.stats }, ...(m.side ? { side: { ...m.side } } : {}), ...(m.passage ? { passage: { time: m.passage.time, lastEnd: m.passage.lastEnd, skipped: [...m.passage.skipped], ...(m.passage.gateT !== undefined ? { gateT: m.passage.gateT } : {}) } } : {}) },
+    mission: { id: m.id, wavesDone: m.wavesDone, phase: m.phase, calmLeft: m.timer, heartHp: sim.heartHp, heartRepairing: sim.heartRepairing, stats: { ...m.stats }, ...(m.side ? { side: { ...m.side } } : {}), ...(m.passage ? { passage: { time: m.passage.time, lastEnd: m.passage.lastEnd, skipped: [...m.passage.skipped], ...(m.passage.gateT !== undefined ? { gateT: m.passage.gateT } : {}) } } : {}), ...(m.lantern ? { lantern: { ...m.lantern } } : {}) },
     turretAuto,
     glider: { state: sim.glider.state, hp: sim.glider.hp, rebuildLeft: sim.glider.rebuildLeft, held: !!sim.glider.held },
     priority: sim.priority,
@@ -259,6 +259,21 @@ function parsePassage(raw: unknown): NonNullable<MissionData['passage']> {
   return { time, lastEnd, skipped, ...(gateT !== undefined ? { gateT } : {}) };
 }
 
+/**
+ * M7 13.4: Laterne (Mission 4) geprüft – Funken ganzzahlig in [0, lanternNeed], Selbst-Funken ≤ Funken; final (Schlusswelle läuft) nur
+ * im Checkpoint einer Vorwarnung; finalDue nur bei voller Laterne.
+ */
+function parseLantern(raw: unknown, warning: boolean): LanternData {
+  const L = freshLantern(), need = TUNING.missions.m4.lanternNeed;
+  if (!raw || typeof raw !== 'object') return L;
+  const r = raw as Record<string, unknown>;
+  L.sparks = num(r.sparks) ? Math.max(0, Math.min(need, Math.floor(r.sparks))) : 0;
+  L.auto = num(r.auto) ? Math.max(0, Math.min(L.sparks, Math.floor(r.auto))) : 0;
+  L.final = warning && r.final === true && L.sparks >= need;
+  L.finalDue = !L.final && L.sparks >= need;
+  return L;
+}
+
 /** Missionsdaten prüfen (Härtung M3 10). allowWarning: nur im Checkpoint ist die Phase `warning` erlaubt. */
 function parseMission(raw: unknown, allowWarning: boolean, id: string = TUNING.mission.id): { mission: MissionData; heartHp: number; heartRepairing: boolean } | null {
   const fresh = freshMission();
@@ -312,6 +327,7 @@ function parseMission(raw: unknown, allowWarning: boolean, id: string = TUNING.m
     id, wavesDone: waves, phase: phase as MissionData['phase'], timer,
     stats: { kills: cnt(st.kills), escaped: cnt(st.escaped), lost: cnt(st.lost), time: num(st.time) ? Math.max(0, st.time) : 0 },
     ...(pass && phase !== 'won' ? { passage: pass } : {}),
+    ...(isLanternMission(id) ? { lantern: parseLantern(m.lantern, phase === 'warning') } : {}),
   };
   return { mission, heartHp, heartRepairing: !!m.heartRepairing && heartHp < H.hp };
 }
@@ -426,6 +442,13 @@ export function applySave(sim: BaseSim, raw: unknown, inCheckpoint = false, inSt
     s.auto = (s.type === 'turret' || s.type === 'hailTower') && typeof v === 'boolean' ? v : true;
   }
   fresh.mission = ms.mission;
+  // M7 13.4: Mission 4 nur nach dem Sieg in Mission 3 – sonst Rückfall auf „Mission 3 gewonnen“ (Ruhe, kein Kampf)
+  if (isLanternMission(fresh.mission.id) && !fresh.missionsWon.includes('m3')) {
+    if (inCheckpoint) return false;
+    const fm = freshMission();
+    fm.id = 'm3'; fm.phase = 'won'; fm.wavesDone = missionWaves('m3').length; fm.timer = 0;
+    fresh.mission = fm;
+  }
   fresh.heartHp = ms.heartHp;
   fresh.heartRepairing = ms.heartRepairing;
   const gl = d.glider as { state?: unknown; hp?: unknown; rebuildLeft?: unknown; held?: unknown } | undefined;
