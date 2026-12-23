@@ -82,6 +82,25 @@ export const TEXT = {
     savedApart: 'Einstellungen sind getrennt vom Spielstand gespeichert – „Spiel neu“ ändert sie nicht.',
     version: 'Version',
   },
+  /** Diagnosemodus (docs/specs/diagnose.md, TrueGames-Standard docs/diagnose.md Kap. 5.2, 10 – ohne Versand) */
+  diag: {
+    row: 'Diagnose',
+    sub: 'technische Einträge für die Fehlersuche',
+    askSub: 'Über die Adresse angefragt – zum Einschalten auf „An“ stellen',
+    save: 'Diagnose-Datei speichern',
+    band: (run: string) => `Diagnose aktiv · ${run}`,
+    bandSave: 'Datei speichern',
+    bandStop: 'Beenden',
+    saved: { download: 'Datei gespeichert', saved: 'Datei gespeichert', app: 'An die App übergeben', sent: 'An die App übergeben',
+      cancelled: 'Abgebrochen', too_large: 'Zu groß für die App', busy: 'App beschäftigt', error: 'Speichern fehlgeschlagen' } as Record<string, string>,
+    /** Datenschutztext nach Kap. 10, angepasst: Driftholm sendet nichts an einen Server (Entscheidung des Product Owners) */
+    privacy: 'Diagnose (freiwillig, standardmäßig aus): Wenn du sie einschaltest, speichert das Spiel technische Einträge in diesem '
+      + 'Browser, zum Beispiel Fehlermeldungen, Ladezeiten und die Bildrate. Driftholm sendet diese Einträge an keinen Server. Mit '
+      + '„Datei speichern“ sicherst du sie als Datei und gibst sie selbst weiter; in der TrueGames-App gehen sie an das '
+      + 'Diagnoseprotokoll der App. Gespeichert sind nur eine zufällige Lauf-ID, die Version, der Browsertyp und die technischen '
+      + 'Einträge. Keine IP-Adresse, keine Namen, keine Spielstände, keine Eingaben. Nach 24 Stunden schaltet sich die Diagnose '
+      + 'selbst aus. „Beenden“ schaltet die Diagnose aus und löscht die Einträge in diesem Browser.',
+  },
   pause: { settings: 'Einstellungen' },
   /** M6 14.3: Inhaltshinweis (Startbildschirm kurz, Info-Reiter ausführlich) */
   content: {
