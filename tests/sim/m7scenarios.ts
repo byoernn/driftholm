@@ -29,6 +29,6 @@ export const M4 = (seed: number, rule: NonNullable<Scenario['lantern']>, builds:
  */
 export const M5_ISLAND: B = M4_ISLAND.map((b) => (b.socket === 3 && b.type === 'pylon' ? { ...b, variant: 'glut' } : b.socket === 2 && b.type === 'turret' ? { ...b, variant: 'glut' } : b));
 export const M5 = (seed: number, rule: NonNullable<Scenario['carrierRule']>, extra: Partial<Scenario> = {}): Scenario => ({
-  wave: 1, seed, carrierRule: rule, builds: M5_ISLAND, manned: rule === 'passive' ? undefined : 0, aimGust: true, priorityRule: rule === 'passive' ? undefined : 'active', rebuildInCalm: true,
+  wave: 1, seed, carrierRule: rule, builds: M5_ISLAND, manned: rule === 'passive' ? undefined : 0, aimGust: true, priorityRule: 'active', rebuildInCalm: true,
   repairHeartInCalm: true, kniffPolicy: 'afterHeart', kniffe: { ...M3_KNIFFE }, energy: 1e6, calmRules: true, ...extra,
 });

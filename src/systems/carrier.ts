@@ -350,6 +350,8 @@ export class Carrier {
     const yb = this.y - B.dropOffset;
     const T = Math.sqrt(Math.max(0, 2 * (yb - this.combat.world.heartBase) / B.gravity));
     const hx = Math.cos(this.yaw), hz = Math.sin(this.yaw);
+    // gleicher Bodenabstand der Bomben auch nach zerstörten Segelwerken (langsamer ⇒ längerer Takt, nicht dichtere Reihe)
+    const gap = C.carpetSpacing * C.speed / Math.max(1e-6, this.v);
     if (this.carpetI < 0) {
       this.carpetT += h;
       // zu lange ohne gerade Linie: zurück auf die Bahn, nächster Versuch nach dem Abstand
@@ -357,14 +359,14 @@ export class Carrier {
       // Abstand längs des Kurses bis über den Herzstein, abzüglich Wurfweite; Reihe mittig. Erst scharf, wenn der Kurs auf den
       // Herzstein zeigt (seitlich ≤ carpetLateral) – sonst kreist er weiter darauf zu
       const along = -(this.x * hx + this.z * hz) - this.v * T;
-      const lead = ((n - 1) / 2) * C.carpetSpacing * this.v;
+      const lead = ((n - 1) / 2) * gap * this.v;
       const lat = Math.abs(this.x * hz - this.z * hx);
       if (this.carpetLeg === 0 || lat >= C.carpetLateral || along + this.v * T < 0) { this.carpetWarned = false; return; }
       if (!this.carpetWarned && along - lead <= C.carpetWarn * this.v && along - lead > (C.carpetWarn - 0.3) * this.v) {
         this.carpetWarned = true;
         const t0 = Math.max(0, (along - lead) / Math.max(1e-6, this.v));
         for (let k = 0; k < n; k++) {
-          const d = this.v * (t0 + T + k * C.carpetSpacing);
+          const d = this.v * (t0 + T + k * gap);
           this.carpetPts[k * 3] = this.x + hx * d; this.carpetPts[k * 3 + 1] = this.combat.world.heartBase; this.carpetPts[k * 3 + 2] = this.z + hz * d;
         }
         this.events.push({ kind: 'carpetWarn', pts: this.carpetPts, n });
@@ -381,7 +383,7 @@ export class Carrier {
         this.combat.dropBombAt(this.x, yb, this.z, this.vx, this.vz, this.wave, C.carpetBombMul);
         this.events.push({ kind: 'carpetDrop', i: this.carpetI });
         this.carpetI++;
-        this.carpetGap += C.carpetSpacing;
+        this.carpetGap += gap;
       }
     }
   }

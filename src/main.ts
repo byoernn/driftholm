@@ -1486,7 +1486,7 @@ async function boot() {
   const strikeLog: { t: number; kind: string; socket: number; from: number; damage: number; nudge: boolean }[] = [];
   const combatPlayer = { x: 0, y: 0, z: 0 };
   let strikeHintShown = false;
-  const hitStats = { auto: { swarmer: 0, bomber: 0 }, manned: { swarmer: 0, bomber: 0 }, glider: { swarmer: 0, bomber: 0 } };
+  const hitStats = { auto: { swarmer: 0, bomber: 0, carrier: 0 }, manned: { swarmer: 0, bomber: 0, carrier: 0 }, glider: { swarmer: 0, bomber: 0, carrier: 0 } };
   const handleCombatEvent = (e: CombatEvent) => {
     switch (e.kind) {
       case 'hailFired': burstAt('smoke', e.x, e.y + 0.3, e.z, 3, 1.5); break;
