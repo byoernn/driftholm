@@ -99,7 +99,7 @@ export class CoreView {
       this.m.compose(this.v, this.q, this.s);
       this.darts.setMatrixAt(n++, this.m);
     }
-    this.darts.count = n;
+    this.darts.count = n; this.darts.visible = n > 0;
     if (n > 0) this.darts.instanceMatrix.needsUpdate = true;
   }
 }

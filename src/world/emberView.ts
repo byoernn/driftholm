@@ -2,6 +2,7 @@ import * as THREE from 'three/webgpu';
 import { TUNING } from '../config/tuning';
 import { artHooks } from '../art/hooks';
 import type { Ember } from '../systems/ember';
+import { columnHazeMaterial, glutGroundMaterial } from './emberShaders';
 
 /**
  * M9 12.2 Glutriff-Darstellung: Riffsäulen (ein InstancedMesh, offener Zylinder), aufsteigende Aschewirbel/Funken (ein InstancedMesh),
@@ -65,6 +66,8 @@ export class EmberView {
   readonly group = new THREE.Group();
   private cols: THREE.InstancedMesh;
   private flakes: THREE.InstancedMesh;
+  /** M9 Stufe 3: Vorwarn-Bodenring (zieht sich zum Fuß zusammen) und Druckring (läuft im Stoß die Säule hoch); ein Draw-Call */
+  private rings: THREE.InstancedMesh;
   private ground: THREE.Mesh;
   private groundMat: THREE.Material;
   readonly beam: THREE.Mesh;
@@ -87,7 +90,7 @@ export class EmberView {
   /** Glut-Leuchten der Adern/Risse (neuer Stil; uniform) */
   private glow: { value: number } | null = null;
   /** Debug: sichtbare Säulen und Flocken */
-  shown = { columns: 0, flakes: 0 };
+  shown = { columns: 0, flakes: 0, rings: 0 };
 
   constructor(touch: boolean) {
     const art = artHooks.ember?.();
@@ -102,7 +105,8 @@ export class EmberView {
     }
     cg.setAttribute('color', new THREE.Float32BufferAttribute(ca, 4));
     // ohne Nebel: additiv + Nebelfarbe würde die Säule zur weißen Wand aufhellen
-    const colMat = art?.column ?? new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, opacity: V().columnOpacity, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending, fog: false });
+    // M9 Stufe 3 (Lead-Befund): heiße Luft statt Glaszylinder – weicher Rand, Schlieren, Flimmern, oben ausfransend, nahe Kamera aus
+    const colMat = columnHazeMaterial(V().columnOpacity * (art ? 1.9 : 1.6), touch ? 0 : 1);
     this.cols = new THREE.InstancedMesh(cg, colMat, MAX_COLS);
     for (let i = 0; i < MAX_COLS; i++) this.cols.setColorAt(i, this.white);
     this.cols.count = 0; this.cols.frustumCulled = false; this.cols.renderOrder = 5;
@@ -132,7 +136,10 @@ export class EmberView {
       ga.push(1, 1, 1, k * k * (3 - 2 * k));
     }
     gg.setAttribute('color', new THREE.Float32BufferAttribute(ga, 4));
-    this.groundMat = art?.ground ?? new THREE.MeshBasicMaterial({ color: '#7a3020', fog: true, vertexColors: true, transparent: true, depthWrite: false });
+    // M9 Stufe 3: Glutgrund mit Tiefe (Ascheschollen, glimmende Spalten mit Lichthof, ferne Rauchschwaden) – beide Stile
+    const gm = glutGroundMaterial(this.glow);
+    this.groundMat = gm.material;
+    this.glow = gm.glow;
     this.ground = new THREE.Mesh(gg, this.groundMat);
     this.ground.name = 'ember:ground';
     this.ground.frustumCulled = false;
@@ -157,7 +164,18 @@ export class EmberView {
     this.bundle.add(crate, shade, lines, this.bundleBeam);
     this.bundle.visible = false;
     this.bundle.name = 'ember:updraft';
-    this.group.add(this.cols, this.flakes, this.ground, this.beam, this.bundle);
+    // weicher Ring: Alpha 0 innen und außen, voll in der Mitte (kein harter Strich)
+    const rg = new THREE.RingGeometry(0.7, 1, 48, 2);
+    rg.rotateX(-Math.PI / 2);
+    const rp = rg.attributes.position as THREE.BufferAttribute, ra: number[] = [];
+    for (let i = 0; i < rp.count; i++) { const rr = Math.hypot(rp.getX(i), rp.getZ(i)); ra.push(1, 1, 1, rr > 0.8 && rr < 0.9 ? 1 : 0); }
+    rg.setAttribute('color', new THREE.Float32BufferAttribute(ra, 4));
+    const rm = new THREE.MeshBasicMaterial({ color: '#ffffff', vertexColors: true, transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending, fog: false, toneMapped: false });
+    this.rings = new THREE.InstancedMesh(rg, rm, MAX_COLS * 2);
+    for (let i = 0; i < MAX_COLS * 2; i++) this.rings.setColorAt(i, this.white);
+    this.rings.count = 0; this.rings.frustumCulled = false; this.rings.renderOrder = 6;
+    this.rings.name = 'ember:rings';
+    this.group.add(this.cols, this.flakes, this.rings, this.ground, this.beam, this.bundle);
   }
   private flakePer: number;
 
@@ -169,7 +187,7 @@ export class EmberView {
     const on = ember.level > 0;
     this.ground.visible = on;
     if (!on) {
-      this.cols.count = 0; this.flakes.count = 0; this.shown.columns = 0; this.shown.flakes = 0;
+      this.cols.count = 0; this.flakes.count = 0; this.rings.count = 0; this.rings.visible = false; this.shown.columns = 0; this.shown.flakes = 0; this.shown.rings = 0;
       return;
     }
     this.ground.position.set(camX, y0 - V().groundDepth, camZ);
@@ -181,7 +199,7 @@ export class EmberView {
     this.lastT = t;
     const P = TUNING.ember.pulse;
     // sichtbare Säulen (höchstens MAX_COLS, nächste zur Kamera zuerst wäre teurer – die Belegung ist klein)
-    let n = 0;
+    let n = 0, nr = 0;
     for (let i = 0; i < ember.count && n < MAX_COLS; i++) {
       const c = ember.columns[i];
       if (!c.on) continue;
@@ -199,9 +217,35 @@ export class EmberView {
       // nahe Säulen (Kamera im oder am Mantel) blassen aus – additiv heißt: dunklere Farbe = durchsichtiger
       const d = Math.hypot(camX - c.x, camZ - c.z), k = Math.min(1, Math.max(0.18, (d - r * 0.5) / (r * 2.5)));
       const kb = Math.min(1.6, k * boost);
-      this.cols.setColorAt(n, this.dim.setRGB(kb, kb, kb));
+      // Stoß: kräftigere, rötere Glut; Vorwarnung: heller gelblich
+      this.cols.setColorAt(n, this.dim.setRGB(kb * (1 + 0.15 * blow), kb * (1 - 0.3 * blow + 0.1 * warn), kb * (1 - 0.5 * blow)));
+      // Ringe: Vorwarnung = Bodenring am sichtbaren Fuß, zieht sich zusammen; Stoß = zwei Druckringe laufen die Säule hoch
+      const foot = y0 + Math.max(c.bottom, -12), h = c.top - Math.max(c.bottom, -12);
+      // Vorwarnung: zwei Bodenringe laufen von außen zum Fuß zusammen (Sog), Flackern
+      const wfoot = y0 + Math.max(c.bottom, -2);
+      for (let j = 0; j < 2 && warn > 0 && nr < MAX_COLS * 2; j++) {
+        const ph = ((i < this.colT.length ? this.colT[i] : t) * 0.5 + j * 0.5) % 1;
+        const rr = r * (0.7 + 1.1 * (1 - ph));
+        this.v.set(c.x, wfoot, c.z); this.q.identity(); this.s.set(rr, 1, rr);
+        this.m.compose(this.v, this.q, this.s); this.rings.setMatrixAt(nr, this.m);
+        const a = (0.35 + 0.6 * warn) * Math.sin(ph * Math.PI) * (0.75 + 0.25 * Math.sin(t * 18 + i)) * Math.max(0.5, k);
+        this.rings.setColorAt(nr, this.dim.setRGB(a, a * 0.78, a * 0.4)); nr++;
+      }
+      if (blow > 0) {
+        for (let j = 0; j < 2 && nr < MAX_COLS * 2; j++) {
+          const ph = ((i < this.colT.length ? this.colT[i] : t) * 0.35 + j * 0.5) % 1;
+          const rr = r * (1.05 + 0.25 * ph);
+          this.v.set(c.x, foot + ph * h, c.z); this.q.identity(); this.s.set(rr, 1 + 3 * ph, rr);
+          this.m.compose(this.v, this.q, this.s); this.rings.setMatrixAt(nr, this.m);
+          const a = blow * Math.sin(Math.min(1, ph * 4) * Math.PI / 2) * (1 - ph) * k * 0.9;
+          this.rings.setColorAt(nr, this.dim.setRGB(a, a * 0.55, a * 0.2)); nr++;
+        }
+      }
       n++;
     }
+    // count 0 zeichnet im WebGPU-Renderer sonst alle Instanzen – unsichtbar schalten
+    this.rings.count = nr; this.rings.visible = nr > 0; this.shown.rings = nr;
+    if (nr) { this.rings.instanceMatrix.needsUpdate = true; this.rings.instanceColor!.needsUpdate = true; }
     this.visN = n;
     this.cols.count = n;
     if (n) { this.cols.instanceMatrix.needsUpdate = true; this.cols.instanceColor!.needsUpdate = true; }
@@ -217,9 +261,11 @@ export class EmberView {
         const cw = c.pulse === 'warn' ? Math.min(1, c.pt / P.warn) : 0, cb = c.pulse === 'blow' ? (c.pmul - 1) / (P.mul - 1) : 0;
         for (let j = 0; j < per; j++, f++) {
           const ph = (this.fp[f] + ct * rise / 90) % 1;
-          const a = this.fa[f] + ct * 0.6 * (1 - ph);
-          const rr = this.fr[f] * cr * (1 - 0.35 * cw);
-          this.v.set(c.x + Math.cos(a) * rr, y0 - 30 + ph * 90, c.z + Math.sin(a) * rr);
+          // Spirale: Winkel wächst mit der Höhe (Aschefäden winden sich hoch); Vorwarnung: Funken sammeln sich eng am Fuß
+          const a = this.fa[f] + ph * 7 + ct * 0.9;
+          const rr = this.fr[f] * cr * (1 - 0.55 * cw) * (0.55 + 0.45 * ph);
+          const yy = (y0 - 30) + ph * 90 * (1 - 0.6 * cw) + 26 * cw * (1 - ph);
+          this.v.set(c.x + Math.cos(a) * rr, yy, c.z + Math.sin(a) * rr);
           this.e.set(t * 2 + f, t * 1.3 + f * 0.7, 0);
           this.q.setFromEuler(this.e);
           // Vorwarnung: Funken werden größer und dichter zur Mitte gezogen; Stoß: groß und schnell

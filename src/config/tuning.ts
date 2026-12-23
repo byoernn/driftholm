@@ -1790,6 +1790,11 @@ export const TUNING = {
      * sind; dann finalDelay s Ruhe und die Schlusswelle (Glutstufe 3). maxWaves: Länge der Wellenliste (Sicherheitsnetz).
      * Ruhe: calmFirst, dazwischen calmBetween; in der Ruhe geborgene Kerne holen die Segler der nächsten Welle mit der Vorwarnung an
      * die Nadeln (earlySoarers).
+     * Messung V8/V9/V10 (tests/sim/m9m7.test.ts, Seeds 1–10): Härte je Welle ≈ Spec × 1,45 und Bomber × 2 – wie M6, weil die Wellen
+     * mit den Spec-Werten (1,6–1,75) gegen die ausgebaute Insel (Kniffe, Hagelturm) zu leicht waren (Herz > 85 %). calmBetween 25
+     * statt 35 (Spec): kürzere Ruhen, damit mehr Bergungen unter Beschuss fallen (Raub ist sonst selten). Ergebnis mixed: Sieg 10/10, Herz Ø 68 %,
+     * Dauer Ø 5,7 min (Spec-Ziel 8–12 min nicht erreicht – die Rechnung der Spec setzt ≈ 2,5 min je Welle voraus, die Wellen sind
+     * nach ≈ 1 min geräumt; längere Wellen nur mit mehr Gegnern, siehe Bericht), geraubt Ø 1,5.
      */
     m7: {
       name: 'Hohe Kerne',
