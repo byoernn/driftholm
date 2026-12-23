@@ -1,7 +1,7 @@
 import { TUNING } from '../config/tuning';
 import { Baker, R, makeNoise, type Baked, type Bus, type Kit } from './bake';
 import { DROP, MERGE, VoicePool, dbToGain, duckTargets, pickVariant, type DuckIn, type DuckOut } from './mix';
-import { BELL, BLOCK, CHIME, DRUM, FLUTE, HEART, PAD, PLUCK, SHAKER, STEP, Sequencer, type MusicState } from './music';
+import { BELL, BLOCK, CHIME, DRUM, FLUTE, GLASS, HEART, PAD, PLUCK, PULSE, SHAKER, STEP, Sequencer, type MusicState } from './music';
 
 /**
  * Prozeduraler Klang mit WebAudio (keine Audiodateien). M1–M5: Wind, Kampf, Bau, UI. M6 Stufe 1: Busse und Lautstärken.
@@ -20,8 +20,8 @@ type Vol = { master: number; fx: number; music: number; ambience: number };
 const LP_OPEN = 22050;
 /** Musik-Pegel je Instrument (Sequenzer-Index) */
 const MG = TUNING.music.gain;
-const NOTE_GAIN = [MG.pluck, MG.flute, MG.drum, MG.block, MG.shaker, MG.chime, MG.bell, 0, MG.drum];
-const NOTE_ID = ['pluck', 'flute', 'drum', 'block', 'shaker', 'chime', 'bell', '', 'drum'];
+const NOTE_GAIN = [MG.pluck, MG.flute, MG.drum, MG.block, MG.shaker, MG.chime, MG.bell, 0, MG.drum, MG.glass, MG.pulse];
+const NOTE_ID = ['pluck', 'flute', 'drum', 'block', 'shaker', 'chime', 'bell', '', 'drum', 'glassLead', 'drum'];
 const SCATTER = ['rope', 'flap', 'chirp', 'chime'];
 
 export class Sfx {
@@ -720,7 +720,8 @@ export class Sfx {
     const id = NOTE_ID[inst];
     let v = 0, rate = 1;
     if (inst === PLUCK) { v = a > 1 ? 1 : 0; rate = Math.pow(2, (a - (v ? 7 : -5)) / 12); }
-    else if (inst === FLUTE) rate = Math.pow(2, (a - 7) / 12);
+    else if (inst === FLUTE || inst === GLASS) rate = Math.pow(2, (a - 7) / 12);
+    else if (inst === PULSE) rate = 0.7;
     else if (inst === CHIME) rate = Math.pow(2, (a - 31) / 12);
     else if (inst === HEART) rate = 0.6;
     else if (inst === DRUM || inst === BLOCK || inst === SHAKER) v = a;
@@ -959,6 +960,15 @@ export class Sfx {
     if (a >= 0) this.play('chain', a, pan, hop * 0.07, 1 + hop * 0.12);
   }
   sparkDome() { this.play('sparkDome'); }
+  // ---------- M7 Stufe 4: Sturmträger, Region, Epilog ----------
+  /** Region (Lead-Stimme und Sturm-Puls) und Endkampf-Flag (Phase 3) für den Sequenzer */
+  setMusicRegion(region: string, boss: boolean) { this.seq.region = region; this.seq.boss = boss; }
+  carrierHum(dist: number, pan: number) { this.at('carrierHum', dist, pan, TUNING.audio.carrierRange); }
+  carrierCall() { this.play('carrierCall'); }
+  hatchOpen(dist: number, pan: number) { this.at('hatchOpen', dist, pan, TUNING.audio.carrierRange); }
+  podDown(dist: number, pan: number, crash = false) { const a = this.att(dist, TUNING.audio.carrierRange * 1.5); if (a >= 0) this.play('podDown', Math.max(0.5, a), pan, 0, 1, -1, crash ? 1 : 0); }
+  /** Epilog: Heimkehr-Motiv voll mit Glocke und Glas-Lead, danach 20 s Stille */
+  epilog() { this.drums = false; this.drumFade = 0; this.seq.epilog(); this.record('epilog', -1, 0); }
   /** Wetterleuchten: fernes, leises Grollen (Stufe ≥ 1) */
   sheetThunder(pan: number, delay: number) { this.play('thunder', 0.35, pan, delay, 1, 3, 3); }
 

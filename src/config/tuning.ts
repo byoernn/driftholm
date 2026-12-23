@@ -675,6 +675,8 @@ export const TUNING = {
   },
   /** Prozeduraler Klang (Spezifikation 8.2/6.5) */
   audio: {
+    /** M7 10: Hörweite der Sturmträger-Klänge (m) */
+    carrierRange: 260,
     /** M3.1: Grundton der Drossel-Klänge je Kreis (Abwehr, Schild, Wartung; Hz) */
     throttleHz: [523, 440, 349] as readonly number[],
     /** Hörweite räumlicher Bau-Sounds (m) */
@@ -806,7 +808,7 @@ export const TUNING = {
     ] as readonly string[],
     silenceAfter: 20,
     teaser: 'Glutriff',
-    teaserMap: { x: 97, y: 52 },
+    teaserMap: { x: 97, y: 6 },
     /** nach dem Epilog: Sonne/klarer Himmel an H (s Überblendung) */
     clearTime: 6,
   },
@@ -1338,7 +1340,7 @@ export const TUNING = {
       crashTime: 4, crashFall: 9,
       /** Bahnregler (rad je m Abweichung), Teppich nur bei seitlichem Versatz ≤ carpetLateral m, erste Luke/Teppich/Ruf nach
        *  diesem Anteil des Abstands; Anflug: doppelte Kurvenrate, bremst ab approachBrake m vor der Bahn */
-      orbitGain: 0.08, carpetLateral: 12, firstHatch: 0.6, firstCarpet: 0.7, firstCall: 0.5, approachBrake: 60,
+      orbitGain: 0.08, carpetLateral: 12, firstHatch: 0.6, firstCarpet: 0.7, firstCall: 0.5, approachBrake: 60, /** Dröhnen: Puls alle humEvery s */ humEvery: 1.2,
       hp: 1, hitRadius: 3, loot: 0,
     },
     bomb: {
@@ -1904,6 +1906,12 @@ export const TUNING = {
   },
   /** M6 12 (Stufe 1): Kamerawackeln mit Obergrenze, Bewegungsreduktion, Blitze dämpfen */
   feedback: {
+    /**
+     * M7 8.2/8.3 Sturmträger (nur Bild): Fracht-/Beuteschirme (Anzahl, Schwebezeit s, Sinkrate m/s), Teppich-Bodenkreise bleiben
+     * carpetWarn + carpetRingExtra s, Schwachstellen-Ring = Trefferkugel × markScale + Abstand × markGrow; Kamerafahrt beim Auftauchen
+     * camTime s (entfällt bei „Bewegung reduzieren“); Bedrohungs-Leiste Desktop/Touch (px)
+     */
+    carrier: { chutes: 6, chuteTime: 9, chuteSink: 3.2, carpetRingExtra: 2.2, markScale: 1.25, markGrow: 0.006, camTime: 2, bar: { w: 360, h: 14, wTouch: 240, hTouch: 10 } },
     /** Summe der Stöße je windowSec ≤ maxSum (1 = camera.shakeAngle), Überschuss verfällt; Schuss-Wackeln nach sustainAfter s Dauerfeuer × sustainMul; Zeitlupe × slowMul */
     shake: { windowSec: 0.5, maxSum: 0.6, sustainAfter: 1, sustainMul: 0.5, sustainGap: 0.3, slowMul: 0.5, ring: 64 },
     /** Bewegung reduzieren: Rückstoß-Kick, Boost-FOV, Kamerarollen im Gleiter, Windlinien (Faktoren) */

@@ -149,7 +149,7 @@ export interface WorldLabel {
 }
 
 /** Richtungsmarker am Bildrand für Gegner außerhalb des Sichtfelds (Spezifikation 9). */
-export interface EdgeMarker { visible: boolean; x: number; y: number; angle: number; kind: 'swarm' | 'bomber' | 'group' }
+export interface EdgeMarker { visible: boolean; x: number; y: number; angle: number; kind: 'swarm' | 'bomber' | 'group' | 'hatch' | 'carrier' }
 /** Lebensleiste über einem Bomber in Bildschirmkoordinaten. */
 export interface EnemyBar { visible: boolean; x: number; y: number; ratio: number }
 
@@ -227,6 +227,12 @@ export class Hud {
   private heartMedal = $('heart-medal');
   private heartText = $('heart-text');
   private waveLine = $('wave-line');
+  /** M7 8.3: Bedrohungs-Leiste des Sturmträgers (Segelwerk L | Kiel | Segelwerk R, Luken-Symbol) */
+  private threatEl = $('threat');
+  private threatFill = Array.from(this.threatEl.querySelectorAll('.tp b')) as HTMLElement[];
+  private threatParts = Array.from(this.threatEl.querySelectorAll('.tp')) as HTMLElement[];
+  private threatSig = '';
+  private threatPlace = 0;
   private markersEl = $('markers');
   private ehpEl = $('ehp');
   private panel = $('panel');
@@ -597,6 +603,58 @@ export class Hud {
   }
   get heartTextValue() { return this.heartText.textContent ?? ''; }
 
+  /**
+   * M7 8.3: Bedrohungs-Leiste setzen (null = aus). Anteile 0…1 für Segelwerk L, Kiel, Segelwerk R; shell = Kiel unter der Sturmhülle
+   * (gedämpft), hatch = Luke offen (pulsiert), phase3 = Sturmruf (rötlicher Rand).
+   */
+  setThreat(t: { podL: number; core: number; podR: number; shell: boolean; hatch: boolean; phase3: boolean } | null) {
+    // Touch: der Gürtel liegt oben unter der Wellenzeile – die Leiste rückt darunter (Lage alle 20 Aufrufe geprüft: ein-/aufgeklappt, kompakt)
+    if (t && (this.threatPlace-- <= 0 || !this.threatEl.classList.contains('on'))) { this.threatPlace = 20; this.placeThreat(); }
+    const sig = t ? `${Math.ceil(t.podL * 100)},${Math.ceil(t.core * 100)},${Math.ceil(t.podR * 100)},${t.shell},${t.hatch},${t.phase3}` : '';
+    if (sig === this.threatSig) return;
+    this.threatSig = sig;
+    this.threatEl.classList.toggle('on', !!t);
+    if (!t) return;
+    const v = [t.podL, t.core, t.podR];
+    for (let i = 0; i < 3; i++) {
+      this.threatFill[i].style.width = `${Math.max(0, Math.min(1, v[i])) * 100}%`;
+      this.threatParts[i].classList.toggle('down', v[i] <= 0);
+    }
+    this.threatParts[1].classList.toggle('shell', t.shell);
+    this.threatEl.classList.toggle('hatch', t.hatch);
+    this.threatEl.classList.toggle('p3', t.phase3);
+  }
+  private placeThreat() {
+    const el = this.threatEl;
+    if (!document.body.classList.contains('touch-mode')) { el.style.top = ''; el.style.marginTop = ''; el.style.width = ''; el.style.left = ''; el.style.transform = ''; return; }
+    const par = el.offsetParent as HTMLElement | null, belt = document.getElementById('belt');
+    if (!par) return;
+    const p = par.getBoundingClientRect(), w = this.waveLine.getBoundingClientRect();
+    let y = Math.max(p.bottom, w.bottom) + 3;
+    const b = belt && getComputedStyle(belt).display !== 'none' ? belt.getBoundingClientRect() : null;
+    if (b && b.height > 0 && b.top < y + 16 && b.bottom > y - 2) y = b.bottom + 6;
+    // Herz-Medaillon (Touch: rechts neben der Energieleiste) nicht berühren
+    const hm = document.getElementById('heart-medal')?.getBoundingClientRect();
+    if (hm && hm.bottom > y - 2 && hm.top < y + 16) y = Math.max(y, hm.bottom + 4);
+    // seitlich: zwischen Zeitschalter/Pause links und Rand rechts (Hochformat: schmaler als 240 px, wenn nötig)
+    const W = TUNING.feedback.carrier.bar.wTouch, c = p.left + p.width / 2;
+    let lo = 4, hi = innerWidth - 4;
+    for (const q of ['.time-switch', '.tbtn-pause', '#heart-medal']) {
+      const e = document.querySelector(q) as HTMLElement | null;
+      if (!e || getComputedStyle(e).display === 'none') continue;
+      const r = e.getBoundingClientRect();
+      if (r.width <= 0 || r.top >= y + 12 || r.bottom <= y - 2) continue;
+      if (r.left + r.width / 2 < c) lo = Math.max(lo, r.right + 4); else hi = Math.min(hi, r.left - 4);
+    }
+    const bw = Math.max(120, Math.min(W, hi - lo)), bx = Math.max(lo, Math.min(hi - bw, c - bw / 2));
+    el.style.marginTop = '0';
+    el.style.top = `${Math.round(y - p.top)}px`;
+    el.style.width = `${Math.round(bw)}px`;
+    el.style.left = `${Math.round(bx - p.left)}px`;
+    el.style.transform = 'none';
+  }
+  get threatOn() { return this.threatEl.classList.contains('on'); }
+
   /** Wellen-Zeile unter der Energieleiste; cls '' | 'warn' | 'won'. */
   setWave(text: string, cls: '' | 'warn' | 'won') {
     const sig = text + '|' + cls;
@@ -639,13 +697,14 @@ export class Hud {
   }
 
   /** Sieg-/Niederlage-Tafel; null schließt sie. */
-  setPanel(p: { title: string; stats: string; buttons: readonly string[]; selected: number; armed: boolean; keys: string } | null) {
+  setPanel(p: { title: string; stats: string; buttons: readonly string[]; selected: number; armed: boolean; keys: string; cls?: string } | null) {
     const sig = p ? JSON.stringify(p) : '';
     if (sig === this.panelSig) return;
     this.panelSig = sig;
     this.panel.classList.toggle('open', !!p);
     this.root.classList.toggle('overlay', !!p);
     if (!p) return;
+    this.panel.classList.toggle('epilog', p.cls === 'epilog');
     this.panelTitle.textContent = p.title;
     this.panelStats.innerHTML = p.stats;
     this.panelKeys.innerHTML = p.keys;

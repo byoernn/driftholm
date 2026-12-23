@@ -356,6 +356,8 @@ export class Mission {
   }
 
   private clearRun() { this.attackTime = 0; this.pending = []; this.carrier.reset(); }
+  /** M7 9: Kampfzeit gegen den Sturmträger (s, Auftauchen bis Absturz) – Epilog-Statistik */
+  carrierTime = 0;
 
   /** Läuft gerade die Sturmträger-Welle (Vorwarnung/Angriff/Niederlage)? */
   get carrierWave(): boolean {
@@ -450,6 +452,7 @@ export class Mission {
     if (this.carrierWave) {
       // M7 8.3: Sturmträger taucht auf (frisch bzw. mit dem Stand des Phase-3-Checkpoints)
       d.timer = 0;
+      this.carrierTime = 0;
       this.carrier.begin(d.carrier ?? null, TUNING.missions.m5.hpMul, d.wavesDone + 1, w.hpMul ?? 1, this.sim.voyage.seed);
     }
     this.events.push({ kind: 'attack', wave: d.wavesDone + 1 });
@@ -631,6 +634,7 @@ export class Mission {
    * Wolken verschwunden ist und keine Bomben/Bolzen mehr fliegen.
    */
   private stepCarrierWave(h: number) {
+    if (this.carrier.alive) this.carrierTime += h;
     const d = this.sim.mission, wave = d.wavesDone + 1, c = this.carrier;
     const hpMul = this.def(d.wavesDone)?.hpMul;
     while (this.pending.length > 0 && this.pending[0].t <= this.attackTime + 1e-9) {

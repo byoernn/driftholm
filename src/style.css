@@ -296,6 +296,23 @@ body.touch-mode:not(.show-backend) #backend { display: none; }
 body.touch-mode #heart-medal { right: auto; left: 100%; margin: 0 0 0 6px; width: 40px; height: 40px; top: 0; transform: none; }
 body.touch-mode #heart-text { top: 50%; left: 50%; transform: translate(-50%, -50%); margin: 0; font-size: 9px; }
 body.touch-mode #wave-line { margin-top: 1px; font-size: 11px; }
+/* M7 8.3: Bedrohungs-Leiste des Sturmträgers – unter der Wellenzeile, oben Mitte (Desktop 360 × 14, Touch 240 × 10) */
+#threat { position: absolute; left: 50%; top: 100%; margin-top: 24px; width: 360px; height: 14px; transform: translateX(-50%); display: none; gap: 4px; pointer-events: none; }
+#threat.on { display: flex; }
+#threat .tp { position: relative; flex: 1; height: 100%; background: #120c08cc; border: 1px solid #c9a24a; border-radius: 3px; overflow: hidden; box-shadow: 0 0 3px #000; }
+#threat .tp.core { flex: 1.6; }
+#threat .tp b { position: absolute; left: 0; top: 0; bottom: 0; width: 100%; background: linear-gradient(#7ff6ea, #2fb8b0); }
+#threat .tp.core b { background: linear-gradient(#e8fbff, #6fa9c4); }
+#threat .tp.core.shell b { background: repeating-linear-gradient(135deg, #6fa9c4 0 4px, #3f6c84 4px 8px); }
+#threat .tp.down { border-color: #6b4a30; opacity: .55; }
+#threat.p3 .tp { border-color: #ff8a4c; }
+#threat .th { position: absolute; left: 50%; top: 100%; margin: 3px 0 0 -7px; width: 14px; height: 8px; border: 2px solid #c9a24a; border-top: none; border-radius: 0 0 7px 7px; background: #120c08cc; }
+#threat.hatch .th { border-color: #ffd166; background: #ffd166; animation: hatchPulse .35s infinite alternate; }
+@keyframes hatchPulse { to { background: #fff3c4; box-shadow: 0 0 6px #ffd166; } }
+body.touch-mode #threat { margin-top: 16px; width: 240px; height: 10px; gap: 3px; }
+body.touch-mode #threat .th { width: 12px; height: 6px; margin-left: -6px; margin-top: 2px; }
+#markers .mk.hatch i { left: -15px; top: -12px; width: 30px; height: 24px; background: #ffd166; animation: blink .35s infinite alternate; }
+#markers .mk.carrier i { left: -20px; top: -16px; width: 40px; height: 32px; background: #8fd8ff; }
 #markers .mk { position: absolute; left: 0; top: 0; width: 0; height: 0; display: none; }
 #markers .mk i { position: absolute; left: -11px; top: -9px; width: 22px; height: 18px; background: #5ff0e0; clip-path: polygon(0 0, 100% 50%, 0 100%, 28% 50%); filter: drop-shadow(0 0 3px #000); }
 #markers .mk.swarm i { box-shadow: none; }
@@ -696,6 +713,26 @@ body.at-start #hud, body.at-start #touch, body.at-start #toast { visibility: hid
 #skymap .sm-tab.on { background: #f6e9c8; border-color: #5b3f17; opacity: 1; box-shadow: 0 2px 0 #5b3f17; }
 #skymap .sm-tab.locked { color: #4a341888; background: #d6c49a; border-style: dashed; }
 #skymap .sm-edge .sm-rivet { border-radius: 50% 0 0 50%; }
+/* M7 9: Ausblick „Glutriff – folgt“ (nicht wählbar), glimmend rot am rechten Rand des Sturmgürtel-Blatts */
+#skymap .sm-teaser { position: absolute; width: 0; height: 0; pointer-events: none; }
+#skymap .sm-teaser .sm-rivet { position: absolute; left: -9px; top: -9px; width: 18px; height: 18px; border-radius: 50%; display: flex; align-items: center; justify-content: center;
+  background: radial-gradient(circle at 35% 30%, #f0a070, #b8432e 65%, #6b2418); border: 2px solid #6b2418; box-shadow: 0 0 10px #e86a3a; color: #fff3dc; }
+#skymap .sm-teaser .sm-label { position: absolute; left: auto; right: 14px; top: -9px; transform: none; white-space: nowrap; font-size: 12px; font-weight: bold; color: #8a2a1c; font-style: italic; }
+/* M7 9: Epilog-Tafel – Märchenzeilen, Statistik, zwei Knöpfe (≥ 48 px) */
+#panel.epilog { max-width: min(560px, calc(100vw - 32px)); }
+#panel.epilog .pn-stats .ep-line { display: block; font-style: italic; font-size: 14px; line-height: 1.45; }
+#panel.epilog .pn-stats .ep-stat { display: block; font-size: 12px; margin-top: 4px; }
+#panel.epilog .pn-stats .ep-line + .ep-stat { margin-top: 8px; }
+#panel.epilog .pn-btn { min-height: 52px; }
+@media (max-height: 430px) {
+  #panel.epilog { padding: 8px 14px 8px; top: 50%; max-height: calc(100vh - 12px); overflow: auto; }
+  #panel.epilog .pn-title { font-size: 19px; margin-bottom: 2px; }
+  #panel.epilog .pn-stats { margin-bottom: 6px; }
+  #panel.epilog .pn-stats .ep-line { font-size: 12px; line-height: 1.3; }
+  #panel.epilog .pn-stats .ep-stat { font-size: 11px; margin-top: 2px; }
+  #panel.epilog .pn-btns { flex-direction: row; }
+  #panel.epilog .pn-btn { flex: 1; min-height: 48px; font-size: 15px; }
+}
 #skymap .sm-edge[data-sheet="storm"] .sm-rivet { border-radius: 0 50% 50% 0; }
 #skymap .sm-edge .sm-label { font-style: italic; }
 #skymap .sm-map.storm { background: linear-gradient(160deg, #e3dccb, #c9cbc8 60%, #b9bec4); }

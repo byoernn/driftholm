@@ -409,7 +409,8 @@ export class CombatView {
     const hitOn = TUNING.enemies.hitFlash - FX.hitFlash;
     let ns = 0, nb = 0;
     for (const e of c.enemies) {
-      if (!e.alive) continue;
+      // M7 8: Teile des Sturmträgers zeichnet carrierView
+      if (!e.alive || e.type === 'carrier') continue;
       if (e.type === 'swarmer') {
         const bank = Math.sin(e.age * 3 + e.id) * 0.25;
         this.place(this.swarmers, ns, e.x, e.y, e.z, e.facingYaw, e.facingPitch, bank);

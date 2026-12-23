@@ -24,6 +24,8 @@ export interface MapModel {
   trip: { from: NodeId; to: NodeId; frac: number } | null;
   /** M7 3.2: freigeschaltete Blätter (gesperrter Reiter/Randknoten mit Schloss) */
   sheetsOpen: Partial<Record<SheetId, boolean>>;
+  /** M7 9: Kampagne beendet – Ausblick „Glutriff – folgt“ am rechten Rand des Sturmgürtel-Blatts */
+  teaser?: boolean;
 }
 
 /** M7 3.2: ein Punkt der Karte – Wegpunkt des Blatts oder Randknoten (Wegpunkt des Nachbarblatts am Rand) */
@@ -93,6 +95,8 @@ export class SkyMap {
   onTab: (id: SheetId) => void = () => {};
   onGo: () => void = () => {};
   onClose: () => void = () => {};
+  private teaserEl: HTMLDivElement;
+  private teaserOn = false;
   /** Layout-Messwerte (Debug-API, Tests) */
   layout = { frameW: 0, frameH: 0, mapW: 0, mapH: 0, infoW: 0, minGap: 0, nodeHit: 0, goH: 0, closeW: 0, closeH: 0, portrait: false, sheet: 'cloud' as SheetId };
 
@@ -124,6 +128,11 @@ export class SkyMap {
     }
     // Knoten ohne Blatt-Eintrag (Sicherheitsnetz) liegen auf dem Wolkenmeer
     for (const id of NODE_IDS) if (!this.spots.some((q) => q.node === id && !q.edge)) { const m = nodeDef(id).map; spot(id, false, 'cloud', m.x, m.y); }
+    // M7 9: Ausblick nach dem Kampagnenende (nicht wählbar)
+    this.teaserEl = el('div', 'sm-teaser', this.mapEl) as HTMLDivElement;
+    this.teaserEl.style.display = 'none';
+    el('span', 'sm-rivet', this.teaserEl).appendChild(svgIcon('lock', 12));
+    el('span', 'sm-label', this.teaserEl).textContent = `${TUNING.campaign.teaser} – folgt`;
     // M7 3.2: Reiter aus Segeltuch oben auf der Kartenfläche
     const tabs = el('div', 'sm-tabs', this.mapEl);
     for (const sh of TUNING.travel.sheets) {
@@ -237,6 +246,7 @@ export class SkyMap {
       const p = this.pos.get(vis[i].node)!, q = this.pos.get(vis[j].node)!;
       minGap = Math.min(minGap, Math.hypot(p.x - q.x, p.y - q.y));
     }
+    this.placeTeaser(mapW, mapH);
     for (const [id, t] of this.tabEls) t.classList.toggle('on', id === this.sheet);
     this.root.style.setProperty('--sm-tab-w', `${M.tabPx}px`);
     this.root.style.setProperty('--sm-tab-h', `${M.tabH}px`);
@@ -278,7 +288,19 @@ export class SkyMap {
   }
 
   /** Karte zeichnen (nur bei Änderung) und Infofeld setzen. */
+  private placeTeaser(mapW: number, mapH: number) {
+    const on = this.teaserOn && this.sheet === 'storm';
+    this.teaserEl.style.display = on ? '' : 'none';
+    if (!on) return;
+    const M = TUNING.travel.map, T = TUNING.campaign.teaserMap;
+    this.teaserEl.style.left = `${M.padPx + (T.x / M.spanX) * (mapW - 2 * M.padPx)}px`;
+    this.teaserEl.style.top = `${M.padPx + (T.y / M.spanY) * (mapH - 2 * M.padPx)}px`;
+  }
+  /** M7 9: Ausblick sichtbar (Debug/Tests) */
+  get teaserShown(): boolean { return this.teaserEl.style.display !== 'none'; }
+
   update(model: MapModel, info: MapInfo | null) {
+    if (!!model.teaser !== this.teaserOn) { this.teaserOn = !!model.teaser; this.placeTeaser(this.layout.mapW, this.layout.mapH); }
     const key = JSON.stringify([model, this.selected, this.layout.mapW, this.layout.mapH]);
     if (key !== this.lastKey) { this.lastKey = key; this.draw(model); }
     const ik = info ? JSON.stringify(info) : '';

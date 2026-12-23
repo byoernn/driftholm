@@ -402,6 +402,43 @@ export const R: Record<string, Recipe> = {
     for (let i = 0; i < 4; i++) crackle(k, i * 0.45, 0.45, 3 + i * 3, 0.08 + 0.05 * i);
     noise(k, 0, 1.95, 'highpass', 1800, 5200, 1, 0.12, 1.6);
   }),
+  // ---------- M7 Stufe 4: Sturmträger, Glas-Lead (alle live, kein Back-Budget) ----------
+  /** Glas-Lead (Glasharmonika-artig): Sinus-Teiltöne 1 : 2 : 3,01 mit langsamem Anschwellen, A4 wie die Flöte */
+  glassLead: r(3, 1.6, 0, 'mus', (k) => {
+    const sw = TUNING.music.glassSwell;
+    tone(k, 0, 'sine', 440, 440, 1.55, 0.42, sw);
+    tone(k, 0, 'sine', 441.2, 441.2, 1.4, 0.2, sw * 1.4);
+    tone(k, 0, 'sine', 880, 880, 1.0, 0.12, sw);
+    tone(k, 0, 'sine', 440 * 3.01, 440 * 3.01, 0.7, 0.05, sw);
+  }),
+  /** Sturmträger-Dröhnen: tiefer Puls mit Ringmodulation (Familie Feind, kalte Schwebung) */
+  carrierHum: r(2, 1.3, 0, 'fx', (k) => {
+    const c = k.c, t = k.t, o = c.createOscillator(), m = c.createOscillator(), rg = c.createGain(), g = c.createGain();
+    o.type = 'triangle'; o.frequency.value = 46 * k.p; m.frequency.value = 7.3; rg.gain.value = 0;
+    m.connect(rg.gain); o.connect(rg).connect(g).connect(k.o);
+    g.gain.setValueAtTime(0.0001, t); g.gain.linearRampToValueAtTime(0.5, t + 0.25); g.gain.exponentialRampToValueAtTime(0.0008, t + 1.25);
+    o.start(t); m.start(t); o.stop(t + 1.3); m.stop(t + 1.3);
+    tone(k, 0, 'sine', 92.6, 92, 1.1, 0.12, 0.2);
+  }),
+  /** Ankunfts-Ruf: eigenes zweitöniges Signal (Sägezahn durch Formantfilter, fallend) – nicht das Räuber-Horn */
+  carrierCall: r(0, 1.9, 0, 'fx', (k) => {
+    saw(k, 0, 233, 220, 700, 5, 0.32, 0.12, 0.8);
+    saw(k, 0, 233, 220, 1150, 7, 0.16, 0.12, 0.8);
+    saw(k, 0.85, 175, 147, 650, 5, 0.34, 0.1, 1.0);
+    saw(k, 0.85, 175, 147, 1050, 7, 0.17, 0.1, 1.0);
+  }, 0.3),
+  /** Luke öffnet: Messing-Klack + Kettenrasseln */
+  hatchOpen: r(2, 0.9, 0, 'fx', (k) => {
+    brass(k, 0, 1900, 0.5); brass(k, 0.05, 1400, 0.35);
+    for (let i = 0; i < 9; i++) noise(k, 0.12 + i * 0.07 + k.r() * 0.02, 0.025, 'bandpass', 3800 + 400 * k.r(), 3000, 6, 0.18);
+  }),
+  /** Segelwerk fällt (v 0) / Absturz (v 1): schwere Feind-Explosion + Segelflattern */
+  podDown: r(2, 2.2, 0, 'fx', (k, v) => {
+    noise(k, 0, 0.9 + v * 0.8, 'lowpass', 1600, 90, 0.7, 0.8);
+    tone(k, 0, 'sine', 62, 30, 1.2 + v * 0.6, 0.6, 0.01);
+    for (let i = 0; i < 4; i++) for (const m of [1, 1.41]) tone(k, 0.04 + i * 0.05, 'sine', 480 * m, 300 * m, 0.5, 0.04, 0.003);
+    for (let i = 0; i < 10; i++) noise(k, 0.35 + i * 0.11, 0.06, 'bandpass', 900 + 200 * k.r(), 500, 2, 0.12 * (1 - i / 10));
+  }, 0.2),
   /** Baubeginn: Holz setzt auf */
   buildStart: r(1, 0.3, 0, 'fx', (k) => { wood(k, 0, 180, 0.14, 0.4); wood(k, 0.07, 230, 0.08, 0.2); }),
 };

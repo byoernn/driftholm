@@ -8,7 +8,7 @@ import { TUNING } from '../config/tuning';
  */
 const S = () => TUNING.storm.strike;
 
-interface Mark { mesh: THREE.Mesh; edge: THREE.Mesh; glow: THREE.Mesh; shade: THREE.Mesh; t: number; on: boolean; x: number; y: number; z: number }
+interface Mark { mesh: THREE.Mesh; edge: THREE.Mesh; glow: THREE.Mesh; shade: THREE.Mesh; t: number; on: boolean; x: number; y: number; z: number; /** Warnzeit (s) */ w: number }
 interface Ring { mesh: THREE.Mesh; t: number }
 interface Arc { life: number; time: number; first: number; count: number }
 interface Scorch { mesh: THREE.Mesh; t: number }
@@ -67,7 +67,8 @@ export class StormView {
     const markMat = () => new THREE.MeshBasicMaterial({ color: '#e8f6ff', transparent: true, opacity: 0.9, depthWrite: false, side: THREE.DoubleSide, fog: false, toneMapped: false });
     const glowGeo = new THREE.CylinderGeometry(0.5, 1.4, 1, 10, 1, true);
     glowGeo.translate(0, 0.5, 0);
-    for (let i = 0; i < 3; i++) {
+    // M7 8.2: 4 Blitzmale (Blitzruf des Sturmträgers = 3 zugleich, dazu ein gewöhnlicher Blitz)
+    for (let i = 0; i < 4; i++) {
       const mesh = new THREE.Mesh(ring, markMat());
       mesh.visible = false; mesh.renderOrder = 7;
       // dunkle Unterlage (Kontrast vor hellem Boden/Himmel)
@@ -79,7 +80,7 @@ export class StormView {
       const shade = new THREE.Mesh(glowGeo, new THREE.MeshBasicMaterial({ color: '#18202e', transparent: true, opacity: 0, depthWrite: false, side: THREE.BackSide, fog: false }));
       shade.visible = false; shade.renderOrder = 6;
       this.group.add(mesh, edge, glow, shade);
-      this.marks.push({ mesh, edge, glow, shade, t: 0, on: false, x: 0, y: 0, z: 0 });
+      this.marks.push({ mesh, edge, glow, shade, t: 0, on: false, x: 0, y: 0, z: 0, w: 0 });
     }
     // Segmente: Einheits-Prisma entlang y (0..1), Breite über die Skalierung; Helligkeit über die Instanzfarbe (additiv)
     const seg = new THREE.CylinderGeometry(1, 1, 1, 4, 1, true);
@@ -126,9 +127,9 @@ export class StormView {
   }
 
   /** Blitzmal beginnt am Endziel (x, y = Boden/Sockel-Oberkante, z) */
-  warn(x: number, y: number, z: number) {
+  warn(x: number, y: number, z: number, w: number = S().warn) {
     const k = this.marks.find((q) => !q.on) ?? this.marks[0];
-    k.on = true; k.t = 0; k.x = x; k.y = y; k.z = z;
+    k.on = true; k.t = 0; k.x = x; k.y = y; k.z = z; k.w = w;
     k.mesh.position.set(x, y + 0.12, z);
     k.edge.position.set(x, y + 0.08, z);
     k.glow.position.set(x, y, z);
@@ -232,10 +233,11 @@ export class StormView {
 
   /** je Bild: Blitzmale pulsieren (Echtzeit-Puls, Simulationszeit-Fortschritt), Bögen verblassen, Brandflecken vergehen */
   update(simDt: number, realT: number, dimFlashes: boolean) {
-    const W = S().warn, R = S().markRadius, RD = S().read;
+    const R = S().markRadius, RD = S().read;
     let gl = 0;
     for (const k of this.marks) {
       if (!k.on) continue;
+      const W = k.w;
       // Abdunkeln in den letzten gloomLead s vor dem Einschlag
       gl = Math.max(gl, Math.min(1, Math.max(0, (k.t - (W - RD.gloomLead)) / RD.gloomLead)));
       k.t += simDt;

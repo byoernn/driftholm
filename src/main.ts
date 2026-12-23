@@ -1,6 +1,6 @@
 import * as THREE from 'three/webgpu';
 import RAPIER from '@dimforge/rapier3d-compat';
-import { TUNING, type EnergyCircle, type MissionId, type LegId, type NodeId, type SheetId, type WaveReward } from './config/tuning';
+import { TUNING, type CarrierPart, type EnergyCircle, type MissionId, type LegId, type NodeId, type SheetId, type WaveReward } from './config/tuning';
 import { isTouchDevice, TOUCH_CODES, type TouchContext } from './input/touch';
 import { BELT_ACTIONS, Input, requestPointerLockSafe, type Action } from './input/input';
 import { FOOT_QUERY_GROUPS, ROCK_GROUPS } from './core/physicsGroups';
@@ -12,19 +12,22 @@ import { dirFromAngles } from './turret/turretLogic';
 import { newAutoRuns, newAutoShot, stepAutoTurret, stepMannedTurret, type AutoTurretCtx, type AutoTurretRun } from './turret/autoTurret';
 import { hailPivot, newHailRuns, newHailShot, stepHail, type HailRun } from './turret/hailTower';
 import { CameraRig } from './camera/cameraRig';
-import { DEG, Rng } from './core/math';
+import { angleDelta, DEG, Rng } from './core/math';
 import { Sig } from './core/sig';
 import { Targets } from './world/targets';
 import { HeartView } from './world/heartView';
 import { CombatView, type BurstKind } from './world/combatView';
 import { LanternFarBeam, LanternView } from './world/lanternView';
 import { StormView } from './world/stormView';
+import { CarrierView } from './world/carrierView';
 import { FlashLimiter, newStrikeTarget } from './systems/storm';
 import { createLaunchPad } from './world/launchPad';
 import { GliderView } from './world/gliderView';
 import { GliderSim, forwardOf, type CastHit, type GliderInput } from './systems/glider';
 import { CombatSim, type CombatEvent } from './systems/combat';
-import { finalEnergyForecast, gateGrowth, gateNextGrowth, gateSize, isLanternMission, isMissionId, isPassageMission, Mission, missionCalm, missionName, nextMission, type MissionEvent } from './systems/mission';
+import { finalEnergyForecast, gateGrowth, gateNextGrowth, gateSize, isCarrierMission, isLanternMission, isMissionId, isPassageMission, Mission, missionCalm, missionName, nextMission, type MissionEvent } from './systems/mission';
+import type { CarrierEvent } from './systems/carrier';
+import { kniffLevels } from './systems/progress';
 import { isKniffId, KNIFF_IDS, kniffCost, kniffName, kniffTime } from './systems/progress';
 import { crackStage, heartPercent, mss } from './systems/heart';
 import { CIRCLE_NAMES, Hud, newWorldLabel, type DriveHud, type EdgeMarker, type EnemyBar, type HudState, type PrioHud, type WorldLabel } from './ui/hud';
@@ -72,7 +75,7 @@ const HEART_MENU = -1;
 const WORKBENCH = -2;
 /** Menü-Kennung der Tausch-Tafel (Krämerfloß, M5 7.2) */
 const TRADER = -3;
-type Panel = 'none' | 'victory' | 'defeat';
+type Panel = 'none' | 'victory' | 'defeat' | 'epilog';
 
 async function boot() {
   const params = new URLSearchParams(location.search);
@@ -351,6 +354,8 @@ async function boot() {
   sim.autoMaintenance = !testMode && TUNING.maintenance.autoInCalm;
   sim.calmRules = !testMode;
   const combatView = new CombatView(scene, touchDevice);
+  /** M7 8: Sturmträger (Darstellung; Logik in systems/carrier.ts) */
+  const carrierView = new CarrierView(scene);
   // M7 Stufe 2: Blitzmal, Blitzstrahl, Kettenblitz, Brandflecken
   const stormView = new StormView(scene);
 
@@ -1492,7 +1497,7 @@ async function boot() {
       case 'hailFired': burstAt('smoke', e.x, e.y + 0.3, e.z, 3, 1.5); break;
       // ---------- M7 Gewitter ----------
       case 'strikeWarn': {
-        stormView.warn(e.x, e.y, e.z);
+        stormView.warn(e.x, e.y, e.z, e.warn);
         // 4.3: einmal je Sitzung erklärt – der Herzstein ist nie Ziel
         if (!strikeHintShown) { strikeHintShown = true; queueToast('Blitzmal! Der Herzstein leitet Blitze in den Fels – Gebäude ziehen sie an', TUNING.ui.toastTime, false); }
         const sp = spatial(e.x, e.y, e.z); sfx.strikeWarn(sp.dist, sp.pan);
@@ -1560,7 +1565,9 @@ async function boot() {
         mission.countKill(e.wave);
         // Abschuss-Bonus Zeitreserve (M3 7.1), gedeckelt
         timeCtl.reserve = Math.min(timeCtl.reserveMax, timeCtl.reserve + TUNING.time.reserve.killBonus[e.type]);
-        const big = e.type === 'bomber';
+        // M7 9: Abschüsse über die ganze Kampagne (Epilog-Statistik)
+        sim.campaign.stats.kills = Math.min(TUNING.save.maxStat, sim.campaign.stats.kills + 1);
+        const big = e.type !== 'swarmer';
         const sp = spatial(e.x, e.y, e.z);
         if (sp.dist <= TUNING.audio.explosionRange) sfx.explosion(sp.dist, sp.pan, big);
         if (e.source === 'manned' || e.source === 'glider') { hud.showHit(true); sfx.kill(); if (big) haptic('bomberKill'); }
@@ -1629,6 +1636,110 @@ async function boot() {
   let spareMissionEvents: MissionEvent[] = [];
   /** M5 8.2: Funkenstrom der Plünderung (s, Simulationszeit) */
   let plunderStream = 0;
+  // ---------- M7 8/9: Sturmträger und Kampagnen-Ende ----------
+  /** Einmal-Hinweise je Missionsdurchlauf */
+  const carrierHints = { hatch: false, carpet: false, call: false };
+  /** Kamerafahrt beim Auftauchen (s, Echtzeit) */
+  let carrierCam = 0;
+  /** Dröhnen (s bis zum nächsten Puls) */
+  let carrierHumT = 0;
+  /** Epilog: s bis zur Tafel (−1 = keiner) */
+  let epilogT = -1;
+  const carrierPos = { x: 0, y: 0, z: 0 };
+  const handleCarrierEvent = (c: CarrierEvent) => {
+    const K = mission.carrier;
+    switch (c.kind) {
+      case 'carrierAppear': {
+        dropCombatToasts();
+        queueToast('Der Sturmträger taucht auf! Segelwerke, Luke und Kiel sind Ziele', TUNING.ui.toastTime, false, { front: true });
+        mapAlert('Der Sturmträger taucht auf!');
+        sfx.carrierCall();
+        // 8.3: Kamerafahrt 2 s – nur ohne „Bewegung reduzieren“ und zu Fuß
+        if (!reduceMotion && mode === 'foot') carrierCam = TUNING.feedback.carrier.camTime;
+        carrierHints.hatch = carrierHints.carpet = carrierHints.call = false;
+        break;
+      }
+      case 'carrierPhase': {
+        // 8.3: Checkpoint am Beginn von Phase 3 (Stand beim Unterschreiten, Wiederholung beginnt mit der Vorwarnung)
+        const cp = snapshot(sim, Date.now()) as unknown as Record<string, unknown> & { mission: { phase: string } };
+        cp.mission.phase = 'warning';
+        sim.checkpoint = cp;
+        if (store && saveEnabled) saveTo(store, sim, Date.now());
+        queueToast('Sturmruf! Der Sturmträger sinkt tiefer – Teppiche und Blitze kommen öfter', TUNING.ui.toastTime, false, { front: true });
+        sfx.carrierCall(); sfx.hornBlast(1, false, 0.8);
+        if (!reduceMotion) shake(0.25);
+        break;
+      }
+      case 'podDown': {
+        const sp = spatial(c.x, c.y, c.z);
+        sfx.podDown(sp.dist, sp.pan);
+        haptic('bomberKill');
+        explosionFx(c.x, c.y, c.z, FXT.flash.bomber * 1.6);
+        burstAt('debris', c.x, c.y, c.z, FXT.debris.bomber * 2, FXT.debris.speed);
+        burstAt('smoke', c.x, c.y, c.z, 12, 3);
+        queueToast(`Segelwerk zerstört${c.energy > 0 ? ` · +${Math.round(c.energy)} E` : ''} · Sturmträger langsamer${K.podsUp === 0 ? ' · Kiel ohne Sturmhülle!' : ''}`, TUNING.ui.toastTime, false, { front: true });
+        saveDirty = true;
+        break;
+      }
+      case 'hatchOpen': {
+        K.partPos('hatch', carrierPos);
+        const sp = spatial(carrierPos.x, carrierPos.y, carrierPos.z);
+        sfx.hatchOpen(sp.dist, sp.pan);
+        if (!carrierHints.hatch) { carrierHints.hatch = true; queueToast('Die Luke ist offen – nur jetzt verwundbar', TUNING.ui.toastTime); }
+        break;
+      }
+      case 'hatchClose': if (c.destroyed) queueToast(`Luke zerstört – ${TUNING.enemies.carrier.hatchClosed} s keine Schwärmer`, TUNING.ui.toastTime); break;
+      case 'carpetWarn': {
+        carrierView.carpetWarn(c.pts, c.n);
+        if (!carrierHints.carpet) { carrierHints.carpet = true; queueToast('Bombenteppich! Die Kreise am Boden zeigen die Linie – die Kuppel hilft', TUNING.ui.toastTime, false, { front: true }); }
+        break;
+      }
+      case 'callGlow': {
+        carrierView.callGlow();
+        if (!carrierHints.call) { carrierHints.call = true; queueToast('Die Segel leuchten – der Sturmträger ruft Blitze (Segelwerke treffen!)', TUNING.ui.toastTime); }
+        break;
+      }
+      case 'carrierDown': {
+        const sp = spatial(c.x, c.y, c.z);
+        sfx.podDown(sp.dist, sp.pan, true);
+        haptic('bomberKill');
+        for (let i = 0; i < 4; i++) {
+          const f = (i - 1.5) * 7, hx = Math.cos(K.yaw), hz = Math.sin(K.yaw);
+          explosionFx(c.x + hx * f, c.y, c.z + hz * f, FXT.flash.bomber * 1.4);
+          burstAt('fire', c.x + hx * f, c.y, c.z + hz * f, C.burstBomber, C.fx.killFire.bomberSpeed);
+        }
+        burstAt('smoke', c.x, c.y, c.z, 20, 4);
+        carrierView.dropChutes(c.x, c.y, c.z, Math.random);
+        dropCombatToasts();
+        hud.toast('Der Sturmträger stürzt in die Wolken!');
+        if (!reduceMotion) shake(0.4);
+        break;
+      }
+      default: break;
+    }
+  };
+  /** M7 9: Kampagne abgeschlossen – Stand setzen, Aufklaren, Epilog nach epilogDelay s */
+  const finishCampaign = () => {
+    const first = !sim.campaign.done;
+    sim.campaign.done = true;
+    if (first) sim.campaign.doneAt = Date.now();
+    sim.campaign.stats.relics = sim.collected.size;
+    epilogT = TUNING.campaign.epilogDelay;
+    sfx.setDrums(false);
+    saveDirty = true;
+    if (store && saveEnabled) saveTo(store, sim, Date.now());
+  };
+  const epilogRows = (): string[] => {
+    const C9 = TUNING.campaign, total = TUNING.relics.spawns.length;
+    let kn = 0, knMax = 0;
+    for (const id of KNIFF_IDS) { kn += sim.progress.done[id]; knMax += kniffLevels(id); }
+    const ct = mission.carrierTime;
+    return [
+      ...C9.lines,
+      `Spielzeit <b>${mss(Math.round(sim.time))}</b> · Missionen <b>${sim.missionsWon.length}/${TUNING.missions.order.length}</b> · Relikte <b>${Math.min(total, sim.collected.size)}/${total}</b>`,
+      `Kniff-Stufen <b>${kn}/${knMax}</b> · Abschüsse <b>${sim.campaign.stats.kills}</b>${ct > 0 ? ` · Sturmträger <b>${mss(ct)}</b>` : ''}`,
+    ];
+  };
   const handleMissionEvent = (e: MissionEvent) => {
     switch (e.kind) {
       case 'warning': {
@@ -1750,7 +1861,11 @@ async function boot() {
         // Kap. 26.1 Nachtrag: Energiebilanz reicht absehbar nicht – nennt das Problem, keine Lösung
         queueToast('Für die Schlusswelle reicht die Energie absehbar nicht', TUNING.missions.m4.energyHint.toastTime, true, { tag: 'energyHint', when: () => mission.energyHint });
         break;
-      case 'won': openPanel('victory'); sfx.victory(); saveDirty = true; break;
+      case 'carrier': handleCarrierEvent(e.e); break;
+      case 'won':
+        // M7 9: Sieg in Mission 5 – Absturz und Aufklaren, nach epilogDelay s die Epilog-Tafel
+        if (isCarrierMission(mission.id)) { finishCampaign(); break; }
+        openPanel('victory'); sfx.victory(); saveDirty = true; break;
       case 'lost': startDefeat(); break;
       default: break;
     }
@@ -1787,6 +1902,7 @@ async function boot() {
   const endDefeat = () => {
     defeatTimer = -1;
     combat.clearAll();
+    carrierView.clear();
     combat.aiEnabled = aiBeforeDefeat;
     combatView.clearParticles();
     combatView.setWarning([]);
@@ -1818,6 +1934,7 @@ async function boot() {
   /** gemeinsame Aufräumarbeit beim Missionsbeginn bzw. Neubeginn */
   const resetRunState = () => {
     combat.clearAll();
+    carrierView.clear(); carrierCam = 0; epilogT = -1;
     combatView.clearParticles();
     combatView.setWarning([]);
     sim.checkpoint = null;
@@ -1849,6 +1966,8 @@ async function boot() {
     const ms = sim.missionStart;
     if (mission.id !== TUNING.missions.order[0]) {
       const id = sim.mission.id as MissionId;
+      // M7 9: „Auge des Sturms erneut“ – der Kampagnenstand (Ende, Statistik, Sieg in Mission 5) bleibt
+      const keepCampaign = sim.campaign.done ? { ...sim.campaign, stats: { ...sim.campaign.stats } } : null;
       resetRunState();
       if (!(ms && applySave(sim, ms, false, true))) {
         sim.heartHp = TUNING.heart.hp;
@@ -1862,6 +1981,7 @@ async function boot() {
         anchors.update(voyage, null, carry);
       }
       sim.missionStart = ms ?? snapshot(sim, Date.now()) as unknown as Record<string, unknown>;
+      if (keepCampaign) { sim.campaign = keepCampaign; if (!sim.missionsWon.includes('m5')) sim.missionsWon.push('m5'); }
       sim.checkpoint = null;
       mission.paused = false;
       timeCtl.set('normal', { instant: true });
@@ -1909,6 +2029,7 @@ async function boot() {
     // Mission 1 beginnt frisch (Bauten weg); spätere Missionen kehren zum Stand beim Missionsbeginn zurück
     const armed = mission.id === TUNING.missions.order[0] ? 'Wirklich? Bauten gehen verloren' : 'Wirklich? Zurück zum Missionsbeginn';
     const restart = panelArmed ? armed : 'Mission neu beginnen';
+    if (panel === 'epilog') return ['Weiter frei spielen', 'Zur Himmelskarte'];
     if (panel === 'defeat') return [`Welle ${Math.min(mission.wavesTotal, sim.mission.wavesDone + 1)} wiederholen`, restart];
     return ['Zur Himmelskarte', 'Weiter bauen', restart];
   };
@@ -1916,6 +2037,14 @@ async function boot() {
   /** Tafel-Knopf ausführen; Neubeginn (letzter Knopf) braucht eine Bestätigung. */
   const panelChoose = (i: number) => {
     if (panel === 'none') return;
+    // M7 9: Epilog – keine Bestätigung, kein Neubeginn
+    if (panel === 'epilog') {
+      panel = 'none'; panelArmed = false;
+      input.lockOnClick = !input.usingTouch && !testMode;
+      sfx.woodClick();
+      if (i === 1) openMap();
+      return;
+    }
     const last = panelCount() - 1;
     if (i === last && !panelArmed) { panelArmed = true; panelSel = last; sfx.deny(); return; }
     const was = panel;
@@ -1993,8 +2122,11 @@ async function boot() {
     m.trip = tr ? { from: tr.from, to: tr.to, frac: Math.round(tripFrac() * 50) / 50 } : null;
     m.sheetsOpen = {};
     for (const sh of TUNING.travel.sheets) m.sheetsOpen[sh.id] = sheetUnlocked(sh.id, sim.missionsWon);
+    m.teaser = sim.campaign.done;
     return m;
   };
+  /** M7 9: „Auge des Sturms erneut“ – Kampagne beendet, Insel an H, Mission 5 nicht im Kampf */
+  const canReplayEye = () => sim.campaign.done && !voyage.trip && nodeDef(voyage.node).mission === 'm5' && isCarrierMission(mission.id) && (sim.mission.phase === 'won' || sim.mission.phase === 'calm') && !!sim.missionStart;
   const mapInfo = (sel: NodeId | null): MapInfo | null => {
     if (!sel) return null;
     const d = nodeDef(sel);
@@ -2009,7 +2141,11 @@ async function boot() {
       const lines = sel === tr.to ? [held || `Fahrt · ${Math.round(tripFrac() * 100)} %`, `noch ≈ ${Math.max(0, Math.round(tr.length - tr.dist))} m`] : ['Erst nach der Ankunft wählbar'];
       return { title, sub, lines, warn: '', button: 'Ablegen', blocked: 'Unterwegs', canGo: false };
     }
-    if (sel === voyage.node) return { title, sub, lines: ['Hier liegt die Insel'], warn: '', button: '', blocked: '', canGo: false };
+    if (sel === voyage.node) {
+      // M7 9: nach dem Kampagnenende lässt sich Mission 5 an H erneut beginnen (ab missionStart, Kampagnenstand bleibt)
+      if (canReplayEye()) return { title, sub, lines: ['Hier liegt die Insel', 'Auge des Sturms erneut – ab dem Missionsbeginn, der Kampagnenstand bleibt'], warn: '', button: 'Auge des Sturms erneut', blocked: '', canGo: true };
+      return { title, sub, lines: ['Hier liegt die Insel'], warn: '', button: '', blocked: '', canGo: false };
+    }
     const l = legBetween(voyage.node, sel);
     if (d.kind === 'locked') return { title, sub, lines: ['Sturmgürtel – folgt'], warn: '', button: '', blocked: '', canGo: false };
     // M7 3.2: Wegpunkt eines gesperrten Blatts bzw. gesperrtes Teilstück (Sturmgürtel erst nach dem Sieg in Mission 3)
@@ -2164,7 +2300,11 @@ async function boot() {
     const m = l?.mission;
     return m && isPassageMission(m) && sim.mission.phase === 'won' && nextMission(mission.id) === m ? m as MissionId : null;
   };
-  const mapGo = () => { const s = skyMap.selected; if (s) departTo(s); else sfx.deny(); };
+  const mapGo = () => {
+    const s = skyMap.selected;
+    if (s && s === voyage.node && canReplayEye()) { closeMap(); restartMission(); return; }
+    if (s) departTo(s); else sfx.deny();
+  };
   skyMap.onSelect = (id) => mapSelect(id);
   skyMap.onEdge = (id) => mapEdge(id);
   skyMap.onTab = (id) => mapSetSheet(id);
@@ -2622,8 +2762,10 @@ async function boot() {
     if (panel === 'none' && defeatTimer < 0) {
       for (const e of combat.enemies) {
         if (!e.alive || n >= markerCand.length) continue;
+        // M7 8.3: Sturmträger – ein Marker am Kiel, bei offener Luke ein Richtungsmarker an der Luke
+        if (e.type === 'carrier' && e.carrierPart !== 'core' && e.carrierPart !== 'hatch') continue;
         const c = markerCand[n++];
-        c.x = e.x; c.y = e.y; c.z = e.z; c.kind = e.type === 'bomber' ? 'bomber' : 'swarm';
+        c.x = e.x; c.y = e.y; c.z = e.z; c.kind = e.type === 'carrier' ? (e.carrierPart === 'hatch' ? 'hatch' : 'carrier') : e.type === 'bomber' ? 'bomber' : 'swarm';
         c.d = Math.hypot(e.x - camera.position.x, e.y - camera.position.y, e.z - camera.position.z);
       }
     }
@@ -2707,7 +2849,7 @@ async function boot() {
   const enemyAudio = () => {
     let ds = Infinity, ds2 = Infinity, db = Infinity, db2 = Infinity, ps = 0, ps2 = 0, pb = 0, pb2 = 0, n = 0;
     for (const e of combat.enemies) {
-      if (!e.alive) continue;
+      if (!e.alive || e.type === 'carrier') continue;
       n++;
       const sp = spatial(e.x, e.y, e.z);
       const d = Math.hypot(sp.dist, e.y - player.position.y);
@@ -3161,6 +3303,27 @@ async function boot() {
       }
     }
     combatView.sync(combat, simDt, paused ? 0 : dt, camera);
+    // M7 8: Sturmträger (Bild, Dröhnen, Kamerafahrt) und Epilog-Verzögerung
+    {
+      const K = mission.carrier;
+      carrierView.sync(K, simDt, paused ? 0 : dt, realClock, camera, combat.heartTop);
+      if (K.alive && !paused) {
+        carrierHumT -= simDt;
+        if (carrierHumT <= 0) { carrierHumT = TUNING.enemies.carrier.humEvery; const sp = spatial(K.x, K.y, K.z); sfx.carrierHum(Math.hypot(sp.dist, K.y - player.position.y), sp.pan); }
+      }
+      if (carrierCam > 0 && !paused) {
+        carrierCam -= dt;
+        if (mode === 'foot' && K.active) {
+          const want = Math.atan2(-(K.x - camera.position.x), -(K.z - camera.position.z));
+          rig.yaw += angleDelta(rig.yaw, want) * Math.min(1, dt * TUNING.enemies.carrier.appearCam);
+        } else carrierCam = 0;
+      }
+      if (epilogT >= 0 && !paused && panel === 'none') {
+        epilogT -= dt;
+        if (epilogT < 0) { openPanel('epilog'); sfx.epilog(); }
+      }
+      sfx.setMusicRegion(sim.storm.region === 'storm' ? 'storm' : 'cloud', K.alive && K.phase === 3);
+    }
     gliderView.sync(glider, paused ? 0 : dt, simDt, sim.glider.state === 'rebuilding' ? 1 - sim.glider.rebuildLeft / GL.rebuildTime : -1, camera);
     launchPad.lamp.visible = glider.state !== 'launching' || Math.floor(realClock * GL.padLampToggles) % 2 === 0;
     launchPad.sock.rotation.y = launchPad.angle - (baseView.windFromDeg + 180) * DEG + Math.sin(realClock * GL.sockSwayRate) * GL.sockSwayAmp * sim.wind;
@@ -3573,6 +3736,16 @@ async function boot() {
       else { const k = mission.enemiesLeft; waveOut[0] = `${L.final ? 'Schlusswelle' : `Welle ${d.wavesDone + 1}`} · ${k} Räuber · ${lan}`; waveOut[1] = ''; }
       return waveOut;
     }
+    if (isCarrierMission(mission.id) && !d.side && (d.phase === 'calm' || d.phase === 'warning' || d.phase === 'attack')) {
+      // M7 8.3: Auge des Sturms – Vorhut (Phase 1), dann der Sturmträger (Phase 2/3)
+      const boss = d.wavesDone + 1 >= n, K = mission.carrier;
+      if (d.phase === 'calm') waveOut[0] = `${named}${boss ? 'Sturmträger' : 'Vorhut'} in ${mss(d.timer)}`;
+      else if (d.phase === 'warning') waveOut[0] = `${boss ? 'Sturmträger naht' : 'Räuber im Anflug'} · ${mss(d.timer)}`;
+      else if (!boss) waveOut[0] = `Phase 1/3 · Vorhut · ${mission.enemiesLeft} Räuber`;
+      else waveOut[0] = K.state === 'crash' || K.state === 'gone' ? 'Der Sturmträger stürzt' : `Phase ${K.phase === 3 ? '3/3 · Sturmruf' : '2/3 · Sturmträger'}`;
+      waveOut[1] = d.phase === 'warning' ? 'warn' : '';
+      return waveOut;
+    }
     if (d.phase === 'calm') { waveOut[0] = `${named}Welle ${Math.min(n, d.wavesDone + 1)}/${n} in ${mss(d.timer)}`; waveOut[1] = ''; }
     else if (d.side && d.phase === 'warning') { waveOut[0] = `Hinterhalt · ${mss(d.timer)}`; waveOut[1] = 'warn'; }
     else if (d.side && d.phase === 'attack') { const k = mission.enemiesLeft; waveOut[0] = `Hinterhalt · ${k} Räuber`; waveOut[1] = ''; }
@@ -3740,10 +3913,16 @@ async function boot() {
     else heartCol.set(H.colorLow).lerp(heartColMid, hr / 0.5);
     hud.setHeart(hr, heartPercent(sim.heartHp), '#' + heartCol.getHexString(), heartFlash > 0, hr < H.lowWarn);
     hud.setWave(...waveLine());
+    {
+      // M7 8.3: Bedrohungs-Leiste, solange der Sturmträger kämpft
+      const K = mission.carrier;
+      hud.setThreat(K.alive && panel === 'none' ? { podL: K.down.podL ? 0 : K.hp.podL / K.max.podL, core: K.hp.core / K.max.core, podR: K.down.podR ? 0 : K.hp.podR / K.max.podR, shell: K.podsUp > 0, hatch: K.hatchIsOpen, phase3: K.phase === 3 } : null);
+    }
     updateMarkers(dt);
     hud.setPanel(panel === 'none' ? null : {
-      title: panel === 'victory' ? (TUNING.missions[mission.id as MissionId]?.victoryTitle ?? 'Die Insel hält stand') : 'Der Herzstein ist zerbrochen',
-      stats: panelStats(),
+      title: panel === 'epilog' ? TUNING.campaign.title : panel === 'victory' ? (TUNING.missions[mission.id as MissionId]?.victoryTitle ?? 'Die Insel hält stand') : 'Der Herzstein ist zerbrochen',
+      stats: panel === 'epilog' ? epilogRows().map((r, i) => `<span class="${i < TUNING.campaign.lines.length ? 'ep-line' : 'ep-stat'}">${r}</span>`).join('') : panelStats(),
+      cls: panel === 'epilog' ? 'epilog' : '',
       buttons: panelButtons(), selected: panelSel, armed: panelArmed,
       keys: `${keyHint('↑/↓', `${KL.pad('menuUp')}/${KL.pad('menuDown')}`)} Auswahl · ${keyHint('Enter', KL.pad('confirm'))} Bestätigen`,
     });
@@ -3926,6 +4105,7 @@ async function boot() {
         map: {
           open: skyMap.isOpen, selected: skyMap.selected, reachable: voyage.reachable(), sheet: skyMap.sheet,
           sheets: TUNING.travel.sheets.map((q) => ({ id: q.id, open: sheetUnlocked(q.id, sim.missionsWon) })),
+          teaser: skyMap.teaserShown,
           nodes: rc ? Object.entries(rc.nodes).map(([id, r]) => ({ id, ...r })) : [],
           confirm: rc && info ? { ...rc.go, enabled: info.canGo, reason: info.blocked, label: info.button } : null,
           estimate: est ? { length: est.length, time: est.time, cost: est.cost, coverage: est.coverage } : null,
@@ -4023,6 +4203,22 @@ async function boot() {
           passage: sim.mission.passage ? { ...sim.mission.passage, skipped: [...sim.mission.passage.skipped] } : null,
           lantern: mission.lantern ? { ...mission.lantern, need: TUNING.missions.m4.lanternNeed, open: mission.lanternOpen, energyHint: mission.energyHint, forecast: finalEnergyForecast(sim) } : null,
         },
+        // M7 16: Sturmträger, Kampagne, Epilog
+        carrier: (() => {
+          const K = mission.carrier;
+          if (!K.active) return null;
+          const part = (p: CarrierPart) => ({ hp: K.ids[p] >= 0 ? combat.get(K.ids[p])?.hp ?? K.hp[p] : K.hp[p], max: K.max[p], down: K.down[p], id: K.ids[p], ...(p === 'hatch' ? { open: K.hatchIsOpen } : {}), pos: { ...K.partPos(p, { x: 0, y: 0, z: 0 }) } });
+          return {
+            phase: K.phase, state: K.state, x: K.x, y: K.y, z: K.z, yaw: K.yaw, speed: K.v, podsUp: K.podsUp,
+            parts: { podL: part('podL'), podR: part('podR'), hatch: part('hatch'), core: part('core') },
+            nextCarpet: K.nextCarpet, nextCall: K.nextCall, nextHatch: K.hatchIsOpen ? 0 : Math.max(K.nextHatch, K.hatchDownT),
+            carpets: K.carpets, calls: K.calls, hatches: K.hatches, partsOrder: [...K.partsOrder], reserve: combat.reserve,
+            marks: carrierView.marksShown, drawCalls: carrierView.drawCalls, time: mission.carrierTime,
+          };
+        })(),
+        threat: hud.threatOn,
+        campaign: { done: sim.campaign.done, doneAt: sim.campaign.doneAt, stats: { ...sim.campaign.stats } },
+        epilog: { open: panel === 'epilog', due: epilogT, rows: panel === 'epilog' ? epilogRows().map((r) => r.replace(/<[^>]+>/g, '')) : [] },
         lantern: (() => { lanternView.top(lanternTop); return { x: lanternTop.x, y: lanternTop.y, z: lanternTop.z, visible: !!lanternView.group.parent?.visible }; })(),
         lanternFar: { visible: lanternFar.visible, x: lanternFar.mesh.position.x, z: lanternFar.mesh.position.z },
         heart: (() => {
@@ -4095,6 +4291,20 @@ async function boot() {
     advance: (frames: number, dt = 1 / 60) => { for (let i = 0; i < frames; i++) tick(dt, i === frames - 1); },
     /** wie advance, aber ohne Zeichnen (schnelle Mess-Schleifen in Tests) */
     advanceQuiet: (frames: number, dt = 1 / 60) => { for (let i = 0; i < frames; i++) tick(dt, false); },
+    /**
+     * M7 V18: Leistungslauf – frames Bilder ohne Zeichnen (Tick Ø/max ms je Bild inkl. Simulation, Kampf, Sturmträger, HUD), dann
+     * draw Bilder mit Zeichnen (Bildzeit Ø ms, Draw Calls des letzten Bilds laut Renderer, davon Sturmträger)
+     */
+    perfRun: (frames: number, draw = 0, dt = 1 / 60) => {
+      let sum = 0, max = 0;
+      for (let i = 0; i < frames; i++) { const a = performance.now(); tick(dt, false); const d = performance.now() - a; sum += d; if (d > max) max = d; }
+      const info = (renderer as unknown as { info?: { render?: { drawCalls?: number; calls?: number } } }).info?.render;
+      const c0 = info?.drawCalls ?? info?.calls ?? 0, b = performance.now();
+      for (let i = 0; i < draw; i++) tick(dt, true);
+      const c1 = info?.drawCalls ?? info?.calls ?? 0;
+      // Renderer-Zähler: je Bild bzw. aufsummiert (je nach Renderer) – beide Lesarten
+      return { tickAvg: sum / Math.max(1, frames), tickMax: max, frameAvg: draw ? (performance.now() - b) / draw : 0, drawCallsLast: c1, drawCallsPerFrame: draw && c1 > c0 ? (c1 - c0) / draw : c1, carrierCalls: carrierView.drawCalls, enemies: combat.enemies.filter((q) => q.alive).length };
+    },
     // ---- M6 17 (Stufe 1): Einstellungen ----
     setSetting: (path: string, value: unknown) => settings.set(path, value),
     resetSettings: (tab?: string) => settings.reset(tab),
@@ -4200,6 +4410,7 @@ async function boot() {
     viewConfirm: () => { input.simulate(TOUCH_CODES.confirm, true); releaseNext.push(TOUCH_CODES.confirm); },
     beltTap: (slot: number) => { const c = TOUCH_CODES.belt + (slot + 1); input.simulate(c, true); releaseNext.push(c); },
     setCameraYaw: (yaw: number) => { rig.yaw = yaw; },
+    setCameraPitch: (pitch: number) => { rig.pitch = pitch; },
     setStick: (x: number, y: number) => { input.stickOverride = { x, y }; },
     clearStick: () => { input.stickOverride = null; },
     save: () => doSave(true),
@@ -4407,6 +4618,29 @@ async function boot() {
       return true;
     },
     /** M7 16: Funken der Sturmlaterne setzen (0…lanternNeed; voll ⇒ Schlusswelle nach der laufenden Welle bzw. Ruhe) */
+    /** M7 16: Sturmträger steuern – Phase 3 erzwingen (Kiel auf die Schwelle) */
+    carrierPhase: (n: number) => {
+      const K = mission.carrier;
+      if (!K.alive || n !== 3) return false;
+      K.forcePhase3();
+      return true;
+    },
+    /** Teil um hp beschädigen (Quelle 'debug'; Sturmhülle gilt) */
+    damageCarrier: (part: CarrierPart, hp: number) => {
+      const K = mission.carrier, e = K.part(part);
+      if (!e) return false;
+      combat.damageEnemy(e.id, hp, 'debug');
+      return true;
+    },
+    openHatch: () => { const K = mission.carrier; if (!K.alive) return false; K.forceHatch(); return true; },
+    /** Sieg in Mission 5 erzwingen → Absturz → Epilog */
+    campaignEnd: () => {
+      if (!isCarrierMission(mission.id)) return false;
+      const K = mission.carrier;
+      if (K.alive) { const e = K.part('core'); if (e) { e.dmgMul = 1; combat.damageEnemy(e.id, e.hp + 1, 'debug'); } return true; }
+      if (sim.mission.phase === 'won') { finishCampaign(); return true; }
+      return false;
+    },
     setLantern: (n: number) => {
       const L0 = mission.lantern;
       if (!L0 || L0.final) return false;
