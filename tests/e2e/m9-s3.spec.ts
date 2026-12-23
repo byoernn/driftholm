@@ -147,7 +147,7 @@ test.describe('M9 Stufe 3 – Desktop 1280×720', () => {
     for (const m of s.hud.markers) expect(m.y, `Marker ${m.kind} über der Gürtelleiste`).toBeLessThanOrEqual(belt.y);
     expect(errors).toEqual([]);
   });
-  test('Q2 nach Sieg M7: L–M bleibt gesperrt („Mission 8 – folgt“), m8 gilt nicht als gewonnen', async ({ page }) => {
+  test('Q2 nach Sieg M7: L–M öffnet als Passage „Aschestrom“ (Stufe 4a), m8 gilt nicht als gewonnen', async ({ page }) => {
     test.setTimeout(180_000);
     const errors = await boot(page, Q);
     await toBasalt(page);
@@ -156,14 +156,15 @@ test.describe('M9 Stufe 3 – Desktop 1280×720', () => {
     expect(await call(page, 'mapOpen')).toBe(true);
     await adv(page, 15);
     let ms: S = await call(page, 'mapState');
-    expect(ms.reachable).not.toContain('M');
+    expect(ms.reachable).toContain('M');
     expect(await call(page, 'mapTap', 'M')).toBe(true);
     await adv(page, 15);
     ms = await call(page, 'mapState');
-    expect(ms.info.canGo).toBe(false);
-    expect(ms.info.blocked).toBe('Mission 8 – folgt');
-    expect(ms.info.lines).toContain('Mission 8 – folgt');
+    expect(ms.info.canGo).toBe(true);
+    expect(ms.info.button).toBe('Mission beginnen');
+    expect(ms.info.sub).toContain('Aschestrom');
     expect((await st(page)).voyage.trip).toBeFalsy();
+    expect((await st(page)).mission.missionsWon).not.toContain('m8');
     expect(errors).toEqual([]);
   });
 });

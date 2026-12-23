@@ -1552,12 +1552,12 @@ export const TUNING = {
      * Gebäude blockiert (keine Erzeugung, kein Feuer, keine Kuppel, keine Ladung), dps HP/s Schaden (in Stücken je tick s, Kuppeln
      * dämpfen), höchstens maxAttached zugleich (weitere kreisen hoverR m über dem Ziel). Lösen: Figur ≤ freeRange m, E halten freeHold s.
      * Überladene Kuppel (boostEff ≥ repelBoost über dem Ziel): sie gleitet ab (kein Krallen) und sucht ein Ziel außerhalb; findet sie
-     * keins, kreist sie. Gelöst/abgefallen: fällt fallTime s in die Wolken (nur Bild). spawnDist m Anflug, Höhe cruise.
+     * keins, kreist sie. Gelöst/abgefallen: fällt fallTime s in die Wolken (nur Bild). spawnDist m Anflug (Messreihe V11: 110 statt 170 – sonst landet kaum eine Krampe), Höhe cruise.
      */
     clamp: {
       hp: 50, speed: 10, cluster: 3, spacing: 3, hitRadius: 1.0, dps: 3, tick: 0.5, maxAttached: 4, freeHold: 0.8, freeRange: 2.6,
       repelBoost: 0.5, repelRange: 14, cruise: 16, descendAt: 22, descendRate: 6, latchRange: 1.4, hoverR: 7, hoverUp: 9, recheck: 1,
-      sway: 0.8, swayHz: 0.6, turnDeg: 120, spawnDist: 170, gatherDist: 30, fallTime: 3, fallSpeed: 9,
+      sway: 0.8, swayHz: 0.6, turnDeg: 120, spawnDist: 110, gatherDist: 30, fallTime: 3, fallSpeed: 9,
       targetOrder: ['vent', 'generator', 'windmill', 'mannedTurret', 'turret'] as readonly string[],
       loot: 2, length: 1.4,
     },
@@ -1892,18 +1892,21 @@ export const TUNING = {
      * ist die Insel durch – noch nicht begonnene Wellen entfallen, die laufende endet mit der Ankunft an M (Sieg). Kein Halt am Tor, keine
      * Torwelle, Fahrkosten wie M5 (passWindMul 1). Richtungen relativ zum Kurs (0° = von vorn). clusters = Krampen-Trauben (je 3).
      * Sieg: victoryRewards, dazu ventRelic, falls kein Steigschlot im Besitz (gebaut, Gürtel, Truhe).
+     * Messreihe Stufe 4a (V11–V13, tests/sim/m9m8.test.ts): Härte 2,0–2,15 statt 1,6–1,75 (M7 läuft mit 2,3–2,55 – mit 1,6 bleibt die
+     * M8-Insel unberührt), je Welle 1–3 Bomber statt 0–2, Anflug dist 150 m, Vorwarnung 6 s, Pause 4 s, Wellen-Timeout 32 s – sonst
+     * sieht Fahrt nur 2 der 5 Wellen (Wellen laufen nacheinander, die Marken liegen 160–180 m auseinander).
      */
     m8: {
       name: 'Aschestrom',
       victoryTitle: 'Aus der Asche',
-      length: 900, gateAt: 780, warningTime: 8, minGap: 6, attackTimeout: 120, passWindMul: 1, driveHintTime: 5,
+      length: 900, gateAt: 780, warningTime: 6, minGap: 4, attackTimeout: 32, passWindMul: 1, driveHintTime: 5,
       hint: 'Krampen legen Gebäude still – aussteigen und mit E halten lösen', hintTime: 6,
       list: [
-        { at: 40, groups: [{ t: 0, dir: 30, swarmers: 6, bombers: 0 }, { t: 10, dir: 0, swarmers: 0, bombers: 0, clusters: 1 }], rewards: [{ kind: 'energy', amount: 20 }], hpMul: 1.6 },
-        { at: 200, groups: [{ t: 0, dir: 300, swarmers: 8, bombers: 1 }, { t: 6, dir: 90, swarmers: 0, bombers: 0, clusters: 1 }, { t: 6, dir: 270, swarmers: 0, bombers: 0, clusters: 1 }], rewards: [{ kind: 'relic', key: 'turret:glut' }], hpMul: 1.6 },
-        { at: 380, groups: [{ t: 0, dir: 180, swarmers: 0, bombers: 0, soarers: 4 }, { t: 8, dir: 60, swarmers: 0, bombers: 0, clusters: 1 }, { t: 8, dir: 300, swarmers: 0, bombers: 0, clusters: 1 }, { t: 15, dir: 200, swarmers: 6, bombers: 0 }], rewards: [{ kind: 'energy', amount: 30 }], hpMul: 1.65 },
-        { at: 560, groups: [{ t: 0, dir: 120, swarmers: 8, bombers: 2 }, { t: 0, dir: 30, swarmers: 0, bombers: 0, clusters: 1 }, { t: 12, dir: 330, swarmers: 0, bombers: 0, clusters: 1 }, { t: 24, dir: 180, swarmers: 0, bombers: 0, clusters: 1 }], rewards: [{ kind: 'relic', key: 'generator:glut' }], hpMul: 1.7 },
-        { at: 700, groups: [{ t: 0, dir: 0, swarmers: 6, bombers: 2 }, { t: 5, dir: 90, swarmers: 0, bombers: 0, clusters: 1 }, { t: 5, dir: 270, swarmers: 0, bombers: 0, clusters: 1 }], rewards: [{ kind: 'energy', amount: 20 }], hpMul: 1.75 },
+        { at: 40, groups: [{ t: 0, dir: 30, swarmers: 6, bombers: 1, dist: 150 }, { t: 10, dir: 0, swarmers: 0, bombers: 0, clusters: 1 }], rewards: [{ kind: 'energy', amount: 20 }], hpMul: 2.0 },
+        { at: 200, groups: [{ t: 0, dir: 300, swarmers: 8, bombers: 2, dist: 150 }, { t: 6, dir: 90, swarmers: 0, bombers: 0, clusters: 1 }, { t: 6, dir: 270, swarmers: 0, bombers: 0, clusters: 1 }], rewards: [{ kind: 'relic', key: 'turret:glut' }], hpMul: 2.0 },
+        { at: 380, groups: [{ t: 0, dir: 180, swarmers: 0, bombers: 0, soarers: 4 }, { t: 8, dir: 60, swarmers: 0, bombers: 0, clusters: 1 }, { t: 8, dir: 300, swarmers: 0, bombers: 0, clusters: 1 }, { t: 15, dir: 200, swarmers: 6, bombers: 2, dist: 150 }], rewards: [{ kind: 'energy', amount: 30 }], hpMul: 2.05 },
+        { at: 560, groups: [{ t: 0, dir: 120, swarmers: 8, bombers: 3, dist: 150 }, { t: 0, dir: 30, swarmers: 0, bombers: 0, clusters: 1 }, { t: 12, dir: 330, swarmers: 0, bombers: 0, clusters: 1 }, { t: 24, dir: 180, swarmers: 0, bombers: 0, clusters: 1 }], rewards: [{ kind: 'relic', key: 'generator:glut' }], hpMul: 2.1 },
+        { at: 700, groups: [{ t: 0, dir: 0, swarmers: 6, bombers: 3, dist: 150 }, { t: 5, dir: 90, swarmers: 0, bombers: 0, clusters: 1 }, { t: 5, dir: 270, swarmers: 0, bombers: 0, clusters: 1 }], rewards: [{ kind: 'energy', amount: 20 }], hpMul: 2.15 },
       ] as readonly WaveDef[],
       victoryRewards: [{ kind: 'energy', amount: 60 }] as readonly WaveReward[],
       ventRelic: 'vent:crystal',

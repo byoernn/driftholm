@@ -56,3 +56,13 @@ export const M7 = (seed: number, bot: NonNullable<Scenario['m7']> = 'mixed', ext
   wave: 1, seed, m7: bot, builds: M7_ISLAND, manned: 0, aimGust: true, priorityRule: 'active', rebuildInCalm: true,
   repairHeartInCalm: true, kniffPolicy: 'afterHeart', kniffe: { ...M3_KNIFFE }, energy: 1e6, calmRules: true, reserveModel: true, slowGreedy: true, ...extra,
 });
+
+/**
+ * M9 17.1 (Stufe 4a): „M8-Insel“ = M7-Insel (Belohnungen aus M7 bleiben im Gürtel: alle Sockel belegt). Mission 8 „Aschestrom“ mit
+ * Lösen-Bot (free/ignore) und Fahrthebel (driveRule, Standard Fahrt).
+ */
+export const M8_ISLAND: B = M7_ISLAND;
+export const M8 = (seed: number, bot: NonNullable<Scenario['m8']> = 'free', extra: Partial<Scenario> = {}): Scenario => ({
+  wave: 1, seed, m8: bot, driveRule: 'fixed:cruise', builds: M8_ISLAND, manned: 0, aimGust: true, priorityRule: 'active', rebuildInCalm: true,
+  repairHeart: true, kniffPolicy: 'afterHeart', kniffe: { ...M3_KNIFFE }, energy: 1e6, calmRules: true, reserveModel: true, slowGreedy: true, ...extra,
+});
