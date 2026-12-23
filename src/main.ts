@@ -5369,7 +5369,14 @@ async function boot() {
     vaultTap: (slot: number) => { const c = TOUCH_CODES.belt + (slot + 1); input.simulate(c, true); releaseNext.push(c); },
     findKniff: (id: string) => { const f = PF.finds.find((q) => q.id === id || q.kniff === id); return f ? sim.collectFind(f.id) : false; },
     finds: () => findPoints.map((f) => ({ ...f, found: sim.progress.found.includes(f.id) })),
-    startMission: (id: string) => { if (!isMissionId(id)) return false; startMission(id); return true; },
+    startMission: (id: string) => {
+      if (!isMissionId(id)) return false;
+      // R2: wie im Spiel beginnt eine Mission erst nach dem Sieg in den Missionen davor (sonst fällt der Speicherstand beim Laden zurück)
+      const order = TUNING.missions.order, k = order.indexOf(id as MissionId);
+      for (let i = 0; i < k; i++) if (!sim.missionsWon.includes(order[i])) sim.missionsWon.push(order[i]);
+      startMission(id);
+      return true;
+    },
     /**
      * M7 (Tests T2/TT1): Mission per Debug gewonnen – alle Missionen bis id in missionsWon, Mission id im Zustand „gewonnen“, Insel liegt am
      * Ziel-Wegpunkt der Mission (m3: Stille Bucht), besucht; Fahrthebel ab Mission 3. Keine Fahrt.
