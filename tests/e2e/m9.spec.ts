@@ -73,6 +73,8 @@ async function t1(page: Page, label: string) {
   expect(await call(page, 'musicLead')).toBe('reed');
   // Ankunft an I: Flaute-Hinweis
   expect(await call(page, 'skipTravel')).toBe(true);
+  // Q1: zuerst „Aschhafen erreicht“, danach (nicht überschrieben) der Flaute-Hinweis
+  await advUntil(page, `s.hud.toast && s.hud.toast.includes('erreicht')`, 60 * 12, 5);
   await advUntil(page, `s.hud.toast && s.hud.toast.includes('Flaute')`, 60 * 12, 5);
   s = await st(page);
   expect(s.ember.level).toBe(1);

@@ -52,7 +52,7 @@ export interface DockPos { x: number; z: number }
 /** Schätzung des Ankerplatzes ohne Inselform (Harness): Heimatkante ≈ 30 m + Kantenabstand + Ankerinsel-Radius, Richtung dock.angleDeg */
 export function estimateDock(id: NodeId): DockPos {
   const A = nodeDef(id).anchor;
-  const d = 30 + (A ? A.edgeGap + A.radius : 0);
+  const d = TUNING.ember.thermal.riff.homeEdgeEst + (A ? A.edgeGap + A.radius : 0);
   const a = TUNING.travel.dock.angleDeg * DEG;
   return { x: Math.cos(a) * d, z: Math.sin(a) * d };
 }
@@ -71,7 +71,7 @@ export function nodeColumns(id: NodeId): { x: number; z: number }[] {
   const span = 360 - 2 * clear, step = span / n, a0 = dock + clear;
   const out: { x: number; z: number }[] = [];
   for (let i = 0; i < n; i++) {
-    const deg = a0 + step * (i + 0.5) + (r() - 0.5) * step * 0.7;
+    const deg = a0 + step * (i + 0.5) + (r() - 0.5) * step * R.spread;
     const d = R.dist[0] + (R.dist[1] - R.dist[0]) * r();
     out.push({ x: Math.cos(deg * DEG) * d, z: Math.sin(deg * DEG) * d });
   }
@@ -98,7 +98,7 @@ export function legColumns(id: LegId): { s: number; lat: number }[] {
   const mul = l.ember.columnMul ?? 1;
   const r = mulberry32((hashStr(id) ^ hashStr('riff')) >>> 0);
   const out: { s: number; lat: number }[] = [];
-  let s = (R.legEvery[0] + (R.legEvery[1] - R.legEvery[0]) * r()) / mul * 0.5;
+  let s = (R.legEvery[0] + (R.legEvery[1] - R.legEvery[0]) * r()) / mul * R.legFirst;
   while (s < l.length) {
     const side = r() < 0.5 ? -1 : 1;
     out.push({ s, lat: side * (R.legSide[0] + (R.legSide[1] - R.legSide[0]) * r()) });
@@ -167,6 +167,8 @@ export class Ember {
   private docks = new Map<NodeId, DockPos>();
   /** Schlüssel der Säulen-Belegung (Wegpunkt bzw. Teilstück + Richtung) – Neuaufbau nur beim Wechsel */
   private key = '';
+  private keyLeg: LegId | null = null;
+  private keyNode: NodeId | null = null;
   private extraIdx = -1;
   /** Zähler (Tests): Neuaufbauten der Belegung */
   rebuilds = 0;
@@ -206,7 +208,7 @@ export class Ember {
     for (let k = 0; k < cols.length; k++) this.add(`${id}${k + 1}`, 'riff', id, cols[k].x, cols[k].z);
     const d = this.dockOf(id);
     const A = nodeDef(id).anchor!;
-    const isl = (i: number, lx: number, lz: number) => { if (i < 0) return; const c = this.columns[i]; c.iox = -lx; c.ioz = -lz; c.ir = A.radius; c.itop = A.yOffset + 2; };
+    const isl = (i: number, lx: number, lz: number) => { if (i < 0) return; const c = this.columns[i]; c.iox = -lx; c.ioz = -lz; c.ir = A.radius; c.itop = A.yOffset + TUNING.ember.thermal.riff.itopAbove; };
     for (const n of needleSpots(id)) isl(this.add(`${id}:${n.id}`, 'needle', id, d.x + n.lx, d.z + n.lz), n.lx, n.lz);
     // M9 7.3: Basaltnadeln mit Glutkern – je eine eigene Säule (Kern/Rand missions.m7.column)
     const MC = TUNING.missions.m7.column;
@@ -263,8 +265,13 @@ export class Ember {
       for (const b of this.bells) b.on = false;
       return;
     }
-    const key = tr ? `${tr.leg}:${tr.from}` : v.node;
-    if (key !== this.key) { this.key = key; this.rebuild(v); }
+    // R6: Ortswechsel ohne Zeichenkette je Schritt prüfen (Schlüssel nur beim Wechsel bauen – er speist den Stoß-Zufallsstrom)
+    const kLeg = tr ? tr.leg : null, kNode = tr ? tr.from : v.node;
+    if (this.key === '' || kLeg !== this.keyLeg || kNode !== this.keyNode) {
+      this.keyLeg = kLeg; this.keyNode = kNode;
+      this.key = tr ? `${tr.leg}:${tr.from}` : v.node;
+      this.rebuild(v);
+    }
     // Verschiebung der Wegpunkt-Säulen wie die Ankerinsel (AnchorPlace.update)
     const K = TUNING.travel.dock;
     let hOut = 0, hIn = 0, hd = 0;
@@ -302,7 +309,7 @@ export class Ember {
     // Glocken: offene (aufgebaute) Schlote; Zu-Klappe ⇒ keine Glocke (6.3)
     for (let k = 0; k < VENT_SLOTS; k++) {
       const vs = c.vents?.[k], b = this.bells[k];
-      b.on = !!vs && vs.on && vs.str >= 0.5 && vs.bell > 0;
+      b.on = !!vs && vs.on && vs.str >= TUNING.ember.thermal.minStr && vs.bell > 0;
       if (vs) { b.x = vs.x; b.z = vs.z; b.r = vs.bell; }
     }
   }
@@ -436,7 +443,7 @@ export class Ember {
     for (const b of this.bells) if (b.on && y >= TUNING.build.buildings.vent.column.bottom && (x - b.x) ** 2 + (z - b.z) ** 2 < b.r * b.r) return TUNING.ember.thermal.bombGravMul;
     for (let i = 0; i < this.count; i++) {
       const c = this.columns[i];
-      if (!c.on || y < c.bottom || y > c.top || c.str < 0.5) continue;
+      if (!c.on || y < c.bottom || y > c.top || c.str < TUNING.ember.thermal.minStr) continue;
       if ((x - c.x) ** 2 + (z - c.z) ** 2 < c.outer * c.outer) return TUNING.ember.thermal.bombGravMul;
     }
     return 1;

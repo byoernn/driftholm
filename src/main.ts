@@ -44,7 +44,7 @@ import { ambushSetup, plunderText, relicLabel, sellPay, sellPrice, traderOffer, 
 import { EmberView, basaltMaterial, needleGeometry } from './world/emberView';
 import { CORE_NODE, coreSpots, needleSpots } from './systems/ember';
 import { CoreView } from './world/coreView';
-import { soarerPhase } from './systems/soarer';
+import { carriesCore, soarerPhase } from './systems/soarer';
 import { SkyMap, type MapInfo, type MapModel } from './ui/skyMap';
 import { SettingsMenu, TABS, type TabId } from './ui/settingsMenu';
 import { TEXT } from './ui/texts';
@@ -2251,7 +2251,12 @@ async function boot() {
     return n;
   };
   const round5 = (v: number) => Math.round(v / 5) * 5;
-  const missionWon = (m: string | undefined) => !!m && (TUNING.missions.order.indexOf(m as MissionId) < TUNING.missions.order.indexOf(mission.id as MissionId) || (m === mission.id && sim.mission.phase === 'won'));
+  // Q2: Missionen außerhalb von missions.order (z. B. m8, noch nicht gebaut) gelten als nicht gewonnen
+  const missionWon = (m: string | undefined) => {
+    if (!m) return false;
+    const i = TUNING.missions.order.indexOf(m as MissionId);
+    return i >= 0 && (i < TUNING.missions.order.indexOf(mission.id as MissionId) || (m === mission.id && sim.mission.phase === 'won'));
+  };
   const nodeKind = (id: NodeId) => {
     const d = nodeDef(id);
     if (d.kind === 'locked') return 'gesperrt';
@@ -2269,6 +2274,8 @@ async function boot() {
     const m = l?.mission;
     if (!m || missionWon(m) || passageMission(to)) return '';
     const i = TUNING.missions.order.indexOf(m as MissionId);
+    // Q2: Mission noch nicht gebaut (nicht in missions.order) ⇒ „Mission 8 – folgt“
+    if (i < 0) { const n = /^m(\d+)$/.exec(m); return n ? `Mission ${n[1]} – folgt` : 'Passage noch gesperrt'; }
     return i > 0 ? `Öffnet nach dem Sieg in Mission ${i}` : 'Passage noch gesperrt';
   };
   /** Erreichbare Nachbarn für Karte und Auswahl: offene Teilstücke ohne gesperrte Passage */
@@ -2334,7 +2341,7 @@ async function boot() {
     const reg = TUNING.travel.regions[l.mission && missionWon(l.mission) && TUNING.travel.regions[`${l.region}Done`] ? `${l.region}Done` : l.region];
     if (!legOpen(l)) return { title, sub, lines: [`${reg?.label ?? ''}: ${reg?.hint ?? ''}`, 'Passage folgt'], warn: '', button: '', blocked: '', canGo: false };
     const gate = passageGate(sel);
-    if (gate) return { title, sub, lines: [`${l.length} m`, `${reg?.label ?? ''}: ${reg?.hint ?? ''}`], warn: '', button: 'Ablegen', blocked: `Gesperrt – ${gate}`, canGo: false };
+    if (gate) return { title, sub, lines: [`${l.length} m`, `${reg?.label ?? ''}: ${reg?.hint ?? ''}`], warn: '', button: 'Ablegen', blocked: gate.endsWith('folgt') ? gate : `Gesperrt – ${gate}`, canGo: false };
     const pm = passageMission(sel);
     if (pm) {
       // M5 9.1: Passage – die Mission beginnt mit dem Ablegen
@@ -2983,8 +2990,6 @@ async function boot() {
         // Treibgut, das noch am Haken hängt, wird spätestens jetzt abgeliefert
         deliverHooked();
         wreck.clear(); cargo.clear(); updraft.clear(); eventView.hideWreck(); eventView.showRaft(false);
-        // M9 4.5: Flaute – Hinweis bei der Ankunft an I
-        if (e.node === 'I' && !calmHintShown) { calmHintShown = true; queueToast(TUNING.ember.calmHint, TUNING.ember.calmHintTime, true); }
         // M6 6.5: Ankunft spielt das Heimkehr-Motiv (mit Glocke)
         sfx.homecoming();
         saveDirty = true;
@@ -3001,6 +3006,8 @@ async function boot() {
           // M9 7.3: Hohe Kerne – Einmal-Hinweis zum Ziel
           if (isCoreMission(d.mission)) queueToast(TUNING.missions.m7.hint, TUNING.missions.m7.hintTime, true);
         } else hud.toast(`${d.name} erreicht`);
+        // M9 4.5: Flaute – Hinweis bei der Ankunft an I (Q1: nach „… erreicht“, nicht davon überschrieben)
+        if (e.node === 'I' && !calmHintShown) { calmHintShown = true; queueToast(TUNING.ember.calmHint, TUNING.ember.calmHintTime, true); }
       }
     }
     voyage.events.length = 0;
@@ -3060,7 +3067,7 @@ async function boot() {
         // M7 8.3: Sturmträger – ein Marker am Kiel, bei offener Luke ein Richtungsmarker an der Luke
         if (e.type === 'carrier' && e.carrierPart !== 'core' && e.carrierPart !== 'hatch') continue;
         const c = markerCand[n++];
-        c.x = e.x; c.y = e.y; c.z = e.z; c.kind = e.type === 'carrier' ? (e.carrierPart === 'hatch' ? 'hatch' : 'carrier') : e.type === 'bomber' ? 'bomber' : e.type === 'soarer' ? (e.state === 'carry' ? 'core' : 'soarer') : 'swarm';
+        c.x = e.x; c.y = e.y; c.z = e.z; c.kind = e.type === 'carrier' ? (e.carrierPart === 'hatch' ? 'hatch' : 'carrier') : e.type === 'bomber' ? 'bomber' : e.type === 'soarer' ? (carriesCore(e) ? 'core' : 'soarer') : 'swarm';
         c.d = Math.hypot(e.x - camera.position.x, e.y - camera.position.y, e.z - camera.position.z);
       }
     }
@@ -3908,7 +3915,7 @@ async function boot() {
   const coreView = new CoreView();
   scene.add(coreView.group);
   const carriedLeft = (i: number) => {
-    for (const e of combat.enemies) if (e.alive && e.type === 'soarer' && e.core === i && e.state === 'carry') return Math.max(0, 1 - e.st / TUNING.enemies.soarer.coreCarry);
+    for (const e of combat.enemies) if (e.alive && e.type === 'soarer' && e.core === i && carriesCore(e)) return e.state === 'carry' ? Math.max(0, 1 - e.st / TUNING.enemies.soarer.coreCarry) : 0;
     return 1;
   };
   let sailT = 0;
@@ -3928,7 +3935,12 @@ async function boot() {
       }
       pulsePrev[i] = st;
     }
-    emberView.update(em, camera.position.x, camera.position.z, heartBase, realClock, true);
+    emberView.update(em, camera.position.x, camera.position.z, heartBase, realClock, true, dimFlashes);
+    // 4.4: Unterlicht pulsiert in Stufe 3 (fog[3].underPulse = [Hz, ±]); „Blitze dämpfen“ ⇒ ruhig
+    {
+      const up = em.level >= 3 ? TUNING.ember.fog[3].underPulse : undefined;
+      sky.setUnderPulse(up && !dimFlashes ? up[1] * Math.sin(realClock * Math.PI * 2 * up[0]) : 0);
+    }
     sky.setCloudsThin(em.level > 0);
     // Befund Stufe 1: nahe Wolken in/an Säulen verdeckten das halbe Bild – Lichtungen um die Säulen
     let cn = 0;
@@ -3947,7 +3959,7 @@ async function boot() {
       else if (tr.leg === hiLeg.id) beamDist = tr.to === 'I' ? tr.length - tr.dist : -1;
     }
     emberView.setBeam(beamDist >= 0, hiLeg ? hiLeg.heading : 0, beamDist, heartBase, realClock);
-    coreView.update(mission.coreData ? mission.cores : null, carriedLeft, combat.darts, realClock, camera.quaternion);
+    coreView.update(mission.coreData ? mission.cores : null, carriedLeft, combat.darts, realClock, camera.quaternion, dimFlashes);
     // M9 7.2: Segelflattern des nächsten kreisenden Seglers (höchstens alle 1,6 s)
     sailT -= _realDt;
     if (sailT <= 0) {

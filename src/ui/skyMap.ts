@@ -345,7 +345,8 @@ export class SkyMap {
         const x = W * fx, y = H * fy;
         mk('path', { class: 'sm-spiral', d: `M${x} ${y + 9} c -4 0 -6 -3 -4 -5 s 6 -1 5 2 s -3 2 -3 0 M${x} ${y + 4} v -11 m -3 3 l 3 -3 l 3 3` });
       }
-      const bx = W * 0.93, by = H * 0.86;
+      // Q8: links neben der Windrose (Mitte W − 34, Arme 26) statt anteilig – auf schmalen Karten (Pixel 7 hoch) lag sie darauf
+      const bx = W - 34 - 26 - 30, by = H - 36;
       mk('path', { class: 'sm-bell', d: `M${bx - 12} ${by - 10} h 24 l -5 8 v 6 a 7 7 0 0 1 -14 0 v -6 z M${bx - 4} ${by + 10} h 8` });
     } else if (storm) {
       // M7 3.2: Blatt 2 eigen gezeichnet – Sturmbänder (graublaue Schraffur), Blitzfedern, das Auge als Spirale rechts der Mitte
@@ -422,7 +423,10 @@ export class SkyMap {
     const tabs: Record<string, { x: number; y: number; w: number; h: number }> = {};
     for (const [id, t] of this.tabEls) tabs[id] = r(t);
     const edges = this.visibleSpots().filter((q) => q.edge).map((q) => q.node);
-    return { frame: r(this.frame), map: r(this.mapEl), info: r(this.frame.querySelector('.sm-info')!), go: r(this.go), close: r(this.closeBtn), nodes, labels, tabs, edges, sheet: this.sheet, vw: window.innerWidth, vh: window.innerHeight };
+    // Q8: Zeichen der Karte (Windrose, Esse) für Bounding-Box-Tests
+    const rose = this.svg.querySelector('path.sm-rose'), bell = this.svg.querySelector('.sm-bell');
+    const deco = { rose: rose ? r(rose) : null, bell: bell ? r(bell) : null };
+    return { frame: r(this.frame), map: r(this.mapEl), info: r(this.frame.querySelector('.sm-info')!), go: r(this.go), close: r(this.closeBtn), nodes, labels, tabs, edges, deco, sheet: this.sheet, vw: window.innerWidth, vh: window.innerHeight };
   }
 
   /** M7 3.2: Blatt wechseln (Lage neu, Zeichnung im nächsten update) */

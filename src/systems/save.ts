@@ -1,4 +1,4 @@
-import { TUNING, type KniffId } from '../config/tuning';
+import { TUNING, type KniffId, type MissionId } from '../config/tuning';
 import { BaseSim, freshChapter2, freshMission, type Chapter2Data, type CrystalReturn, type LanternData, type MissionData, type SideWave, type SocketSim } from './base';
 import { CARRIER_WAVE, freshLantern, isCarrierMission, isCoreMission, isLanternMission, isMissionId, isPassageMission, missionCalm, missionWarning, missionWaves } from './mission';
 import { freshCores, type CoreData } from './cores';
@@ -565,18 +565,14 @@ export function applySave(sim: BaseSim, raw: unknown, inCheckpoint = false, inSt
     s.auto = (s.type === 'turret' || s.type === 'hailTower') && typeof v === 'boolean' ? v : true;
   }
   fresh.mission = ms.mission;
-  // M7 13.4: Mission 4 nur nach dem Sieg in Mission 3 – sonst Rückfall auf „Mission 3 gewonnen“ (Ruhe, kein Kampf)
-  if (isLanternMission(fresh.mission.id) && !fresh.missionsWon.includes('m3')) {
+  // M7 13.4 / M9 15.4 (R2): Mission mN nur nach dem Sieg im Vorgänger laut missions.order – sonst Rückfall auf den
+  // Vorgänger „gewonnen“ (Ruhe, kein Kampf – wie bisher m4 → m3 und m6 → m5); im Checkpoint ist der Stand ungültig
+  const order = TUNING.missions.order;
+  const k = order.indexOf(fresh.mission.id as MissionId);
+  if (k > 0 && !fresh.missionsWon.includes(order[k - 1])) {
     if (inCheckpoint) return false;
-    const fm = freshMission();
-    fm.id = 'm3'; fm.phase = 'won'; fm.wavesDone = missionWaves('m3').length; fm.timer = 0;
-    fresh.mission = fm;
-  }
-  // M9 15.4: Mission 6 nur nach dem Sieg in Mission 5 – sonst Rückfall auf „Mission 5 gewonnen“
-  if (fresh.mission.id === 'm6' && !fresh.missionsWon.includes('m5')) {
-    if (inCheckpoint) return false;
-    const fm = freshMission();
-    fm.id = 'm5'; fm.phase = 'won'; fm.wavesDone = missionWaves('m5').length; fm.timer = 0;
+    const fm = freshMission(), id = order[k - 1];
+    fm.id = id; fm.phase = 'won'; fm.wavesDone = missionWaves(id).length; fm.timer = 0;
     fresh.mission = fm;
   }
   fresh.heartHp = ms.heartHp;

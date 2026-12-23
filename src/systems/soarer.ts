@@ -83,17 +83,17 @@ export function pickColumn(e: Enemy, ctx: SoarerCtx, exclude = -1): number {
   let best = -1, bestT = Infinity;
   for (let i = 0; i < em.count; i++) {
     const c = em.columns[i];
-    if (!c.on || c.kind === 'updraft' || i === exclude || c.str < 0.5) continue;
+    if (!c.on || c.kind === 'updraft' || i === exclude || c.str < TUNING.ember.thermal.minStr) continue;
     const d = Math.hypot(c.x - e.x, c.z - e.z);
     if (d > Q.seekRange) continue;
     const tGl = Math.max(0, d - Q.circleR) / Q.glide;
     const yArr = e.y - Q.sink * tGl;
     const yRel = yArr - ctx.base;
-    if (yRel < c.bottom || yRel > c.top - 5) continue;
+    if (yRel < c.bottom || yRel > c.top - Q.topMargin) continue;
     const g = ctx.groundAt(c.x, c.z);
-    if (g !== null && yArr < g + TUNING.enemies.minClearance + 2) continue;
+    if (g !== null && yArr < g + TUNING.enemies.minClearance + Q.clearExtra) continue;
     const rate = columnClimb(c, Q.circleR, mul);
-    if (rate < 0.5) continue;
+    if (rate < Q.minClimb) continue;
     const tAll = tGl + Math.max(0, e.tipY - yArr) / rate;
     if (tAll < bestT) { bestT = tAll; best = i; }
   }
@@ -139,7 +139,7 @@ export function stepSoarer(e: Enemy, h: number, ctx: SoarerCtx) {
       // trägt den Kern davon (vom Herzstein weg), sinkt langsam; nach coreCarry s ist er fort
       e.yaw = turnTo(e.yaw, Math.atan2(e.z, e.x), turn);
       glide(e, h, Q.carryAway, -Q.coreCarrySink);
-      e.facingPitch = -0.1;
+      e.facingPitch = Q.carryPitch;
       if (e.st >= Q.coreCarry) {
         if (e.core >= 0) ctx.cores?.lost(e.core);
         e.core = -1;
@@ -183,21 +183,21 @@ export function stepSoarer(e: Enemy, h: number, ctx: SoarerCtx) {
     case 'pull': {
       // Abfangen: Tempo bleibt, Nase hoch (steigen pullUp m/s), dann zur nächsten Säule
       glide(e, h, Q.glide, Q.pullUp);
-      if (e.st >= Q.pullTime) { e.state = 'approach'; e.st = 0; e.col = pickColumn(e, ctx); e.repick = 0.5; }
+      if (e.st >= Q.pullTime) { e.state = 'approach'; e.st = 0; e.col = pickColumn(e, ctx); e.repick = Q.repick; }
       break;
     }
     case 'circle': {
       const c = e.col >= 0 ? em.columns[e.col] : null;
-      if (!c || !c.on || c.str < 0.5 || em.level === 0) { e.state = 'approach'; e.col = -1; e.st = 0; break; }
+      if (!c || !c.on || c.str < TUNING.ember.thermal.minStr || em.level === 0) { e.state = 'approach'; e.col = -1; e.st = 0; break; }
       const yRel = e.y - ctx.base;
       orbitOf(c, yRel, orb);
       const dx = e.x - orb.x, dz = e.z - orb.z, r = Math.hypot(dx, dz) || 1e-6;
       const tangent = Math.atan2(dx / r * e.orbitDir, -dz / r * e.orbitDir);
-      const inward = Math.atan(0.5 * (r - orb.r)) * e.orbitDir;
-      e.yaw = turnTo(e.yaw, tangent + inward, turn * 1.5);
+      const inward = Math.atan(Q.circleInward * (r - orb.r)) * e.orbitDir;
+      e.yaw = turnTo(e.yaw, tangent + inward, turn * Q.circleTurnMul);
       // 4.3: Steigstoß im Kern ⇒ Taumeln (einmal je Stoß)
       const rc = Math.hypot(e.x - c.x, e.z - c.z);
-      if (c.pulse === 'blow' && rc <= c.core && e.tumbleLock <= 0) { e.tumble = TUNING.ember.pulse.soarerTumble; e.tumbleLock = TUNING.ember.pulse.duration + 0.1; }
+      if (c.pulse === 'blow' && rc <= c.core && e.tumbleLock <= 0) { e.tumble = TUNING.ember.pulse.soarerTumble; e.tumbleLock = TUNING.ember.pulse.duration + Q.tumbleLockExtra; }
       // unter der Oberkante einer Ankerinsel: Hangaufwind rund um die Insel (Steigen wie im Kern der Säule)
       const slope = c.ir > 0 && yRel < c.itop ? Math.min(TUNING.ember.thermal.glider.maxClimb, columnClimb(c, 0, em.mul) * c.pmul) : 0;
       const want = e.tumble > 0 ? -Q.sink : Math.max(slope, liftHere(e, ctx));
@@ -208,7 +208,7 @@ export function stepSoarer(e: Enemy, h: number, ctx: SoarerCtx) {
     default: {
       // approach = Gleitflug zur gewählten Säule
       e.repick -= h;
-      if (e.col < 0 || e.repick <= 0 || !em.columns[e.col]?.on) { e.col = pickColumn(e, ctx); e.repick = 0.5; }
+      if (e.col < 0 || e.repick <= 0 || !em.columns[e.col]?.on) { e.col = pickColumn(e, ctx); e.repick = Q.repick; }
       if (e.col < 0) {
         e.noLift += h;
         if (e.noLift >= Q.giveUp) { startLeave(e); break; }
@@ -241,6 +241,12 @@ function tip(e: Enemy, ctx: SoarerCtx, c: EmberColumn) {
   e.dx = tg.x; e.dy = tg.y + tg.h; e.dz = tg.z;
   e.state = 'dive'; e.st = 0;
 }
+
+/**
+ * Trägt der Segler einen geraubten Kern? Auch nach dem Abdrehen (allLeave setzt 'leave'): ein Segler mit Kern bleibt Träger, bis er
+ * entkommt (Kern verloren) oder abgeschossen wird (Kern am Schirm). allLeave löst Sturzziele ohne Kern (e.core auf der Nadel).
+ */
+export function carriesCore(e: Enemy): boolean { return e.type === 'soarer' && e.core >= 0 && (e.state === 'carry' || e.state === 'leave'); }
 
 /** Zustand für Debug/HUD: glide/circle/dive/tumble/carry/leave */
 export function soarerPhase(e: Enemy): 'glide' | 'circle' | 'dive' | 'tumble' | 'carry' | 'leave' | 'pull' {

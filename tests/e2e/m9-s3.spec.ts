@@ -129,6 +129,24 @@ async function t6(page: Page, label: string) {
 
 test.describe('M9 Stufe 3 – Desktop 1280×720', () => {
   test('T6 Mission 7 „Hohe Kerne“: Kerne, Segler, Raub, Schirm, Nachwachsen, Schlusswelle, Sieg', async ({ page }) => { test.setTimeout(420_000); await t6(page, 'desktop'); });
+  test('Q2 nach Sieg M7: L–M bleibt gesperrt („Mission 8 – folgt“), m8 gilt nicht als gewonnen', async ({ page }) => {
+    test.setTimeout(180_000);
+    const errors = await boot(page, Q);
+    await toBasalt(page);
+    expect(await call(page, 'winMission', 'm7')).toBe(true);
+    await adv(page, 4);
+    expect(await call(page, 'mapOpen')).toBe(true);
+    await adv(page, 15);
+    let ms: S = await call(page, 'mapState');
+    expect(ms.reachable).not.toContain('M');
+    expect(await call(page, 'mapTap', 'M')).toBe(true);
+    await adv(page, 15);
+    ms = await call(page, 'mapState');
+    expect(ms.info.canGo).toBe(false);
+    expect(ms.info.blocked).toBe('Mission 8 – folgt');
+    expect((await st(page)).voyage.trip).toBeFalsy();
+    expect(errors).toEqual([]);
+  });
 });
 
 /** TT2 (M7): Wellenzeile auf Touch kurz („Kerne 0/3 · W1 1:30“), keine Überdeckung mit Bedienelementen */

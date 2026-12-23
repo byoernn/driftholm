@@ -431,6 +431,8 @@ export class CombatSim {
     let n = 0;
     for (const e of this.enemies) {
       if (!e.alive || e.countedOut || e.carrierPart) continue;
+      // M9 R1: ein Segler im Sturz auf einen Kern gibt ihn auf; ein tragender behält seinen Kern (e.core) bis Entkommen/Abschuss
+      if (e.type === 'soarer' && e.state !== 'carry') e.core = -1;
       e.state = 'leave'; e.countedOut = true; n++;
     }
     return n;
@@ -438,7 +440,7 @@ export class CombatSim {
 
   private escape(e: Enemy) {
     e.alive = false;
-    if (e.type === 'soarer' && e.core >= 0 && e.state === 'carry') { this.cores?.lost(e.core); e.core = -1; }
+    if (e.type === 'soarer' && e.core >= 0) { this.cores?.lost(e.core); e.core = -1; }
     if (!e.countedOut) this.events.push({ kind: 'escaped', id: e.id, type: e.type, wave: e.wave });
   }
 
@@ -673,7 +675,7 @@ export class CombatSim {
   private kill(e: Enemy, source: ShotSource | 'debug' | 'script') {
     e.alive = false;
     // M9 7.3: Segler mit Kern abgeschossen ⇒ der Kern sinkt an einem Ascheschirm ab
-    if (e.type === 'soarer' && e.core >= 0 && e.state === 'carry') { this.cores?.dropped(e.core, e.x, e.y, e.z); e.core = -1; }
+    if (e.type === 'soarer' && e.core >= 0) { this.cores?.dropped(e.core, e.x, e.y, e.z); e.core = -1; }
     const loot = this.sim.credit(TUNING.enemies[e.type].loot);
     this.events.push({ kind: 'kill', id: e.id, type: e.type, x: e.x, y: e.y, z: e.z, source, loot, wave: e.wave });
   }

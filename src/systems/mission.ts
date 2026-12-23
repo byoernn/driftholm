@@ -146,15 +146,16 @@ export { isVentMission, m6WindMean } from './ember';
 export const isCoreMission = (id: string) => id === 'm7';
 
 let m7Cache: WaveDef[] = [];
-let m7Key = '';
+/** Cache-Schlüssel ohne Zeichenkette (R6): Wellenzahl, Härte-Schritt, Liste, Schlusswelle, Härte der letzten Welle */
+const m7Key = { maxWaves: -1, step: NaN, list: null as readonly WaveDef[] | null, len: -1, lastHp: NaN as number | undefined, final: null as WaveDef | null };
 /**
  * M9 7.3: Wellenliste der Hohen Kerne – W1–W3, danach Wiederholungen von W3 (Härte + repeatHpStep je weiterer) bis maxWaves, zuletzt
  * die Schlusswelle (nur über den Index am Listenende; sonst liefert Mission.def sie über cores.final). Gecacht.
  */
 export function coreWaves(): readonly WaveDef[] {
   const M = TUNING.missions.m7;
-  const key = `${M.maxWaves}|${M.repeatHpStep}|${M.list.length}|${M.list[M.list.length - 1].hpMul}`;
-  if (key === m7Key) return m7Cache;
+  const K = m7Key, lastHp = M.list[M.list.length - 1].hpMul;
+  if (K.maxWaves === M.maxWaves && K.step === M.repeatHpStep && K.list === M.list && K.len === M.list.length && K.lastHp === lastHp && K.final === M.final) return m7Cache;
   const out: WaveDef[] = [];
   const last = M.list[M.list.length - 1];
   for (let i = 0; i < Math.max(M.list.length, M.maxWaves); i++) {
@@ -162,7 +163,8 @@ export function coreWaves(): readonly WaveDef[] {
     else out.push({ ...last, hpMul: (last.hpMul ?? 1) + (i - M.list.length + 1) * M.repeatHpStep });
   }
   out.push(M.final);
-  m7Cache = out; m7Key = key;
+  m7Cache = out;
+  K.maxWaves = M.maxWaves; K.step = M.repeatHpStep; K.list = M.list; K.len = M.list.length; K.lastHp = lastHp; K.final = M.final;
   return out;
 }
 
@@ -626,7 +628,7 @@ export class Mission {
       // M9 7.3: Aschesegler erscheinen von unten – spawnBelow m unter der Inselkante, spawnR m vom Herzstein, gefächert um die Richtung
       const Q = TUNING.enemies.soarer;
       for (let i = 0; i < (g.soarers ?? 0); i++) {
-        const sa = a + (i - ((g.soarers ?? 1) - 1) / 2) * 0.35;
+        const sa = a + (i - ((g.soarers ?? 1) - 1) / 2) * Q.spawnFan;
         const r = rng.range(Q.spawnR[0], Q.spawnR[1]);
         out.push({ t: g.t, type: 'soarer', x: Math.cos(sa) * r, y: this.combat.world.heartBase - rng.range(Q.spawnBelow[0], Q.spawnBelow[1]), z: Math.sin(sa) * r, lateral: 0, yaw: sa + Math.PI / 2, group: gi });
       }
@@ -653,13 +655,13 @@ export class Mission {
     let n = 0;
     for (const g of w.groups) n += g.soarers ?? 0;
     if (n === 0) return;
-    const rng = this.combat.rng, A = nodeDef(CORE_NODE).anchor!, base = this.combat.world.heartBase;
+    const rng = this.combat.rng, A = nodeDef(CORE_NODE).anchor!, base = this.combat.world.heartBase, Q = TUNING.enemies.soarer;
     const wave = d.wavesDone + 1;
     for (let i = 0; i < n; i++) {
       this.cores.pos(i % this.cores.list.length, corePos);
       const sx = this.cores.list[i % this.cores.list.length].sx, sz = this.cores.list[i % this.cores.list.length].sz;
-      const a = rng.range(0, Math.PI * 2), r = rng.range(14, 22);
-      const id = this.combat.spawn('soarer', sx + Math.cos(a) * r, base + A.yOffset + rng.range(4, 10), sz + Math.sin(a) * r, { wave, yaw: a + Math.PI / 2, hpMul: w.hpMul });
+      const a = rng.range(0, Math.PI * 2), r = rng.range(Q.needleR[0], Q.needleR[1]);
+      const id = this.combat.spawn('soarer', sx + Math.cos(a) * r, base + A.yOffset + rng.range(Q.earlyAbove[0], Q.earlyAbove[1]), sz + Math.sin(a) * r, { wave, yaw: a + Math.PI / 2, hpMul: w.hpMul });
       if (id >= 0) this.events.push({ kind: 'spawn', wave, type: 'soarer', id, group: -1 });
     }
     this.earlySoarers = true;
@@ -670,14 +672,14 @@ export class Mission {
    * (ripeSoarerDepth m unter der Plateau-Oberkante der Ankerinsel, um die Nadel verteilt) – Wettlauf: die Steigzeit ist der Vorsprung.
    */
   private spawnRipeSoarers(core: number) {
-    const M = TUNING.missions.m7, d = this.sim.mission;
+    const M = TUNING.missions.m7, d = this.sim.mission, Q = TUNING.enemies.soarer;
     if (M.ripeSoarers <= 0) return;
     const w = this.def(Math.min(this.waves.length - 1, d.wavesDone));
     const c = this.cores.list[core], rng = this.combat.rng, top = this.combat.world.heartBase + nodeDef(CORE_NODE).anchor!.yOffset;
     const wave = d.wavesDone + 1;
     for (let i = 0; i < M.ripeSoarers; i++) {
-      const a = rng.range(0, Math.PI * 2), r = rng.range(14, 22);
-      const id = this.combat.spawn('soarer', c.sx + Math.cos(a) * r, top - M.ripeSoarerDepth - rng.range(0, 6), c.sz + Math.sin(a) * r, { wave, yaw: a + Math.PI / 2, hpMul: w?.hpMul });
+      const a = rng.range(0, Math.PI * 2), r = rng.range(Q.needleR[0], Q.needleR[1]);
+      const id = this.combat.spawn('soarer', c.sx + Math.cos(a) * r, top - M.ripeSoarerDepth - rng.range(0, Q.ripeJitter), c.sz + Math.sin(a) * r, { wave, yaw: a + Math.PI / 2, hpMul: w?.hpMul });
       if (id >= 0) this.events.push({ kind: 'spawn', wave, type: 'soarer', id, group: -1 });
     }
   }
@@ -710,7 +712,7 @@ export class Mission {
     this.combat.cores = cd ? this.cores : null;
     if (cd && this.sim.mission.phase !== 'lost') {
       this.placeCores();
-      for (const e of this.combat.enemies) if (e.alive && e.type === 'soarer' && e.core >= 0 && e.state === 'carry') this.cores.follow(e.core, e.x, e.y, e.z);
+      for (const e of this.combat.enemies) if (e.alive && e.type === 'soarer' && e.core >= 0 && this.cores.list[e.core].by === e.id) this.cores.follow(e.core, e.x, e.y, e.z);
       if (this.sim.mission.phase !== 'won') this.cores.step(h, cd);
       this.flushCores();
     }

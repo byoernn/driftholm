@@ -177,6 +177,48 @@ describe('M9 Mission 7 „Hohe Kerne“ (7.3, A20)', () => {
     expect(C.list[3].st).toBe('needle');
   });
 
+  it('R1 Zeitlimit während des Tragens (allLeave): entkommt ⇒ Kern verloren (nicht ewig „carried“), folgt bis dahin dem Segler', () => {
+    const { sim, combat, mission } = m7();
+    mission.setCores(0);
+    run(sim, combat, 0.1, () => { mission.step(H); });
+    const C = mission.cores;
+    const id = combat.spawn('soarer', C.list[3].x, C.list[3].y, C.list[3].z, { wave: 1 });
+    const e = combat.enemies.find((q) => q.id === id)!;
+    C.grab(3, id); e.state = 'carry'; e.core = 3; e.st = 0;
+    // zweiter Segler im Sturz auf einen Kern auf der Nadel: gibt ihn beim Abdrehen auf
+    const id2 = combat.spawn('soarer', C.list[1].x + 30, C.list[1].y + 20, C.list[1].z, { wave: 1 });
+    const e2 = combat.enemies.find((q) => q.id === id2)!;
+    e2.state = 'dive'; e2.core = 1; e2.st = 0;
+    expect(combat.allLeave()).toBeGreaterThanOrEqual(2);
+    expect(e.state).toBe('leave');
+    expect(e.core).toBe(3);
+    expect(e2.core).toBe(-1);
+    run(sim, combat, 0.5, () => { mission.step(H); });
+    expect(C.list[3].st).toBe('carried');
+    expect(Math.hypot(C.list[3].x - e.x, C.list[3].z - e.z)).toBeLessThan(0.01);
+    expect(soarerPhase(e)).toBe('leave');
+    const done = run(sim, combat, 120, () => { mission.step(H); return !e.alive; });
+    expect(done).toBe(true);
+    expect(C.list[3].st).toBe('regrow');
+    expect(C.list[1].st).toBe('needle');
+  });
+
+  it('R1 Zeitlimit während des Tragens (allLeave): abgeschossen ⇒ Kern sinkt am Schirm', () => {
+    const { sim, combat, mission } = m7();
+    mission.setCores(0);
+    run(sim, combat, 0.1, () => { mission.step(H); });
+    const C = mission.cores;
+    const id = combat.spawn('soarer', C.list[2].x, C.list[2].y, C.list[2].z, { wave: 1 });
+    const e = combat.enemies.find((q) => q.id === id)!;
+    C.grab(2, id); e.state = 'carry'; e.core = 2; e.st = 0;
+    combat.allLeave();
+    run(sim, combat, 0.5, () => { mission.step(H); });
+    combat.damageEnemy(id, 9999, 'debug');
+    expect(e.alive).toBe(false);
+    expect(C.list[2].st).toBe('falling');
+    expect(mission.takeCore(2, 'figure')).toBe(true);
+  });
+
   it('Speicherstand: got/regrow bleiben; Kern unterwegs gilt als „wächst nach“; Härtung', () => {
     const { sim, combat, mission } = m7();
     mission.setCores(0);

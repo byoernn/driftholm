@@ -671,7 +671,7 @@ export const TUNING = {
     /** M4 3.4: Touch-Layout ein-/zweireihig (px) */
     touchLayout: { gapPx: 3, padPx: 5, ctxReservePx: 160, sideMarginPx: 12, cols2Row: 4, toastGapPx: 6, storeTabPx: 40, topPx: 50, toastMinTopPx: 124, rightPx: 18, prioRightPx: 198,
       /** M6 Stufe 2: Hochformat (schmal, hoch) – Gürtel unter Weiche und Energiezeile, Grenze für „schmal“ */
-      topPxPortrait: 112, portraitMaxWidth: 520 },
+      topPxPortrait: 128, portraitMaxWidth: 520 },
     /** M4 Nachbesserung L1: zweireihiger Touch-Gürtel ist eingeklappt (eine Reihe: Reihe des gewählten Platzes); die Lasche rechts
      *  (Tippziel tabPx × slotPxTouch) klappt die andere Reihe für expandTime s (Echtzeit) auf; Berührung des Gürtels verlängert */
     fold: { expandTime: 4, tabPx: 40 },
@@ -1323,7 +1323,11 @@ export const TUNING = {
      * Bomben: Fallbeschleunigung × bombGravMul innerhalb des Rands.
      */
     thermal: {
-      riff: { core: 12, outer: 24, bottom: -140, top: 120, perNode: [3, 5] as readonly number[], dist: [45, 110] as readonly number[], dockClearDeg: 35, legEvery: [120, 200] as readonly number[], legSide: [40, 90] as readonly number[] },
+      riff: { core: 12, outer: 24, bottom: -140, top: 120, perNode: [3, 5] as readonly number[], dist: [45, 110] as readonly number[], dockClearDeg: 35, legEvery: [120, 200] as readonly number[], legSide: [40, 90] as readonly number[],
+        /** R4: Streuung je Säule (Anteil des Abstands), erste Teilstück-Säule nach legFirst · Abstand, Inselkante der Nadelsäulen itopAbove m über yOffset, Heimatkante für die Ankerplatz-Schätzung (Harness) */
+        spread: 0.7, legFirst: 0.5, itopAbove: 2, homeEdgeEst: 30 },
+      /** R4: Säule bzw. Glocke wirkt (Bombenfall, Segler) erst ab dieser Stärke (Klappe halb offen) */
+      minStr: 0.5,
       glider: { lift: 9, tau: 0.8, boostRegenMul: 3, maxClimb: 22 },
       figure: { lift: 4, tau: 0.5, jetBurnMul: 0.35, topFade: 5 },
       bombGravMul: 0.45,
@@ -1349,7 +1353,7 @@ export const TUNING = {
     view: {
       groundDepth: 300, groundSize: 7000, cloudsBelowMul: 0.6, needleTop: 2.5, needleBase: 3.6, columnOpacity: 0.16, flakesPerColumn: 40, flakesTouch: 16,
       glow: [0, 0.3, 0.55, 0.8] as readonly number[], glowPulse: 0.12, glowPulseHz: 0.5,
-      cloudTint: '#ffb48a', cloudTintMix: 0.45, cloudClear: [1.1, 1.9] as readonly number[],
+      cloudTint: '#ffb48a', cloudTintMix: 0.45, cloudClear: [1.1, 1.9] as readonly number[], /** R5: Lichtungen alle clearRefresh s (Spielzeit) nachführen */ clearRefresh: 2,
       /**
        * M9 I–L (Grafik-Runde 13): neue Wolken im Glutriff – multiplikative Tönung cloudTintArt, Anteil cloudTintArtMix (× Glut-Gewicht),
        * Nah-Ausblenden verlängert auf cloudNearFade [unsichtbar, voll] m (Standard 14–42 m): nahe Bänke vor Nadeln/Kernen verdecken
@@ -1500,6 +1504,14 @@ export const TUNING = {
        * leichteste Schuss. hitRadius gilt für die offene Schwinge (Spannweite 7 m, 12.4).
        */
       diveHitMul: 0.45, diveSpiral: 2.5, diveSpin: 360,
+      /**
+       * R4 (Review): Säulenwahl – Säule wirkt ab Stärke ember.thermal.minStr, Steigen ab minClimb m/s, Ankunft ≥ topMargin m unter der Oberkante und
+       * ≥ minClearance + clearExtra über dem Gelände; neue Wahl alle repick s. Kreisen: Kurvenrate × circleTurnMul, Einzug atan(circleInward
+       * · Abweichung); Taumel-Sperre Stoßdauer + tumbleLockExtra s; Nase beim Tragen carryPitch rad.
+       */
+      minClimb: 0.5, topMargin: 5, clearExtra: 2, repick: 0.5, circleTurnMul: 1.5, circleInward: 0.5, tumbleLockExtra: 0.1, carryPitch: -0.1,
+      /** R4: Erscheinen – Fächer der Segler einer Gruppe (rad je Segler); an den Nadeln (früh/reif) needleR m um die Nadel, früh earlyAbove m über der Inselkante, reif bis ripeJitter m tiefer */
+      spawnFan: 0.35, needleR: [14, 22] as readonly number[], earlyAbove: [4, 10] as readonly number[], ripeJitter: 6,
       targetOrder: ['vent', 'generator', 'windmill'] as readonly string[],
       loot: 4, length: 3.2,
     },
@@ -1827,6 +1839,8 @@ export const TUNING = {
       cores: [{ id: 'c1', h: 20, deg: 20, r: 6, ripe: 0 }, { id: 'c2', h: 26, deg: 110, r: 6.5, ripe: 1 }, { id: 'c3', h: 32, deg: 200, r: 6, ripe: 2 }, { id: 'c4', h: 38, deg: 290, r: 6.5, ripe: 3 }] as readonly { id: string; h: number; deg: number; r: number; ripe: number }[],
       dormant: 100000, ripeDelay: 15, ripeSoarers: 2, ripeSoarerDepth: -32,
       column: { core: 10, outer: 20 },
+      /** R4: Lage des Kerns – getragen carryHang m unter dem Segler, am Haken hookHang[0] + k · hookHang[1] m unter dem Gleiter, am Boden groundLift m darüber */
+      carryHang: 0.9, hookHang: [2.2, 0.8] as readonly number[], groundLift: 0.6,
       regrow: 90, fall: 1.5, fallBottom: -140, coreEnergy: 40, coreReserveCap: 1, finalDelay: 12, repeatHpStep: 0.05, maxWaves: 16,
       earlySoarers: true,
       hint: 'Hohe Kerne – berge 3 Glutkerne von den Basaltnadeln',

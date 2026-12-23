@@ -187,7 +187,7 @@ export class EmberView {
    * Je Bild: Säulen und Flocken aus dem Glut-Zustand (Stufe 0 ⇒ alles aus), Glutgrund unter der Kamera. y0 = Höhe des Herzstein-Fußes
    * (Säulenhöhen sind relativ dazu), t = Echtzeit für das Aufsteigen der Flocken.
    */
-  update(ember: Ember, camX: number, camZ: number, y0: number, t: number, flakesOn: boolean) {
+  update(ember: Ember, camX: number, camZ: number, y0: number, t: number, flakesOn: boolean, dimFlashes = false) {
     const on = ember.level > 0;
     this.ground.visible = on;
     if (!on) {
@@ -198,7 +198,8 @@ export class EmberView {
     if (this.fogSrc) { const f = this.fogSrc, gf = this.groundFog; gf.near.value = f.near; gf.far.value = f.far; gf.color.value.copy(f.color); }
     if (this.glow) {
       const G = V().glow, lv = Math.min(3, ember.level);
-      this.glow.value = G[lv] + (lv === 3 ? V().glowPulse * Math.sin(t * Math.PI * 2 * V().glowPulseHz) : 0);
+      // 4.4 „Blitze dämpfen“: Glut-Puls in Stufe 3 aus
+      this.glow.value = G[lv] + (lv === 3 && !dimFlashes ? V().glowPulse * Math.sin(t * Math.PI * 2 * V().glowPulseHz) : 0);
     }
     const dt = this.lastT < 0 ? 0 : Math.min(0.1, Math.max(0, t - this.lastT));
     this.lastT = t;

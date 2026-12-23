@@ -150,7 +150,7 @@ export function createSky(scene: THREE.Scene, shadowMapSize = 2048) {
   const eu = new THREE.Euler();
   // Befund Stufe 1: Lichtungen um Säulen (Weltlage x, z, Rand r; höchstens 16) – Puffs darin verschwinden, am Rand laufen sie auf
   const CL = 16, clX = new Float32Array(CL), clZ = new Float32Array(CL), clR = new Float32Array(CL);
-  let clN = 0, clDirty = false, clAge = 0;
+  let clN = 0, clDirty = false, clT0 = -Infinity;
   const clearF = (wx: number, wz: number, rot: number) => {
     if (clN === 0) return 1;
     // Puff-Lage (Wolkenschicht dreht um y) in Weltlage
@@ -323,9 +323,9 @@ export function createSky(scene: THREE.Scene, shadowMapSize = 2048) {
       const rot = t * 0.002;
       const moved = ox !== 0 || oz !== 0;
       // nur umschreiben, wenn sich die Verschiebung geändert hat (in Ruhe und an einem Wegpunkt: nichts zu tun)
-      clAge += 1 / 60;
-      const changed = ox !== lastX || oz !== lastZ || clDirty || (clN > 0 && clAge > 2);
-      if (changed) { clDirty = false; clAge = 0; }
+      // R5: Lichtungen gegen die Zeit t nachführen (Wolkenschicht dreht), nicht je Bild gezählt – unabhängig von der Bildrate
+      const changed = ox !== lastX || oz !== lastZ || clDirty || (clN > 0 && (t - clT0 > TUNING.ember.view.clearRefresh || t < clT0));
+      if (changed) { clDirty = false; clT0 = t; }
       lastX = ox; lastZ = oz;
       for (let i = 0; i < far.length; i++) {
         const g = far[i];

@@ -68,7 +68,7 @@ export class CoreView {
   }
 
   /** Bild: Kerne nach Zustand (auf der Nadel, getragen, am Schirm, am Boden, am Haken), Glutpfeile */
-  update(cores: Cores | null, carriedLeft: (i: number) => number, darts: readonly { alive: boolean; x: number; y: number; z: number; vx: number; vy: number; vz: number }[], t: number, camQ: THREE.Quaternion) {
+  update(cores: Cores | null, carriedLeft: (i: number) => number, darts: readonly { alive: boolean; x: number; y: number; z: number; vx: number; vy: number; vz: number }[], t: number, camQ: THREE.Quaternion, dimFlashes = false) {
     for (let i = 0; i < K; i++) {
       const g = this.cores[i], c = cores?.list[i];
       const vis = !!c && c.st !== 'got' && c.st !== 'regrow';
@@ -76,10 +76,11 @@ export class CoreView {
       if (!vis || !c) continue;
       g.position.set(c.x, c.y, c.z);
       const glow = 1.3 + 0.5 * Math.sin(t * 2.4 + i * 1.7);
-      this.glass[i].emissiveIntensity = c.st === 'carried' ? 2.2 + Math.sin(t * 14) * 0.8 : glow;
+      // „Blitze dämpfen“: geraubter Kern ruhig hell statt schnellem Blinken (Ring bleibt stehen)
+      this.glass[i].emissiveIntensity = c.st === 'carried' ? (dimFlashes ? 2.2 : 2.2 + Math.sin(t * 14) * 0.8) : glow;
       this.chutes[i].visible = c.st === 'falling';
       const r = this.rings[i];
-      r.visible = c.st === 'carried' && Math.sin(t * 12) > -0.3;
+      r.visible = c.st === 'carried' && (dimFlashes || Math.sin(t * 12) > -0.3);
       if (r.visible) {
         // Restzeit-Ring: schrumpft mit der verbleibenden Tragezeit, schaut zur Kamera
         const k = Math.max(0.25, carriedLeft(i));

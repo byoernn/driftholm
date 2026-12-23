@@ -105,7 +105,7 @@ export class Cores implements CoreHook {
   }
 
   /** Lage eines getragenen Kerns folgt dem Segler (vom Besitzer je Schritt) */
-  follow(i: number, x: number, y: number, z: number) { const c = this.list[i]; if (c && c.st === 'carried') { c.x = x; c.y = y - 0.9; c.z = z; } }
+  follow(i: number, x: number, y: number, z: number) { const c = this.list[i]; if (c && c.st === 'carried') { c.x = x; c.y = y - TUNING.missions.m7.carryHang; c.z = z; } }
 
   /**
    * Bergen: Figur berührt den Kern ⇒ sofort geborgen (fliegt in die Wiege); Fanghaken ⇒ am Haken, geborgen bei der Landung (deliver).
@@ -131,7 +131,8 @@ export class Cores implements CoreHook {
   /** Lage eines Kerns am Haken (folgt dem Gleiter) */
   carryHooked(x: number, y: number, z: number) {
     let k = 0;
-    for (const c of this.list) if (c.st === 'hooked') { c.x = x; c.y = y - 2.2 - k * 0.8; c.z = z; k++; }
+    const H = TUNING.missions.m7.hookHang;
+    for (const c of this.list) if (c.st === 'hooked') { c.x = x; c.y = y - H[0] - k * H[1]; c.z = z; k++; }
   }
   get hooked(): number { let n = 0; for (const c of this.list) if (c.st === 'hooked') n++; return n; }
 
@@ -178,7 +179,7 @@ export class Cores implements CoreHook {
       } else if (c.st === 'falling') {
         c.y -= M.fall * h;
         const g = this.groundAt(c.x, c.z);
-        if (g !== null && c.y <= g + 0.6) { c.y = g + 0.6; c.st = 'ground'; }
+        if (g !== null && c.y <= g + M.groundLift) { c.y = g + M.groundLift; c.st = 'ground'; }
         else if (c.y < this.base + M.fallBottom) this.lost(i);
       }
     }

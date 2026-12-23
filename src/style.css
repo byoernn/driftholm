@@ -695,17 +695,22 @@ body.left-handed.touch-mode #belt .belt-tab span { border-radius: 10px 0 0 10px;
   body.touch-mode #energy-net { min-width: 40px; font-size: 11px; }
   body.touch-mode #wave-line { white-space: normal; line-height: 1.25; }
   /* M7 Stufe 2 (Lead-Punkt 2): „Räuber besiegt:“ ist breiter als „Treffer“ – unter den Gürtel statt daneben */
-  body.touch-mode #score-box { right: auto; left: calc(14px + env(safe-area-inset-left)); top: calc(var(--belt-top-portrait, 112px) + 56px + env(safe-area-inset-top)); }
-  body.touch-mode #fps { right: auto; left: calc(14px + env(safe-area-inset-left)); top: calc(var(--belt-top-portrait, 112px) + 76px + env(safe-area-inset-top)); }
-  body.touch-mode #belt { top: calc(var(--belt-top-portrait, 112px) + env(safe-area-inset-top)); }
+  body.touch-mode #score-box { right: auto; left: calc(14px + env(safe-area-inset-left)); top: calc(var(--belt-top-portrait, 128px) + 56px + env(safe-area-inset-top)); }
+  body.touch-mode #fps { right: auto; left: calc(14px + env(safe-area-inset-left)); top: calc(var(--belt-top-portrait, 128px) + 76px + env(safe-area-inset-top)); }
+  body.touch-mode #belt { top: calc(var(--belt-top-portrait, 128px) + env(safe-area-inset-top)); }
   body.left-handed.touch-mode #energy { right: auto; left: calc(14px + env(safe-area-inset-left)); }
   body.left-handed.touch-mode #heart-medal { right: auto; left: 100%; margin: 0 0 0 6px; }
   body.left-handed.touch-mode #score-box, body.left-handed.touch-mode #fps { left: auto; right: calc(14px + env(safe-area-inset-right)); }
   /* M6 Stufe 4: aufgeklappte Vorrang-Liste und Warnzeile neben den Vorrang-Knöpfen statt darunter (sonst über Gürtel und Treffern) */
   body.touch-mode #prio .plist { top: -12px; left: 100%; margin: 0 0 0 6px; padding: 2px 6px; }
-  body.touch-mode #prio .peta { top: 12px; left: 100%; margin: 0 0 0 6px; }
+  /* M9 Q6: Warnzeile unter die Vorrang-Knöpfe (zwischen Knöpfe und Gürtel) – rechts daneben lag sie unter dem Kontextknopf („Klappe“) */
+  body.touch-mode #prio .peta { top: 100%; left: 0; margin: 4px 0 0 0; }
   body.touch-mode #prio .pl, body.touch-mode #prio .pdrive, body.touch-mode #prio .pspark { line-height: 1.2; }
-  body.left-handed.touch-mode #prio .plist, body.left-handed.touch-mode #prio .peta { left: auto; right: 100%; margin: 0 6px 0 0; }
+  body.left-handed.touch-mode #prio .plist { left: auto; right: 100%; margin: 0 6px 0 0; }
+  body.left-handed.touch-mode #prio .peta { left: auto; right: 0; margin: 4px 0 0 0; }
+  /* M9 Q6: Kontextknopf (und Zahnrad/Heimkehr/Abbruch darunter) unter die Bedrohungs-Leiste (y 52–62) statt darauf */
+  .tbtn-interact, .tbtn-cancel { top: calc(68px + env(safe-area-inset-top)); }
+  .tbtn-gear, .tbtn-home { top: calc(74px + 48px * var(--tz, 1) + env(safe-area-inset-top)); }
 }
 
 /* Vorschau „Layout ansehen“: Pause-Tafel ausblenden, nur Szene + Knöpfe */

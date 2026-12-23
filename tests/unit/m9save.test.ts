@@ -191,6 +191,38 @@ describe('M9 Speicher v7', () => {
     expect(f.dropped.length).toBe(0);
   });
 
+  it('R2 Härtung allgemein: Mission mN nur mit Vorgänger (missions.order) in missionsWon, sonst Rückfall; Checkpoint ungültig', () => {
+    const order = TUNING.missions.order;
+    for (let k = 1; k < order.length; k++) {
+      // Vorgänger fehlt (alle davor gewonnen außer order[k-1]) ⇒ Rückfall auf „Vorgänger gewonnen“ (Ruhe, kein Kampf)
+      const s = wonSim(order.slice(0, k - 1) as string[]);
+      s.mission.id = order[k]; s.mission.phase = 'calm'; s.mission.wavesDone = 0;
+      const raw = json(serialize(s, 0)) as unknown as Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
+      const { ok, f } = load(raw);
+      expect(ok, order[k]).toBe(true);
+      expect(f.mission.id, order[k]).toBe(order[k - 1]);
+      expect(f.mission.phase).toBe('won');
+      steps(f, 2);
+      // als Checkpoint: ungültig ⇒ Checkpoint verworfen (Hauptstand lädt)
+      const good = wonSim(order.slice(0, k) as string[]);
+      good.mission.id = order[k]; good.mission.phase = 'calm';
+      const g = json(serialize(good, 0)) as unknown as Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
+      g.checkpoint = json(raw);
+      const r2 = load(g);
+      expect(r2.ok).toBe(true);
+      expect(r2.f.mission.id).toBe(order[k]);
+      // Vorgänger gewonnen ⇒ bleibt
+      const ok2 = load(json(serialize(good, 0)));
+      expect(ok2.f.mission.id).toBe(order[k]);
+    }
+    // m7 im Angriff ohne m6 ⇒ „m6 gewonnen“, kein Kampf
+    const s = wonSim(['m1', 'm2', 'm3', 'm4', 'm5']);
+    s.mission.id = 'm7'; s.mission.phase = 'attack';
+    const { f } = load(json(serialize(s, 0)));
+    expect(f.mission.id).toBe('m6');
+    expect(f.mission.phase).toBe('won');
+  });
+
   it('A30/15.4 Härtung: 15 manipulierte Stände laden ohne Fehler und gültig', () => {
     const base = wonSim(ALL5);
     base.voyage.setSeed(99);

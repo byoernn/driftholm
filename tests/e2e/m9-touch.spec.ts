@@ -50,6 +50,14 @@ async function sheet3(page: Page, label: string) {
     for (let i = 0; i < boxes.length; i++) for (let j = i + 1; j < boxes.length; j++) {
       expect(overlap(boxes[i][1], boxes[j][1]), `${label} ${sheet}: ${boxes[i][0]} überlappt ${boxes[j][0]}`).toBe(false);
     }
+    // Q8: Esse-Zeichen (Blatt 3) überlappt weder Windrose noch Knoten/Beschriftungen und liegt in der Karte
+    if (sheet === 'ember') {
+      const bell = rc.deco.bell as R, rose = rc.deco.rose as R;
+      expect(bell, `${label}: Esse gezeichnet`).not.toBeNull();
+      expect(overlap(bell, rose), `${label}: Esse überlappt Windrose ${JSON.stringify([bell, rose])}`).toBe(false);
+      expect(inside(bell, rc.map), `${label}: Esse in der Karte`).toBe(true);
+      for (const [id, r] of [...Object.entries(rc.nodes), ...Object.entries(rc.labels)] as [string, R][]) expect(overlap(bell, r), `${label}: Esse über ${id}`).toBe(false);
+    }
     const labs = Object.entries(rc.labels) as [string, R][];
     for (let i = 0; i < labs.length; i++) {
       for (const [tid, t] of Object.entries(rc.tabs) as [string, R][]) expect(overlap(labs[i][1], t), `${label}: Beschriftung ${labs[i][0]} über Reiter ${tid}`).toBe(false);
@@ -84,6 +92,14 @@ async function sheet3(page: Page, label: string) {
   expect(s.ember.chapter.shown).toBe(false);
   expect(errors).toEqual([]);
 }
+
+test.describe('M9 Stufe 1 – Touch hoch', () => {
+  test.use(strip(devices['Pixel 7']));
+  test('TT1 pixel7-hoch: Karte Blatt 3, Esse neben der Windrose (Q8), Bounding-Box', async ({ page }) => {
+    test.setTimeout(180_000);
+    await sheet3(page, 'pixel7-hoch');
+  });
+});
 
 test.describe('M9 Stufe 1 – Touch quer', () => {
   test.use(land);

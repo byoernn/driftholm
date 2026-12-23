@@ -155,6 +155,7 @@ describe('M5 Speicher v5 – Fahrt in laufender Mission', () => {
     steps(sim, 30 * 60);
     const raw = JSON.parse(JSON.stringify(serialize(sim, 0)));
     raw.missionId = 'm2';
+    raw.missionsWon = ['m1']; // R2: Mission 2 nur nach dem Sieg in Mission 1
     raw.mission = { ...raw.mission, phase: 'calm', wavesDone: 0 };
     const f = new BaseSim();
     expect(applySave(f, raw)).toBe(true);
