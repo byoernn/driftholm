@@ -50,6 +50,7 @@ import { KeyLabels } from './ui/keyLabels';
 import { padFamilyFromId, setKeyboardLayout, setKeyboardLocale } from './input/glyphs';
 import { BIND_GROUPS, bindGroupsFor, mapSheetStep, type Device } from './input/bindings';
 import { AutoScaler, FrameCap } from './systems/graphics';
+import { artHooks, artNeuRequested } from './art/hooks';
 import { TimeControl, fixedSteps, type TimeStep } from './systems/time';
 import {
   BuildViewState, clockwiseOrder, cursorPick, fitView, fitViewPx, initialSelection, markReason, marksSignature, nearestPoint,
@@ -83,6 +84,10 @@ async function boot() {
   // M7 11: Startbildschirm sofort kennzeichnen (vor dem Aufbau des HUD); ?test überspringt ihn – die Klasse bleibt dann nie stehen
   document.body.classList.toggle('at-start', !testMode);
   const saveEnabled = !testMode || params.has('save');
+  // M8 Grafik-Neubau: ?art=neu lädt den neuen Stil nach (eigenes Paket) und backt seine Texturen in Workern, während Physik
+  // und Renderer starten; eingehängt wird er vor dem Bau der Welt
+  const artT0 = performance.now();
+  const artLoad = artNeuRequested(location.search) ? import('./art/install').then(async (m) => { await m.prebakeArt(); return m; }) : null;
   await RAPIER.init();
 
   const renderer = new THREE.WebGPURenderer({ antialias: true, forceWebGL: params.has('webgl') });
@@ -108,10 +113,13 @@ async function boot() {
   /** wirksame Schattenkarte (wechselt erst beim Schließen des Menüs) */
   let shadowApplied = SG.shadow;
 
+  const art = artLoad ? await artLoad : null;
+  art?.installArt();
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(settings.s.camera.fovFoot, innerWidth / innerHeight, 0.1, 4000);
   const sky = createSky(scene, shadowApplied || (touchDevice ? TUNING.render.shadowMapSizeTouch : TUNING.render.shadowMapSize));
   sky.sun.castShadow = shadowApplied > 0;
+  if (art) art.tuneArtScene(scene, sky.sun);
 
   // Physik
   const world = new RAPIER.World({ x: 0, y: TUNING.physics.gravity, z: 0 });
@@ -154,6 +162,8 @@ async function boot() {
     const e = d.edge(a);
     const rx = Math.cos(a) * (e - 1.2), rz = Math.sin(a) * (e - 1.2);
     const top = d.heightAt(rx, rz);
+    const artWf = artHooks.waterfall?.(WF, a, e, top) as THREE.Object3D[] | undefined;
+    if (artWf) { d.group.add(...artWf); return; }
     const mat = new THREE.MeshBasicMaterial({ color: WF.color, transparent: true, opacity: 0.72, side: THREE.DoubleSide, depthWrite: false });
     const band = new THREE.Mesh(new THREE.PlaneGeometry(WF.width, WF.drop, 1, 6), mat);
     const bp = band.geometry.attributes.position as THREE.BufferAttribute;
@@ -407,6 +417,8 @@ async function boot() {
   };
   input.onNonStandardPad = () => hud.toast(TEXT.settings.padNonStandard);
   const rig = new CameraRig(camera);
+  /** Debug (Grafik-Abnahme M8): feste Fotokamera [x, y, z, zielX, zielY, zielZ] statt der Spielkamera; null = aus */
+  let photoCam: number[] | null = null;
   // M6 12.1: alle Kamerastöße über die Obergrenze (× Kamerawackeln-%, Zeitlupe × 0,5, Dauerfeuer × 0,5)
   const shakeLimiter = new ShakeLimiter();
   const shake = (a: number, shot = false) => { const v = shakeLimiter.add(a, realClock, shot, timeCtl.step === 'slow'); if (v > 0) rig.addShake(v); };
@@ -3418,6 +3430,7 @@ async function boot() {
       tmpV.copy(t.getPivot()).add(barrelDir.set(x, y, z).multiplyScalar(150)).project(camera);
       barrel = { x: tmpV.x * innerWidth / 2, y: -tmpV.y * innerHeight / 2 };
     }
+    if (photoCam) { camera.position.set(photoCam[0], photoCam[1], photoCam[2]); camera.lookAt(photoCam[3], photoCam[4], photoCam[5]); }
     camera.updateMatrixWorld();
     // Baumkronen vor der Fußkamera ausblenden (statt die Kamera zu verkürzen)
     crownFade.update(camera.position, player.renderPosition, dt, mode === 'foot' && !view.open);
@@ -4064,6 +4077,7 @@ async function boot() {
       label: { noPower: labels[s.id].noPower, paused: labels[s.id].paused } };
   });
   const firstTurret = () => (activeTurret >= 0 && isReadyTurret(activeTurret) ? activeTurret : readyTurrets()[0] ?? -1);
+  const worldMs = performance.now() - artT0;
   (window as unknown as { __driftholm: unknown }).__driftholm = {
     backend: backendName,
     state: () => {
@@ -4233,7 +4247,7 @@ async function boot() {
           return { hp: sim.heartHp, max: HT.hp, ratio: hr, crackStage: crackStage(hr), shielded: combat.coveringPylon(0, 0) >= 0, repairing: sim.heartRepairing, x: 0, y: heartBase, z: 0, near: nearHeartNow };
         })(),
         enemies: combat.enemies.filter((q) => q.alive).map((q) => ({
-          id: q.id, type: q.type, x: q.x, y: q.y, z: q.z, vx: q.vx, vy: q.vy, vz: q.vz, hp: q.hp, maxHp: q.maxHp, state: q.state, target: q.target, wave: q.wave,
+          id: q.id, type: q.type, x: q.x, y: q.y, z: q.z, yaw: q.yaw, vx: q.vx, vy: q.vy, vz: q.vz, hp: q.hp, maxHp: q.maxHp, state: q.state, target: q.target, wave: q.wave,
           bombsLeft: q.bombsLeft, countedOut: q.countedOut,
         })),
         combat: {
@@ -4371,6 +4385,8 @@ async function boot() {
     neighborIsland: () => ({ x: nbPos.x, y: nbPos.y, z: nbPos.z, edgeGap: edgeGap(nbPos.x, nbPos.z, island.edge, nb.edge), groundY: nbHeightAt(nbPos.x, nbPos.z), homeGroundY: island.heightAt(0, 0) }),
     decor: () => ({ home: homeDecor, neighbor: nbDecor.map((d) => ({ x: d.x + nbPos.x, z: d.z + nbPos.z })) }),
     homeEdge: (a: number) => island.edge(a),
+    /** M8: Bodenhöhe der Heimatinsel (lokal = Welt) */
+    homeGround: (x: number, z: number) => island.heightAt(x, z),
     build: (socket: number, type: string, variant = 'crystal', opts: { instant?: boolean; free?: boolean } = {}) => {
       if (!isBuildingType(type) || !isVariant(variant)) return false;
       const p = player.position;
@@ -4418,6 +4434,30 @@ async function boot() {
     beltTap: (slot: number) => { const c = TOUCH_CODES.belt + (slot + 1); input.simulate(c, true); releaseNext.push(c); },
     setCameraYaw: (yaw: number) => { rig.yaw = yaw; },
     setCameraPitch: (pitch: number) => { rig.pitch = pitch; },
+    /** M8: feste Fotokamera (Position, Ziel); ohne Werte wieder Spielkamera */
+    photoCam: (...v: number[]) => { photoCam = v.length >= 6 ? v.slice(0, 6) : null; },
+    /** M8: Zeichenaufrufe und Dreiecke des letzten Bilds */
+    /** M8: Stil-Info (art = neu|alt, Backzeit der Texturen, Zeit für Stil + Welt bis zur Debug-API in ms) */
+    artInfo: () => ({ art: art ? 'neu' : 'alt', ...(art ? art.artInfo() : {}), worldMs: Math.round(worldMs) }),
+    /** M8: Dreiecke je Material/Name der sichtbaren Meshes im Blickfeld (Schatten-Werfer extra), größte zuerst */
+    farIslands: () => sky.farIslands(),
+    triBreakdown: () => {
+      const fr = new THREE.Frustum().setFromProjectionMatrix(new THREE.Matrix4().multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
+      const out: Record<string, number> = {};
+      scene.updateMatrixWorld(true);
+      scene.traverseVisible((o) => {
+        const m = o as THREE.Mesh;
+        if (!m.isMesh || !m.geometry) return;
+        if (m.frustumCulled && !fr.intersectsObject(m)) return;
+        const g = m.geometry, n = (g.index ? g.index.count : g.getAttribute('position').count) / 3;
+        const inst = (m as THREE.InstancedMesh).isInstancedMesh ? (m as THREE.InstancedMesh).count : 1;
+        const mat = Array.isArray(m.material) ? m.material[0] : m.material;
+        const k = `${m.name || mat?.name || m.parent?.name || '?'}${m.castShadow ? ' [S]' : ''}`;
+        out[k] = (out[k] ?? 0) + Math.round(n * inst);
+      });
+      return Object.entries(out).sort((a, b) => b[1] - a[1]).slice(0, 40);
+    },
+    renderInfo: () => { renderer.info.reset(); renderer.render(scene, camera); const r = renderer.info.render; return { calls: r.drawCalls, triangles: r.triangles, textures: renderer.info.memory.textures, geometries: renderer.info.memory.geometries }; },
     setStick: (x: number, y: number) => { input.stickOverride = { x, y }; },
     clearStick: () => { input.stickOverride = null; },
     save: () => doSave(true),

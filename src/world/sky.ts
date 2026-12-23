@@ -1,6 +1,7 @@
 import * as THREE from 'three/webgpu';
 import { rng } from '../core/math';
 import { createIsland } from './island';
+import { artHooks } from '../art/hooks';
 import { TUNING } from '../config/tuning';
 
 /** Warmer Spätnachmittagshimmel: Farbverlauf, Sonnenscheibe, Wolkenbänke, ferne Inseln. */
@@ -55,8 +56,10 @@ export function createSky(scene: THREE.Scene, shadowMapSize = 2048) {
 
   // Wolken: Instanzen kleiner Puffs, zu Wolkenbänken gruppiert
   const r = rng(42);
-  const puffGeo = new THREE.IcosahedronGeometry(1, 1);
-  const puffMat = new THREE.MeshStandardMaterial({ color: '#fff7ee', flatShading: true, roughness: 1, emissive: '#f3dcc4', emissiveIntensity: 0.35 });
+  // M8 ?art=neu: weiche Wolken (gleiche Instanzen und Bewegung, nur Form und Material)
+  const artClouds = artHooks.clouds?.();
+  const puffGeo: THREE.BufferGeometry = artClouds?.geometry ?? new THREE.IcosahedronGeometry(1, 1);
+  const puffMat: THREE.Material = artClouds?.material ?? new THREE.MeshStandardMaterial({ color: '#fff7ee', flatShading: true, roughness: 1, emissive: '#f3dcc4', emissiveIntensity: 0.35 });
   const N = 900;
   const clouds = new THREE.InstancedMesh(puffGeo, puffMat, N);
   const m = new THREE.Matrix4(), q = new THREE.Quaternion(), s = new THREE.Vector3(), v = new THREE.Vector3();
@@ -96,6 +99,7 @@ export function createSky(scene: THREE.Scene, shadowMapSize = 2048) {
     isl.group.position.set(Math.cos(a) * d, -30 + r() * 70, Math.sin(a) * d);
     isl.group.rotation.y = r() * 6;
     isl.group.traverse((o) => { o.castShadow = false; });
+    isl.group.userData.radius = rad;
     isl.group.userData.bob = { phase: r() * 6, amp: 0.6 + r() * 1.2, baseY: isl.group.position.y };
     scene.add(isl.group);
     far.push(isl.group);
@@ -181,6 +185,8 @@ export function createSky(scene: THREE.Scene, shadowMapSize = 2048) {
     setGloom(g: number) { gloom = Math.max(0, Math.min(0.6, g)); },
     get gloom() { return gloom; },
     get flash() { return flash; },
+    /** Debug/Aufnahmen: Lage und Radius der fernen Inseln */
+    farIslands: () => far.map((g) => ({ x: g.position.x, y: g.position.y, z: g.position.z, r: (g.userData.radius as number | undefined) ?? 0 })),
     /** M5 4.3: Verschiebung der vorbeiziehenden Welt (m, Weltachsen); 0,0 = Lage wie bisher */
     setTravelOffset(x: number, z: number) { ox = x; oz = z; },
     update(t: number) {

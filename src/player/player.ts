@@ -3,6 +3,7 @@ import * as THREE from 'three/webgpu';
 import type RAPIER_T from '@dimforge/rapier3d-compat';
 import { TUNING } from '../config/tuning';
 import { angleDelta, DEG } from '../core/math';
+import { artHooks } from '../art/hooks';
 import { createMoveState, resetMoveState, stepMovement, type MoveInput } from './movement';
 
 type R = typeof RAPIER_T;
@@ -15,7 +16,9 @@ export class Player {
   readonly collider: RAPIER_T.Collider;
   private controller: RAPIER_T.KinematicCharacterController;
   private facing = 0;
-  private flame: THREE.Mesh;
+  private flame: THREE.Object3D;
+  /** M8 ?art=neu: Gelenkposen der neuen Figur */
+  private pose: ((phase: number, move: number, grounded: boolean, jet: boolean, vy: number, dt: number) => void) | null = null;
   private bodyMesh: THREE.Group;
   private walkPhase = 0;
   private spawn = new THREE.Vector3();
@@ -42,8 +45,18 @@ export class Player {
     this.controller.setMinSlopeSlideAngle(C.minSlopeSlideDeg * DEG);
     this.controller.setApplyImpulsesToDynamicBodies(true);
 
-    // Modell: Abenteurer:in mit Fliegerjacke, Schal und Rückentriebwerk
     this.bodyMesh = new THREE.Group();
+    const art = artHooks.player?.();
+    if (art) {
+      // M8 ?art=neu: Figur „Bastler“ (Füße bei 0, Blick −Z) mit Gelenkposen
+      this.bodyMesh.add(art.body as THREE.Object3D);
+      this.flame = art.flame as THREE.Object3D;
+      this.pose = art.pose;
+      this.bodyMesh.position.y = -(P.halfHeight + P.radius);
+      this.mesh.add(this.bodyMesh);
+      return;
+    }
+    // Modell: Abenteurer:in mit Fliegerjacke, Schal und Rückentriebwerk
     const flat = (c: string) => new THREE.MeshStandardMaterial({ color: c, flatShading: true, roughness: 0.8 });
     const torso = new THREE.Mesh(new THREE.CapsuleGeometry(0.3, 0.5, 3, 8), flat('#2f6f8a'));
     torso.position.y = 0.95;
@@ -175,5 +188,6 @@ export class Player {
     this.bodyMesh.rotation.x = s.grounded ? -Math.min(P.leanMax, speed * P.leanPerSpeed) : 0;
     this.flame.visible = s.jetpackActive;
     if (s.jetpackActive) this.flame.scale.set(1, 0.8 + Math.random() * 0.5, 1);
+    this.pose?.(this.walkPhase, Math.min(1, speed / P.walkBobFullSpeed), s.grounded, s.jetpackActive, s.vy, dt);
   }
 }

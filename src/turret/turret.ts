@@ -1,5 +1,6 @@
 import * as THREE from 'three/webgpu';
 import { TUNING } from '../config/tuning';
+import { artHooks } from '../art/hooks';
 import { aimTurret, createTurretState, dirFromAngles, fireTurret, rotateTurret, turretExitPoint, turretReach, type FireOptions, type TurretState } from './turretLogic';
 
 /** Geschützturm: Steintrommel auf der Sockelscheibe, drehbarer Kopf aus Holz und Messing, Doppellauf. */
@@ -139,7 +140,8 @@ function makeGeos() {
     tip: new THREE.TorusGeometry(0.11, 0.04, 6, 10),
   };
 }
-const geos = () => (turretGeos ??= makeGeos());
+/** M8 ?art=neu: neue Teile über artHooks (gleiche Knoten und Drehpunkte) */
+const geos = () => (turretGeos ??= (artHooks.turretGeos?.() as ReturnType<typeof makeGeos> | undefined) ?? makeGeos());
 
 const matCache = new Map<boolean, ReturnType<typeof makeMats>>();
 function makeMats(glut: boolean) {
@@ -154,7 +156,8 @@ function makeMats(glut: boolean) {
       : new THREE.MeshStandardMaterial({ color: '#7fc3f0', emissive: '#3f8fd0', emissiveIntensity: 0.5, flatShading: true }),
   };
 }
-function turretMats(glut: boolean) {
+function turretMats(glut: boolean): ReturnType<typeof makeMats> {
+  if (artHooks.turretMats) return artHooks.turretMats(glut) as ReturnType<typeof makeMats>;
   let m = matCache.get(glut);
   if (!m) { m = makeMats(glut); matCache.set(glut, m); }
   return m;

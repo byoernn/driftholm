@@ -3,6 +3,7 @@ import { TUNING } from '../config/tuning';
 import { DEG } from '../core/math';
 import type { CombatSim } from '../systems/combat';
 import { PartList } from './buildingModels';
+import { artHooks } from '../art/hooks';
 
 /**
  * Darstellung des Kampfs (M3 3.1, 3.3, 8): Himmelsräuber, Feindbolzen, Bomben, Spielergeschosse, Partikel und
@@ -145,6 +146,8 @@ export class CombatView {
   private c = new THREE.Color();
   private cGlow = new THREE.Color(GLOW);
   private cDim = new THREE.Color('#2a8a82');
+  /** Leuchtfarbe der Bomber (alt = cGlow) */
+  private cGlowB = new THREE.Color(GLOW);
   private cWhite = new THREE.Color('#ffffff');
   private up = new THREE.Vector3(1, 0, 0);
   private dir = new THREE.Vector3();
@@ -199,10 +202,18 @@ export class CombatView {
       this.group.add(im);
       return im;
     };
-    this.swarmers = mk(swarmerGeo(), std, C.maxEnemies);
-    this.swarmerGlow = mk(swarmerGlowGeo(), glow, C.maxEnemies);
-    this.bombers = mk(bomberGeo(), std, C.maxEnemies);
-    this.bomberGlow = mk(bomberGlowGeo(), glow, C.maxEnemies);
+    // M8 ?art=neu: Gegner aus dem Bausatz (gleiche Instanzen, gleiche Leucht-/Trefferlogik, Akzentfarben je Typ)
+    const art = artHooks.enemies?.();
+    if (art) {
+      this.cGlow.set(art.accent.swarmer);
+      this.cGlowB.set(art.accent.bomber);
+      this.cDim.set(art.accent.bomberDim);
+    } else this.cGlowB.copy(this.cGlow);
+    this.swarmers = mk(art?.swarmer.body ?? swarmerGeo(), art?.material ?? std, C.maxEnemies);
+    this.swarmerGlow = mk(art?.swarmer.glow ?? swarmerGlowGeo(), glow, C.maxEnemies);
+    this.bombers = mk(art?.bomber.body ?? bomberGeo(), art?.material ?? std, C.maxEnemies);
+    this.bomberGlow = mk(art?.bomber.glow ?? bomberGlowGeo(), glow, C.maxEnemies);
+    if (art) this.swarmers.castShadow = true;
     this.bolts = mk(boltGeo(), glowFlat, C.maxEnemyShots);
     this.bombs = mk(bombGeo(), new THREE.MeshBasicMaterial({ vertexColors: true }), C.maxBombs);
     this.shots = mk(new THREE.BoxGeometry(2.4, 0.12, 0.12), new THREE.MeshBasicMaterial({ color: '#ffe08a' }), C.maxPlayerShots);
@@ -212,7 +223,7 @@ export class CombatView {
     this.hotParts = mk(partGeo, new THREE.MeshBasicMaterial({ color: '#ffffff', toneMapped: false }), this.maxParticles);
     // Farben je Instanz (Treffer-Aufblitzen, Bombenschacht, Partikel)
     for (const im of [this.swarmerGlow, this.bomberGlow, this.parts, this.hotParts]) {
-      for (let i = 0; i < im.instanceMatrix.count; i++) im.setColorAt(i, this.cGlow);
+      for (let i = 0; i < im.instanceMatrix.count; i++) im.setColorAt(i, im === this.bomberGlow ? this.cGlowB : this.cGlow);
     }
     this.bombers.castShadow = true;
     for (let i = 0; i < this.maxParticles; i++) this.particles.push({ life: 0, max: 1, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, size: 1, g: 9, r: 1, gr: 1, b: 1, spin: 0, pri: 2, grow: false, hot: false });
@@ -422,7 +433,7 @@ export class CombatView {
         const sway = Math.sin(e.age * 0.9 + e.id) * 4 * DEG;
         this.place(this.bombers, nb, e.x, e.y, e.z, e.yaw, sway * 0.5, sway);
         this.place(this.bomberGlow, nb, e.x, e.y, e.z, e.yaw, sway * 0.5, sway);
-        this.bomberGlow.setColorAt(nb, e.flash > hitOn ? this.cHit : e.bayGlow > 0 ? this.cGlow : this.cDim);
+        this.bomberGlow.setColorAt(nb, e.flash > hitOn ? this.cHit : e.bayGlow > 0 ? this.cGlowB : this.cDim);
         nb++;
       }
     }

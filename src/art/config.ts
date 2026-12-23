@@ -1,0 +1,36 @@
+/**
+ * M8 Grafik-Neubau: Darstellungswerte des neuen Stils (keine Spielwerte – die bleiben in src/config/tuning.ts).
+ * Budgets siehe docs/specs/M8-grafik-neubau.md, Abschnitt „Budgets“.
+ */
+export const ART = {
+  /** Runde 5 – Spielfigur: Gelenkpunkte (m, Füße bei 0) und Posen (rad) */
+  figure: {
+    hipX: 0.11, hipY: 0.84, shoulderX: 0.29, shoulderY: 1.4, armOut: 0.12,
+    legSwing: 0.6, armSwing: 0.45, jumpLegs: -0.5, fallLegs: 0.25, jumpArms: 0.35, jetLegs: 0.35, jetArms: 0.55,
+  },
+  /** Kantenlänge großer Flächentexturen (Wiese, Fels) bzw. kleiner Materialtexturen (px) */
+  texBig: 512,
+  texSmall: 256,
+  anisotropy: 4,
+  /** Kachelgröße je Material in m (eine Texturwiederholung) */
+  tile: { grass: 4.5, rock: 5, soil: 1.6, wood: 1.3, stone: 1.4, brass: 0.6, iron: 0.6, canvas: 1.2, rope: 0.25, bark: 1.2, leaves: 1.6 },
+  island: {
+    /** Auflösung der Oberseite (Ringe × Segmente) und der Unterseite (Unterteilung je Collider-Segment/-Schicht) */
+    rings: 26, segs: 120, underSub: 4, underLayerSub: 3,
+    /** Schichtstufen des Felskegels: Höhe einer Lage (m), Überhang (m), Rissbreite */
+    strataH: 1.7, ledge: 0.42, crevice: 0.5,
+    /** Grasbüschel je 100 m² Oberfläche; Kanten-Fransen je m Rand */
+    tuftsPer100: 16, fringePerM: 1.6,
+  },
+  /** Vertex-Verdeckung: Mindesthelligkeit, Stärke der Kugel-Verdeckung */
+  ao: { min: 0.38, strength: 1.0, ground: 0.5 },
+  /** helle, abgegriffene Kanten (Anteil Aufhellung) */
+  edgeWear: 0.28,
+} as const;
+
+/** Touch-Geräte: kleinere Texturen (gesetzt von install) */
+export const ART_RUNTIME = { touch: false };
+
+/** Dreiecke je Asset (Debug, für die Budget-Tabelle der Spezifikation) */
+export const ART_STATS: Record<string, number> = {};
+export const tris = (g: { index: { count: number } | null; getAttribute(n: 'position'): { count: number } }) => Math.round((g.index ? g.index.count : g.getAttribute('position').count) / 3);

@@ -1,0 +1,60 @@
+import * as THREE from 'three/webgpu';
+import { artHooks } from './hooks';
+import { artIsland, artDecorate } from './islandArt';
+import { turretArtGeos, turretArtMats } from './turretArt';
+import { gliderArt } from './gliderArt';
+import { cloudArt } from './cloudArt';
+import { artBuildingMats, artModelGeo, artScaffoldGeo, artSocketGeometry } from './buildingArt';
+import { heartArt, heartStoneMaterial } from './heartArt';
+import { enemyArt } from './enemyArt';
+import { playerArt } from './playerArt';
+import { benchArt, helmArt } from './helmArt';
+import { findMossRock, findRock } from './findArt';
+import { padArt, waterfallArt } from './padArt';
+import { ART_RUNTIME, ART_STATS } from './config';
+import { isTouchDevice } from '../input/touch';
+import { bakeEach, bakeMode, bakeMs, cacheHits, prebakeTextures } from './textures';
+
+/**
+ * M8 `?art=neu`: neuen Stil einhängen (vor dem Bau der Welt aufrufen). Wird per dynamischem Import geladen,
+ * damit das Hauptpaket ohne Schalter unverändert bleibt.
+ */
+export function installArt() {
+  ART_RUNTIME.touch = isTouchDevice();
+  artHooks.island = artIsland;
+  artHooks.decorate = artDecorate;
+  artHooks.turretGeos = turretArtGeos;
+  artHooks.turretMats = turretArtMats;
+  artHooks.glider = gliderArt;
+  artHooks.clouds = cloudArt;
+  artHooks.buildingGeo = artModelGeo;
+  artHooks.buildingMats = artBuildingMats;
+  artHooks.scaffoldGeo = artScaffoldGeo;
+  artHooks.socketGeo = artSocketGeometry;
+  artHooks.heart = heartArt;
+  artHooks.launchPad = padArt;
+  artHooks.waterfall = waterfallArt;
+  artHooks.enemies = enemyArt;
+  artHooks.player = playerArt;
+  artHooks.helm = helmArt;
+  artHooks.bench = benchArt;
+  artHooks.heartStoneMaterial = heartStoneMaterial;
+  artHooks.findRock = findRock;
+  artHooks.findMossRock = findMossRock;
+}
+
+/** Licht des neuen Stils: etwas wärmere Sonne, kühlere Himmelsaufhellung, weichere Schattenkante */
+export function tuneArtScene(scene: THREE.Scene, sun: THREE.DirectionalLight) {
+  sun.color.set('#ffe8c8');
+  sun.intensity = 2.6;
+  sun.shadow.normalBias = 0.03;
+  scene.traverse((o) => {
+    const h = o as THREE.HemisphereLight;
+    if (h.isHemisphereLight) { h.color.set('#bcdcff'); h.groundColor.set('#dcc6a6'); h.intensity = 1.05; }
+  });
+}
+
+export const artInfo = () => ({ bakeMs: Math.round(bakeMs), bakeMode, cacheHits, bakeEach: { ...bakeEach }, tris: { ...ART_STATS } });
+
+/** Texturen vorab in Workern backen (parallel zum Start von Physik und Renderer) */
+export const prebakeArt = () => prebakeTextures();

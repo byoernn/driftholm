@@ -1,0 +1,127 @@
+import * as THREE from 'three/webgpu';
+import { positionWorld, mix, normalWorld, smoothstep, texture, uv, vec2, vec3, float, positionLocal, attribute, time, sin, cos, fract, hash, floor } from 'three/tsl';
+import { ART } from './config';
+import { tex, type TexKey } from './textures';
+import type { MatKey } from './kit';
+
+/**
+ * M8 Materialien: je Werkstoff genau ein Material (geteilt von allen Modellen), Texturen gebacken (textures.ts),
+ * Farbe/Verdeckung aus Vertex-Farben. Fels bekommt Moos auf nach oben zeigenden Flächen (Shader, keine zweite Geometrie).
+ */
+
+const cache = new Map<string, THREE.Material>();
+
+function standard(key: TexKey, o: { metal?: boolean; side?: THREE.Side; normalScale?: number; envBoost?: number; alphaTest?: number } = {}) {
+  const t = tex(key);
+  const m = new THREE.MeshStandardMaterial({
+    map: t.map, normalMap: t.normal, roughnessMap: t.orm, metalnessMap: t.orm, aoMap: t.orm,
+    vertexColors: true, roughness: 1, metalness: o.metal ? 1 : 0, side: o.side ?? THREE.FrontSide,
+  });
+  m.normalScale.setScalar(o.normalScale ?? 1);
+  m.aoMapIntensity = 1;
+  if (o.alphaTest) m.alphaTest = o.alphaTest;
+  m.name = `art:${key}`;
+  return m;
+}
+
+/** Fels der Inselunterseite: Schichtfels, auf Absätzen (Normale nach oben) Moos/Gras. */
+function rockMaterial(debris = false) {
+  const r = tex('rock'), g = tex('grass');
+  const m = new THREE.MeshStandardNodeMaterial({ vertexColors: true, roughness: 1, metalness: 0 });
+  // Trümmer/Felsblöcke: `rocky` (0..1) dämpft das Moos (Blöcke sollen als Stein lesbar bleiben)
+  // Runde 5: Moos fleckig und schon auf schrägen Flächen (aus der Ferne als grüne Kappen lesbar), satter als das Gras
+  const pw = positionWorld;
+  const patch = sin(pw.x.mul(0.9).add(sin(pw.z.mul(0.7)).mul(1.8))).mul(sin(pw.z.mul(0.8).add(pw.y.mul(1.7)))).mul(0.5).add(0.5);
+  const up = smoothstep(float(0.28), float(0.7), normalWorld.y.add(patch.mul(0.25)));
+  const moss = up.mul(debris ? float(1).sub(attribute('rocky', 'float')) : float(1));
+  const rockC = texture(r.map, uv());
+  const grassC = texture(g.map, positionLocal.xz.mul(1 / 3.2)).rgb.mul(mix(vec3(0.62, 0.82, 0.5), vec3(0.85, 0.95, 0.7), patch));
+  m.colorNode = mix(rockC.rgb, grassC, moss);
+  m.normalMap = r.normal;
+  m.roughnessMap = r.orm;
+  m.aoMap = r.orm;
+  m.name = 'art:rock';
+  return m;
+}
+
+/** Oberseite der Insel: Wiese, an steilen Hängen und Rippen tritt der Fels hervor (Steigung aus der Normalen, Felsrücken über das Attribut `rocky`). */
+function terrainMaterial() {
+  const g = tex('grass'), r = tex('rock');
+  const m = new THREE.MeshStandardNodeMaterial({ vertexColors: true, roughness: 1, metalness: 0 });
+  const steep = float(1).sub(smoothstep(float(0.82), float(0.93), normalWorld.y)).max(attribute('rocky', 'float'));
+  const grassC = texture(g.map, uv()).rgb;
+  const p = positionLocal;
+  // Fels: an Wänden seitlich projiziert, auf flachen Rücken von oben (zwei Abtastungen statt verzerrter Streifen)
+  const rockSide = texture(r.map, vec2(p.x.add(p.z).mul(1 / ART.tile.rock), p.y.mul(1 / ART.tile.rock))).rgb;
+  const rockTop = texture(r.map, p.xz.mul(1 / ART.tile.rock)).rgb;
+  const rockC = mix(rockSide, rockTop, smoothstep(float(0.7), float(0.92), normalWorld.y)).mul(vec3(0.98, 0.9, 0.8));
+  m.colorNode = mix(grassC, rockC, steep);
+  m.normalMap = g.normal;
+  m.roughnessMap = g.orm;
+  m.aoMap = g.orm;
+  m.name = 'art:terrain';
+  return m;
+}
+
+/**
+ * Schwebende Trümmer: Wippen und langsames Drehen um den eigenen Drehpunkt im Vertex-Shader. Attribut `bob` = (Drehpunkt x, z,
+ * Phase 0..1, Hub in m). Normalen werden nicht mitgedreht (Winkel < 5°).
+ */
+function bobbing(m: THREE.NodeMaterial) {
+  const b = attribute('bob', 'vec4');
+  const t = time.add(b.z.mul(6.283));
+  const ang = sin(t.mul(0.31)).mul(b.w.mul(0.35));
+  const p = positionLocal;
+  const dx = p.x.sub(b.x), dz = p.z.sub(b.y);
+  const c = cos(ang), s = sin(ang);
+  m.positionNode = vec3(b.x.add(dx.mul(c).sub(dz.mul(s))), p.y.add(sin(t.mul(0.57)).mul(b.w)), b.y.add(dx.mul(s).add(dz.mul(c))));
+  m.name += ':bob';
+  return m;
+}
+
+export function artMaterial(key: MatKey, variant: 'crystal' | 'glut' = 'crystal', bob = false): THREE.Material {
+  const id = (key === 'glow' ? `glow:${variant}` : key) + (bob ? ':bob' : '');
+  let m = cache.get(id);
+  if (m) return m;
+  if (bob) {
+    m = bobbing((key === 'rock' ? rockMaterial(true) : terrainMaterial()) as THREE.NodeMaterial);
+    cache.set(id, m);
+    return m;
+  }
+  switch (key) {
+    case 'brass': m = standard('brass', { metal: true, normalScale: 0.8 }); break;
+    case 'iron': m = standard('iron', { metal: true }); break;
+    case 'canvas': m = standard('canvas', { side: THREE.DoubleSide, normalScale: 0.7 }); break;
+    case 'leaves': m = standard('leaves', { normalScale: 1.0, side: THREE.DoubleSide, alphaTest: 0.5 }); break;
+    case 'rock': m = rockMaterial(); break;
+    case 'terrain': m = terrainMaterial(); break;
+    case 'stoneRough': m = standard('rock'); break;
+    case 'glow': m = variant === 'glut'
+      ? new THREE.MeshStandardMaterial({ color: '#ff8a3c', emissive: '#ff5a1c', emissiveIntensity: 1.2, roughness: 0.4 })
+      : new THREE.MeshStandardMaterial({ color: '#8fd0f6', emissive: '#3f8fd0', emissiveIntensity: 0.9, roughness: 0.25 });
+      break;
+    default: m = standard(key as TexKey);
+  }
+  cache.set(id, m);
+  return m;
+}
+
+/** Materialliste passend zu den Gruppen einer Kit-Geometrie */
+export function artMaterials(keys: readonly MatKey[], variant: 'crystal' | 'glut' = 'crystal'): THREE.Material[] {
+  return keys.map((k) => artMaterial(k, variant));
+}
+
+let stream: THREE.Material | null = null;
+/** Rinnsal: helles, durchscheinendes Band, Streifen laufen nach unten, Rand und Ende blenden aus (keine Textur) */
+export function streamMaterial() {
+  if (stream) return stream;
+  const m = new THREE.MeshBasicNodeMaterial({ transparent: true, depthWrite: false, side: THREE.DoubleSide });
+  const u = uv();
+  const streak = smoothstep(float(0.55), float(0.95), fract(u.y.mul(9).sub(time.mul(1.6)).add(hash(floor(u.x.mul(7))))));
+  m.colorNode = mix(vec3(0.62, 0.8, 0.9), vec3(1, 1, 1), streak);
+  const edge = smoothstep(float(0), float(0.3), u.x).mul(smoothstep(float(1), float(0.7), u.x));
+  m.opacityNode = float(0.45).add(streak.mul(0.4)).mul(edge).mul(smoothstep(float(1), float(0.7), u.y)).mul(smoothstep(float(0), float(0.04), u.y));
+  m.name = 'art:stream';
+  stream = m;
+  return m;
+}
