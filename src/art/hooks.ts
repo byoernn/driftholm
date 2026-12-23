@@ -8,7 +8,7 @@ export interface ArtHooks {
   /** nach createIsland: Darstellung der Insel ersetzen (Collider-Daten bleiben unverändert) */
   island?: (data: any, seed: number, opts?: { glut?: boolean }) => void;
   /** M9 12.2: Glutriff – Basaltsäulen-Material (Kanten, Nadeln), Riffsäulen-Material, Glutgrund-Material, Glut-Leuchten (uniform) */
-  ember?: () => { basalt: any; /** Glut-Leuchten der Adern/Risse (uniform, .value 0..1 je Bild) */ glow?: { value: number } };
+  ember?: () => { basalt: any; /** Glut-Leuchten der Adern/Risse (uniform, .value 0..1 je Bild) */ glow?: { value: number }; /** Runde 15: Basaltnadel-Geometrie (Fuß y = 0, Kopf y = height) */ needle?: (height: number) => any };
   /** statt decorateIsland: gleiche Plätze und Zufallsfolge, neue Modelle */
   decorate?: (data: any, seed: number, avoid: { x: number; z: number; r: number }[], opts: any) => { x: number; z: number }[];
   /** Geschützturm: Geometrien/Materialien je Teil (gleiche Knoten, gleiche Drehpunkte) */
@@ -31,7 +31,7 @@ export interface ArtHooks {
   /** Wasserfall über die Kante: Objekte (lokal zur Insel) */
   waterfall?: (WF: any, a: number, e: number, top: number) => any[];
   /** Runde 5 – Gegner: je Typ Körper- und Leuchtgeometrie (Nase +X), gemeinsames Körpermaterial, Instanzfarben der Leuchtteile */
-  enemies?: () => { swarmer: { body: any; glow: any }; bomber: { body: any; glow: any }; soarer?: { body: any; glow: any }; bomb?: any; bombMaterial?: any; material: any; setStormRim?: (c: any, k: number) => void; stormRimLevel?: () => number; accent: { swarmer: string; bomber: string; bomberDim: string } };
+  enemies?: () => { swarmer: { body: any; glow: any }; bomber: { body: any; glow: any }; soarer?: { body: any; glow: any; material?: any }; bomb?: any; bombMaterial?: any; material: any; setStormRim?: (c: any, k: number) => void; stormRimLevel?: () => number; accent: { swarmer: string; bomber: string; bomberDim: string } };
   /** Runde 5 – Spielfigur: Körper (Füße bei y = 0, Blick −Z), Flamme, optional Gelenke für Lauf-/Flugposen */
   player?: () => { body: any; flame: any; pose: (phase: number, move: number, grounded: boolean, jet: boolean, vy: number, dt: number) => void };
   /** Runde 5 – Steuerpult am Herz: Gruppe (lokal), Rad (dreht um z), Zugsegel (Stufe 1, 2) */

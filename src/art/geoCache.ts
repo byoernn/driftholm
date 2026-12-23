@@ -11,8 +11,8 @@ interface RawAttr { name: string; array: ArrayLike<number>; itemSize: number; no
 interface RawGeo { attrs: RawAttr[]; index: ArrayLike<number> | null; groups: { start: number; count: number; materialIndex?: number }[] }
 
 const PREFIX = 'geo:';
-const mem = new Map<string, RawGeo>();
-const pending = new Map<string, RawGeo>();
+const mem = new Map<string, unknown>();
+const pending = new Map<string, unknown>();
 let db: IDBDatabase | null = null, store = '', flushTimer = 0;
 export let geoHits = 0, geoMisses = 0;
 
@@ -44,7 +44,7 @@ export async function geoCacheLoad(d: IDBDatabase | null, storeName: string): Pr
     }
     const st = d.transaction(store, 'readonly').objectStore(store);
     const [keys, vals] = await Promise.all([req(st.getAllKeys(range)), req(st.getAll(range))]);
-    if (keys && vals) keys.forEach((k, i) => mem.set(String(k), vals[i] as RawGeo));
+    if (keys && vals) keys.forEach((k, i) => mem.set(String(k), vals[i]));
   } catch { mem.clear(); }
 }
 
@@ -92,7 +92,7 @@ export function geoKey(name: string, ...parts: (number | string | boolean)[]): s
 /** Geometrie aus dem Cache oder bauen (und zum Schreiben vormerken) */
 export function cachedGeo(key: string, build: () => THREE.BufferGeometry): THREE.BufferGeometry {
   const hit = mem.get(key);
-  if (hit) { geoHits++; return unpack(hit); }
+  if (hit) { geoHits++; return unpack(hit as RawGeo); }
   const g = build();
   geoMisses++;
   if (db) {
@@ -106,7 +106,7 @@ export function cachedGeos<K extends string>(key: string, names: readonly K[], b
   const keys = names.map((n) => `${key}/${n}`);
   if (keys.every((k) => mem.has(k))) {
     geoHits++;
-    return Object.fromEntries(names.map((n, i) => [n, unpack(mem.get(keys[i])!)])) as Record<K, THREE.BufferGeometry>;
+    return Object.fromEntries(names.map((n, i) => [n, unpack(mem.get(keys[i]) as RawGeo)])) as Record<K, THREE.BufferGeometry>;
   }
   const out = build();
   geoMisses++;
@@ -117,4 +117,26 @@ export function cachedGeos<K extends string>(key: string, names: readonly K[], b
     } catch { /* nicht cachebar */ }
   }
   return out;
+}
+
+type Num = Float32Array | Float64Array | Uint32Array;
+interface RawBundle { geos: Record<string, RawGeo>; data: Record<string, Num> }
+/** Runde 15: Bündel aus Geometrien und Zahlenfeldern eines Aufrufs (z. B. eine ganze Insel: Netze, Collider, Gelände-Tabellen) */
+export interface GeoBundle { geos: Record<string, THREE.BufferGeometry>; data: Record<string, Num> }
+
+/** Bündel aus dem Cache (oder null) */
+export function bundleGet(key: string): GeoBundle | null {
+  const hit = mem.get(key) as RawBundle | undefined;
+  if (!hit || !hit.geos || !hit.data) return null;
+  geoHits++;
+  return { geos: Object.fromEntries(Object.entries(hit.geos).map(([k, g]) => [k, unpack(g)])), data: hit.data };
+}
+/** Bündel zum Schreiben vormerken (Felder werden kopiert: spätere Änderungen am Aufrufer bleiben außen vor) */
+export function bundlePut(key: string, b: GeoBundle) {
+  geoMisses++;
+  if (!db) return;
+  try {
+    const p: RawBundle = { geos: Object.fromEntries(Object.entries(b.geos).map(([k, g]) => [k, pack(g)])), data: Object.fromEntries(Object.entries(b.data).map(([k, a]) => [k, a.slice()])) };
+    mem.set(key, p); pending.set(key, p); scheduleFlush();
+  } catch { /* nicht cachebar */ }
 }

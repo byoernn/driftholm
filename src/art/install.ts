@@ -1,6 +1,7 @@
 import * as THREE from 'three/webgpu';
 import { artHooks } from './hooks';
 import { artIsland, artDecorate, GAP_CHECK } from './islandArt';
+import { basaltNeedle } from './basaltArt';
 import { turretArtGeos, turretArtMats } from './turretArt';
 import { gliderArt } from './gliderArt';
 import { cloudArt } from './cloudArt';
@@ -52,7 +53,7 @@ export function installArt() {
   artHooks.findRock = findRock;
   artHooks.findMossRock = findMossRock;
   // M9 12.2: Glutriff – Basalt der Nadeln und Glut-Leuchten der Adern (Säulen und Glutgrund: emberShaders, beide Stile)
-  artHooks.ember = () => ({ basalt: glutRockNeedle(), glow: emberGlow });
+  artHooks.ember = () => ({ basalt: glutRockNeedle(), glow: emberGlow, needle: basaltNeedle });
   // Runde 11: Bauzeit je Hook messen (Startzeit-Arbeit; artInfo().hookMs) – nur beim Aufruf, nichts pro Bild
   const h = artHooks as unknown as Record<string, unknown>;
   for (const k of Object.keys(h)) {
