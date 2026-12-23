@@ -6,7 +6,8 @@
  */
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { test, expect, devices, type Page } from '@playwright/test';
-import { boot, call, adv, log, press, release } from './m3-qa-helpers';
+import { boot, call, adv, advUntil, log, press, release } from './m3-qa-helpers';
+import { TUNING } from '../../src/config/tuning';
 
 const ENV = (globalThis as { process?: { env: Record<string, string | undefined> } }).process?.env ?? {};
 const SHOTS = !!ENV.SHOTS && !ENV.CI;
@@ -171,6 +172,62 @@ async function shoot(page: Page, backend: string, device: string) {
     await page.locator('canvas').first().screenshot({ path: `${DIR}/${ART}-${backend}-${device}-geist.jpg`, quality: 82, type: 'jpeg' });
     await press(page, 'Escape'); await adv(page, 2); await release(page, 'Escape'); await adv(page, 40);
   }
+  if (ONLY && ONLY.includes('blitz')) {
+    // Runde 9: Blitzfänger (Kristall auf Sockel 2, Glut auf Sockel 6) nah, Kugel und Zinken
+    for (const [sock, v] of [[2, 'crystal'], [6, 'glut']] as const) {
+      await call(page, 'demolish', sock, { instant: true });
+      await adv(page, 30);
+      expect(await call(page, 'build', sock, 'lightningRod', v, { instant: true, free: true })).toBeTruthy();
+    }
+    await adv(page, 60);
+    const rods = (await call(page, 'state')).rods.list;
+    for (const [i, r] of rods.entries()) {
+      const o = r.view.orb;
+      await call(page, 'photoCam', o[0] + 5.5, o[1] - 2.5, o[2] + 6.5, o[0], o[1] - 3.2, o[2]);
+      await adv(page, 3);
+      await page.locator('canvas').first().screenshot({ path: `${DIR}/${ART}-${backend}-${device}-blitz${i + 1}.jpg`, quality: 82, type: 'jpeg' });
+    }
+  }
+  if (ONLY && ONLY.includes('laterne')) {
+    // Runde 9: Sturmlaterne auf dem Laternenfels (G)
+    expect(await call(page, 'travelTo', 'G', { instant: true })).toBe('');
+    await adv(page, 30);
+    const L = (await call(page, 'state')).lantern;
+    await call(page, 'photoCam', L.x + 9, L.y - 4, L.z + 10, L.x, L.y - 5.5, L.z);
+    await adv(page, 3);
+    await page.locator('canvas').first().screenshot({ path: `${DIR}/${ART}-${backend}-${device}-laterne.jpg`, quality: 82, type: 'jpeg' });
+  }
+  if (ONLY && ONLY.includes('traeger')) {
+    // Runde 9: Sturmträger (Mission 5) – Seite, schräg von unten, Luke offen, Sturmstufe 3 (Lesbarkeit der Ringe im Nebel)
+    expect(await call(page, 'winMission', 'm4')).toBe(true);
+    expect(await call(page, 'travelTo', 'H', { instant: true })).toBe('');
+    await adv(page, 2);
+    await call(page, 'setMissionPhase', 'attack');
+    await adv(page, 2);
+    for (let i = 0; i < 20 && (await call(page, 'state')).mission.phase === 'attack'; i++) { await call(page, 'killAllEnemies'); await adv(page, 60); }
+    await advUntil(page, 's.carrier !== null', 60 * (TUNING.missions.m5.carrierDelay + 5), 10);
+    await advUntil(page, "s.carrier.state === 'orbit'", 60 * 40, 10);
+    await call(page, 'setTurretAuto', 0, false); await call(page, 'setTurretAuto', 1, false);
+    const shotC = async (nm: string, side: number, up: number, back: number) => {
+      const c = (await call(page, 'state')).carrier;
+      const nx = Math.cos(c.yaw), nz = Math.sin(c.yaw), sx = -nz, sz = nx;
+      await call(page, 'photoCam', c.x + sx * side - nx * back, c.y + up, c.z + sz * side - nz * back, c.x + nx * 2, c.y, c.z + nz * 2);
+      await adv(page, 3);
+      await page.locator('canvas').first().screenshot({ path: `${DIR}/${ART}-${backend}-${device}-${nm}.jpg`, quality: 82, type: 'jpeg' });
+      return c;
+    };
+    const c0 = await shotC('traeger', 46, 8, 6);
+    log(`M8 ${ART} Sturmträger`, { drawCalls: c0.drawCalls, marks: c0.marks });
+    await shotC('traegerunten', 30, -16, -12);
+    await call(page, 'openHatch');
+    await adv(page, 120);
+    await shotC('traegerluke', 26, -12, 4);
+    await call(page, 'setStorm', 3);
+    await adv(page, 240);
+    await shotC('traegersturm', 60, 6, 10);
+    await call(page, 'setStorm', null);
+    return;
+  }
   if (ONLY && !ONLY.includes('spielsicht')) return;
   // Spielsicht (Figur, Fußkamera)
   await call(page, 'photoCam');
@@ -291,5 +348,16 @@ test('M8 Inselform (?art=neu): Figur läuft über das Relief, Bauplätze sind eb
     expect(w.gap).toBeGreaterThan(0.3);
     expect(w.gap).toBeLessThan(2.2);
   }
+  expect(errors).toEqual([]);
+});
+
+test('M8 Runde 9 (?art=neu): Abbruchwand der Heimat – Gleiter-Collider folgt der sichtbaren Wand', async ({ page }) => {
+  test.setTimeout(120_000);
+  const errors = await boot(page, '?test&webgl&art=neu');
+  const info = await call(page, 'artInfo');
+  log('M8 Abbruchwand', info.homeGap);
+  expect(Number.isFinite(info.homeGap.colliderExcess)).toBe(true);
+  // Collider unter dem Rand höchstens 5 cm vor der sichtbaren Wandebene (vorher bis zu mehreren Metern)
+  expect(info.homeGap.colliderExcess).toBeLessThanOrEqual(0.05);
   expect(errors).toEqual([]);
 });

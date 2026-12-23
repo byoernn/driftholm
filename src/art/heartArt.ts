@@ -4,7 +4,7 @@ import { atlasMaterial, toAtlas } from './atlas';
 import { band, fieldstone } from './buildingArt';
 import { ART_STATS, tris } from './config';
 import { TUNING } from '../config/tuning';
-import { attribute, cameraPosition, color, float, floor, fract, fwidth, materialEmissive, mix, modelWorldMatrixInverse, normalize, normalLocal, positionLocal, pow, sin, smoothstep, time, vec3, vec4 } from 'three/tsl';
+import { cameraPosition, float, floor, fract, materialEmissive, mix, modelWorldMatrixInverse, normalize, normalLocal, positionLocal, pow, reflect, refract, sin, smoothstep, time, vec3, vec4 } from 'three/tsl';
 
 /**
  * M8 Runde 4 – Herzstein „Krone im Steinring“ (eigener Entwurf). Eigene Form, weil ein gestufter Feldstein-Sockel, aus dem vier
@@ -145,38 +145,40 @@ function crystalEdges(g: THREE.BufferGeometry) {
  * (materialEmissive) und färbt Kern, Kanten und Körper – sie bleibt das Signal.
  */
 export function heartStoneMaterial() {
-  // Runde 8: geschliffener Bernstein/Topas – jede Facette eine klar abgegrenzte, gleichmäßige Fläche. Alle Helligkeitswerte hängen
-  // nur von der Facette ab (gerundete Normale, Blick zur Steinmitte), nicht vom Pixel – kein Verlauf, kein Lackglanz.
-  const m = new THREE.MeshStandardNodeMaterial({ color: '#3a1404', roughness: 0.22, metalness: 0, flatShading: true });
+  // Runde 9: Edelstein mit Tiefe statt Papierfacetten. Drei Schichten:
+  //  1. Facettenton je Fläche (gerundete Normale): dunkle Innenflächen bis Honig – die Facetten bleiben unterscheidbar;
+  //  2. Glut im Inneren, an jeder Facette gebrochen (refract) und weich – sanfte Farbvariation innerhalb der Fläche;
+  //  3. transluzenter Rand (Fresnel) in warmem Gold, dazu ein leichter Glanz der Oberfläche. Keine hellen Kantenlinien.
+  const m = new THREE.MeshStandardNodeMaterial({ color: '#2a0e03', roughness: 0.16, metalness: 0, flatShading: true });
   const life = materialEmissive;
-  const q = floor(normalLocal.mul(6.0).add(0.5));
+  const nL = normalize(normalLocal);
+  const q = floor(nL.mul(6.0).add(0.5));
   const seed = fract(sin(q.dot(vec3(12.9898, 78.233, 37.719))).mul(437.5453));
-  const seed2 = fract(seed.mul(7.31).add(0.17));
-  // Blick zur Steinmitte (für alle Pixel einer Facette gleich): zugewandte Facetten zeigen die Glut, abgewandte bleiben tief
   const camL = modelWorldMatrixInverse.mul(vec4(cameraPosition, 1)).xyz;
-  const toCam = normalize(camL);
-  const ndvF = normalize(normalLocal).dot(toCam).max(0);
-  const up = normalize(normalLocal).y.mul(0.5).add(0.5);
-  // Facettenton: harte Stufen (manche fast dunkel, manche hell), leicht nach oben heller
-  const tone = smoothstep(float(0.2), float(0.9), seed).mul(0.85).add(up.mul(0.15)).mul(ndvF.mul(0.45).add(0.55));
-  const deep = life.mul(vec3(0.2, 0.045, 0.012));
-  const honey = life.mul(vec3(1.0, 0.78, 0.48));
-  const facetCol = mix(deep, honey, tone);
-  // Glut tief im Inneren: warm, gedämpft, je Facette (zum Betrachter gewandte Flächen glühen stärker)
-  const ember = life.mul(vec3(1.0, 0.36, 0.06)).mul(pow(ndvF, float(5.0))).mul(0.8);
-  // Kantenlicht nur an einzelnen Kanten (Facetten-Zufall) und an der Spitze
-  const bary = attribute('bary', 'vec3'), em = attribute('emask', 'vec3');
-  const d = bary.add(float(1).sub(em).mul(4.0));
-  const dmin = d.x.min(d.y).min(d.z);
-  const edge = float(1).sub(smoothstep(float(0), fwidth(dmin).mul(1.0), dmin)).mul(smoothstep(float(0.4), float(0.6), seed2));
-  const tip = smoothstep(float(1.12), float(1.3), positionLocal.y);
-  const glint = smoothstep(float(0.9), float(1.0), sin(time.mul(0.8).add(seed.mul(40.0))).mul(0.5).add(0.5));
-  const hot = vec3(1.0, 0.82, 0.55).mul(life.x.min(1));
-  m.emissiveNode = facetCol.mul(0.52)
-    .add(ember)
-    .add(hot.mul(edge).mul(0.75))
-    .add(hot.mul(tip).mul(0.5))
-    .add(hot.mul(glint).mul(0.35));
+  const dir = normalize(positionLocal.sub(camL));
+  const ndv = nL.dot(dir.negate()).max(0);
+  const up = nL.y.mul(0.5).add(0.5);
+  // 1. Facettenton
+  const tone = pow(seed, float(1.6)).mul(0.8).add(up.mul(0.15)).add(0.03);
+  const deep = life.mul(vec3(0.16, 0.035, 0.01));
+  const honey = life.mul(vec3(0.95, 0.62, 0.3));
+  // zugewandte Flächen dunkler (man sieht ins Innere), schräge Flächen heller (Randlicht) – Tiefe statt Lack
+  const facetCol = mix(deep, honey, tone.mul(float(1.15).sub(ndv.mul(0.5))));
+  // Himmelsspiegelung je Facette (Oberfläche, kühl-hell), nur an nach oben spiegelnden Flächen
+  const refl = reflect(dir, nL);
+  const sky = vec3(0.95, 0.9, 0.8).mul(pow(refl.y.max(0), float(8.0))).mul(0.3);
+  // 2. Glut: Blickstrahl an der Facette gebrochen, 0,55 m ins Innere; weicher Abstand zur Achse
+  const dirR = refract(dir, nL, float(0.66));
+  const inner = positionLocal.add(dirR.mul(0.55));
+  const r2 = inner.x.mul(inner.x).add(inner.z.mul(inner.z));
+  const band = smoothstep(float(-1.0), float(-0.1), inner.y).mul(float(1).sub(smoothstep(float(0.4), float(1.4), inner.y)));
+  const glow = pow(float(1).sub(r2.mul(5.0)).max(0), float(2.0)).mul(band);
+  const ember = life.mul(vec3(1.0, 0.46, 0.1)).mul(glow).mul(0.4);
+  // 3. transluzenter Rand
+  const fres = pow(float(1).sub(ndv), float(2.5));
+  const rim = life.mul(vec3(1.0, 0.72, 0.36)).mul(fres).mul(0.32);
+  const glint = smoothstep(float(0.92), float(1.0), sin(time.mul(0.8).add(seed.mul(40.0))).mul(0.5).add(0.5));
+  m.emissiveNode = facetCol.mul(0.3).add(sky).add(ember).add(rim).add(life.mul(vec3(1.0, 0.8, 0.5)).mul(glint).mul(0.25));
   m.name = 'art:herzkristall';
   return m;
 }

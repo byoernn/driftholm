@@ -1,12 +1,13 @@
 import * as THREE from 'three/webgpu';
 import { artHooks } from './hooks';
-import { artIsland, artDecorate } from './islandArt';
+import { artIsland, artDecorate, GAP_CHECK } from './islandArt';
 import { turretArtGeos, turretArtMats } from './turretArt';
 import { gliderArt } from './gliderArt';
 import { cloudArt } from './cloudArt';
 import { artBuildingMats, artModelGeo, artScaffoldGeo, artSocketGeometry } from './buildingArt';
 import { heartArt, heartStoneMaterial } from './heartArt';
-import { enemyArt } from './enemyArt';
+import { carrierArt, enemyArt } from './enemyArt';
+import { lanternFrameArt } from './lanternArt';
 import { playerArt } from './playerArt';
 import { benchArt, helmArt } from './helmArt';
 import { findMossRock, findRock } from './findArt';
@@ -35,6 +36,8 @@ export function installArt() {
   artHooks.launchPad = padArt;
   artHooks.waterfall = waterfallArt;
   artHooks.enemies = enemyArt;
+  artHooks.carrier = carrierArt;
+  artHooks.lanternFrame = lanternFrameArt;
   artHooks.player = playerArt;
   artHooks.helm = helmArt;
   artHooks.bench = benchArt;
@@ -54,7 +57,7 @@ export function tuneArtScene(scene: THREE.Scene, sun: THREE.DirectionalLight) {
   });
 }
 
-export const artInfo = () => ({ bakeMs: Math.round(bakeMs), bakeMode, cacheHits, bakeEach: { ...bakeEach }, tris: { ...ART_STATS } });
+export const artInfo = () => ({ bakeMs: Math.round(bakeMs), bakeMode, cacheHits, bakeEach: { ...bakeEach }, tris: { ...ART_STATS }, homeGap: { ...GAP_CHECK } });
 
 /** Texturen vorab in Workern backen (parallel zum Start von Physik und Renderer) */
 export const prebakeArt = () => prebakeTextures();

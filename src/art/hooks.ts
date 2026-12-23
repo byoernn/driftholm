@@ -41,6 +41,10 @@ export interface ArtHooks {
   /** Runde 6 – Fundort-Steine: vorhandene Form in neuen Fels übersetzen bzw. Moosfels neu bauen */
   findRock?: (geo: any, kind: 'ledge' | 'cap' | 'wall') => { geometry: any; material: any };
   findMossRock?: (size: number) => { geometry: any; material: any };
+  /** Runde 9 – Sturmträger: Geometrien je Teil (gleiche Drehpunkte wie carrierModel.ts) und Körpermaterial (Rumpf, Gondeln, Luke) */
+  carrier?: () => { hull: any; seams: any; pod: any; sail: any; hatch: any; core: any; material: any };
+  /** Runde 9 – Sturmlaterne: feste Teile (Sockel, Gerüst, Ringe, Haube) als eine Geometrie samt Material; Kammern bleiben */
+  lanternFrame?: (H: number, n: number, bottom: number, top: number) => { geometry: any; material: any };
 }
 
 export const artHooks: ArtHooks = {};

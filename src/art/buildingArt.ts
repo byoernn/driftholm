@@ -2,7 +2,7 @@ import * as THREE from 'three/webgpu';
 import { TUNING } from '../config/tuning';
 import type { BuildingType, Variant } from '../systems/types';
 import { buildingMaterials, modelGeo, type ModelGeo } from '../world/buildingModels';
-import { Kit, bevelCyl, chamferBox, lathe, rodBetween, type MatKey, type PartOpts, type V3 } from './kit';
+import { Kit, bevelCyl, chamferBox, lathe, rodBetween, taperTube, type MatKey, type PartOpts, type V3 } from './kit';
 import { atlasMaterial, toAtlas } from './atlas';
 import { ART_RUNTIME, ART_STATS, tris } from './config';
 import { color, float, fract, normalView, positionViewDirection, positionWorld, pow, smoothstep, time } from 'three/tsl';
@@ -480,6 +480,79 @@ function hailTower(v: Variant): ModelGeo {
   return g;
 }
 
+// =====================================================================================================================
+// Runde 9 – Blitzfänger „Wetterharfe“: Feldsteinfuß, Dreibein aus Kantholz mit Eisenbändern, Eisenmast mit Kupfermanschetten
+// und Abspannseilen, Kupferfahne als Zickzack (Variantenfarbe), oben ein Korb aus fünf gebogenen Kupferzinken um die Glaskugel.
+// Gleiche Kennwerte wie das alte Modell: orbY = H − 0,75, Mastkopf H − 1,5, tips = Zinkenspitzen.
+// =====================================================================================================================
+function lightningRod(v: Variant): ModelGeo {
+  const H = TUNING.build.buildings.lightningRod.collider.height;
+  const orbY = H - 0.75, mastTop = H - 1.5, collarY = 3.2;
+  const lo = ART_RUNTIME.touch;
+  // Stufe 0: Fundamentring aus Feldsteinen, drei Fußsteine
+  const k0 = new Kit(271);
+  k0.add(lathe([[0, 0], [0.75, 0], [0.7, 0.22], [0, 0.22]], 10), 'stone', { uv: 'cyl', tint: '#ece2d4' });
+  for (let i = 0; i < 3; i++) {
+    const a = (i / 3) * Math.PI * 2 + 0.2;
+    fieldstone(k0, Math.cos(a) * 1.05, 0.14, Math.sin(a) * 1.05, 0.5, 0.3, 0.42, -a);
+  }
+  for (let i = 0; i < 6; i++) { const a = (i / 6) * Math.PI * 2 + 0.5; fieldstone(k0, Math.cos(a) * 0.62, 0.1, Math.sin(a) * 0.62, 0.3, 0.2, 0.26, -a, 'stone', '#fff6ea'); }
+  // Stufe 1: Dreibein (Kantholz) mit Eisenbändern, zwei Kränze aus Querlatten, Eisenmanschette
+  const k1 = new Kit(272);
+  for (let i = 0; i < 3; i++) {
+    const a = (i / 3) * Math.PI * 2 + 0.2;
+    const foot: V3 = [Math.cos(a) * 1.05, 0.28, Math.sin(a) * 1.05], top: V3 = [Math.cos(a) * 0.16, collarY, Math.sin(a) * 0.16];
+    beam(k1, foot, top, 0.15, 0.13, 'wood', { tint: T.mid });
+    for (const t of [0.25, 0.6]) {
+      const p: V3 = [foot[0] + (top[0] - foot[0]) * t, foot[1] + (top[1] - foot[1]) * t, foot[2] + (top[2] - foot[2]) * t];
+      k1.add(chamferBox(0.2, 0.06, 0.18, 0.01), 'iron', { pos: p, rot: [0, -a, 0] });
+    }
+  }
+  for (const y of [1.1, 2.2]) {
+    const r = 1.05 - 0.89 * ((y - 0.28) / (collarY - 0.28));
+    for (let i = 0; i < 3; i++) {
+      const a = (i / 3) * Math.PI * 2 + 0.2, b = ((i + 1) / 3) * Math.PI * 2 + 0.2;
+      beam(k1, [Math.cos(a) * r, y, Math.sin(a) * r], [Math.cos(b) * r, y + 0.1, Math.sin(b) * r], 0.07, 0.05, 'wood', { tint: i % 2 ? T.light : T.dark }, true);
+    }
+  }
+  k1.add(lathe([[0.16, collarY - 0.25], [0.26, collarY - 0.2], [0.26, collarY + 0.15], [0.16, collarY + 0.2]], 10), 'brass', { uv: 'cyl' });
+  k1.add(lathe([[0.13, 0], [0.1, collarY], [0.09, collarY + 0.01]], 7), 'iron', { uv: 'cyl' });
+  // Stufe 2: oberer Mast, Kupfermanschetten, Abspannseile, Zickzack-Fahne (Variantenfarbe – von fern als Blitz lesbar)
+  const k2 = new Kit(273);
+  k2.add(lathe([[0.1, collarY], [0.08, mastTop]], lo ? 6 : 8), 'iron', { uv: 'cyl' });
+  for (const y of [4.6, 6.0]) k2.add(band(0.09, 0.14, 0.04, 10), 'brass', { pos: [0, y, 0], uv: 'cyl' });
+  for (let i = 0; i < 3; i++) {
+    const a = (i / 3) * Math.PI * 2 + 0.2 + Math.PI / 3;
+    rodBetween(k2, [0, 5.2, 0], [Math.cos(a) * 1.15, 0.12, Math.sin(a) * 1.15], 0.014, 'rope', { occlude: false }, 3);
+  }
+  {
+    const zy = 5.0, pts: [number, number][] = [[0.1, zy + 1.1], [0.95, zy + 0.78], [0.45, zy + 0.45], [1.2, zy - 0.08]];
+    for (let i = 0; i < pts.length - 1; i++) {
+      const [ax, ay] = pts[i], [bx, by] = pts[i + 1], len = Math.hypot(bx - ax, by - ay);
+      k2.add(chamferBox(len + 0.1, 0.17, 0.05, 0.015), 'glow', glowOpts(v, { pos: [(ax + bx) / 2, (ay + by) / 2, 0], rot: [0, 0, Math.atan2(by - ay, bx - ax)] }));
+    }
+    k2.add(chamferBox(0.12, 1.2, 0.06, 0.02), 'brass', { pos: [0.12, zy + 0.55, 0] });
+  }
+  // Stufe 3: Mastkopf, Fassungsring (Variantenfarbe), fünf gebogene Kupferzinken (Kupfer = getöntes Messing)
+  const k3 = new Kit(274);
+  const tips: [number, number, number][] = [];
+  k3.add(lathe([[0.1, mastTop], [0.22, mastTop + 0.05], [0.2, mastTop + 0.25], [0.12, mastTop + 0.3]], 10), 'brass', { uv: 'cyl' });
+  k3.add(band(0.42, 0.05, 0.035, 14), 'glow', glowOpts(v, { pos: [0, orbY - 0.2, 0] }));
+  for (let i = 0; i < 5; i++) {
+    const a = (i / 5) * Math.PI * 2;
+    const P = (r: number, y: number) => new THREE.Vector3(Math.cos(a) * r, y, Math.sin(a) * r);
+    const p2: [number, number, number] = [Math.cos(a) * 0.36, orbY + 0.58, Math.sin(a) * 0.36];
+    k3.add(taperTube([P(0.12, mastTop + 0.22), P(0.45, orbY - 0.45), P(0.58, orbY - 0.05), P(0.5, orbY + 0.35), P(0.36, orbY + 0.58)], [0.05, 0.045, 0.04, 0.032, 0.02], lo ? 4 : 5), 'brass', { tint: T.copper, uv: 'cyl' });
+    k3.add(new THREE.OctahedronGeometry(0.06, 0), 'brass', { pos: p2, tint: '#fff2d0' });
+    tips.push(p2);
+  }
+  const orb = new THREE.IcosahedronGeometry(0.42, lo ? 1 : 2);
+  const ghost = modelGeo('lightningRod', v);
+  const g: ModelGeo = { stages: [st(atl(k0)), st(atl(k1)), st(atl(k2)), st(atl(k3))], orb, orbY, tips, ghost: ghost.ghost, ghostEdges: ghost.ghostEdges };
+  stats('blitzfänger', g);
+  return g;
+}
+
 function emptyGeo() {
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.Float32BufferAttribute([], 3));
@@ -491,7 +564,7 @@ export function artModelGeo(type: Exclude<BuildingType, 'turret'>, variant: Vari
   const key = `${type}:${variant}`;
   let m = cache.get(key);
   if (!m) {
-    m = type === 'windmill' ? windmill(variant) : type === 'generator' ? generator(variant) : type === 'vault' ? vault(variant) : type === 'hailTower' ? hailTower(variant) : pylon(variant);
+    m = type === 'windmill' ? windmill(variant) : type === 'generator' ? generator(variant) : type === 'vault' ? vault(variant) : type === 'hailTower' ? hailTower(variant) : type === 'lightningRod' ? lightningRod(variant) : pylon(variant);
     // Runde 5: Geister-Vorschau aus dem neuen Modell (Lage der Teile wie im BaseView), ohne Kantenlinien
     const gh = ghostGeo(type, m);
     m.ghost.dispose(); m.ghostEdges.dispose();
@@ -527,7 +600,7 @@ function ghostGeo(type: BuildingType, g: ModelGeo): THREE.BufferGeometry {
   } else if (type === 'generator') put(g.flywheel, 0, g.flywheelY!);
   else if (type === 'hailTower') { put(g.head!.matte, 0, g.headY!); put(g.head!.metal, 0, g.headY!); }
   else if (type === 'pylon') put(g.crystal, 0, g.crystalY!);
-  else { put(S[3].matte); put(S[3].metal); }
+  else { put(S[3].matte); put(S[3].metal); if (type === 'lightningRod') put(g.orb, 0, g.orbY!); }
   const out = new THREE.BufferGeometry();
   out.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
   out.setAttribute('normal', new THREE.Float32BufferAttribute(nrm, 3));
