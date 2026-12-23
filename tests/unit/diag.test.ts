@@ -40,6 +40,7 @@ describe('Diagnose: Format (OTLP/HTTP JSON, Kap. 3)', () => {
     expect(res['service.version']).toBe('1.0.0+abc1234');
     expect(res['truegames.run']).toBe(run);
     expect(res['browser.language']).toBe('de');
+    expect(res['truegames.core.version']).toBe('0.8.1');
     const sl = req.resourceLogs[0].scopeLogs[0];
     expect(sl.scope).toEqual({ name: 'truegames.diag', version: '1' });
     const [start, metric, warn] = sl.logRecords;

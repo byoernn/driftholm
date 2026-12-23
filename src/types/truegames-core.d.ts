@@ -1,6 +1,6 @@
 /**
  * Typen für die genutzten Teile von truegames-core (JavaScript ohne eigene Typen), Stand v0.8.1.
- * Quelle: github.com/byoernn/truegames-core – src/shared/diag.js (Export ./diag) und src/client/files.js (Export ./files).
+ * Quelle: github.com/byoernn/truegames-core – src/shared/diag.js (Export ./diag), src/client/files.js (Export ./files) und CORE_VERSION aus src/shared/engine.js (Export ./shared).
  */
 declare module 'truegames-core/diag' {
   export type DiagAttrValue = { stringValue: string } | { intValue: string } | { doubleValue: number } | { boolValue: boolean };
@@ -30,6 +30,10 @@ declare module 'truegames-core/diag' {
   export function normalize(payload: unknown, opts: { services: Set<string>; service?: string; now?: number }):
     | { ok: true; run: string; service: string; version: string; resource: Record<string, unknown>; records: { t: number; severity: string; event: string | null; body: string; attrs: Record<string, unknown> }[]; rejected: number }
     | { ok: false; error: string };
+}
+
+declare module 'truegames-core/shared' {
+  export const CORE_VERSION: string;
 }
 
 declare module 'truegames-core/files' {

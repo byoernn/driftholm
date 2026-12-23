@@ -7,6 +7,7 @@ import { DIAG_LIMITS, isRun, makeRecord, makeRequest, newRun, type ExportLogsSer
  * Kein Versand an einen Server (Entscheidung des Product Owners).
  */
 
+import { CORE_VERSION } from 'truegames-core/shared';
 import { DIAG_KEY } from './diagKey';
 
 /** Schlüssel in localStorage (Kap. 5.3; gleiches Format wie createDiag im Kern: { run, since, records, sent, app }) */
@@ -169,7 +170,9 @@ export class DiagCore {
   }
 
   resource(): Record<string, string> {
-    const r: Record<string, string> = { 'service.name': this.service, 'service.version': this.o.version, 'truegames.run': this.st?.run ?? '' };
+    const r: Record<string, string> = {
+      'service.name': this.service, 'service.version': this.o.version, 'truegames.run': this.st?.run ?? '', 'truegames.core.version': CORE_VERSION,
+    };
     if (this.o.lang) r['browser.language'] = this.o.lang.slice(0, 8);
     return r;
   }
