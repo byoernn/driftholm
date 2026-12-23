@@ -1,6 +1,7 @@
 import * as THREE from 'three/webgpu';
 import { TUNING, type CarrierPart } from '../config/tuning';
 import type { Carrier } from '../systems/carrier';
+import { artHooks } from '../art/hooks';
 import { cargoChuteGeo, carrierCoreGeo, carrierHatchGeo, carrierHullGeo, carrierPodGeo, carrierSailGeo, carrierSeamGeo } from './carrierModel';
 
 /**
@@ -74,9 +75,12 @@ export class CarrierView {
   constructor(scene: THREE.Scene) {
     // kaltes Schieferblech; leichtes Eigenlicht, damit der Rumpf auch von unten (Gegenlicht) lesbar bleibt
     const std = new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 0.6, metalness: 0.2, emissive: new THREE.Color('#2a3644'), emissiveIntensity: 1 });
-    this.hull = new THREE.Mesh(carrierHullGeo(), std);
+    // M8 Runde 9 (?art=neu): Teile aus dem Gegner-Bausatz (gleiche Drehpunkte, gleiche Zeichenaufrufe)
+    const art = artHooks.carrier?.();
+    const body = (art?.material as THREE.Material | undefined) ?? std;
+    this.hull = new THREE.Mesh(art?.hull ?? carrierHullGeo(), body);
     this.seamMat = new THREE.MeshBasicMaterial({ color: '#5ff0e0', toneMapped: false });
-    this.seams = new THREE.Mesh(carrierSeamGeo(), this.seamMat);
+    this.seams = new THREE.Mesh(art?.seams ?? carrierSeamGeo(), this.seamMat);
     this.hull.castShadow = true;
     const inst = (geo: THREE.BufferGeometry, mat: THREE.Material, n: number) => {
       const im = new THREE.InstancedMesh(geo, mat, n);
@@ -84,12 +88,12 @@ export class CarrierView {
       im.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
       return im;
     };
-    this.pods = inst(carrierPodGeo(), std, 2);
-    this.sails = inst(carrierSailGeo(), new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide, toneMapped: false }), 2);
-    this.flaps = inst(carrierHatchGeo(), std, 2);
+    this.pods = inst(art?.pod ?? carrierPodGeo(), body, 2);
+    this.sails = inst(art?.sail ?? carrierSailGeo(), new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide, toneMapped: false }), 2);
+    this.flaps = inst(art?.hatch ?? carrierHatchGeo(), body, 2);
     for (let i = 0; i < 2; i++) this.sails.setColorAt(i, this.cSail);
     this.coreMat = new THREE.MeshBasicMaterial({ color: '#9fe8ff', transparent: true, opacity: 0.85, toneMapped: false });
-    this.core = new THREE.Mesh(carrierCoreGeo(), this.coreMat);
+    this.core = new THREE.Mesh(art?.core ?? carrierCoreGeo(), this.coreMat);
     const C = TUNING.enemies.carrier.parts.core;
     this.core.position.set(C.fwd + 0.4, C.up, 0);
     this.body.add(this.hull, this.seams, this.pods, this.sails, this.flaps, this.core);

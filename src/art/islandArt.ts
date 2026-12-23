@@ -227,16 +227,17 @@ export function artIsland(data: IslandData, seed: number) {
       facets.push({ a0, w, R0: T.edge(a0) * (0.86 - rf() * 0.05) });
     }
   }
-  const facetClamp = (p: number[], u: number) => {
+  const facetClamp = (p: number[], u: number, onlyGap = false) => {
     if (!facets.length || u > 0.85) return;
     const a = Math.atan2(p[2], p[0]), rad = Math.hypot(p[0], p[2]);
     for (const f of facets) {
+      if (onlyGap && f.uMax === undefined) continue;
       const um = f.uMax ?? 0.5;
       if (u > um) continue;
       let da = a - f.a0; da = Math.atan2(Math.sin(da), Math.cos(da));
       if (Math.abs(da) > f.w) continue;
       const fade = smooth(f.w, f.w * 0.75, Math.abs(da)) * smooth(um, um * 0.6, u);
-      const target = Math.max(rad - Math.max(1.8, data.radius * 0.09), Math.min(rad, f.R0 / Math.cos(da)));
+      const target = Math.max(f.uMax !== undefined ? 0 : rad - Math.max(1.8, data.radius * 0.09), Math.min(rad, f.R0 / Math.cos(da)));
       const nr = mixn(rad, target, fade);
       p[0] *= nr / rad; p[2] *= nr / rad;
     }
@@ -321,7 +322,10 @@ export function artIsland(data: IslandData, seed: number) {
   for (const u of rowsC) for (let c = 0; c < CC; c++) {
     const a = (c / CC) * TAU;
     if (u === -1) { const e = T.edge(a); rv.push(Math.cos(a) * e, T.rimY(a), Math.sin(a) * e); continue; }
-    bodyAt(a, u, tmp); rv.push(tmp[0] * 0.95, tmp[1], tmp[2] * 0.95);
+    bodyAt(a, u, tmp); tmp[0] *= 0.95; tmp[2] *= 0.95;
+    // Runde 9: an der Abbruchwand der Heimat folgt der Gleiter-Collider der sichtbaren Wand (Rand und Wege bleiben)
+    facetClamp(tmp, u, true);
+    rv.push(tmp[0], tmp[1], tmp[2]);
   }
   for (let r = 0; r < rowsC.length - 1; r++) for (let c = 0; c < CC; c++) {
     const a = r * CC + c, b = r * CC + ((c + 1) % CC), c2 = a + CC, d = b + CC;
@@ -341,6 +345,18 @@ export function artIsland(data: IslandData, seed: number) {
   }
   data.rockVertices = new Float32Array(rv);
   data.rockIndices = new Uint32Array(ri);
+  // Runde 9: Prüfwert für die Abbruchwand – wie weit ragt der Gleiter-Collider unter dem Rand über die sichtbare Wandebene hinaus?
+  const gf = facets.find((f) => f.uMax !== undefined);
+  if (gf) {
+    let worst = -Infinity;
+    for (let i = 0; i < rv.length; i += 3) {
+      const a = Math.atan2(rv[i + 2], rv[i]);
+      let da = a - gf.a0; da = Math.atan2(Math.sin(da), Math.cos(da));
+      if (Math.abs(da) > gf.w * 0.7 || rv[i + 1] > T.rimY(a) - 1.2) continue;
+      worst = Math.max(worst, Math.hypot(rv[i], rv[i + 2]) - gf.R0 / Math.cos(da));
+    }
+    GAP_CHECK.angle = gf.a0; GAP_CHECK.planeR = gf.R0; GAP_CHECK.colliderExcess = worst;
+  }
 
   // ---------- Rinnsal: eine Quelle tritt an der höchsten Bruchkante der Heimatinsel aus und fällt frei ----------
   if (seed === 3) addStream(data, T, spec, bodyAt);
@@ -437,6 +453,9 @@ function fractureFar(top: THREE.BufferGeometry, under: THREE.BufferGeometry, see
   return { top: cut(top), under: cut(under, roots), tilt: [(r() - 0.5) * 0.2, (r() - 0.5) * 0.2] as [number, number] };
 }
 
+/** Runde 9: Abbruchwand der Heimat – Lage und Überstand des Gleiter-Colliders über die sichtbare Wand (m; ≤ 0 = innerhalb) */
+export const GAP_CHECK = { angle: 0, planeR: 0, colliderExcess: NaN };
+
 /** Runde 8: Richtung, in der der Heimat ein großes Stück fehlt (nicht zur Nachbarinsel hin); andere Inseln: null */
 function homeGapAngle(seed: number, facing: number[]): number | null {
   if (seed !== 3) return null;
@@ -511,7 +530,7 @@ function addDebris(data: IslandData, seed: number, facing: number[], rimY: (a: n
   const r = rng(seed + 919);
   const n = makeNoise2D(seed + 931);
   const sizeK = Math.min(1, Math.max(0.4, data.radius / 26));
-  type Chunk = { x: number; y: number; z: number; s: number; grass: boolean; hang?: { a: number; tilt: number } };
+  type Chunk = { x: number; y: number; z: number; s: number; grass: boolean; hang?: { a: number; tilt: number; kind?: number; yaw?: number } };
   const chunks: Chunk[] = [];
   const place = (a: number, out: number, y: number, s: number, grass: boolean, hang?: Chunk['hang']) => {
     const ed = data.edge(a), d = ed + out;
@@ -528,7 +547,12 @@ function addDebris(data: IslandData, seed: number, facing: number[], rimY: (a: n
     if (!away(a, 0.6) || (gap0 !== null && Math.abs(((a - gap0 + Math.PI * 3) % TAU) - Math.PI) < 0.7)) continue;
     const s = (1.3 + r() * 1.3) * Math.max(0.6, sizeK);
     const before = chunks.length;
-    place(a, s * 0.8 + 0.3 + r() * 0.4, rimY(a) - 0.15 - s * 0.12 - r() * 0.35, s, true, { a, tilt: 0.32 + r() * 0.24 });
+    // Runde 9: drei Arten, damit nicht alles wie ein Sims aussieht – 0 schräges Randstück, 1 steil abgekipptes Stück, das tiefer
+    // hängt (fast senkrecht, Gras zur Seite), 2 losgebrochener Klotz etwas weiter draußen, um die Hochachse verdreht
+    const kind = i % 3 === 0 ? 0 : r() < 0.5 ? 1 : 2, yaw = (r() - 0.5) * 0.9;
+    if (kind === 0) place(a, s * 0.8 + 0.3 + r() * 0.4, rimY(a) - 0.15 - s * 0.12 - r() * 0.35, s, r() < 0.85, { a, tilt: 0.32 + r() * 0.24, kind, yaw });
+    else if (kind === 1) place(a, s * 0.7 + 0.5 + r() * 0.4, rimY(a) - 0.6 - s * 0.45 - r() * 0.6, s * 0.85, r() < 0.6, { a, tilt: 0.85 + r() * 0.35, kind, yaw });
+    else place(a, s * 1.1 + 1.2 + r() * 1.5, rimY(a) - 0.8 - s * 0.6 - r() * 1.2, s * 0.75, r() < 0.5, { a: a + yaw, tilt: (r() - 0.3) * 0.5, kind, yaw });
     if (chunks.length > before) i++;
   }
   // Heimat: an einer Seite fehlt ein großes Stück – es schwebt abgesprengt vor der Bruchkante
@@ -569,7 +593,7 @@ function addDebris(data: IslandData, seed: number, facing: number[], rimY: (a: n
   const root = new THREE.Vector3();
   chunks.forEach((c, ci) => {
     let rot = r() * TAU;
-    const phase = r(), amp = c.hang ? 0.02 : 0.06 + 0.16 / (1 + c.s);
+    const phase = r(), amp = c.hang ? (c.hang.kind === 2 ? 0.08 : 0.02) : 0.06 + 0.16 / (1 + c.s);
     const H = c.s * (c.hang ? 1.1 + r() * 0.7 : 0.75 + r() * 0.8), off = r() * 40;
     // leichte Schräglage: jeder Brocken kippt anders (Kippachse um den Drehpunkt); Randschollen kippen nach außen ab
     const tiltA = c.hang ? c.hang.a : r() * TAU, tilt = c.hang ? -c.hang.tilt : (r() - 0.3) * 0.35;
@@ -577,7 +601,7 @@ function addDebris(data: IslandData, seed: number, facing: number[], rimY: (a: n
     const rad: number[] = [];
     // Umriss mit einer geraden Bruchseite (bei Randschollen zur Insel gedreht)
     const brk = Math.floor(r() * SIDES);
-    if (c.hang) rot = c.hang.a + Math.PI - ((brk + 0.5) / SIDES) * TAU;
+    if (c.hang) rot = c.hang.a + Math.PI - ((brk + 0.5) / SIDES) * TAU + (c.hang.yaw ?? 0) * (c.hang.kind === 2 ? 1 : 0.35);
     for (let k = 0; k < SIDES; k++) rad.push(k === brk || k === (brk + 1) % SIDES ? (c.hang ? 0.62 : 0.78) : 0.82 + r() * 0.35);
     const tipX = (r() - 0.5) * 0.5 * c.s, tipZ = (r() - 0.5) * 0.5 * c.s;
     const ringPt = (k: number, row: number, out: number[]) => {
@@ -587,9 +611,10 @@ function addDebris(data: IslandData, seed: number, facing: number[], rimY: (a: n
       const y = row === 0 ? 0 : row === 1 ? -0.16 * c.s : -H * Math.pow(u, 1.1);
       // lokal → gekippt (Drehung um die waagrechte Achse (−kz, kx))
       let lx = Math.cos(a) * rr + tipX * u * u, lz = Math.sin(a) * rr + tipZ * u * u;
-      if (c.hang && c.s < 4) {
-        // Randscholle: entlang des Rands gestreckt, quer schmal (abgerissenes Randstück statt runder Brocken)
-        const ca = Math.cos(c.hang.a), sa = Math.sin(c.hang.a), ra = (lx * ca + lz * sa) * 0.65, ta = (-lx * sa + lz * ca) * 1.5;
+      if (c.hang && c.s < 4 && c.hang.kind !== 2) {
+        // Randscholle: entlang des Rands gestreckt, quer schmal (abgerissenes Randstück statt runder Brocken); steile Stücke kürzer
+        const st = c.hang.kind === 1 ? 1.15 : 1.5;
+        const ca = Math.cos(c.hang.a), sa = Math.sin(c.hang.a), ra = (lx * ca + lz * sa) * 0.65, ta = (-lx * sa + lz * ca) * st;
         lx = ra * ca - ta * sa; lz = ra * sa + ta * ca;
       }
       const along = lx * kx + lz * kz;

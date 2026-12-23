@@ -13,6 +13,8 @@ import { overlap, type R } from './m6-helpers';
 
 const M5 = TUNING.missions.m5, CA = TUNING.enemies.carrier;
 const strip = <T extends object>(d: T) => { const { defaultBrowserType: _d, ...rest } = d as T & { defaultBrowserType?: string }; void _d; return rest; };
+/** M8 Runde 9: ART=neu prüft denselben Ablauf mit dem Sturmträger aus dem Gegner-Bausatz */
+const Q = ((globalThis as { process?: { env: Record<string, string | undefined> } }).process?.env.ART === 'neu') ? '?test&webgl&art=neu' : '?test&webgl';
 const env = (globalThis as { process?: { env: Record<string, string | undefined> } }).process?.env ?? {};
 
 /** Mission 4 gewonnen, Ankunft am Sturmauge H ⇒ Mission 5 beginnt (Ruhe 120 s) */
@@ -75,7 +77,7 @@ async function noOverlap(page: Page, sel: string, label: string) {
 
 /** T6 + TT2/TT4: ganzer Ablauf im Schnelldurchlauf */
 async function eyeOfStorm(page: Page, label: string, touch: boolean) {
-  const errors = await boot(page);
+  const errors = await boot(page, Q);
   await toEye(page);
   let s: S = await toCarrier(page);
   // A23: 4 Pool-Plätze (3 Teile im Pool + Reserve 1, Luke zu)
@@ -217,7 +219,7 @@ async function eyeOfStorm(page: Page, label: string, touch: boolean) {
 
 /** V18: Phase 3 mit Sturmträger + 20 Gegnern, Stufe 3 – perfRun (Tick ohne Zeichnen, danach Bilder mit Zeichnen) */
 async function perfPhase3(page: Page, label: string) {
-  const errors = await boot(page);
+  const errors = await boot(page, Q);
   await toEye(page);
   await toCarrier(page);
   await call(page, 'carrierPhase', 3);
@@ -244,7 +246,7 @@ test.describe('M7 Stufe 4 – Desktop 1280×720', () => {
 
   test('T7: Speicher – Sturmträger-Checkpoint und Kampagne überstehen Speichern/Laden', async ({ page }) => {
     test.setTimeout(300_000);
-    const errors = await boot(page);
+    const errors = await boot(page, Q);
     await toEye(page);
     let s: S = await toCarrier(page);
     await call(page, 'damageCarrier', 'podR', 1e6);
@@ -297,7 +299,7 @@ test.describe('M7 Stufe 4 – Desktop 1280×720', () => {
 
   test('T8: Klänge – Sturmträger-Dröhnen, Ruf, Luke, Segelwerk, Epilog; Bäckerei-Länge', async ({ page }) => {
     test.setTimeout(300_000);
-    const errors = await boot(page);
+    const errors = await boot(page, Q);
     await toEye(page);
     await toCarrier(page);
     const seen = new Set<string>();

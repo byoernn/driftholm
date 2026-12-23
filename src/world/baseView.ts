@@ -423,9 +423,10 @@ export class BaseView {
       b.turret = t;
       for (let k = 0; k < 4; k++) stages.push({ obj: t.group, pop: 0 });
     } else {
-      // Blitzfänger: neues Modell folgt in M8 – bis dahin altes Modell auch unter ?art=neu (sonst fehlen Kugel, Spitzen, Ladungszeichen)
-      const hook = type === 'lightningRod' ? undefined : artHooks.buildingGeo;
-      const g = (hook?.(type, variant) as ModelGeo | undefined) ?? modelGeo(type, variant);
+      // Blitzfänger: neues Modell nur, wenn es Kugel, Kugelhöhe und Zinken liefert (sonst fehlen Ladungszeichen und Funken)
+      let g = artHooks.buildingGeo?.(type, variant) as ModelGeo | undefined;
+      if (g && type === 'lightningRod' && !(g.orb && g.orbY !== undefined && g.tips?.length)) g = undefined;
+      g ??= modelGeo(type, variant);
       const has = (x: THREE.BufferGeometry | null): x is THREE.BufferGeometry => !!x && x.getAttribute('position').count > 0;
       const mk = (st: { matte: THREE.BufferGeometry | null; metal: THREE.BufferGeometry | null }) => {
         const grp = new THREE.Group();

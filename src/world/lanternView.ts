@@ -1,5 +1,6 @@
 import * as THREE from 'three/webgpu';
 import { TUNING } from '../config/tuning';
+import { artHooks } from '../art/hooks';
 
 /**
  * M7 7.2/7.5 – Sturmlaterne auf der Ankerinsel des Laternenfels (nur Bild): Turm aus Glaskammern in einem Holzgerüst, lantern.height m
@@ -27,12 +28,20 @@ export class LanternView {
     const wood = new THREE.MeshStandardMaterial({ color: '#6b4a2e', roughness: 0.85 });
     const dark = new THREE.MeshStandardMaterial({ color: '#3d2c1e', roughness: 0.9 });
     const copper = new THREE.MeshStandardMaterial({ color: '#4f8a7c', roughness: 0.5, metalness: 0.5 });
+    const bottom = 0.6, top = H - 0.9;
+    // M8 Runde 9 (?art=neu): Sockel, Gerüst, Kränze und Haube aus dem neuen Stil in einer Geometrie
+    const frame = artHooks.lanternFrame?.(H, n, bottom, top);
+    if (frame) {
+      const fm = new THREE.Mesh(frame.geometry, frame.material);
+      fm.castShadow = fm.receiveShadow = true;
+      fm.name = 'art:laterne';
+      this.group.add(fm);
+    }
     // Sockel: flacher Steinring mit Holzdeck
     const base = new THREE.Mesh(new THREE.CylinderGeometry(1.9, 2.3, 0.6, 6), new THREE.MeshStandardMaterial({ color: '#7d7a72', roughness: 0.95 }));
     base.position.y = 0.3;
-    this.group.add(base);
+    if (!frame) this.group.add(base);
     // sechs Pfosten und je Seite eine schräge Strebe (Holzgerüst)
-    const bottom = 0.6, top = H - 0.9;
     const post = new THREE.BoxGeometry(0.22, top - bottom + 0.3, 0.22);
     const braceLen = Math.hypot(1.35, (top - bottom) / 2);
     const brace = new THREE.BoxGeometry(0.12, braceLen, 0.12);
@@ -48,7 +57,7 @@ export class LanternView {
       this.v.set(bx - ax, y1 - y0, bz - az).normalize();
       s.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), this.v);
       s.scale.y = Math.hypot(bx - ax, y1 - y0, bz - az) / braceLen;
-      this.group.add(m, s);
+      if (!frame) this.group.add(m, s);
     }
     // Glaskammern: n Kammern übereinander, nach oben schmaler; zwischen den Kammern dunkle Holzringe
     const ch = (top - bottom) / n;
@@ -63,7 +72,8 @@ export class LanternView {
       core.position.y = y;
       const ring = new THREE.Mesh(new THREE.CylinderGeometry(r + 0.08, r + 0.08, 0.14, 6), dark);
       ring.position.y = bottom + ch * i + 0.02;
-      this.group.add(glass, core, ring);
+      this.group.add(glass, core);
+      if (!frame) this.group.add(ring);
       this.chambers.push({ glass, core, mat, coreMat, lit: false, flash: 0 });
     }
     // Kupferhaube mit Spitze
@@ -71,7 +81,7 @@ export class LanternView {
     roof.position.y = top + 0.55;
     const tip = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 0.8, 4), copper);
     tip.position.y = top + 1.4;
-    this.group.add(roof, tip);
+    if (!frame) this.group.add(roof, tip);
     // Lichtsäule nach dem Sieg (additiv, nebelfrei) und Hof um die Laterne
     this.beamMat = new THREE.MeshBasicMaterial({ color: '#cfeaff', transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, fog: false, toneMapped: false, side: THREE.DoubleSide });
     const beamGeo = new THREE.CylinderGeometry(0.9, 1.6, L().beamHeight, 10, 1, true);

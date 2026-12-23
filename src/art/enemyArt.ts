@@ -3,7 +3,8 @@ import { float, normalView, positionViewDirection, pow, uniform } from 'three/ts
 import { PartList } from '../world/buildingModels';
 import { Kit, chamferBox, lathe, taperTube, type MatKey, type PartOpts, type V3 } from './kit';
 import { atlasMaterial, toAtlas } from './atlas';
-import { ART_STATS, tris } from './config';
+import { ART_RUNTIME, ART_STATS, tris } from './config';
+import { TUNING } from '../config/tuning';
 
 /**
  * M8 Runde 5 – Gegner-Bausatz. Formensprache der Feindseite: kalt, fremd, mechanisch – Schieferblech mit Nietnähten, gewölbte
@@ -239,13 +240,22 @@ function bomberGlow() {
 }
 
 export interface FoeSet { body: THREE.BufferGeometry; glow: THREE.BufferGeometry }
-export function enemyArt() {
-  // M7 4.4 Sturm-Glanz: eigenes Material (der Atlas-Speicher teilt Materialien nach Parametern), Glanz als Uniform zum Randglanz addiert
+let stormMat: { material: THREE.MeshStandardNodeMaterial; storm: { value: THREE.Color } } | null = null;
+/** M7 4.4 Sturm-Glanz: eigenes Material (der Atlas-Speicher teilt Materialien nach Parametern), Glanz als Uniform zum Randglanz
+ * addiert. Runde 9: einmal gebaut (der Sturmträger nutzt das Material ohne Sturm-Glanz – auf der großen Fläche wäre er zu stark). */
+function foeStormMaterial() {
+  if (stormMat) return stormMat;
   const base = foeMaterial();
   const material = base.clone();
   const storm = uniform(new THREE.Color(0, 0, 0));
   const ndv = normalView.dot(positionViewDirection).abs();
   material.emissiveNode = (base.emissiveNode as ReturnType<typeof float>).add(storm.mul(pow(float(1).sub(ndv), 2).mul(1.4).add(0.6)));
+  stormMat = { material, storm };
+  return stormMat;
+}
+
+export function enemyArt() {
+  const { material, storm } = foeStormMaterial();
   return {
     swarmer: { body: swarmerBody(), glow: swarmerGlow() } as FoeSet,
     bomber: { body: bomberBody(), glow: bomberGlow() } as FoeSet,
@@ -257,4 +267,154 @@ export function enemyArt() {
     /** Instanzfarben: Schwärmer türkis über weißen Leuchtteilen; Bomber trägt die Akzente in den Vertexfarben */
     accent: { swarmer: FOE.turquoise, bomber: FOE.white, bomberDim: '#6c6a80' },
   };
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Runde 9 – Sturmträger „Kielwal“: langer, achtkantiger Schieferrumpf, Rückenreihe aus violetten Panzerschuppen mit Dornenkamm,
+// durchgehender Bauchkiel (vor und hinter der Luke), Heck mit Schubkragen und drei Sichelflossen. Vorn umgreifen drei
+// Fangzangen das Kernglas im Kielring. Zwei Segelwerke an gebogenen Auslegern: Spindelgondeln mit Ansaugring und Mast,
+// gespannte Sturmsegel als Häute. Keine Kanzel, keine Besatzung. Achsen wie carrierModel.ts (+X vorn, +Y oben, +Z rechts);
+// Teil-Lagen aus TUNING.enemies.carrier.parts. Gleiche Teile und Drehpunkte wie das alte Modell (austauschbar).
+// ---------------------------------------------------------------------------------------------------------------
+const CAR = { hull: '#7a8cbc', hullDark: '#56648e', light: '#a6b8dc', plate: '#8a6cd0', plateDark: '#664ea6' };
+
+function carrierHull(): THREE.BufferGeometry {
+  const P = TUNING.enemies.carrier.parts, lo = ART_RUNTIME.touch;
+  const k = new Kit(311);
+  const sides = lo ? 6 : 8, sq = 0.88;
+  // Rumpf von hinten (−16) bis zum Kielring (+11,5)
+  spindle(k, [[0, -16.5], [0.9, -16], [2.2, -12.5], [3.3, -7], [3.6, -1], [3.45, 5], [2.9, 9], [2.4, 11.6], [0, 11.7]], { sides, squash: sq, tint: CAR.hull });
+  for (const x of [-11, -6.5, -2, 2.5, 7]) rib(k, x, x < -9 ? 2.8 : x > 6 ? 3.25 : 3.55, { sides, squash: sq, w: 0.5, t: 0.14, tint: CAR.hullDark });
+  // Rückenreihe: überlappende Panzerschuppen, hinten groß; Dornenkamm
+  const nS = lo ? 4 : 5;
+  for (let i = 0; i < nS; i++) {
+    const x = 8 - i * (19 / (nS - 1)), w = 3.1 + i * 0.35;
+    scale(k, [x, 2.55 + Math.sin(i) * 0.1, 0], [w, 1.5, 2.7], { tilt: R(7), tint: i % 2 ? CAR.plateDark : CAR.plate, segs: lo ? 5 : 7 });
+    spike(k, [x - 0.4, 3.7, 0], [x - 2.0, 5.3 - i * 0.12, 0], 0.32, { sides: 3, tint: CAR.hullDark });
+  }
+  // Bauchkiel vor und hinter der Luke (Luke bleibt frei)
+  const h = P.hatch;
+  blade(k, [[h.fwd + 2.8, -2.6, 0], [h.fwd + 6, -3.6, 0], [h.fwd + 9.5, -3.1, 0], [12.2, -1.6, 0]], [0.5, 0.55, 0.4, 0.1], { flat: 0.35, tint: CAR.hullDark });
+  blade(k, [[h.fwd - 2.8, -2.6, 0], [h.fwd - 7, -3.9, 0], [-12, -3.2, 0], [-15.5, -1.4, 0]], [0.5, 0.6, 0.45, 0.1], { flat: 0.35, tint: CAR.hullDark });
+  // Lukenrahmen (Kasten um die Öffnung)
+  plate(k, [4.4, 0.5, 3.9], { pos: [h.fwd, h.up + 0.75, 0], tint: CAR.hullDark });
+  for (const s of [-1, 1]) plate(k, [4.4, 0.9, 0.3], { pos: [h.fwd, h.up + 0.4, s * 1.95], tint: CAR.light });
+  // Heck: Schubkragen und drei Sichelflossen
+  k.add(new THREE.TorusGeometry(1.5, 0.35, 4, lo ? 8 : 12), 'iron', { pos: [-15.6, 0, 0], rot: [0, Math.PI / 2, 0], tint: CAR.hullDark, uv: 'cyl', wear: 1 });
+  for (let i = 0; i < 3; i++) {
+    const a = R(90 + i * 120), cy = Math.sin(a), cz = Math.cos(a);
+    blade(k, [[-11, cy * 2.2, cz * 2.2], [-14, cy * 4.2, cz * 4.2], [-17.5, cy * 5.4, cz * 5.4], [-19.5, cy * 5.0, cz * 5.0]], [1.5, 1.3, 0.8, 0.05], { flat: 0.16, tint: CAR.light });
+  }
+  // Ausleger zu den Segelwerken: gebogene Streben (Rippen wie Knochen)
+  for (const s of [-1, 1]) {
+    const o = s < 0 ? P.podL : P.podR;
+    for (const [dx, y0] of [[1.6, 1.4], [-2.4, 0.9]] as [number, number][]) {
+      const path = [new THREE.Vector3(o.fwd + dx, y0, s * 2.9), new THREE.Vector3(o.fwd + dx * 0.7, o.up + 0.6, s * 4.4), new THREE.Vector3(o.fwd + dx * 0.4, o.up - 0.2, o.side - s * 1.2)];
+      k.add(taperTube(path, [0.42, 0.32, 0.26], lo ? 4 : 6), 'iron', { tint: CAR.light, uv: 'cyl', wear: 1 });
+    }
+  }
+  // Kielring um das Kernglas und drei Fangzangen
+  const c = P.core;
+  k.add(new THREE.TorusGeometry(2.7, 0.45, 4, lo ? 8 : 12), 'iron', { pos: [c.fwd - 1.0, c.up, 0], rot: [0, Math.PI / 2, 0], tint: CAR.hullDark, uv: 'cyl', wear: 1 });
+  for (let i = 0; i < 3; i++) {
+    const a = R(90 + i * 120), cy = Math.sin(a), cz = Math.cos(a);
+    blade(k, [[c.fwd - 1.6, cy * 2.6, cz * 2.6], [c.fwd + 1.2, cy * 3.3, cz * 3.3], [c.fwd + 3.6, cy * 2.4, cz * 2.4], [c.fwd + 4.8, cy * 0.9, cz * 0.9]], [0.7, 0.6, 0.35, 0.03], { flat: 0.45, tint: CAR.light });
+  }
+  return finishFoe(k, 'sturmträger:rumpf');
+}
+
+function carrierSeams(): THREE.BufferGeometry {
+  const g = new GlowParts(), lo = ART_RUNTIME.touch;
+  // Flankennähte, Rückennaht über dem Schuppenkamm, Ring um den Kiel
+  for (const s of [-1, 1]) {
+    g.seam([-12, 0.9, s * 3.0], [9, 0.9, s * 3.15], 0.16);
+    g.seam([-10, -1.7, s * 2.85], [8, -1.7, s * 2.95], 0.12);
+  }
+  g.seam([9.5, 4.0, 0], [-11, 4.1, 0], 0.15);
+  const c = TUNING.enemies.carrier.parts.core;
+  g.ring([c.fwd - 1.0, c.up, 0], 2.25, 0.12, FOE.white);
+  g.ring([-15.9, 0, 0], 1.05, 0.12, FOE.white);
+  if (!lo) for (const x of [-6.5, -2, 2.5]) for (const s of [-1, 1]) g.seam([x + 0.5, 0.4, s * 3.55], [x - 0.5, -0.8, s * 3.45], 0.1);
+  return g.finish('sturmträger:nähte');
+}
+
+function carrierPod(): THREE.BufferGeometry {
+  const k = new Kit(313), lo = ART_RUNTIME.touch;
+  spindle(k, [[0, -2.8], [0.9, -2.3], [1.45, -0.8], [1.4, 1.2], [1.0, 2.6], [0, 3.4]], { sides: lo ? 6 : 8, tint: CAR.hull });
+  rib(k, 0.2, 1.45, { sides: lo ? 6 : 8, w: 0.3, t: 0.1, tint: CAR.hullDark });
+  k.add(new THREE.TorusGeometry(1.75, 0.22, 4, lo ? 8 : 12), 'iron', { pos: [-1.9, 0, 0], rot: [0, Math.PI / 2, 0], tint: CAR.hullDark, uv: 'cyl', wear: 1 });
+  scale(k, [0.4, 1.2, 0], [2.4, 0.6, 1.3], { tilt: R(6), tint: CAR.plate, segs: 5 });
+  // Mast und Rah für die Segel, Fuß mit Dornen
+  k.add(taperTube([new THREE.Vector3(0, 1.0, 0), new THREE.Vector3(0.1, 3.2, 0), new THREE.Vector3(0, 5.4, 0)], [0.24, 0.17, 0.1], 5), 'iron', { tint: CAR.light, uv: 'cyl', wear: 1 });
+  blade(k, [[-3.1, 2.6, 0], [0, 2.5, 0], [3.1, 2.6, 0]], [0.08, 0.14, 0.08], { flat: 1, tint: CAR.light });
+  for (const s of [-1, 1]) spike(k, [-2.2, 0, s * 0.9], [-3.6, -0.3, s * 1.8], 0.16, { sides: 3, tint: CAR.hullDark });
+  return finishFoe(k, 'sturmträger:gondel');
+}
+
+/** Sturmsegel: zwei gespannte Häute (leicht gewölbt) zwischen Mast und Rah, Auge an der Mastspitze – reine Leuchtgeometrie */
+function carrierSail(): THREE.BufferGeometry {
+  const pos: number[] = [], col: number[] = [];
+  const quad = (pts: V3[], bulge: number) => {
+    // 3×2 Felder, Mitte nach außen gewölbt (Wind)
+    const N = 3, M = 2, P = (u: number, v: number): V3 => {
+      const a = pts[0], b = pts[1], c = pts[2], d = pts[3];
+      const x = (1 - v) * ((1 - u) * a[0] + u * b[0]) + v * ((1 - u) * d[0] + u * c[0]);
+      const y = (1 - v) * ((1 - u) * a[1] + u * b[1]) + v * ((1 - u) * d[1] + u * c[1]);
+      return [x, y, Math.sin(u * Math.PI) * Math.sin(v * Math.PI) * bulge];
+    };
+    for (let i = 0; i < N; i++) for (let j = 0; j < M; j++) {
+      const A = P(i / N, j / M), B = P((i + 1) / N, j / M), C = P((i + 1) / N, (j + 1) / M), D = P(i / N, (j + 1) / M);
+      for (const p of [A, B, C, A, C, D]) { pos.push(...p); col.push(1, 1, 1); }
+    }
+  };
+  // Haut zwischen Rah und Mast: oberer Rand als Bogen (gespannt), untere Haut mit gezackter Hinterkante
+  const skin = (base: [number, number], tip: [number, number], y0: number, y1: number, bulge: number, ragged: boolean) => {
+    const N = 6;
+    for (let i = 0; i < N; i++) {
+      const u0 = i / N, u1 = (i + 1) / N;
+      const x0 = base[0] + (base[1] - base[0]) * u0, x1 = base[0] + (base[1] - base[0]) * u1;
+      const t0 = tip[0] + (tip[1] - tip[0]) * u0, t1 = tip[0] + (tip[1] - tip[0]) * u1;
+      const h0 = y1 + Math.sin(u0 * Math.PI) * 0.7 - (ragged && i % 2 ? 0.35 : 0), h1 = y1 + Math.sin(u1 * Math.PI) * 0.7 - (ragged && i % 2 === 0 ? 0.35 : 0);
+      const z0 = Math.sin(u0 * Math.PI) * bulge, z1 = Math.sin(u1 * Math.PI) * bulge;
+      const A: V3 = [x0, y0, z0 * 0.4], B: V3 = [x1, y0, z1 * 0.4], C: V3 = [t1, h1, z1], D: V3 = [t0, h0, z0];
+      for (const p of [A, B, C, A, C, D]) { pos.push(...p); col.push(1, 1, 1); }
+    }
+  };
+  skin([-3.0, 3.1], [-2.2, 2.6], 2.6, 4.6, 0.6, false);
+  skin([-2.3, 2.1], [-2.8, 2.7], 0.95, 1.9, 0.4, true);
+  void quad;
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  g.computeVertexNormals();
+  const eye = new THREE.OctahedronGeometry(0.5, 0).toNonIndexed();
+  eye.translate(0, 5.7, 0);
+  const merged = new GlowParts();
+  merged.p.add(g, FOE.white, [0, 0, 0]);
+  merged.p.add(eye, FOE.white, [0, 0, 0]);
+  return merged.finish('sturmträger:segel');
+}
+
+/** Lukenklappe (Drehachse am Ursprung, zeigt nach +Z): Panzerplatte mit Rippen und türkiser Kante */
+function carrierHatch(): THREE.BufferGeometry {
+  const k = new Kit(317);
+  plate(k, [3.6, 0.24, 1.6], { pos: [0, 0, 0.8], tint: CAR.hullDark });
+  for (const x of [-1.1, 0, 1.1]) plate(k, [0.22, 0.16, 1.4], { pos: [x, -0.18, 0.8], tint: CAR.light });
+  k.add(chamferBox(3.4, 0.08, 0.14, 0.02), 'glow', { pos: [0, -0.16, 1.5], tint: FOE.turquoise, vary: 0, occlude: false });
+  return finishFoe(k, 'sturmträger:luke');
+}
+
+/** Kernglas: länglicher, facettierter Kristall (Achse +X) */
+function carrierCore(): THREE.BufferGeometry {
+  const g = lathe([[0, -2.0], [0.9, -1.2], [1.35, 0], [1.1, 1.3], [0, 2.4]], 6, 0.3);
+  g.rotateZ(-Math.PI / 2);
+  g.scale(1, 1.05, 0.9);
+  const n = g.toNonIndexed();
+  n.computeVertexNormals();
+  return n;
+}
+
+/** Runde 9 – Sturmträger im Bausatz: Geometrien je Teil (gleiche Drehpunkte wie carrierModel.ts) und das Feindmaterial */
+export function carrierArt() {
+  return { hull: carrierHull(), seams: carrierSeams(), pod: carrierPod(), sail: carrierSail(), hatch: carrierHatch(), core: carrierCore(), material: atlasMaterial({ rim: FOE.rim, rimPow: 3, rimK: 0.8, lift: 2.6, metal: 0.1 }) };
 }
