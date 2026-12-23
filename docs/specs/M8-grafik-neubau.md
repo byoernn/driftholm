@@ -968,3 +968,64 @@ Collage: `docs/qa/grafik-shots/iteration-collage-r13.jpg` (r12 | r13: Wolken nah
 - `artInfo().boot` bekommt die Marken `seite`, `texturen`, `eingeblendet` und `fern` sowie `bakeFullMs`.
 
 Collage: `docs/qa/grafik-shots/iteration-collage-r14.jpg` (r13 | r14: Totale und Spielsicht auf Desktop und Pixel 7, Figur).
+
+## 30. Runde 15: Inselgeometrie im Cache, Bäume wachsen ein, Glutriff im neuen Stil
+
+**Startzeit.**
+- *Heimat- und Ankerinseln im Geometrie-Cache* (`islandArt`, `geoCache.bundleGet/bundlePut`). Zwischengespeichert werden nur Daten ohne Seiteneffekte:
+  - Oberseite, Unterseite und Trümmer
+  - Randlinie, Höhenfeld, Formen
+  - Collider- und Felsblock-Arrays
+  - Ausweichkreise der Findlinge
+  - Unterseiten-Drehung und Lückenprüfung
+
+  Der Schlüssel enthält Seed, Radius, Glut, Touch, Auflösung, den ganzen `terrainSpec` und Prüfsummen der alten Collider-/Fels-Arrays. Ändert sich ein Generatorwert, wird neu gebaut.
+- *Bestimmtheit geprüft:* Zwischen Neubau und Cache-Treffer sind Höhenfeld, Rand, Collider, Felsen, Geometrie, Drehung und Lückenprüfung bitgleich (6 Läufe).
+- *Alter Inselbau übersprungen:* Mit neuem Stil baut `island.ts` die alte Inselgeometrie nicht mehr. Die Collider kommen unverändert aus den Arrays.
+- *Bewuchs-Grundformen im Cache:* Stämme, Kronen und Grasbüschel.
+- *Bäume wachsen nach dem ersten Bild ein* (`reveal.ts`, `REVEAL_ART.treeGrow/treeStagger`): erst der Stamm, dann die Krone, gestaffelt über 0,5 s. Blätter und Rinde fehlen so im ersten Bild. Collider und Gruppenmaßstab bleiben unberührt.
+- *Messung:* Pixel 7, je 3 Läufe, Median, in ms. r14 (main 69c013c) und r15 wurden in derselben Sitzung gemessen, mit 5,5 s Wartezeit vor dem warmen Neuladen, damit der Geometrie-Cache geschrieben wird. Die Maschine war stark ausgelastet (Last 6–8 auf 4 Kernen), die Streuung liegt bei ±30 %.
+
+| Stand | CPU | Start | Einfach spielbereit | Neu spielbereit | Neu/Einfach | Neu Weltbau |
+|---|---|---|---|---|---|---|
+| r14 | 1× | warm | 4010 | 8204 | 2,0× | 1936 |
+| r15 | 1× | warm | 4455 | 8399 | 1,9× | 2008 |
+| r14 | 1× | kalt | 4042 | 9228 | 2,3× | 2547 |
+| r15 | 1× | kalt | 3847 | 10680 | 2,8× | 3122 |
+| r14 | 4× | warm | 10590 | 19455 | 1,8× | 6709 |
+| r15 | 4× | warm | 8479 | 11081 | **1,3×** | **3954** |
+| r14 | 4× | kalt | 8386 | 16219 | 1,9× | 6963 |
+| r15 | 4× | kalt | 7908 | 15536 | 2,0× | 7670 |
+
+  - Warm bei 4× (Handy-Fall) ist das Ziel ≤ 1,5× erreicht, der Weltbau sinkt um 41 %.
+  - Bei 1× ist der Unterschied in diesem Lauf von der Last verdeckt. Ohne Last ergab das Profil (Messwerkzeug, 1× warm): Heimatinsel 270 → 55–85 ms, Ankerinseln 460 → 310–380 ms, Weltbau 1,38 → 0,76–0,84 s, erstes Bild 2,9 → 2,0–2,3 s.
+  - Der kalte Start ändert sich nicht, weil dort kein Cache besteht.
+
+**Glutriff (nur `?art=neu`, keine Spielwerte oder Collider geändert außer der Funkenfarbe in `tuning.ts`).**
+- *Basaltnadeln* (`src/art/basaltArt.ts`, über `artHooks.ember.needle`):
+  - **Vorher:** schwarze Prismen mit Höhenlinien-Adern.
+  - **Jetzt:** Säulenbündel aus Basalt.
+    - Unregelmäßige Sechskant-Hauptsäule mit Querfugen alle 1,2–2,6 m.
+    - 4–7 Nebensäulen mit schräg gebrochenen Köpfen, dazu umgestürzte Trommeln am Fuß.
+  - Die begehbare Kuppe ist flach und liegt genau auf der Spielhöhe, Collider und Höhen sind unverändert.
+  - Glut glimmt nur in den unteren Fugen.
+  - Neue Textur `basalt`: Kornstruktur, Plattung, Schrumpfrisse als Netz mit unregelmäßigen Kanten, Poren.
+- *Glutfels-Inseln:*
+  - Eigene Gesteinsbänder (graues Basalt, rostrote Lagen, helle Tuffbänder) statt der Heimatpalette.
+  - Asche statt Moos.
+  - Glut in Rissen und Klüften der Unterseite (Vertex-Attribut `glow`).
+  - Oberseite aus neuer Textur `ash` (Aschedecke mit Rippen, unregelmäßige Schlackeflecken) und Basalt an Steilhängen.
+  - Die alten „Kieselpunkte“ und Höhenlinien-Adern sind entfernt.
+- *Steigschlot schwarz – Ursache gefunden:*
+  - Was passierte: Der Atlas kopiert die Zellen der Einzeltexturen beim ersten Aufruf. Backten die Texturen da noch im Worker (Platzhalter seit r14), blieb die Zelle schwarz.
+  - Das traf jedes Atlas-Objekt, das vor dem Eintreffen der Texturen gebaut wurde – hier zuerst sichtbar am Steigschlot.
+  - Behoben: Neuer Haken `onTexLand` in `textures.ts`. Der Atlas trägt die Zelle beim Eintreffen nach (Vorschau und volle Auflösung).
+- *Funken beim Stoß:* wärmer getönt (`ember.view.flake.core` [1, 0.56, 0.2], `coreGain` 0.15). Vorher wurden sie fast weiß.
+- *Segler:* aschgrauer Körper mit warmem Randlicht. Vorher war er hell-türkis. Er hat ein eigenes Atlas-Material, Shader und Pipeline sind dieselben.
+
+**Offen:**
+- Die Nadeln wirken im Abendlicht noch etwas braun.
+- Das Rissnetz ist aus der Nähe leicht regelmäßig.
+- Den kalten Start messen, sobald die Maschine ohne Fremdlast ist.
+
+Collage: `docs/qa/grafik-shots/iteration-collage-r15.jpg` (r14 | r15: Heimat-Totale, Glutriff-Totale an L, Basaltnadeln nah).

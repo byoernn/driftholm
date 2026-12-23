@@ -1,7 +1,7 @@
 import * as THREE from 'three/webgpu';
 import { attribute, dFdx, dFdy, float, floor, fract, mix, normalMap, normalView, normalWorld, positionViewDirection, positionWorld, pow, sin, smoothstep, step, texture, uniform, uv, vec2, vec3, vertexColor } from 'three/tsl';
 import { ART } from './config';
-import { tex, type TexKey } from './textures';
+import { onTexLand, tex, type TexKey } from './textures';
 import type { MatKey } from './kit';
 
 /**
@@ -19,41 +19,43 @@ const COLS = 4, ROWS = 2, INSET = 0.02;
 let atlas: { map: THREE.DataTexture; normal: THREE.DataTexture; orm: THREE.DataTexture } | null = null;
 
 /** Zellen in eine Textur packen (große Texturen werden auf Zellgröße verkleinert) */
+function copyCell(out: { map: Uint8Array; normal: Uint8Array; orm: Uint8Array }, s: number, W: number, k: TexKey, ci: number) {
+  const t = tex(k);
+  const f = t.size / s;
+  const ox = (ci % COLS) * s, oy = Math.floor(ci / COLS) * s;
+  for (const ch of ['map', 'normal', 'orm'] as const) {
+    const src = t[ch].image.data as Uint8Array, dst = out[ch];
+    // Runde 11 (Startzeit): gleiche Größe → zeilenweise kopieren; halbe Größe → 2×2-Mittel ohne innere Schleifen
+    if (f === 1) {
+      for (let y = 0; y < s; y++) dst.set(src.subarray(y * s * 4, (y + 1) * s * 4), ((oy + y) * W + ox) * 4);
+    } else if (f === 2) {
+      const sw = t.size * 4;
+      for (let y = 0; y < s; y++) {
+        let d = ((oy + y) * W + ox) * 4, a = y * 2 * sw;
+        for (let x = 0; x < s; x++, d += 4, a += 8) {
+          const b = a + sw;
+          dst[d] = (src[a] + src[a + 4] + src[b] + src[b + 4] + 2) >> 2;
+          dst[d + 1] = (src[a + 1] + src[a + 5] + src[b + 1] + src[b + 5] + 2) >> 2;
+          dst[d + 2] = (src[a + 2] + src[a + 6] + src[b + 2] + src[b + 6] + 2) >> 2;
+          dst[d + 3] = (src[a + 3] + src[a + 7] + src[b + 3] + src[b + 7] + 2) >> 2;
+        }
+      }
+    } else for (let y = 0; y < s; y++) for (let x = 0; x < s; x++) {
+      const d = ((oy + y) * W + ox + x) * 4;
+      for (let c = 0; c < 4; c++) {
+        let acc = 0;
+        for (let j = 0; j < f; j++) for (let i = 0; i < f; i++) acc += src[((y * f + j) * t.size + x * f + i) * 4 + c];
+        dst[d + c] = acc / (f * f);
+      }
+    }
+  }
+}
+
 function buildAtlas() {
   const s = Math.min(...CELLS.map((k) => tex(k).size));
   const W = s * COLS, H = s * ROWS;
   const out = { map: new Uint8Array(W * H * 4), normal: new Uint8Array(W * H * 4), orm: new Uint8Array(W * H * 4) };
-  CELLS.forEach((k, ci) => {
-    const t = tex(k);
-    const f = t.size / s;
-    const ox = (ci % COLS) * s, oy = Math.floor(ci / COLS) * s;
-    for (const ch of ['map', 'normal', 'orm'] as const) {
-      const src = t[ch].image.data as Uint8Array, dst = out[ch];
-      // Runde 11 (Startzeit): gleiche Größe → zeilenweise kopieren; halbe Größe → 2×2-Mittel ohne innere Schleifen
-      if (f === 1) {
-        for (let y = 0; y < s; y++) dst.set(src.subarray(y * s * 4, (y + 1) * s * 4), ((oy + y) * W + ox) * 4);
-      } else if (f === 2) {
-        const sw = t.size * 4;
-        for (let y = 0; y < s; y++) {
-          let d = ((oy + y) * W + ox) * 4, a = y * 2 * sw;
-          for (let x = 0; x < s; x++, d += 4, a += 8) {
-            const b = a + sw;
-            dst[d] = (src[a] + src[a + 4] + src[b] + src[b + 4] + 2) >> 2;
-            dst[d + 1] = (src[a + 1] + src[a + 5] + src[b + 1] + src[b + 5] + 2) >> 2;
-            dst[d + 2] = (src[a + 2] + src[a + 6] + src[b + 2] + src[b + 6] + 2) >> 2;
-            dst[d + 3] = (src[a + 3] + src[a + 7] + src[b + 3] + src[b + 7] + 2) >> 2;
-          }
-        }
-      } else for (let y = 0; y < s; y++) for (let x = 0; x < s; x++) {
-        const d = ((oy + y) * W + ox + x) * 4;
-        for (let c = 0; c < 4; c++) {
-          let acc = 0;
-          for (let j = 0; j < f; j++) for (let i = 0; i < f; i++) acc += src[((y * f + j) * t.size + x * f + i) * 4 + c];
-          dst[d + c] = acc / (f * f);
-        }
-      }
-    }
-  });
+  CELLS.forEach((k, ci) => copyCell(out, s, W, k, ci));
   const mk = (data: Uint8Array, srgb: boolean) => {
     const t = new THREE.DataTexture(data, W, H, THREE.RGBAFormat, THREE.UnsignedByteType);
     t.wrapS = t.wrapT = THREE.ClampToEdgeWrapping;
@@ -64,7 +66,16 @@ function buildAtlas() {
     t.needsUpdate = true;
     return t;
   };
-  return { map: mk(out.map, true), normal: mk(out.normal, false), orm: mk(out.orm, false) };
+  const res = { map: mk(out.map, true), normal: mk(out.normal, false), orm: mk(out.orm, false) };
+  // Runde 15: Texturen, die beim Bau noch im Worker backten (Platzhalter = schwarz), nachtragen, sobald sie eintreffen –
+  // sonst blieb die Zelle schwarz (Befund: Steigschlot schwarz beim allerersten Start)
+  onTexLand((k) => {
+    const ci = CELLS.indexOf(k);
+    if (ci < 0) return;
+    copyCell(out, s, W, k, ci);
+    res.map.needsUpdate = res.normal.needsUpdate = res.orm.needsUpdate = true;
+  });
+  return res;
 }
 
 const mats = new Map<string, THREE.MeshStandardNodeMaterial>();

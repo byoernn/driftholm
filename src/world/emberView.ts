@@ -14,6 +14,8 @@ const V = () => TUNING.ember.view;
 
 /** Basaltnadel: Stapel sechskantiger Säulenstücke (versetzt, leicht verjüngt), Fuß bei y = 0, begehbare Spitze bei y = height */
 export function needleGeometry(height: number): THREE.BufferGeometry {
+  const art = artHooks.ember?.().needle;
+  if (art) return art(height) as THREE.BufferGeometry;
   const parts: THREE.BufferGeometry[] = [];
   const n = Math.max(3, Math.round(height / 6));
   const rb = V().needleBase, rt = V().needleTop;

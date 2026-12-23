@@ -7,7 +7,8 @@ import { restartCloudFade } from './cloudArt';
  * damit nicht im ersten Bild übersetzt (das erste Bild steht früher), und sie erscheinen ohne Aufploppen:
  * - Wolken: blenden über die Deckkraft ein,
  * - Grasbüschel: wachsen je Büschel aus dem Boden (Instanzmatrizen, gestaffelt),
- * - schwebende Trümmer: steigen kurz aus der Tiefe auf.
+ * - schwebende Trümmer: steigen kurz aus der Tiefe auf,
+ * - Bäume (Runde 15): wachsen gestaffelt aus dem Boden (Stamm und Krone skaliert; Baumgruppe und Collider bleiben unverändert).
  * Gruppen werden über `visible` verborgen; nichts davon hat Collider oder Spiellogik.
  */
 interface Group { name: string; show: () => void; tick?: (t: number, end: boolean) => boolean }
@@ -16,11 +17,16 @@ const LIN = [0, 1, 2, 4, 5, 6, 8, 9, 10];
 
 export function createReveal(scene: THREE.Scene) {
   const clouds: THREE.Object3D[] = [], tufts: THREE.InstancedMesh[] = [], debris: THREE.Object3D[] = [];
+  const trees: { trunk: THREE.Object3D; crown: THREE.Object3D; cy: number; delay: number }[] = [];
   scene.traverse((o) => {
     const mat = (o as THREE.Mesh).material as THREE.Material | undefined;
     if (mat && !Array.isArray(mat) && mat.name === 'art:cloud') clouds.push(o);
     else if (o.name === 'art:tufts' && (o as THREE.InstancedMesh).isInstancedMesh) tufts.push(o as THREE.InstancedMesh);
     else if (o.name === 'art:debris') debris.push(o);
+    else if (o.name === 'art:crown' && o.parent) {
+      const trunk = o.parent.children.find((c) => c.name === 'art:trunk');
+      if (trunk) trees.push({ trunk, crown: o, cy: o.position.y, delay: 0 });
+    }
   });
   const R = REVEAL_ART;
   const groups: Group[] = [];
@@ -70,6 +76,34 @@ export function createReveal(scene: THREE.Scene) {
       },
     });
     debris.forEach((o, i) => { o.position.y = y0[i] - R.debrisDrop; });
+  }
+  if (trees.length) {
+    // Reihenfolge nach Lage gestreut (keine Welle über die Insel), Stamm zuerst, Krone folgt
+    trees.forEach((tr, i) => { tr.delay = ((i * 0.618034) % 1) * R.treeStagger; });
+    const grow = (tr: (typeof trees)[number], q: number) => {
+      const ft = Math.max(1e-3, 1 - Math.pow(1 - Math.min(1, q * 1.4), 3));
+      const fc = Math.max(1e-3, 1 - Math.pow(1 - Math.max(0, Math.min(1, q * 1.4 - 0.4)), 3));
+      tr.trunk.scale.setScalar(ft);
+      tr.crown.scale.setScalar(fc);
+      tr.crown.position.y = tr.cy * ft;
+    };
+    let t0 = -1;
+    groups.push({
+      name: 'bäume',
+      show: () => { for (const tr of trees) { tr.trunk.visible = true; tr.crown.visible = true; } },
+      tick: (t, end) => {
+        if (t0 < 0) t0 = t;
+        const age = end ? 1e9 : t - t0;
+        let done = true;
+        for (const tr of trees) {
+          const q = Math.min(1, Math.max(0, (age - tr.delay) / R.treeGrow));
+          if (q < 1) done = false;
+          grow(tr, q);
+        }
+        return done;
+      },
+    });
+    for (const tr of trees) { grow(tr, 0); tr.trunk.visible = false; tr.crown.visible = false; }
   }
   for (const o of [...clouds, ...tufts, ...debris]) o.visible = false;
 

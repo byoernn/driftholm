@@ -130,14 +130,19 @@ export function createIsland(seed: number, radius: number, opts: { plateau?: num
     prev = start;
   }
 
-  const geo = new THREE.BufferGeometry();
-  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-  geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
-  geo.setIndex(idx);
-  const nonIndexed = geo.toNonIndexed();
-  nonIndexed.computeVertexNormals();
-  const mat = new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 0.95 });
-  const mesh = new THREE.Mesh(nonIndexed, mat);
+  // M8 Runde 15: mit dem neuen Stil ersetzt artHooks.island Netz und Material – die alte Darstellung wird dann nicht gebaut
+  let mesh: THREE.Mesh;
+  if (artHooks.island) mesh = new THREE.Mesh(new THREE.BufferGeometry());
+  else {
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+    geo.setIndex(idx);
+    const nonIndexed = geo.toNonIndexed();
+    nonIndexed.computeVertexNormals();
+    const mat = new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 0.95 });
+    mesh = new THREE.Mesh(nonIndexed, mat);
+  }
   mesh.castShadow = true; mesh.receiveShadow = true;
 
   const group = new THREE.Group();

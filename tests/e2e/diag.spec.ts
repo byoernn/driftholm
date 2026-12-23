@@ -264,7 +264,7 @@ test.describe('Diagnose: Versand an /api/v1/diag', () => {
 
 test.describe('Diagnose (Touch 844 × 390)', () => {
   test.use({ viewport: { width: 844, height: 390 }, hasTouch: true, isMobile: true, deviceScaleFactor: 1 });
-  test('D7: Band im Touch-Modus oben rechts, im Bild, Knöpfe ≥ 40 px', async ({ page }) => {
+  test('D7: Band im Touch-Modus: Pause oben rechts mit Knöpfen ≥ 40 px, im Spiel kleine Marke unten links ohne Knöpfe', async ({ page }) => {
     test.setTimeout(90_000);
     await mockDiagApi(page);
     const errors = await boot(page);
@@ -273,9 +273,8 @@ test.describe('Diagnose (Touch 844 × 390)', () => {
     await page.tap(`${diagRow} .st-choice`);
     await page.waitForFunction(() => (window as any).__driftholm.diag().active, null, { timeout: 10_000 });
     await call(page, 'settingsClose');
-    await page.tap('#start-go');
-    await page.evaluate(() => (window as any).__driftholm.advance(2, 1 / 60));
     await expect(page.locator('body')).toHaveClass(/touch-mode/);
+    // Pausebildschirm: volles Band oben rechts
     const b = (await page.locator('#diag-band').boundingBox())!;
     expect(b.y).toBeGreaterThanOrEqual(0);
     expect(b.x + b.width).toBeLessThanOrEqual(844);
@@ -283,6 +282,18 @@ test.describe('Diagnose (Touch 844 × 390)', () => {
     for (const btn of await page.locator('#diag-band button').all()) expect((await btn.boundingBox())!.height).toBeGreaterThanOrEqual(40);
     mkdirSync(SHOT_DIR, { recursive: true });
     await page.screenshot({ path: `${SHOT_DIR}/diag-band-touch-844x390.png` });
+    // Spiel läuft: Marke „Diagnose“ unten links, tippdurchlässig (Playtest: Band oben rechts deckte ✕/„Benutzen“ ab)
+    await page.tap('#start-go');
+    await page.evaluate(() => (window as any).__driftholm.advance(2, 1 / 60));
+    await expect(page.locator('#diag-band button').first()).toBeHidden();
+    await expect(page.locator('#diag-band .db-mini')).toHaveText('Diagnose');
+    const m = (await page.locator('#diag-band').boundingBox())!;
+    expect(m.x).toBeLessThan(20);
+    expect(m.y + m.height).toBeLessThanOrEqual(390);
+    expect(m.y + m.height).toBeGreaterThan(390 - 10);
+    expect(m.height).toBeLessThanOrEqual(20);
+    expect(await page.locator('#diag-band').evaluate((e) => getComputedStyle(e).pointerEvents)).toBe('none');
+    await page.screenshot({ path: `${SHOT_DIR}/diag-band-touch-844x390-spiel.png` });
     expect(errors).toEqual([]);
   });
 });

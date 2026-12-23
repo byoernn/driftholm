@@ -1368,8 +1368,9 @@ export const TUNING = {
        */
       flake: {
         size: 0.34, minPx: 1.6, maxPx: 7, maxPxTouch: 6, near: [6, 18] as readonly number[], cool: 0.8, ashShare: 0.25,
-        core: [1.0, 0.74, 0.38] as [number, number, number], ember: [0.95, 0.34, 0.08] as [number, number, number], ash: [0.16, 0.13, 0.12] as [number, number, number],
-        coreGain: 0.35, ashBelow: 0.12, glowAbove: 0.45, ashAlpha: 0.55,
+        // Grafik-Runde 15: Kern wärmer (vorher [1, 0.74, 0.38] × 1,35 – lief im Bild fast weiß aus)
+        core: [1.0, 0.56, 0.2] as [number, number, number], ember: [0.95, 0.34, 0.08] as [number, number, number], ash: [0.16, 0.13, 0.12] as [number, number, number],
+        coreGain: 0.15, ashBelow: 0.12, glowAbove: 0.45, ashAlpha: 0.55,
       },
       cloudTint: '#ffb48a', cloudTintMix: 0.45, cloudClear: [1.1, 1.9] as readonly number[], /** R5: Lichtungen alle clearRefresh s (Spielzeit) nachführen */ clearRefresh: 2,
       /**

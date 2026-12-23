@@ -45,8 +45,11 @@ Zuwachs Hauptpaket: +1,5 kB gzip (Texte, Schalter, Nachladen; mit Versand +0,1 k
   „Diagnose“; die Zeile sagt „Über die Adresse angefragt – zum Einschalten auf ‚An‘ stellen“. Bestätigen = Schalter umlegen
   (Enter/A/Tippen). Läuft schon ein Lauf, fragt es nicht.
 - **Band** „Diagnose aktiv · <Lauf-ID>“ mit „Datei speichern“ und „Beenden“. Lage: oben links (Desktop; dort ist das HUD frei),
-  im Touch-Modus oben rechts (links liegen Pause und Zeitknöpfe; das Band deckt dann die Trefferzahl ab). Knöpfe ≥ 40 px.
-  Rückmeldung nach dem Speichern 3 s im Band.
+  im Touch-Modus auf dem Pausebildschirm oben rechts. Knöpfe ≥ 40 px. Rückmeldung nach dem Speichern 3 s im Band.
+  Das Band liegt unter allen Dialogen (Himmelskarte, Einstellungen, Layout-Vorschau) und verdeckt nie deren Knöpfe.
+  **Touch, Spiel läuft:** nur eine kleine Marke „Diagnose“ unten links, ohne Knöpfe und tippdurchlässig (`pointer-events: none`),
+  in der Bauansicht ausgeblendet (dort liegt der Gürtel). Playtest: das Band oben rechts deckte ✕ des Herzstein-/Gebäudemenüs,
+  „Benutzen“ und ⚙ ab. Speichern/Beenden im Spiel über die Pause (Band) oder Einstellungen › Info.
 - **Auto-Aus nach 24 h** (beim Laden, bei jedem Eintrag, alle 10 s und per Zeitgeber). **Beenden** löscht die Einträge.
 - Ein Lauf übersteht Neuladen (gleiche Lauf-ID, Eintrag `diag.resume`).
 
@@ -183,7 +186,7 @@ Der Inhaltshinweis im Info-Reiter („keine Datenübertragung“) nennt die frei
 - CI: `npm run typecheck` prüft auch `worker/`; zusätzlich `npm run build` und `npx wrangler deploy --dry-run` (Bündel, Bindings).
 - E2E `tests/e2e/diag.spec.ts` (immer `?webgl`): D1 Schalter an, D2 Beenden löscht, D3 Datei = gültiges JSON mit erwarteten
   Einträgen und Schwärzung, D4 `?diag=1` fragt nach, Bestätigen per Taste, D5 App-Weg mit gemocktem `window.TrueGames` (v1 und v2),
-  D6 aus = Diagnose-Paket nicht angefragt und keine Anfrage an `/api/v1/diag`, D7 Band im Touch-Modus, D8 Versand (per
+  D6 aus = Diagnose-Paket nicht angefragt und keine Anfrage an `/api/v1/diag`, D7 Band im Touch-Modus (Pause: Band, Spiel: Marke; `tests/e2e/playtest-touch.spec.ts`: verdeckt keine Bedienelemente), D8 Versand (per
   `page.route` beantwortet, da `vite preview` keinen Worker hat): Format, ≤ 64 KB/200, jeder Eintrag einmal, Takt, Verlassen,
   Beenden; D9 `404 diag_disabled` → Versand aus, Datei geht weiter.
 

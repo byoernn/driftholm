@@ -132,6 +132,8 @@ async function boot() {
   const touchDevice = isTouchDevice();
   renderer.setPixelRatio(Math.min(devicePixelRatio, touchDevice ? TUNING.render.maxPixelRatioTouch : TUNING.render.maxPixelRatio));
   renderer.setSize(innerWidth, innerHeight);
+  /** zuletzt angewandte Fenstergröße (CSS-px), syncViewport */
+  let sizedW = innerWidth, sizedH = innerHeight;
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFShadowMap;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -698,8 +700,17 @@ async function boot() {
   };
   pauseItems[1].addEventListener('click', (e) => { e.stopPropagation(); sfx.start(); openSettings(); });
   pauseItems[1].addEventListener('pointerdown', (e) => e.stopPropagation());
-  overlay.addEventListener('click', () => {
-    if (!paused || mouseStartPending) return;
+  /**
+   * Playtest (Touch): der Tipp auf ❚❚ öffnete die Pause schon beim pointerdown; der Klick desselben Tipps landete danach auf der
+   * Pause-Tafel darüber und setzte das Spiel sofort fort (mehrfach tippen nötig). Fortsetzen per Klick daher nur, wenn der Tipp
+   * auch auf der Tafel begann (Tastatur-Klick ohne Zeiger, detail 0, bleibt erlaubt).
+   */
+  let overlayDown = false;
+  overlay.addEventListener('pointerdown', () => { overlayDown = paused; });
+  overlay.addEventListener('click', (e) => {
+    const fromHere = overlayDown || e.detail === 0;
+    overlayDown = false;
+    if (!paused || mouseStartPending || !fromHere) return;
     sfx.start();
     if (input.usingTouch) { enterFullscreenLandscape(); resume(); return; }
     mouseStartPending = true;
@@ -3377,6 +3388,7 @@ async function boot() {
 
   const tick = (dt: number, draw = true) => {
     realClock += dt;
+    syncViewport();
     settings.update(dt);
     updateGraphics(dt);
     const sens = mode === 'turret' ? TUNING.turret.aimSensitivity : TUNING.camera.mouseSensitivity;
@@ -4644,12 +4656,25 @@ async function boot() {
   const reveal = art && params.get('reveal') !== '0' ? art.createReveal(scene) : null;
   renderer.setAnimationLoop(frame);
 
-  addEventListener('resize', () => {
-    camera.aspect = innerWidth / innerHeight;
+  /**
+   * Bildgröße an das Fenster anpassen. Playtest (Android, Hoch → Quer mit Vollbild/Ausrichtungssperre): das letzte resize-Ereignis
+   * kam teils noch mit der alten Fenstergröße – die Leinwand blieb hochkant (3D nur links, rechts Hintergrund). Darum prüft jedes
+   * Bild die Größe nach; dazu resize, orientationchange, fullscreenchange und visualViewport als schnelle Auslöser.
+   */
+  function syncViewport(): boolean {
+    const w = innerWidth, h = innerHeight;
+    if (w <= 0 || h <= 0) return false;
+    if (w === sizedW && h === sizedH) return false;
+    sizedW = w; sizedH = h;
+    camera.aspect = w / h;
     camera.updateProjectionMatrix();
-    renderer.setSize(innerWidth, innerHeight);
+    renderer.setSize(w, h);
     if (view.open) { computeViewPoints(); refreshMarks(true); }
-  });
+    return true;
+  }
+  for (const ev of ['resize', 'orientationchange'] as const) addEventListener(ev, () => { syncViewport(); });
+  document.addEventListener('fullscreenchange', () => { syncViewport(); });
+  window.visualViewport?.addEventListener('resize', () => { syncViewport(); });
 
   // ---------- Debug-API für QA (Playwright) ----------
   const sockState = () => sim.sockets.map((s) => {
@@ -5084,6 +5109,8 @@ async function boot() {
     setCameraPitch: (pitch: number) => { rig.pitch = pitch; },
     /** M8: feste Fotokamera (Position, Ziel); ohne Werte wieder Spielkamera */
     photoCam: (...v: number[]) => { photoCam = v.length >= 6 ? v.slice(0, 6) : null; },
+    /** M8 Runde 15: Weltlagen der Szenenobjekte, deren Name mit `prefix` beginnt (Aufnahmen) */
+    objPos: (prefix: string) => { const out: { name: string; x: number; y: number; z: number }[] = []; const v = new THREE.Vector3(); scene.traverse((o) => { if (o.name.startsWith(prefix)) { o.getWorldPosition(v); out.push({ name: o.name, x: v.x, y: v.y, z: v.z }); } }); return out; },
     /** M8: Zeichenaufrufe und Dreiecke des letzten Bilds */
     /** M8: Stil-Info (art = neu|alt, Backzeit der Texturen, Zeit für Stil + Welt bis zur Debug-API in ms) */
     artInfo: () => ({ art: art ? 'neu' : 'alt', boot: { ...bootMarks }, styleSource: artPick.source, styleFallback: settings.s.graphics.styleFallback, ...(art ? art.artInfo() : {}), worldMs: Math.round(worldMs) }),

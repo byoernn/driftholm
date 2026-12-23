@@ -289,7 +289,7 @@ export class CombatView {
     this.bombers = mk(art?.bomber.body ?? bomberGeo(), art?.material ?? std, C.maxEnemies);
     this.bomberGlow = mk(art?.bomber.glow ?? bomberGlowGeo(), glow, C.maxEnemies);
     if (art) this.swarmers.castShadow = true;
-    this.soarers = mk(art?.soarer?.body ?? soarerGeo(), art?.material ?? std, C.maxEnemies);
+    this.soarers = mk(art?.soarer?.body ?? soarerGeo(), art?.soarer?.material ?? art?.material ?? std, C.maxEnemies);
     this.soarerGlow = mk(art?.soarer?.glow ?? soarerGlowGeo(), glow, C.maxEnemies);
     this.soarers.castShadow = true;
     this.bolts = mk(boltGeo(), glowFlat, C.maxEnemyShots);
