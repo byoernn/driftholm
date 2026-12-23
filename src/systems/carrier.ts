@@ -69,7 +69,7 @@ export class Carrier {
   /** Bahnwinkel und Sollradius (Bahn schwingt zwischen radius[0] und radius[1]) */
   orbitA = 0;
   /** Zähler (Harness, Tests) */
-  carpets = 0; calls = 0; hatches = 0;
+  carpets = 0; calls = 0; hatches = 0; carpetGiveUps = 0;
   readonly partsOrder: CarrierPart[] = [];
   events: CarrierEvent[] = [];
   readonly carpetPts = new Float32Array(TUNING.enemies.carrier.carpetBombs * 3);
@@ -99,7 +99,7 @@ export class Carrier {
     this.state = 'off'; this.phase = 0; this.events.length = 0; this.partsOrder.length = 0;
     this.combat.reserve = 0;
     this.callT = -1; this.glowT = 0; this.carpetI = -1; this.crashT = 0;
-    this.carpets = 0; this.calls = 0; this.hatches = 0;
+    this.carpets = 0; this.calls = 0; this.hatches = 0; this.carpetGiveUps = 0;
   }
 
   /**
@@ -356,9 +356,10 @@ export class Carrier {
     if (this.carpetI < 0) {
       this.carpetT += h;
       // zu lange ohne gerade Linie: zurück auf die Bahn, nächster Versuch nach dem Abstand
-      // Review M7 (4): carpetGiveUp > Abstand – ohne Anheben begänne gleich nach der Rückkehr auf die Bahn der nächste Anflug
-      if (this.carpetT > C.carpetGiveUp) {
-        this.carpetI = n;
+      // Review M7 (4): carpetGiveUp > Abstand – ohne Anheben begänne gleich nach der Rückkehr auf die Bahn der nächste Anflug.
+      // Frist in Flugstrecke: langsamer Träger (Segelwerke zerstört) bekommt entsprechend länger (sonst bricht jeder zweite ab)
+      if (this.carpetT > C.carpetGiveUp * C.speed / Math.max(1e-6, this.v)) {
+        this.carpetI = n; this.carpetGiveUps++;
         this.nextCarpet = Math.max(this.nextCarpet, this.phase === 3 ? C.carpetEveryP3 : C.carpetEvery);
         return;
       }

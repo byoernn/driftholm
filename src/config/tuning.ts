@@ -1335,7 +1335,7 @@ export const TUNING = {
       },
       hullMul: 0.3, podSlow: 0.35, podStrikeDelay: 10, podRewardE: 40, podReserve: 2,
       hatchEvery: 25, hatchOpen: 5, hatchSwarmers: 4, hatchSpawnGap: 1, hatchClosed: 40,
-      carpetEvery: 45, carpetEveryP3: 30, carpetBombs: 8, /** Teppich-Bombe × Bombenschaden (Messung V10, Kap. 27) */ carpetBombMul: 2, carpetSpacing: 0.3, carpetWarn: 1.5, carpetGiveUp: 60, carpetEntryR: 100, carpetEntryDeg: 40, carpetEntryReach: 35,
+      carpetEvery: 45, carpetEveryP3: 30, carpetBombs: 8, /** Teppich-Bombe × Bombenschaden (Messung V10, Kap. 27; Korrekturrunde 2 → 2,1) */ carpetBombMul: 2.1, carpetSpacing: 0.3, carpetWarn: 1.5, /** Frist bis zum Abbruch eines Anflugs (s bei vollem Tempo; langsamer Träger entsprechend länger) */ carpetGiveUp: 60, carpetEntryR: 100, carpetEntryDeg: 40, carpetEntryReach: 35,
       callEvery: 30, callStrikes: 3, callWarn: 2.5, callGlow: 2,
       crashTime: 4, crashFall: 9,
       /** Bahnregler (rad je m Abweichung), Teppich nur bei seitlichem Versatz ≤ carpetLateral m, erste Luke/Teppich/Ruf nach

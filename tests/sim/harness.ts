@@ -261,7 +261,7 @@ export interface Result {
   } | null;
   rod: { strikes: number; caught: number; chains: number; chainKills: number; domes: number; energy: number; buildingDmg: number; destroyed: number } | null;
   /** M7 Stufe 4: Mission 5 – Sieg, Dauer Phase 1 (Ruhe-Ende bis Ende Vorhut), Phase 2+3 (Auftauchen bis Absturz, s), Phase 3 (s), Reihenfolge der zerstörten Teile, Teppiche/Rufe/Luken, Zeitlupe-Anteil je Phase */
-  carrier: { won: boolean; p1: number; p23: number; p3: number; partsOrder: string[]; carpets: number; calls: number; hatches: number; slowP1: number; slowP23: number; coreLeft: number } | null;
+  carrier: { won: boolean; p1: number; p23: number; p3: number; partsOrder: string[]; carpets: number; carpetGiveUps: number; calls: number; hatches: number; slowP1: number; slowP23: number; coreLeft: number } | null;
   passage: { arriveTime: number; gateTime: number; wavesFaced: number; wavesSkipped: number; lootE: number; rewardsTaken: number; supplyCalm: number; supplyCombat: number; storedAtGate: number; heartEnd: number; heartGate: number; heartMin: number; won: boolean; /** Stufe und Räuber der Torwache (gateGrow) */ gateGrown: number; gateSize: number; /** QA-Nachbesserung: Fahrzeit bei Vorwarnung/Ende je Welle (Torwelle zuletzt) */ waveTimes: { wave: number; warn: number; end: number }[] } | null;
 }
 
@@ -826,7 +826,7 @@ export async function runScenario(sc: Scenario): Promise<Result> {
     if (sc.energy !== undefined) sim.setEnergy(sc.energy);
     const maxC = (sc.carrierMaxTime ?? 1500) / h;
     let p1a = -1, p1b = -1, p2a = -1, p2b = -1, p3a = -1, slow1 = 0, slow23 = 0, at1 = 0, at23 = 0;
-    const cStat = { carpets: 0, calls: 0, hatches: 0, order: [] as string[], core: 1 };
+    const cStat = { carpets: 0, giveUps: 0, calls: 0, hatches: 0, order: [] as string[], core: 1 };
     for (let guard = 0; guard < maxC; guard++) {
       const s0 = slowT;
       step();
@@ -836,14 +836,14 @@ export async function runScenario(sc: Scenario): Promise<Result> {
       if (mission.carrierWave && d.phase === 'attack') { if (p2a < 0) p2a = T; at23 += h; slow23 += slowT - s0; }
       if (mission.carrier.phase === 3 && p3a < 0) p3a = T;
       if (mission.carrier.state === 'crash' && p2b < 0) p2b = T;
-      if (mission.carrier.active) { cStat.carpets = mission.carrier.carpets; cStat.calls = mission.carrier.calls; cStat.hatches = mission.carrier.hatches; cStat.order = [...mission.carrier.partsOrder]; cStat.core = mission.carrier.hp.core / Math.max(1, mission.carrier.max.core); }
+      if (mission.carrier.active) { cStat.carpets = mission.carrier.carpets; cStat.giveUps = mission.carrier.carpetGiveUps; cStat.calls = mission.carrier.calls; cStat.hatches = mission.carrier.hatches; cStat.order = [...mission.carrier.partsOrder]; cStat.core = mission.carrier.hp.core / Math.max(1, mission.carrier.max.core); }
       if (mission.phase === 'won' || mission.phase === 'lost') break;
     }
     if (mission.phase === 'lost') res.lostWave = sim.mission.wavesDone + 1;
     const end = p2b >= 0 ? p2b : sim.mission.stats.time;
     res.carrier = {
       won: mission.phase === 'won', p1: p1a >= 0 && p1b >= 0 ? p1b - p1a : -1, p23: p2a >= 0 ? end - p2a : -1, p3: p3a >= 0 ? end - p3a : -1,
-      partsOrder: cStat.order, carpets: cStat.carpets, calls: cStat.calls, hatches: cStat.hatches, slowP1: at1 > 0 ? slow1 / at1 : 0, slowP23: at23 > 0 ? slow23 / at23 : 0,
+      partsOrder: cStat.order, carpets: cStat.carpets, carpetGiveUps: cStat.giveUps, calls: cStat.calls, hatches: cStat.hatches, slowP1: at1 > 0 ? slow1 / at1 : 0, slowP23: at23 > 0 ? slow23 / at23 : 0,
       coreLeft: cStat.core,
     };
     t = sim.mission.stats.time;
