@@ -5,6 +5,7 @@ import { buildingMaterials, modelGeo, type ModelGeo } from '../world/buildingMod
 import { Kit, bevelCyl, chamferBox, lathe, rodBetween, type MatKey, type PartOpts, type V3 } from './kit';
 import { atlasMaterial, toAtlas } from './atlas';
 import { ART_RUNTIME, ART_STATS, tris } from './config';
+import { color, float, fract, normalView, positionViewDirection, positionWorld, pow, smoothstep, time } from 'three/tsl';
 
 /**
  * M8 Runde 4 – Bauwerke im neuen Stil (eigene Entwürfe, Spezifikation Abschnitt 19). Gleiche Schnittstelle wie `modelGeo`
@@ -491,8 +492,61 @@ export function artModelGeo(type: Exclude<BuildingType, 'turret'>, variant: Vari
   let m = cache.get(key);
   if (!m) {
     m = type === 'windmill' ? windmill(variant) : type === 'generator' ? generator(variant) : type === 'vault' ? vault(variant) : type === 'hailTower' ? hailTower(variant) : pylon(variant);
+    // Runde 5: Geister-Vorschau aus dem neuen Modell (Lage der Teile wie im BaseView), ohne Kantenlinien
+    const gh = ghostGeo(type, m);
+    m.ghost.dispose(); m.ghostEdges.dispose();
+    m.ghost = gh; m.ghostEdges = EMPTY_EDGES;
     cache.set(key, m);
   }
+  return m;
+}
+
+const EMPTY_EDGES = new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute([], 3));
+
+/** alle Teile eines Modells in ihrer Endlage zu einer Geometrie (nur Lage und Normale) */
+function ghostGeo(type: BuildingType, g: ModelGeo): THREE.BufferGeometry {
+  const pos: number[] = [], nrm: number[] = [];
+  const put = (geo: THREE.BufferGeometry | null | undefined, x = 0, y = 0, z = 0) => {
+    if (!geo || geo.getAttribute('position').count === 0) return;
+    const P = geo.getAttribute('position'), N = geo.getAttribute('normal');
+    const idx = geo.index;
+    const n = idx ? idx.count : P.count;
+    for (let i = 0; i < n; i++) {
+      const j = idx ? idx.getX(i) : i;
+      pos.push(P.getX(j) + x, P.getY(j) + y, P.getZ(j) + z);
+      nrm.push(N.getX(j), N.getY(j), N.getZ(j));
+    }
+  };
+  const S = g.stages;
+  put(S[0].matte); put(S[0].metal); put(S[1].matte); put(S[1].metal);
+  const y2 = type === 'windmill' ? g.headY! : 0;
+  put(S[2].matte, 0, y2); put(S[2].metal, 0, y2);
+  if (type === 'windmill') {
+    put(g.head!.matte, 0, g.headY!); put(g.head!.metal, 0, g.headY!);
+    put(g.rotor, 0, g.headY!, -0.7); put(g.rotorCanvas, 0, g.headY!, -0.7);
+  } else if (type === 'generator') put(g.flywheel, 0, g.flywheelY!);
+  else if (type === 'hailTower') { put(g.head!.matte, 0, g.headY!); put(g.head!.metal, 0, g.headY!); }
+  else if (type === 'pylon') put(g.crystal, 0, g.crystalY!);
+  else { put(S[3].matte); put(S[3].metal); }
+  const out = new THREE.BufferGeometry();
+  out.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  out.setAttribute('normal', new THREE.Float32BufferAttribute(nrm, 3));
+  out.computeBoundingSphere();
+  return out;
+}
+
+/**
+ * Geister-Material „Bauplan-Lichtbild“: durchscheinend in der Variantenfarbe, Kanten (Fresnel) hell, langsam steigende
+ * Rasterlinien – liest sich als Vorschau, nicht als fertiges Gebäude.
+ */
+function ghostMaterial(accent: string) {
+  const m = new THREE.MeshBasicNodeMaterial({ transparent: true, depthWrite: false, side: THREE.DoubleSide });
+  const ndv = normalView.dot(positionViewDirection).abs();
+  const fres = pow(float(1).sub(ndv), float(2));
+  const lines = smoothstep(float(0.82), float(1), fract(positionWorld.y.mul(4).sub(time.mul(0.6))));
+  m.colorNode = color(accent).mul(float(1.1).add(fres.mul(1.4)).add(lines.mul(0.6)));
+  m.opacityNode = float(TUNING.build.view.ghostOpacity * 0.35).add(fres.mul(0.55)).add(lines.mul(0.18)).min(0.9);
+  m.name = 'art:geist';
   return m;
 }
 
@@ -502,6 +556,9 @@ export function artBuildingMats() {
   if (mats) return mats;
   const a = atlasMaterial() as unknown as THREE.MeshStandardMaterial;
   mats = { ...buildingMaterials(), matte: a, metal: a, canvas: a };
+  mats.ghostCrystal = ghostMaterial(ACCENT.crystal) as unknown as THREE.MeshBasicMaterial;
+  mats.ghostGlut = ghostMaterial(ACCENT.glut) as unknown as THREE.MeshBasicMaterial;
+  mats.ghostEdge.opacity = 0.35;
   return mats;
 }
 

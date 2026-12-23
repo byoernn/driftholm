@@ -1,5 +1,5 @@
 import * as THREE from 'three/webgpu';
-import { mix, normalWorld, smoothstep, texture, uv, vec2, vec3, float, positionLocal, attribute, time, sin, cos, fract, hash, floor } from 'three/tsl';
+import { positionWorld, mix, normalWorld, smoothstep, texture, uv, vec2, vec3, float, positionLocal, attribute, time, sin, cos, fract, hash, floor } from 'three/tsl';
 import { ART } from './config';
 import { tex, type TexKey } from './textures';
 import type { MatKey } from './kit';
@@ -29,9 +29,13 @@ function rockMaterial(debris = false) {
   const r = tex('rock'), g = tex('grass');
   const m = new THREE.MeshStandardNodeMaterial({ vertexColors: true, roughness: 1, metalness: 0 });
   // Trümmer/Felsblöcke: `rocky` (0..1) dämpft das Moos (Blöcke sollen als Stein lesbar bleiben)
-  const moss = smoothstep(float(0.5), float(0.82), normalWorld.y).mul(debris ? float(1).sub(attribute('rocky', 'float')) : float(1));
+  // Runde 5: Moos fleckig und schon auf schrägen Flächen (aus der Ferne als grüne Kappen lesbar), satter als das Gras
+  const pw = positionWorld;
+  const patch = sin(pw.x.mul(0.9).add(sin(pw.z.mul(0.7)).mul(1.8))).mul(sin(pw.z.mul(0.8).add(pw.y.mul(1.7)))).mul(0.5).add(0.5);
+  const up = smoothstep(float(0.28), float(0.7), normalWorld.y.add(patch.mul(0.25)));
+  const moss = up.mul(debris ? float(1).sub(attribute('rocky', 'float')) : float(1));
   const rockC = texture(r.map, uv());
-  const grassC = texture(g.map, positionLocal.xz.mul(1 / 3.2)).rgb.mul(vec3(0.85, 0.95, 0.8));
+  const grassC = texture(g.map, positionLocal.xz.mul(1 / 3.2)).rgb.mul(mix(vec3(0.62, 0.82, 0.5), vec3(0.85, 0.95, 0.7), patch));
   m.colorNode = mix(rockC.rgb, grassC, moss);
   m.normalMap = r.normal;
   m.roughnessMap = r.orm;

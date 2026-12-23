@@ -6,7 +6,7 @@
  */
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { test, expect, devices, type Page } from '@playwright/test';
-import { boot, call, adv, log } from './m3-qa-helpers';
+import { boot, call, adv, log, press, release } from './m3-qa-helpers';
 
 const ENV = (globalThis as { process?: { env: Record<string, string | undefined> } }).process?.env ?? {};
 const SHOTS = !!ENV.SHOTS && !ENV.CI;
@@ -41,6 +41,11 @@ const SCENES: Record<string, number[]> = {
   nahGenerator: [-1, 3.6, 18.5, -4.8, 1.6, 13.2],
   nahHagel: [-19, 3.8, -0.5, -13.2, 1.8, -4.8],
   nahTruhe: [-1.2, 3.8, -18, -5.9, 1.8, -12.7],
+  // Runde 5: Gegnergruppe auf Distanz, Gegner nah, Herzkristall nah, Steuerpult
+  kampf: [2, 6, -6, -24, 15, -46],
+  gegnernah: [7.2, 10.2, -24.8, 13, 10.4, -34],
+  herzstein: [-1.5, 2.9, -2.3, 0, 2.3, 0],
+  pult: [-3.4, 2.3, -1.9, -1.5, 1.2, 0.8],
 };
 
 async function prepare(page: Page) {
@@ -51,8 +56,15 @@ async function prepare(page: Page) {
   // Schildkuppel aus (verdeckt sonst die Totale und die Gebäudegruppen)
   await call(page, 'togglePylon', 3).catch(() => null);
   await call(page, 'spawnEnemy', 'swarmer', { x: 11, y: 9, z: -30 });
-  await call(page, 'spawnEnemy', 'bomber', { x: 15, y: 12, z: -38 });
+  await call(page, 'spawnEnemy', 'bomber', { x: 15, y: 12, z: -38, yaw: 2.4 });
+  // Runde 5: Gegnergruppe auf Distanz (nur für die Kampfszene – Messwerte der Totale bleiben mit Runde 4 vergleichbar)
+  if (!ONLY || ONLY.includes('kampf')) for (const [t, x, y, z, yaw] of [['swarmer', -22, 15, -44, 0.6], ['swarmer', -26, 17, -42, 0.9], ['swarmer', -19, 13.5, -47, 0.4], ['swarmer', -29, 14, -47, 0.8],
+    ['swarmer', -24, 19, -50, 0.7], ['bomber', -31, 15, -55, 0.5], ['bomber', -18, 17.5, -58, 0.7]] as const) {
+    await call(page, 'spawnEnemy', t, { x, y, z, yaw });
+  }
   await call(page, 'setEnemyAI', false).catch(() => null);
+  // Türme und Hagelturm schießen sonst die Foto-Gegner ab
+  for (const id of [0, 1, 5, 7]) await call(page, 'setTurretAuto', id, false).catch(() => null);
   // Baustaub der Sofort-Bauten verfliegen lassen
   await adv(page, 300);
   await page.addStyleTag({ content: 'body *:not(canvas):not(#app){visibility:hidden !important}' });
@@ -74,6 +86,47 @@ async function shoot(page: Page, backend: string, device: string) {
     await call(page, 'photoCam', -12, 1, 22, -27, -9, 34);
     await adv(page, 3);
     await page.locator('canvas').first().screenshot({ path: `${DIR}/${ART}-${backend}-${device}-wasserfall.jpg`, quality: 82, type: 'jpeg' });
+  }
+  if (!ONLY || ONLY.includes('figur')) {
+    // Figur von hinten (Blick der Figur −Z) und schräg von vorn, Füße am Boden
+    await call(page, 'photoCam');
+    await call(page, 'teleport', 8, 2, -3);
+    await adv(page, 60);
+    const p = (await call(page, 'state')).player;
+    const fy = p.y - 0.9;
+    for (const [nm, c] of [['figur', [p.x + 1.0, fy + 1.9, p.z + 2.7, p.x, fy + 1.0, p.z]], ['figurvorn', [p.x - 1.3, fy + 1.5, p.z - 2.2, p.x, fy + 0.95, p.z]]] as const) {
+      await call(page, 'photoCam', ...c);
+      await adv(page, 3);
+      await page.locator('canvas').first().screenshot({ path: `${DIR}/${ART}-${backend}-${device}-${nm}.jpg`, quality: 82, type: 'jpeg' });
+    }
+    // Laufen und Triebwerk in der Spielkamera (Posen)
+    await call(page, 'photoCam');
+    await call(page, 'setCameraYaw', 0.9);
+    await press(page, 'KeyW'); await adv(page, 34);
+    await page.locator('canvas').first().screenshot({ path: `${DIR}/${ART}-${backend}-${device}-figurlauf.jpg`, quality: 82, type: 'jpeg' });
+    await press(page, 'Space'); await adv(page, 50);
+    await page.locator('canvas').first().screenshot({ path: `${DIR}/${ART}-${backend}-${device}-figurjet.jpg`, quality: 82, type: 'jpeg' });
+    await release(page, 'Space'); await release(page, 'KeyW'); await adv(page, 90);
+    // Herz bei wenig Leben (Signalfarbe)
+    await call(page, 'setHeartHp', 120);
+    await call(page, 'photoCam', ...SCENES.herzstein); await adv(page, 3);
+    await page.locator('canvas').first().screenshot({ path: `${DIR}/${ART}-${backend}-${device}-herzschwach.jpg`, quality: 82, type: 'jpeg' });
+  }
+  if (ONLY?.includes('geist')) {
+    // Bauansicht mit Geister-Vorschau (Windrad aus dem Gürtel)
+    await call(page, 'photoCam');
+    await call(page, 'demolish', 4, { instant: true });
+    await call(page, 'giveRelic', 'windmill', 'crystal', 1);
+    await call(page, 'teleport', 0, 4, 6);
+    await adv(page, 30);
+    await press(page, 'Digit1'); await adv(page, 2); await release(page, 'Digit1');
+    await adv(page, 50);
+    await call(page, 'viewTap', 4);
+    await adv(page, 10);
+    await call(page, 'photoCam', -1, 5.5, 19.5, -4.8, 3.2, 13.2);
+    await adv(page, 3);
+    await page.locator('canvas').first().screenshot({ path: `${DIR}/${ART}-${backend}-${device}-geist.jpg`, quality: 82, type: 'jpeg' });
+    await press(page, 'Escape'); await adv(page, 2); await release(page, 'Escape'); await adv(page, 40);
   }
   if (ONLY && !ONLY.includes('spielsicht')) return;
   // Spielsicht (Figur, Fußkamera)

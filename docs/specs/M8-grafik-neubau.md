@@ -539,3 +539,64 @@ SwiftShader-WebGL2 ohne GPU, Maschine geteilt (Bildzeiten schwanken je nach Last
 
 Dreiecke je Bauwerk (Desktop): Windrad ~6,1 k, Glutkessel ~4,6 k, Kraftmast ~2,0 k, Speicher ~3,9 k, Mörserbastei ~3,7 k,
 Herzstein ~3,0 k, Fundament ~1,1–1,7 k, Steg ~3,2 k (alt: 0,4–0,8 k je Bauwerk).
+
+## 20. Runde 5: Gegner, Figur, Herzkristall, Moos, Geist, Steuerpult
+
+Alles nur hinter `?art=neu` (Hooks `enemies`, `player`, `helm`, `bench`, `heartStoneMaterial`, Geist über `buildingGeo`/
+`buildingMats`). Ohne Schalter bleiben Modelle und Hauptpaket unverändert.
+
+### 20.1 Abgleich mit dem Original
+Im Vorbild sind die Gegner Flugmaschinen und Flugwesen, die Figur ist ein menschlicher Inselbewohner mit Gleiter bzw.
+Rückentriebwerk (soweit aus Beschreibungen bekannt; genaue Gestalt der Gegner und der Figur: **unbekannt**, nicht genutzt).
+Übernommen wird nur die Spielfunktion: Gegner auf große Distanz nach Typ unterscheidbar, Spielerfigur von hinten lesbar,
+Herzstein als zentrales Lebens-Signal. Formen, Farben und Figur sind eigene Entwürfe (ESSENCE 6.5).
+
+### 20.2 Neue Formen
+
+| Asset | Neudesign | Technik | Dreiecke / Draw-Calls | eigene Form, weil … |
+|---|---|---|---|---|
+| **Schwärmer „Sichelspindel“** | fünfkantige Spindel, zwei nach hinten und oben geschwungene Sichelklingen mit Segelhaut, Rücken- und Heckdorn, Kinnkiel; türkises Auge und Leuchtnähte an den Klingenkanten | Bausatz → Atlas mit kaltem Randglanz, InstancedMesh (Körper + Leuchtteile) | ~0,4 k / 2 für alle | … ein Halbmond mit leuchtendem Punkt von vorn, oben und von der Seite als „klein, schnell, scharf“ lesbar ist und keine Flugzeug- oder Tiergestalt nachahmt |
+| **Bomber „Schuppenträger“** | gedrungener Sechskantrumpf mit Spanten, drei überlappende violette Panzerschuppen (Buckel), hängende Stummelflügel mit Endscheiben, Heck-Schubkragen mit drei Leitdornen, zwei Bugzangen; violette Kiemen, Auge und Kragenglut, Bombenschacht türkis wie die Bomben | wie oben | ~1,1 k / 2 für alle | … der Buckel mit Zangen und hängenden Flügeln eine schwere, fremde Maschine zeigt, die sich in Größe, Umriss und Farbakzent (violett statt türkis) klar vom Schwärmer abhebt |
+| **Figur „Bastler“** | erwachsene Proportionen (Kopf ≈ 1/7), Hemd mit gekrempelten Ärmeln, gewölbte Lederschürze mit Latz und Tasche, Werkzeuggurt (Hammer, Schlüssel, Taschen), Lederkappe mit Schutzbrille, Schal mit Knoten und Enden, Rückentriebwerk aus zwei Messingkesseln im Holzgestell, zwei Flammen; Augen, Brauen leicht gehoben | Atlas, fünf Teile (Körper, 2 Beine, 2 Arme) mit Gelenkposen | 3,4 k / 5 (alt 10) | … Handwerkerkleidung + Doppelkessel eine eigene, von hinten sofort lesbare Silhouette ergeben, passend zur Bauwelt |
+| **Herzkristall** | inneres Leuchten (Kern hell, Rand farbig), Verlauf von tiefer Glut unten zu hellem Licht oben, Facetten je Fläche unterschiedlich hell, einzelne Facetten blitzen nacheinander auf | Node-Material, liest `emissive` der HeartView (Lebensfarbe bleibt das Signal) | wie Runde 4 | — |
+| **Geister-Vorschau** | „Bauplan-Lichtbild“: das neue Modell in Endlage, durchscheinend in der Variantenfarbe, Kanten hell (Fresnel), langsam steigende Rasterlinien, keine Kantenlinien mehr | Node-Material, Geometrie aus den Baustufen | je Gebäude 1 | — |
+| **Steuerpult** | Kartentisch auf Feldstein-Fuß, geschnitzter Pfosten mit Messingbändern, Kompass-Kuppel, Seitenrad (Messingkranz, Holzspeichen, gedrechselte Griffe), Mast mit Rah und Wanten, geflickte Segel | Atlas | 1,2 k + 0,7 k + 2 × 0,1 k / 4 | … Pult + Mast das Motiv „die Insel ist ein Schiff“ tragen |
+| **Werkbock** | dicke Bohle auf gespreizten Rundholz-Böcken, Schraubstock, Bauplan mit Rolle und Stein, Werkzeug | Atlas | 0,8 k / 1 | — |
+| **Moos** | auf Stein und Fels fleckig (Weltlage-Muster) schon ab schrägen Flächen, satter und dunkler als die Wiese; im Atlas zusätzlich in den Fugen | Shader (kein Zusatz-Draw-Call) | — | — |
+
+**Gegner-Bausatz** (`src/art/enemyArt.ts`): `spindle`, `rib`, `scale` (Panzerschuppe), `blade` (Sichelklinge), `spike`,
+`membrane`, `plate`, `GlowParts` (Nähte, Augen, Ringe), `finishFoe`, `foeMaterial`, Palette `FOE`. Damit lässt sich der Boss aus
+M7 nach dem Merge aus denselben Teilen bauen (Körper + Leuchtteile, Trefferzonen als eigene Leucht-Geometrien).
+
+**Treffer und Zerstörung:** unverändert – Leuchtteile tragen die Instanzfarbe (Treffer-Aufblitzen, Schacht an/aus),
+Zerstörung über die bisherigen Partikel und Blitze. **Keine Piloten**, keine Kanzel.
+
+**Posen der Figur** (`ART.figure`): Laufen = Bein- und Armschwung gegenläufig, Stärke nach Laufanteil (gleiche Schrittphase
+wie das Wippen); Sprung/Fall = Beine angezogen bzw. gestreckt, Arme leicht seitlich; Triebwerk = Beine hängen nach hinten,
+Arme ausgestellt. Übergang Boden ↔ Luft weich (8/s). Bauen hat keine eigene Animation (wie bisher).
+
+### 20.3 Iterationen
+1. Bausatz, beide Gegner, Figur, Kristall-Material, Geist, Pult, Werkbock, Moos – Selbstkritik: Gegner hell-silbrig (Randglanz
+   über ganze Flügel), Akzente auf Distanz unsichtbar, Schwärmer von der Seite wie ein Düsenjäger, Kristall weiß ausgebrannt mit
+   Pixelrauschen, Schürze als flaches Brett, Gesicht leer, Geist fehlte (kein freier Bauplatz in der Aufnahme).
+2. Feindkörper dunkler, Randglanz nur an der Kante, Klingen biegen sich zur Sichel nach oben, breitere Leuchtnähte, Bomber mit
+   violetten Kiemen; Kristall satter, Facetten-Hash je Fläche (kein Rauschen); gewölbte Schürze, Augen und Brauen; Moos
+   fleckig auf Fels. Selbstkritik: Bomber-Akzent auf sehr große Distanz noch schwach, Moos auf alten Fundort-Steinen
+   (`kniffFinds`, noch alter Stil) fehlt, Bomber nah meist von vorn/unten zu sehen.
+
+Collage: `docs/qa/grafik-shots/iteration-collage-r5.jpg` (alt | neu; Gegnergruppe im Kampf, Gegner nah, Figur von hinten,
+Spielsicht, Herzstein nah); Zwischenstand `r5-iteration1.jpg`; Einzelansichten `neu-webgl-desktop-figurvorn`, `-figurlauf`,
+`-figurjet`, `-herzschwach` (wenig Leben), `-geist`, `-pult`.
+
+### 20.4 Messung Runde 5
+SwiftShader-WebGL2, Maschine geteilt (der alte Stil lag beim selben Lauf bei 8,7 ms statt sonst 4,5 ms).
+
+| Wert | alt | Runde 4 | Runde 5 |
+|---|---|---|---|
+| Draw-Calls Totale | 489 | 420–425 | **386–387** (Budget ≤ 520; Figur 5 statt 10) |
+| Dreiecke Totale Desktop | 129 k | 366–372 k | 378 k (≤ 400 k) |
+| Dreiecke Totale Pixel 7 | 129 k | 289–291 k | **298,7 k** (≤ 300 k – knapp, nächste Runde Sparstufe für Figur/Pult auf Touch) |
+| CPU-Bildzeit Totale Desktop | 8,7 ms (unter Last) | 4,8–5,8 ms | 10,5–11,3 ms (unter Last, gleiches Verhältnis wie Runde 4) |
+| gzip Hauptpaket / Stil-Paket | – | 2 062,0 / 34,5 kB | 2 082,6 / 40,9 kB (Hauptpaket inkl. main-Stand 154de09) |
+
+Gegner: Schwärmer 0,4 k, Bomber 1,1 k (je Körper + Leuchtteile, instanziert, 2 Draw-Calls je Typ wie bisher).
