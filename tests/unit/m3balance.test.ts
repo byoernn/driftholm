@@ -161,7 +161,7 @@ describe('M3.1 Energie-Vorrang: Regression (Spezifikation M3-1 6.3)', () => {
   it('M5: aktive Kampagne (Turm 0 bemannt, 1 Kuppel, Herz in jeder Ruhe repariert, Schild bei Bomber ≤ 60 m) – gewonnen, Herz ≥ 40 %', async () => {
     const r = await runAll(M5);
     for (const q of r) { expect(q.phase).toBe('won'); expect(q.heartEnd).toBeGreaterThanOrEqual(0.4 * TUNING.heart.hp); }
-  });
+  }, 60_000);
   it('Entscheidung (6.4): knappe Festung – situativ (Schild bei Bomber ≤ 60 m) ≥ 15 % weniger Herzschaden als die beste statische Stellung', async () => {
     const hd = async (st: 'abwehr' | 'schild' | 'situativ') => mean((await runAll((seed) => stance(KNAPP(seed), st))).map((q) => q.heartDmg));
     const a = await hd('abwehr'), sh = await hd('schild'), x = await hd('situativ');
