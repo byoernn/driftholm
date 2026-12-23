@@ -98,6 +98,47 @@ test.describe('M7 Stufe 3 Nachtrag – Desktop 1280×720', () => {
     expect(errors).toEqual([]);
   });
 
+  test('Energie-Hinweis (26.1 Nachtrag): Prognose unter Bedarf ab 3 Funken ⇒ Toast ohne Lösung; mehr Speicher ⇒ erlischt', async ({ page }) => {
+    test.setTimeout(180_000);
+    const H = M4.energyHint;
+    const errors = await boot(page);
+    await call(page, 'winMission', 'm3');
+    expect(await call(page, 'travelTo', 'G', { instant: true })).toBe('');
+    await adv(page, 2);
+    let s: S = await st(page);
+    expect(s.mission.id).toBe('m4');
+    // vor dem Prüfzeitraum: kein Hinweis, auch bei knapper Bilanz
+    expect(await call(page, 'setLantern', H.from - 1)).toBe(true);
+    await adv(page, 10);
+    s = await st(page);
+    expect(s.mission.lantern.energyHint).toBe(false);
+    const f0 = s.mission.lantern.forecast;
+    expect(f0).toBeLessThan(H.need); // Startinsel: Kapazität + Erzeugung × horizon reicht nicht
+    expect(await call(page, 'setLantern', H.from)).toBe(true);
+    await advUntil(page, 's.mission.lantern.energyHint', 60);
+    // Toast steht in der Warteschlange hinter der Ankunftsmeldung
+    await advUntil(page, "(s.hud.toast || '').includes('Energie')", 60 * 12, 10);
+    s = await st(page);
+    expect(s.hud.toast).toContain('reicht die Energie absehbar nicht');
+    // nennt das Problem, keine Lösung (kein Gebäudename)
+    for (const w of ['Generator', 'Speicher', 'Mast', 'bau']) expect(s.hud.toast).not.toContain(w);
+    await page.screenshot({ path: `${SHOTS}/m7-s3b-energiehinweis-1280x720.png` });
+    // Reaktion: Generatoren bis die Prognose über need × (1 + hysteresis) steigt ⇒ Hinweis erlischt
+    await call(page, 'setEnergy', 2000);
+    for (const sock of [3, 4, 5, 6, 7, 8]) {
+      s = await st(page);
+      if (s.mission.lantern.forecast > H.need * (1 + H.hysteresis)) break;
+      await call(page, 'build', sock, 'generator', 'crystal', { instant: true, free: true });
+      await adv(page, 2);
+    }
+    await adv(page, 5);
+    s = await st(page);
+    expect(s.mission.lantern.forecast).toBeGreaterThan(H.need * (1 + H.hysteresis));
+    expect(s.mission.lantern.energyHint).toBe(false);
+    log('Energie-Hinweis', { f0, f1: s.mission.lantern.forecast, toast: s.hud.toast });
+    expect(errors).toEqual([]);
+  });
+
   test('Fernlicht (7.5): nach dem Sieg ist die Lichtsäule vom Funkenriff F aus zu sehen, an G die echte Säule', async ({ page }) => {
     test.setTimeout(180_000);
     const errors = await boot(page);

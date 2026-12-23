@@ -4617,7 +4617,6 @@ async function boot() {
       q.charges = Math.max(0, Math.min(rodMaxCharges(q.variant!), Math.floor(n)));
       return true;
     },
-    /** M7 16: Funken der Sturmlaterne setzen (0…lanternNeed; voll ⇒ Schlusswelle nach der laufenden Welle bzw. Ruhe) */
     /** M7 16: Sturmträger steuern – Phase 3 erzwingen (Kiel auf die Schwelle) */
     carrierPhase: (n: number) => {
       const K = mission.carrier;
@@ -4641,6 +4640,7 @@ async function boot() {
       if (sim.mission.phase === 'won') { finishCampaign(); return true; }
       return false;
     },
+    /** M7 16: Funken der Sturmlaterne setzen (0…lanternNeed; voll ⇒ Schlusswelle nach der laufenden Welle bzw. Ruhe) */
     setLantern: (n: number) => {
       const L0 = mission.lantern;
       if (!L0 || L0.final) return false;
