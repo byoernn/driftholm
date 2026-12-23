@@ -330,9 +330,10 @@ function addDebris(data: IslandData, seed: number, facing: number[], rimY: (a: n
     if (chunks.some((c) => Math.hypot(c.x - x, c.y - y, c.z - z) < (c.s + s) * 1.25)) return;
     chunks.push({ x, y, z, s, grass });
   };
-  // an der Bruchkante zur Nachbarinsel: 2 große, 4 mittlere, 6 kleine – je größer, desto näher an der Kante
+  // an der Bruchkante zur Nachbarinsel (Runde 4: ruhiger): 1–3 markante mittlere Brocken nah an der Kante, dazu wenige kleine
   for (const f of facing) {
-    const tiers: [number, number, number, number][] = [[Math.round(2 * sizeK), 1.8, 1.2, 3], [Math.round(4 * sizeK), 1.0, 0.7, 6], [Math.round(6 * sizeK), 0.45, 0.4, 9]];
+    const big = Math.max(1, Math.min(3, Math.round((1 + r() * 2) * sizeK)));
+    const tiers: [number, number, number, number][] = [[big, 1.7, 1.1, 2.5], [Math.round(3 * sizeK), 0.45, 0.35, 7]];
     for (const [cnt, s0, sv, reach] of tiers) for (let i = 0, t = 0; i < cnt && t < 30; t++) {
       const a = f + (r() - 0.5) * 0.7, s = (s0 + r() * sv) * Math.max(0.6, sizeK);
       const out = 0.6 + s * 0.8 + Math.pow(r(), 1.5) * reach;
@@ -343,7 +344,7 @@ function addDebris(data: IslandData, seed: number, facing: number[], rimY: (a: n
     }
   }
   // rund um die Insel: wenige kleine, eher unter dem Rand
-  for (let i = 0, t = 0; i < Math.round(5 * sizeK) && t < 40; t++) {
+  for (let i = 0, t = 0; i < Math.round(3 * sizeK) && t < 40; t++) {
     const a = r() * TAU;
     if (facing.some((f) => Math.abs(((a - f + Math.PI * 3) % TAU) - Math.PI) < 0.5)) continue;
     const s = (0.35 + r() * 0.6) * Math.max(0.6, sizeK);

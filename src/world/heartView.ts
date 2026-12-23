@@ -2,6 +2,7 @@ import * as THREE from 'three/webgpu';
 import { TUNING } from '../config/tuning';
 import { rng } from '../core/math';
 import { COLORS } from './buildingModels';
+import { artHooks } from '../art/hooks';
 
 /**
  * Herzstein (M3 2): bernsteinwarmer Stein, schwebend über einer gedrechselten Holz-Messing-Wiege, von Wurzeln umfasst.
@@ -17,6 +18,8 @@ export class HeartView {
   private halo: THREE.Mesh;
   private haloMat: THREE.MeshBasicMaterial;
   private spin = 0;
+  /** Stärke des Eigenleuchtens (neuer Stil: schwächer, damit die Facetten lesbar bleiben) */
+  private glowK = 1;
   private phase = 0;
   private flash = 0;
   private cFull = new THREE.Color(TUNING.heart.colorFull);
@@ -49,17 +52,20 @@ export class HeartView {
     const prof: THREE.Vector2[] = [];
     const prof2 = [[0.0, 0], [0.9, 0], [1.05, 0.12], [0.62, 0.35], [0.55, 0.85], [0.75, 1.05], [1.25, 1.35], [1.38, 1.6], [1.2, 1.62], [0.9, 1.4], [0.3, 1.3]];
     for (const [x, y] of prof2) prof.push(new THREE.Vector2(x, y));
+    // M8 ?art=neu: Sockel, Fassung und Kristall im neuen Stil (Puls, Risse, Blitz und Lichthof bleiben gleich)
+    const art = artHooks.heart?.();
     const cradle = new THREE.Mesh(new THREE.LatheGeometry(prof, 12), wood);
     cradle.castShadow = cradle.receiveShadow = true;
     const ring = new THREE.Mesh(new THREE.TorusGeometry(1.3, 0.07, 6, 24), brass);
     ring.rotation.x = Math.PI / 2; ring.position.y = 1.58;
     const ring2 = new THREE.Mesh(new THREE.TorusGeometry(0.62, 0.05, 6, 18), brass);
     ring2.rotation.x = Math.PI / 2; ring2.position.y = 0.4;
-    this.group.add(cradle, ring, ring2);
+    if (art) this.group.add(art.base as THREE.Object3D);
+    else this.group.add(cradle, ring, ring2);
     this.buildHelm(wood, brass);
     // Wurzeln umgreifen die Wiege
     const r = rng(23);
-    for (let i = 0; i < 7; i++) {
+    for (let i = 0; i < (art ? 0 : 7); i++) {
       const a = (i / 7) * Math.PI * 2 + r() * 0.3;
       const pts: THREE.Vector3[] = [];
       for (let k = 0; k <= 5; k++) {
@@ -73,10 +79,11 @@ export class HeartView {
     }
     // Stein: facettierter Bernstein (kein Licht-Objekt – Leuchten über Emission, mobilgerät-tauglich)
     this.stoneMat = new THREE.MeshStandardMaterial({ color: '#d98a2b', emissive: H.colorFull, emissiveIntensity: 1.0, flatShading: true, roughness: 0.35, metalness: 0.05 });
-    const geo = new THREE.IcosahedronGeometry(0.85, 1);
-    geo.scale(1, 1.35, 1);
+    const geo: THREE.BufferGeometry = (art?.stone as THREE.BufferGeometry | undefined) ?? new THREE.IcosahedronGeometry(0.85, 1);
+    if (!art) geo.scale(1, 1.35, 1);
+    if (art) { this.glowK = 0.36; this.stoneMat.roughness = 0.12; this.stoneMat.metalness = 0; this.stoneMat.color.set('#ffc060'); }
     this.stone = new THREE.Mesh(geo, this.stoneMat);
-    this.stone.position.y = 1.62 + H.floatHeight + 0.85 * 1.35 * 0.8;
+    this.stone.position.y = art ? art.stoneY : 1.62 + H.floatHeight + 0.85 * 1.35 * 0.8;
     this.stone.castShadow = true;
     this.group.add(this.stone);
     // Risse: leuchtende Nähte entlang ausgewählter Kanten (3 Stufen)
@@ -101,6 +108,8 @@ export class HeartView {
     this.haloMat = new THREE.MeshBasicMaterial({ color: H.colorFull, transparent: true, opacity: 0.25, blending: THREE.AdditiveBlending, depthWrite: false, fog: false });
     this.halo = new THREE.Mesh(new THREE.SphereGeometry(1.6, 12, 8), this.haloMat);
     this.halo.position.copy(this.stone.position);
+    // neuer Stil: kein Lichtball um den Kristall (verdeckt die Facetten); der Puls liegt im Eigenleuchten
+    if (art) this.halo.visible = false;
     this.group.add(this.halo);
     // Gesamthöhe passend zum Collider (3,2 m)
     const k = 0.82;
@@ -249,7 +258,7 @@ export class HeartView {
     const w = Math.max(white, this.flashLevel);
     if (w > 0) this.col.lerp(this.white, w);
     this.stoneMat.emissive.copy(this.col);
-    this.stoneMat.emissiveIntensity = 0.55 + 0.75 * pulse + w * 1.5;
+    this.stoneMat.emissiveIntensity = (0.55 + 0.75 * pulse) * this.glowK + w * 1.5;
     this.haloMat.color.copy(this.col);
     this.haloMat.opacity = 0.12 + 0.2 * pulse + w * 0.4;
     for (let i = 0; i < 3; i++) this.cracks[i].visible = crackStage > i;

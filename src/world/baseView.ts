@@ -5,7 +5,8 @@ import { Turret } from '../turret/turret';
 import type { BaseSim, SimEvent, SocketSim } from '../systems/base';
 import type { Mark } from '../systems/buildView';
 import { buildingStats, parseRelicKey, type BuildingType, type RelicKey, type Variant } from '../systems/types';
-import { buildingMaterials, COLORS, domeGeometry, modelGeo, PartList, scaffoldGeo, socketGeometry } from './buildingModels';
+import { buildingMaterials, COLORS, domeGeometry, modelGeo, PartList, scaffoldGeo, socketGeometry, type ModelGeo } from './buildingModels';
+import { artHooks } from '../art/hooks';
 
 type R = typeof RAPIER_T;
 
@@ -52,7 +53,7 @@ export class BaseView {
   readonly sockets: SocketVisual[] = [];
   /** in diesem Bild fällige Hammerschläge (Sockel-IDs) – vom Aufrufer abgespielt und geleert */
   readonly hammerHits: number[] = [];
-  private mats = buildingMaterials();
+  private mats: ReturnType<typeof buildingMaterials> = artHooks.buildingMats?.() ?? buildingMaterials();
   private markMats: Record<Mark | 'selected' | 'touched', THREE.MeshBasicMaterial>;
   private grooveDim: THREE.MeshBasicMaterial;
   private grooveBright: THREE.MeshBasicMaterial;
@@ -105,11 +106,14 @@ export class BaseView {
       const g = new THREE.Group();
       g.position.copy(bottom);
       const power = (TUNING.build.buildings.pylon.onlySockets ?? []).includes(s.id);
-      const plate = new THREE.Mesh(power ? sg.powerPlate : sg.plate, this.mats.matte);
-      const brass = new THREE.Mesh(power ? sg.powerBrass : sg.brass, this.mats.metal);
       // lokale −X-Achse zeigt zur Inselmitte (Kraftlinien-Bänder)
       const rotY = Math.atan2(-s.z, s.x);
-      plate.rotation.y = brass.rotation.y = rotY;
+      // M8 ?art=neu: Fundament je Platz (folgt dem Hang, weltachsig, eine Geometrie)
+      const artPlate = artHooks.socketGeo?.(s.x, s.z, bottom.y, rotY, heightAt, power) as THREE.BufferGeometry | undefined;
+      const plate = new THREE.Mesh(artPlate ?? (power ? sg.powerPlate : sg.plate), this.mats.matte);
+      const brass = new THREE.Mesh(power ? sg.powerBrass : sg.brass, this.mats.metal);
+      if (artPlate) brass.visible = false;
+      else plate.rotation.y = brass.rotation.y = rotY;
       plate.castShadow = plate.receiveShadow = true;
       brass.receiveShadow = true;
       const groove = new THREE.Mesh(sg.groove, this.grooveDim);
@@ -269,7 +273,7 @@ export class BaseView {
     // Gerüst
     const scaffold = s.state !== 'ready';
     if (scaffold && !sv.scaffold) {
-      sv.scaffold = new THREE.Mesh(scaffoldGeo(b.type), this.mats.matte);
+      sv.scaffold = new THREE.Mesh((artHooks.scaffoldGeo?.(b.type) as THREE.BufferGeometry | undefined) ?? scaffoldGeo(b.type), this.mats.matte);
       sv.scaffold.position.y = TUNING.build.socketHeight;
       sv.scaffold.castShadow = true;
       sv.group.add(sv.scaffold);
@@ -375,11 +379,12 @@ export class BaseView {
       b.turret = t;
       for (let k = 0; k < 4; k++) stages.push({ obj: t.group, pop: 0 });
     } else {
-      const g = modelGeo(type, variant);
+      const g = (artHooks.buildingGeo?.(type, variant) as ModelGeo | undefined) ?? modelGeo(type, variant);
+      const has = (x: THREE.BufferGeometry | null): x is THREE.BufferGeometry => !!x && x.getAttribute('position').count > 0;
       const mk = (st: { matte: THREE.BufferGeometry | null; metal: THREE.BufferGeometry | null }) => {
         const grp = new THREE.Group();
-        if (st.matte) { const m = new THREE.Mesh(st.matte, this.mats.matte); m.castShadow = m.receiveShadow = true; grp.add(m); }
-        if (st.metal) { const m = new THREE.Mesh(st.metal, this.mats.metal); m.castShadow = true; grp.add(m); }
+        if (has(st.matte)) { const m = new THREE.Mesh(st.matte, this.mats.matte); m.castShadow = m.receiveShadow = true; grp.add(m); }
+        if (has(st.metal)) { const m = new THREE.Mesh(st.metal, this.mats.metal); m.castShadow = true; grp.add(m); }
         return grp;
       };
       const groups = g.stages.map(mk);
@@ -389,7 +394,8 @@ export class BaseView {
         groups[2].add(head);
         const hm = new THREE.Mesh(g.head!.matte, this.mats.matte), hx = new THREE.Mesh(g.head!.metal, this.mats.metal);
         hm.castShadow = hx.castShadow = true;
-        head.add(hm, hx);
+        head.add(hm);
+        if (has(g.head!.metal)) head.add(hx);
         // Rotor vorne (lokal −z), Stufe 3
         const rotorWrap = new THREE.Group();
         rotorWrap.position.z = -0.7;
@@ -447,7 +453,8 @@ export class BaseView {
         const boiler = new THREE.Group();
         const bm = new THREE.Mesh(g.boiler!.matte, this.mats.matte), bx = new THREE.Mesh(g.boiler!.metal, this.mats.metal);
         bm.castShadow = bx.castShadow = true;
-        boiler.add(bm, bx);
+        boiler.add(bm);
+        if (has(g.boiler!.metal)) boiler.add(bx);
         boiler.visible = false;
         root.add(boiler);
         b.boiler = boiler;
@@ -467,7 +474,8 @@ export class BaseView {
         const glow = new THREE.Mesh(this.hailGlowGeo, this.hailGlow);
         glow.position.set(0, 0.42, -0.05);
         glow.visible = false;
-        head.add(hm, hx, glow);
+        head.add(hm, glow);
+        if (has(g.head!.metal)) head.add(hx);
         groups[3] = head;
         b.hailHead = head;
         b.headYaw = facing;
@@ -491,7 +499,8 @@ export class BaseView {
         root.add(dome);
         b.dome = dome;
       }
-      groups.forEach((grp, k) => { root.add(grp); stages.push({ obj: grp, pop: 0 }); grp.visible = false; });
+      // Teile, die schon einen Knoten haben (Windrad: Rotor am Kopf), bleiben dort – sonst säße der Rotor am Boden
+      groups.forEach((grp) => { if (!grp.parent) root.add(grp); stages.push({ obj: grp, pop: 0 }); grp.visible = false; });
       sv.group.add(root);
     }
     // Collider des fertigen Gebäudes ab Baustart (niemand läuft in eine Baustelle)
