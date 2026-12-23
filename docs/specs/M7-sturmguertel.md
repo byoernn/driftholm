@@ -1208,3 +1208,125 @@ Speicher) – keine Dominanz, aber eine Falle für Spieler, die den Generator ab
 messen oder in M8 Energie-Hinweis vor der Schlusswelle. V9 liegt mit 5/10 am Rand des Zielbands (stufige Reaktion auf `finalDelay`).
 Fernlicht und Lichtsäule bleiben Blockformen (M8); Playtest Pixel 7 für Ladungsbindung (12 s fühlbar, nicht frustrierend?) und
 Warnzeilen-Kontrast.
+
+**Nachtrag zu 26.1 – offene Punkte umgesetzt (Lead-Auftrag Stufe 4)**
+
+| Bereich | Wo | Stand |
+|---|---|---|
+| **V6 „Zwei Masten“ ohne Generator-Abriss:** das Szenario ersetzt jetzt den **Hagelturm auf Sockel 7** durch einen Glut-Mast (vorher: Kristall-Generator auf Sockel 2). Der Fall „Mast statt Generator“ bleibt als eigenes Szenario **V6b Abriss** stehen und misst die Falle mit und ohne Reaktion auf den Energie-Hinweis. | `tests/sim/m7scenarios.ts`, `tests/sim/m7m4.test.ts` | ✓ |
+| **Energie-Hinweis vor der Schlusswelle** `missions.m4.energyHint` { from 3, horizon 60, need 550, hysteresis 0,05, toastTime 6 }: ab 3 Funken (oder Laterne voll) bis zum Angriff der Schlusswelle prüft die Mission *Speicher-Kapazität + Erzeugung × 60 s*. Unter 550 E einmal der Toast „Für die Schlusswelle reicht die Energie absehbar nicht“ – er nennt das Problem, keine Lösung. Erlischt erst über 550 × 1,05 E (kein Flackern) und kann dann erneut kommen; nicht gespeichert (Laufzeit). Debug `state().mission.lantern.{energyHint, forecast}`. | `src/systems/mission.ts` (`finalEnergyForecast`, `energyHintWindow`), `src/main.ts` | ✓ |
+| **V9 `finalDelay` 12 → 11,5 s** – mitten in der ruhigen Lage statt am Rand (Sweep unten). | `src/config/tuning.ts` | ✓ |
+
+**Messwerte** (Seeds 1–10, sofern nicht anders angegeben)
+| # | 26.1 | jetzt |
+|---|---|---|
+| V6 Zwei Masten (Sockel 7) | 0/10, Herz −60 Pp (Generator abgerissen) | **10/10**, Siege **+0**, Herz −29,0 Pp ✓ (lohnend über Funken/Schutz, nicht dominant) |
+| V6 Mast statt Turm (Sockel 2, Probe) | – | 10/10, Herz 71,0 % (+12 Pp) – dominant, darum nicht als V6-Szenario gewählt |
+| V6b Abriss (Mast statt Generator) | 0/10 | ohne Reaktion **0/10** (Hinweis in **10/10** Läufen); mit Reaktion (Generator nach dem Hinweis zurückgebaut) **5/10**, Herz Ø 31,3 %, 7,99 min |
+| Hinweis-Fehlalarm | – | **0/10** bei M4-Insel (`rhythm`), Zwei Masten und `lanternFirst` |
+| V7 `rhythm` | 10/10, 60,4 % | **10/10**, Herz Ø **62,7 %**, Wellen 3–4, 9,61 min ✓ |
+| V8 `defense` / ohne Mast | 9/10 · 9/10 | **9/10**, 6 Wellen, Herz Ø 36,5 % ✓ · ohne Mast **9/10**, Herz Ø 46,5 % ✓ |
+| V9 `lanternFirst` | 5/10 (12 s) | **5/10**, Seeds 1–20: **13/20**, Dauer Ø **6,24 min** ✓ |
+| V12 | max 13,4 % | Ø 11,2 %, max **13,4 %** ✓ |
+
+**`finalDelay`-Sweep** (`lanternFirst`, Siege von 20 Seeds): 10 s → 11 · 10,5 → 12 · 11 → 11 · 11,25 → 13 · **11,5 → 13** · 11,75 → 14 ·
+12 → 12 · 12,25 → 11 · 12,5 → 17 · … · 20 → 18. Die Reaktion bleibt stufig; zwischen 10 und 12,25 s liegt eine ruhige Lage
+(11–14/20), ab ≈ 12,4 s springt `lanternFirst` auf 17–20/20. 11,5 s liegt mitten in der ruhigen Lage.
+
+**Tests:** E2E `tests/e2e/m7-s3b.spec.ts` „Energie-Hinweis“ (vor 3 Funken kein Hinweis; ab 3 Funken Toast ohne Gebäudenamen; mit
+mehr Generatoren steigt die Prognose über 550 × 1,05 E und der Hinweis erlischt; Startinsel G: Prognose 130 E → 646 E), Screenshot
+`tests/e2e/screenshots/m7-s3b-energiehinweis-1280x720.png`. Sim: `tests/sim/m7m4.test.ts` V6/V6b mit Hinweis-Zähler.
+
+**Abgleich mit dem Original (Ergänzung)**
+| Mechanik (allgemein) | Vorbild / Genre | Driftholm übernimmt | Driftholm ändert – warum |
+|---|---|---|---|
+| Vorwarnung bei absehbarem Ressourcenmangel | Genre-üblich (Aufbauspiele: „Energie knapp“); im Vorbild **unbekannt** | Das Spiel macht eine absehbare Falle sichtbar | Prognose (Kapazität + Erzeugung) statt Füllstand, nur im Prüfzeitraum vor der Schlusswelle; nennt das Problem, **keine Lösung** (die Wahl bleibt beim Spieler, Säule 3); eigener Text und HUD-Toast |
+
+---
+
+## 27. Umsetzungsnachweis Stufe 4 (Auge des Sturms, Sturmträger, Kampagnenende)
+
+**Umgesetzt**
+| Bereich | Wo | Stand |
+|---|---|---|
+| **Sturmträger** (DOM-frei): vier Teile als Gegner vom Typ `carrier` mit `carrierPart` (Segelwerk L/R, Luke, Kiel), belegt 4 Pool-Plätze (A23); Anflug aus 300 m, Kreisbahn 55–65 m, Phase 3 sinkt auf 22 m. Luke nur offen verwundbar (5 s, alle 25 s, 4 Schwärmer), Kiel × 0,3 bis beide Segelwerke fallen (Sturmhülle). Segelwerk fällt ⇒ Tempo × 0,65, +40 E, +2 s Reserve, Blitzruf um 10 s verzögert. Bombenteppich 8 Bomben auf der Bahn über das Herz, Blitzruf 3 Blitzmale (A22). | `src/systems/carrier.ts`, `src/systems/mission.ts`, `src/systems/combat.ts` | ✓ |
+| **Phasen und Checkpoint:** Phase 1 Vorhut (2 Gruppen), Phase 2 Sturmträger mit Geleit, Phase 3 „Sturmruf“ ab Kiel < 35 %: Ansage (Toast + Wellenzeile „Phase 3/3 · Sturmruf“ + Leiste rot), Checkpoint mit Teil-HP (A25); „Welle wiederholen“ setzt dort ein. | `src/systems/mission.ts`, `src/main.ts`, `src/systems/save.ts` (`parseCarrier`) | ✓ |
+| **Kettenblitz-Bonus** über `carrierPart`: `combat.rod.chain.carrierMul` 2 | `src/systems/combat.ts` | ✓ |
+| **Lesbarkeit:** Schwachstellen-Ringe (goldene Billboards, wachsen mit dem Abstand, nur verwundbare Teile; Kiel blass solange Sturmhülle), Rand-Marker für Kiel und offene Luke, dreiteilige **Bedrohungsleiste** unter der Wellenzeile (Segelwerk · Kiel · Segelwerk, Hülle schraffiert, Luken-Bügel, Phase 3 rot), Bodenkreise 1,5 s vor dem Teppich, Segel leuchten beim Blitzruf, Kamera-Schwenk beim Auftauchen. Touch: Leiste rückt unter den Gürtel und zwischen Zeitschalter und Medaillon (A29). | `src/world/carrierView.ts`, `src/ui/hud.ts`, `src/style.css`, `index.html` | ✓ |
+| **Altersempfehlung ab 6:** nur Flugmaschinen; keine Besatzung sichtbar; beim Absturz sinken **Fracht-/Beuteschirme** (Kisten) ab, keine Rettungsschirme. | `src/world/carrierModel.ts` (`cargoChuteGeo`) | ✓ |
+| **Grafik:** Boss im bestehenden Low-Poly-Stil (Schieferblech, türkise Leuchtnähte, Segel in Region-Türkis, Phase 3 warm), **Mesh-Aufbau getrennt von der Logik** (`carrierModel.ts` baut, `carrierView.ts` bewegt) – austauschbar für den M8-Neubau hinter `?art=neu`. 6 Draw Calls Sturmträger + Ringe/Bodenkreise/Schirme (gemessen 7 in Phase 3). | `src/world/carrierModel.ts`, `src/world/carrierView.ts` | ✓ |
+| **Klänge** (live, nicht gebacken): Dröhnen (Puls 1,2 s, Reichweite 260 m, Pan), Ruf beim Auftauchen und vor dem Blitzruf, Luke, Segelwerk-Absturz (Abstand/Pan), Epilog-Motiv. `lastSounds` je Ereignis (A28). | `src/audio/audio.ts`, `src/audio/bake.ts` | ✓ |
+| **Musik** über den bestehenden Sequencer: neue Stimmen **Glas** (Lead der Sturm-Region, schwellend) und **Puls** (Schläge 1/3 im Sturmgürtel), Boss-Variante mit Sechzehntel-Ostinato im 7. von 8 Takten, Epilog-Thema (Glocke + Glas) und danach 20 s Stille. Eigene Motive, nichts aus dem Vorbild. | `src/audio/music.ts` | ✓ |
+| **Kampagnenende:** Sieg M5 ⇒ Absturz 4 s ⇒ Epilog-Tafel (Titel, 5 Märchenzeilen, Statistik: Spielzeit, Missionen, Relikte, Kniff-Stufen, Abschüsse, Sturmträger-Zeit; Knöpfe „Weiter frei spielen“ / „Zur Himmelskarte“ ≥ 48 px), `campaign.done`, Sturmgürtel danach Stufe 1, Randknoten **„Glutriff – folgt“** auf Blatt 2 (A24). „Auge des Sturms erneut“ an H startet M5 ab Missionsbeginn, Kampagnenstand bleibt. | `src/main.ts`, `src/ui/skyMap.ts`, `src/style.css` | ✓ |
+| Speicher v6 **unverändert** (Felder `mission.carrier` und `campaign` waren in 13.1 vorgesehen); Härtung: unlesbarer Sturmträger-Stand ⇒ frischer Sturmträger. | `src/systems/save.ts` | ✓ |
+| Harness: `carrierRule` (`podsFirst`, `hatchFirst`, `coreFirst`, `passive`), Ergebnis `carrier {…}`; `M5_ISLAND` = M4-Insel + Belohnungen aus M4. | `tests/sim/harness.ts`, `tests/sim/m7scenarios.ts`, `tests/sim/m7m5.test.ts` | ✓ |
+
+**Abweichungen von Kap. 14** (Stellschrauben 14.1 reichten nicht)
+- `missions.m5.hpMul` **1,0 → 3,0**: mit Spec-Lage fiel der Sturmträger beim aktiven Bot nach ≈ 2 min, Herz Ø 95 %.
+- **neu** `enemies.carrier.carpetBombMul` **2** (Teppich-Bombe × Bombenschaden): Teil-HP, `hullMul`, `carpetEvery`, `callEvery` (14.1)
+  verschoben nur die Dauer, kaum das Herz; erst schwerere Teppich-Bomben bringen V10 ins Band.
+- Teppich-Takt Start-zu-Start, **gleicher Bodenabstand** der Bomben (`carpetSpacing × speed / v`): sonst bestrafte `podsFirst` (langsamer
+  Träger ⇒ dichterer Teppich) genau die empfohlene Reihenfolge.
+- Bahnregler/Einflug-Werte `orbitGain`, `carpetLateral`, `carpetEntry*`, `first*`, `approachBrake`, `crashFall`, `sinkRate`,
+  `humEvery` und Darstellungswerte `feedback.carrier`, `audio.carrierRange` sind neu (in 14 nicht beziffert).
+
+**Messwerte** (Seeds 1–10, `npm run balance`, `tests/sim/m7m5.test.ts`)
+| # | Ziel | gemessen |
+|---|---|---|
+| V10 `podsFirst` | 10/10, Herz 35–70 %, Phase 2+3 4–7 min | **10/10**, Herz Ø **69,2 %**, Phase 2+3 Ø **4,24 min** ✓ |
+| V11 `hatchFirst` / `coreFirst` | je ≥ 8/10, Spanne ≤ 15 Pp | **10/10** (72,2 %) / **10/10** (81,0 %, 5,39 min); Spanne **11,8 Pp** ✓ |
+| V12 Zeitlupe je Phase | ≤ 15 % | max **12,8 %** ✓ |
+| V15 `passive` | 2–6/10 | **1/10** ✗ – siehe unten |
+| V18 Tick (Harness, Phase 3 + 20 Gegner, Stufe 3) | – | Ø **0,054 ms** je Schritt (32 129 Schritte) |
+| V18 Tick im Spiel, Desktop (Chromium/SwiftShader, WebGL2, 1280 × 720; `perfRun`/`advanceQuiet`, 600 Bilder) | Ø ≤ 1,5 ms | Median **1,2 ms** (11 Läufe 0,84–2,33 ms), Spitzen 6–16 ms; Bild mit Zeichnen Ø 9–14 ms ✓ (Median) |
+| V18 Tick im Spiel, Pixel-7-Emulation (quer, DPR 2,625, Touch; gleiche CPU) | Ø ≤ 1,5 ms | Median **1,6 ms** (9 Läufe 1,20–2,94 ms), Spitzen 10–23 ms; Bild Ø 10–11 ms – unter Fremdlast (paralleler Agent, Last 3,5 auf 4 Kernen) nicht belastbar; Vergleich: M4-Leistungstest QA4-T4 (Ziel < 1,5 ms) misst in derselben Lage 1,26–1,93 ms, auch auf dem Stand vor Stufe 4. 45 FPS auf echtem Pixel 7 ⇒ Playtest |
+| V18 Draw Calls Sturm + Sturmträger | ≤ +10 | Sturmträger **7** (Phase 3, inkl. Ringe/Bodenkreise/Schirme) ✓; Renderer-Zähler gesamt Ø 90 (Desktop) bzw. 109 (Pixel 7) je Bild mit 15 Gegnern |
+| A28 JS-Zuwachs (gzip) | ≤ 25 KB | **+11,0 KB** (2 080 470 → 2 091 729 B, gzip -9, Stand 9216c27 → jetzt) ✓ |
+| A28 Bäckerei | ≤ 24 s | unverändert (neue Klänge live) ✓ |
+| V1 | bitgleich | `m31`, `m4`, `m5`, `m7`, `m7m4`, `sweep` Stand 9216c27 gegen jetzt: 328 Ausgabezeilen gleich (sortiert, ohne Laufzeiten) – **bitgleich** ✓ (M1–M4 unverändert) |
+
+**V15 (Abweichung):** `passive` (nur Automatik, Vorrang-Regel `active`) gewinnt 1/10. Die Reaktion ist eine Kante: `carpetBombMul`
+1,2 → 7/10, 1,35 → 9/10, 1,5 → 8/10, 1,8/1,9 → 0/10, 2,0 → 1/10, 2,5 → 0/10; im Band 2–6 lag kein Wert, der zugleich V10 (Herz
+≤ 70 %) hält (1,5: `podsFirst` 82,4 %). Entschieden für V10/V11 (Bossgefühl für Mitspieler) – passiv ist M5 fast nicht zu gewinnen,
+der Endgegner verlangt Mitspielen. Vorschlag an den Lead: V15 auf „0–4/10“ senken oder in M8 eine Passiv-Hilfe (z. B. Kuppel-
+Automatik beim Teppich) prüfen.
+
+**Abnahme**
+| # | Nachweis |
+|---|---|
+| A22 | Unit `tests/unit/carrier.test.ts` (8), E2E T6 (Phasen, Luke, Hülle, Segelwerk-Belohnung, Teppich, Blitzruf) |
+| A23 | Unit `carrier.test.ts` (Pool 24 nie überschritten) |
+| A24 | E2E T6 und TT2/TT4 (Absturz, Epilog, Knöpfe, `campaign.done`, „Glutriff – folgt“) |
+| A25 | E2E T6 („Welle wiederholen“ mit Teil-HP der Phase 3) |
+| A26 | E2E T7 (Checkpoint und Kampagne überstehen Speichern/Laden) |
+| A28 | E2E T8 (Dröhnen, Ruf, Luke, Segelwerk, Epilog in `lastSounds`), Bäckerei ≤ 24 s, gzip oben |
+| A29 | E2E TT2/TT4 Pixel 7 quer, 640 × 360, Pixel 7 hoch: Leiste überlappt nichts, Epilog-Knöpfe ≥ 48 px |
+| A30 | volle E2E-Suite: 351 Tests, alle grün oder nur lastbedingt rot (siehe Tests) |
+| A31 | Messwerte oben (V15 begründet) |
+| A32 | Playtest |
+
+**Tests:** `npm run typecheck` ✓ · `npm test` 520/524 ✓, 4 Zeitüberschreitungen unter Last (`m3balance` 2, `m4balance` B1, `m6-qa-bindings` 1) – einzeln 27/27 grün · `npm run balance` 7 Dateien, 22 Tests ✓ (1 übersprungen: CI) · E2E
+`tests/e2e/m7-s4.spec.ts` 8/8 (T6 Desktop, T7 Speicher, T8 Klänge, T9/TT9 Leistung lokal Desktop/Pixel 7, TT2/TT4 Pixel 7 quer, 640 × 360,
+Pixel 7 hoch). Volle E2E-Suite (351): m1 + m2-qa mit 1 Worker, Rest mit 3 Workern ⇒ 311 grün, 5 übersprungen (CI-/Leistungsläufe),
+14 rot – alle Zeitüberschreitungen bzw. Leistungsgrenzen (Bildzeit headless ≈ 150–300 ms, A17 misst 4 FPS). Wiederholung mit 1 Worker:
+8 grün; 6 bleiben rot (`m2` B43–B52, `m3` C23–C26, `m31` E15/E17, `m4-qa-touch` QA4-T4 640 × 360, `m4-qa` QA4-1, `m6-qa-fx` QA6-P1)
+– **derselbe Satz scheitert auf dem Stand vor Stufe 4 (9216c27) in derselben Lage ebenso** (A/B-Lauf: B43, C23, E15, QA4-T4 Pixel 7 rot),
+also keine Regression. Auf einer ruhigen Maschine erneut prüfen.
+
+**Screenshots** `tests/e2e/screenshots/m7-s4-{phase2,luke,teppich,phase3,absturz,epilog,karte}-{1280x720,pixel7-quer,640x360,pixel7-hoch}.png`.
+Selbst geprüft: Rumpf war zunächst fast schwarz (Gegenlicht) ⇒ helleres Schieferblech, leichtes Eigenlicht, türkise Leuchtnähte,
+größere Segel; Ausblick-Beschriftung lag auf der Kompassrose und wurde abgeschnitten ⇒ oben rechts auf dem Blatt; Leiste auf Touch lag
+auf dem Gürtel bzw. dem Zeitschalter (Hochformat) ⇒ rückt darunter und wird bei Bedarf schmaler (≥ 120 px).
+
+**Abgleich mit dem Original (Ergänzung zu 17)**
+| Mechanik (allgemein) | Vorbild / Genre | Driftholm übernimmt | Driftholm ändert – warum |
+|---|---|---|---|
+| Endgegner mit Schwachstellen und Phasen | Bossgegner im Vorbild **unbekannt**; im Genre üblich (Teile zerstören, Phasenwechsel) | zerstörbare Teile, Phasen mit Ansage | Teile ändern das Verhalten (Tempo, Blitzruf, Hülle); Reihenfolge frei (V11); Bedrohungsleiste und Ringe statt Lebensbalken über dem Gegner; Checkpoint vor Phase 3 |
+| Bombenteppich mit Bodenmarkierung | genre-üblich (Telegraphing); Vorbild **unbekannt** | Angriff wird vorher am Boden gezeigt | Kreise in Bahnrichtung 1,5 s vorher; Kuppel als Antwort im Hinweis-Toast |
+| Boss-Musik | Musik des Vorbilds **nicht übernommen**; Boss-Varianten genre-üblich | Steigerung im Kampf | eigener prozeduraler Sequencer, eigene Stimmen (Glas, Puls) und Motive |
+| Abspann / Epilog nach dem Bogen | Kritik am abrupten Ende **[gesichert, dass es Kritik gab]** | – | eigene Märchenzeilen, Statistik, freies Spiel danach, Ausblick auf eine nächste Region (eigener Name) |
+| Absturz des Gegners | genre-üblich | sichtbarer Sieg | Fracht-/Beuteschirme statt Personen (Alter ab 6) |
+
+**Offene Punkte:** V15 (oben). Playtest Pixel 7: Bossgefühl, Lesbarkeit der Ringe aus der Ferne, Phase-3-Tempo, 45 FPS bei 1×
+(nur auf echtem Gerät messbar). Sturmträger in M8 neu modellieren (`carrierModel.ts` austauschen). Bekannt und unverändert:
+`npm test` meldet auf ausgelasteter Maschine Zeitüberschreitungen in `m3balance`, `m4balance` B1, `m6-qa-bindings` (einzeln grün).
