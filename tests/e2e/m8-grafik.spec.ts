@@ -264,7 +264,7 @@ for (const [device, use] of [['desktop', {}], ['pixel7', strip(devices['Pixel 7 
       test(`Aufnahmen ${backend}`, async ({ page }) => {
         test.skip(!SHOTS, 'Aufnahmen nur mit SHOTS=1');
         test.setTimeout(300_000);
-        const q = `?test${backend === 'webgl' ? '&webgl' : ''}${ART === 'neu' ? '&art=neu' : ''}`;
+        const q = `?test${backend === 'webgl' ? '&webgl' : ''}${ART === 'neu' ? '&art=neu' : '&art=alt'}`;
         const t0 = Date.now();
         // Pixel 7: CPU 4× gedrosselt wie in m6-perf (Backzeit/Startzeit als grobe Handy-Schätzung)
         if (device === 'pixel7') await (await page.context().newCDPSession(page)).send('Emulation.setCPUThrottlingRate', { rate: 4 });

@@ -18,7 +18,7 @@ export const TEXT = {
       'controls.gliderInvert': 'Gleiter-Nicken', 'controls.autoLevel': 'Gleiter: Auto-Ausrichten',
       'camera.sensMouse': 'Empfindlichkeit Maus', 'camera.sensPad': 'Empfindlichkeit Gamepad', 'camera.sensTouch': 'Empfindlichkeit Touch',
       'camera.turretAim': 'Zielen im Turm', 'camera.invertMouse': 'Y umkehren (Maus)', 'camera.invertTouch': 'Y umkehren (Touch)', 'camera.fovFoot': 'Sichtfeld zu Fuß',
-      'graphics.quality': 'Qualität', 'graphics.scale': 'Auflösung', 'graphics.shadow': 'Schatten', 'graphics.fx': 'Effektdichte', 'graphics.fpsCap': 'Bildrate begrenzen',
+      'graphics.quality': 'Qualität', 'graphics.scale': 'Auflösung', 'graphics.shadow': 'Schatten', 'graphics.fx': 'Effektdichte', 'graphics.fpsCap': 'Bildrate begrenzen', 'graphics.style': 'Grafikstil',
       'comfort.shake': 'Kamerawackeln', 'comfort.reduceMotion': 'Bewegung reduzieren', 'comfort.dimFlashes': 'Blitze dämpfen', 'comfort.hitStop': 'Treffer-Stopp',
       'comfort.showFps': 'FPS-Anzeige',
       'controls.swapSticks': 'Sticks tauschen', 'controls.invertPad': 'Kamera-Y umkehren (Gamepad)', 'controls.padDeadInner': 'Totzone',
@@ -28,6 +28,7 @@ export const TEXT = {
     sub: {
       'graphics.shadow': 'wirkt beim Schließen des Menüs',
       'graphics.fx': 'Funken, Rauch, Trümmer, Windlinien',
+      'graphics.style': 'Neu: gebackene Texturen, detaillierte Modelle · Einfach: leichter, schneller Start',
       'comfort.reduceMotion': 'kein Wackeln, weniger Rückstoß, kein Kamerarollen',
       'controls.padDeadInner': 'beide Sticks, rund gemessen',
       'controls.padGlyphs': 'Auto erkennt die Controller-Familie',
@@ -69,6 +70,12 @@ export const TEXT = {
     padNonStandard: 'Controller ohne Standard-Belegung – Tasten bitte im Menü prüfen',
     hintsReset: 'Hinweise zurücksetzen',
     hintsResetDone: 'Hinweise erscheinen wieder',
+    /** M8 Runde 10: Grafikstil */
+    styleDefault: 'Standard',
+    styleReload: 'Jetzt neu laden',
+    styleReloadNote: 'Der Grafikstil wechselt nach dem Neuladen. Der Spielstand wird vorher gespeichert.',
+    styleUrlNote: (s: string) => `Diese Sitzung ist per Adresse auf „${s}“ festgelegt (?art=…).`,
+    styleFallbackToast: 'Grafikstil auf „Einfach“ gestellt – der neue Stil startet auf diesem Gerät zu langsam. Ändern unter Einstellungen › Grafik.',
     values: {
       gliderInvert: { true: 'Flugzeug (hoch = runter)', false: 'Direkt (hoch = hoch)' },
       autoLevel: { normal: 'Normal', strong: 'Stark', off: 'Aus' },
@@ -78,6 +85,7 @@ export const TEXT = {
       padCurve: { linear: 'Linear', standard: 'Standard', fine: 'Fein' },
       padGlyphs: { auto: 'Auto', xbox: 'A/B/X/Y', ps: 'L1/R1 · Punkte', neutral: 'Neutral (Punkte)' },
       touchVibrate: { off: 'Aus', light: 'Leicht', strong: 'Stark' },
+      style: { neu: 'Neu', einfach: 'Einfach' },
     } as Record<string, Record<string, string>>,
     savedApart: 'Einstellungen sind getrennt vom Spielstand gespeichert – „Spiel neu“ ändert sie nicht.',
     version: 'Version',

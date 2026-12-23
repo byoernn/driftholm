@@ -5,7 +5,7 @@
 import { BINDABLE } from '../../src/input/bindings';
 import { describe, expect, it } from 'vitest';
 import { TUNING } from '../../src/config/tuning';
-import { FIELDS, SettingsStore, defaultSettings, hardenSettings, stepValue, type SettingsEnv } from '../../src/systems/settings';
+import { FIELDS, SettingsStore, artStyleFromUrl, artStyleOf, defaultSettings, hardenSettings, peekArtStyle, stepValue, type SettingsEnv } from '../../src/systems/settings';
 import { ShakeLimiter } from '../../src/systems/feedback';
 import { AutoScaler } from '../../src/systems/graphics';
 
@@ -34,9 +34,9 @@ describe('M6 Einstellungen – Standardwerte (10, E9, E10, E12)', () => {
     expect(s.comfort).toEqual({ shake: 100, reduceMotion: false, dimFlashes: false, hitStop: true, showFps: false });
   });
   it('Grafik Auto: Desktop WebGPU = Hoch, Desktop WebGL2 = Mittel, Touch = Mittel mit 60 FPS', () => {
-    expect(defaultSettings(desk).graphics).toEqual({ quality: 'auto', scale: 100, shadow: 2048, fx: 1, fpsCap: 0 });
-    expect(defaultSettings(deskGl).graphics).toEqual({ quality: 'auto', scale: 80, shadow: 1024, fx: 0.75, fpsCap: 0 });
-    expect(defaultSettings(phone).graphics).toEqual({ quality: 'auto', scale: 80, shadow: 1024, fx: 0.75, fpsCap: 60 });
+    expect(defaultSettings(desk).graphics).toEqual({ quality: 'auto', scale: 100, shadow: 2048, fx: 1, fpsCap: 0, style: 'auto', styleFallback: false });
+    expect(defaultSettings(deskGl).graphics).toEqual({ quality: 'auto', scale: 80, shadow: 1024, fx: 0.75, fpsCap: 0, style: 'auto', styleFallback: false });
+    expect(defaultSettings(phone).graphics).toEqual({ quality: 'auto', scale: 80, shadow: 1024, fx: 0.75, fpsCap: 60, style: 'auto', styleFallback: false });
   });
   it('prefers-reduced-motion: Wackeln 0, Bewegung reduzieren an', () => {
     const c = defaultSettings(calm).comfort;
@@ -329,5 +329,47 @@ describe('M6 Auto-Auflösung (10.4, E10)', () => {
     const a = new AutoScaler(); a.reset(1);
     for (let i = 0; i < 10 * 60; i++) a.update(1 / 60, 28, 1, 30, false);
     expect(a.scale).toBe(1);
+  });
+});
+
+describe('M8 Runde 10 – Grafikstil', () => {
+  const other = TUNING.art.defaultStyle === 'neu' ? 'einfach' : 'neu';
+  it('Standard „auto“ folgt TUNING.art.defaultStyle, Rückfall → Einfach, ausdrückliche Wahl gewinnt', () => {
+    expect(artStyleOf({ style: 'auto', styleFallback: false })).toBe(TUNING.art.defaultStyle);
+    expect(artStyleOf({ style: 'auto', styleFallback: true })).toBe('einfach');
+    expect(artStyleOf({ style: 'neu', styleFallback: true })).toBe('neu');
+    expect(artStyleOf({ style: 'einfach', styleFallback: false })).toBe('einfach');
+  });
+  it('Schritt wechselt zwischen Neu und Einfach (wirksamer Stil), speichert und härtet', () => {
+    const m = new Mem();
+    const st = new SettingsStore(m, desk);
+    st.load();
+    expect(st.step('graphics.style', 1)).toBe(true);
+    expect(st.s.graphics.style).toBe(other);
+    expect(st.step('graphics.style', -1)).toBe(true);
+    expect(st.s.graphics.style).toBe(TUNING.art.defaultStyle);
+    st.saveNow();
+    expect(JSON.parse(m.getItem(S.key)!).graphics.style).toBe(TUNING.art.defaultStyle);
+    expect(hardenSettings({ graphics: { style: 'bunt', styleFallback: 'ja' } }, desk).graphics).toMatchObject({ style: 'auto', styleFallback: false });
+  });
+  it('Zurücksetzen behält den gemessenen Rückfall, setzt die Wahl zurück', () => {
+    const st = new SettingsStore(new Mem(), desk);
+    st.load();
+    st.set('graphics.style', 'neu'); st.set('graphics.styleFallback', true);
+    st.reset('graphics');
+    expect(st.s.graphics).toMatchObject({ style: 'auto', styleFallback: true });
+  });
+  it('Vorrang: ?art=neu/alt → Einstellung → Standard; Testmodus ohne Parameter immer Einfach', () => {
+    expect(artStyleFromUrl('?test&art=neu')).toBe('neu');
+    expect(artStyleFromUrl('?art=alt')).toBe('einfach');
+    expect(artStyleFromUrl('?test')).toBeNull();
+    const m = new Mem();
+    expect(peekArtStyle(m, '?test', true)).toEqual({ style: 'einfach', source: 'default' });
+    expect(peekArtStyle(m, '')).toEqual({ style: TUNING.art.defaultStyle, source: 'default' });
+    const st = new SettingsStore(m, desk); st.load(); st.set('graphics.style', 'neu'); st.saveNow();
+    expect(peekArtStyle(m, '?test', true)).toEqual({ style: 'neu', source: 'setting' });
+    expect(peekArtStyle(m, '?art=alt')).toEqual({ style: 'einfach', source: 'url' });
+    m.setItem(S.key, '{kaputt');
+    expect(peekArtStyle(m, '').style).toBe(TUNING.art.defaultStyle);
   });
 });

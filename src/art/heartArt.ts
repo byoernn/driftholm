@@ -4,7 +4,7 @@ import { atlasMaterial, toAtlas } from './atlas';
 import { band, fieldstone } from './buildingArt';
 import { ART_STATS, tris } from './config';
 import { TUNING } from '../config/tuning';
-import { cameraPosition, float, floor, fract, materialEmissive, mix, modelWorldMatrixInverse, normalize, normalLocal, positionLocal, pow, reflect, refract, sin, smoothstep, time, vec3, vec4 } from 'three/tsl';
+import { attribute, cameraPosition, float, floor, fract, materialEmissive, mix, modelWorldMatrixInverse, normalize, normalLocal, positionLocal, pow, reflect, refract, sin, smoothstep, time, vec3, vec4 } from 'three/tsl';
 
 /**
  * M8 Runde 4 – Herzstein „Krone im Steinring“ (eigener Entwurf). Eigene Form, weil ein gestufter Feldstein-Sockel, aus dem vier
@@ -145,23 +145,24 @@ function crystalEdges(g: THREE.BufferGeometry) {
  * (materialEmissive) und färbt Kern, Kanten und Körper – sie bleibt das Signal.
  */
 export function heartStoneMaterial() {
-  // Runde 9: Edelstein mit Tiefe statt Papierfacetten. Drei Schichten:
+  // Runde 9/10: Edelstein mit Tiefe statt Papierfacetten. Drei Schichten (Runde 10: mehr Facettenkontrast, Eck-Glanzpunkte, lichterer Rand):
   //  1. Facettenton je Fläche (gerundete Normale): dunkle Innenflächen bis Honig – die Facetten bleiben unterscheidbar;
   //  2. Glut im Inneren, an jeder Facette gebrochen (refract) und weich – sanfte Farbvariation innerhalb der Fläche;
   //  3. transluzenter Rand (Fresnel) in warmem Gold, dazu ein leichter Glanz der Oberfläche. Keine hellen Kantenlinien.
   const m = new THREE.MeshStandardNodeMaterial({ color: '#2a0e03', roughness: 0.16, metalness: 0, flatShading: true });
   const life = materialEmissive;
   const nL = normalize(normalLocal);
-  const q = floor(nL.mul(6.0).add(0.5));
+  const q = floor(nL.mul(9.0).add(0.5));
   const seed = fract(sin(q.dot(vec3(12.9898, 78.233, 37.719))).mul(437.5453));
   const camL = modelWorldMatrixInverse.mul(vec4(cameraPosition, 1)).xyz;
   const dir = normalize(positionLocal.sub(camL));
   const ndv = nL.dot(dir.negate()).max(0);
   const up = nL.y.mul(0.5).add(0.5);
   // 1. Facettenton
-  const tone = pow(seed, float(2.2)).mul(0.85).add(up.mul(0.12)).add(0.02);
+  // zweigeteilt: etwa ein Drittel dunkle Innenflächen, der Rest hell – klarer Kontrast von Facette zu Facette
+  const tone = mix(float(0.03), float(1.0), smoothstep(float(0.4), float(0.75), seed)).add(up.mul(0.1));
   const deep = life.mul(vec3(0.05, 0.008, 0.002));
-  const honey = life.mul(vec3(0.95, 0.62, 0.3));
+  const honey = life.mul(vec3(1.0, 0.74, 0.42));
   // zugewandte Flächen dunkler (man sieht ins Innere), schräge Flächen heller (Randlicht) – Tiefe statt Lack
   const facetCol = mix(deep, honey, tone.mul(float(1.15).sub(ndv.mul(0.5))));
   // Himmelsspiegelung je Facette (Oberfläche, kühl-hell), nur an nach oben spiegelnden Flächen
@@ -175,12 +176,17 @@ export function heartStoneMaterial() {
   const glow = pow(float(1).sub(r2.mul(7.0)).max(0), float(1.6)).mul(band);
   // je Facette anders stark gebrochen (Sitz der Glut wandert von Fläche zu Fläche) – sonst wirkt die Glut wie eine Lackschicht
   const hot = vec3(1.0, 0.86, 0.6).mul(life.x);
-  const ember = mix(life.mul(vec3(1.0, 0.5, 0.12)), hot, glow).mul(glow).mul(seed.mul(0.8).add(0.35)).mul(0.62);
+  const ember = mix(life.mul(vec3(1.0, 0.5, 0.12)), hot, glow).mul(glow).mul(seed.mul(0.8).add(0.35)).mul(0.45);
   // 3. transluzenter Rand
-  const fres = pow(float(1).sub(ndv), float(2.5));
-  const rim = life.mul(vec3(1.0, 0.72, 0.36)).mul(fres).mul(0.32);
+  const fres = pow(float(1).sub(ndv), float(2.0));
+  const rim = life.mul(vec3(1.0, 0.8, 0.52)).mul(fres).mul(0.45);
+  // Runde 10: klare Glanzpunkte an Facettenecken – nur wo die Facette das Oberlicht zur Kamera spiegelt (ein, zwei Punkte, keine Linien)
+  const b = attribute('bary', 'vec3');
+  const corner = smoothstep(float(0.84), float(0.97), b.x.max(b.y).max(b.z));
+  const sel = pow(refl.dot(normalize(vec3(0.35, 0.85, 0.4))).max(0), float(10.0));
+  const spark = vec3(1.0, 0.95, 0.85).mul(corner).mul(sel).mul(1.8);
   const glint = smoothstep(float(0.92), float(1.0), sin(time.mul(0.8).add(seed.mul(40.0))).mul(0.5).add(0.5));
-  m.emissiveNode = facetCol.mul(0.5).add(sky).add(ember).add(rim).add(life.mul(vec3(1.0, 0.8, 0.5)).mul(glint).mul(0.25));
+  m.emissiveNode = facetCol.mul(0.62).add(sky).add(spark).add(ember).add(rim).add(life.mul(vec3(1.0, 0.8, 0.5)).mul(glint).mul(0.25));
   m.name = 'art:herzkristall';
   return m;
 }
