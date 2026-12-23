@@ -1,6 +1,7 @@
 import * as THREE from 'three/webgpu';
 import { TUNING } from '../config/tuning';
 import type { BuildingType, Variant } from '../systems/types';
+import { hangarModel } from './hangarModel';
 
 /**
  * Prozedurale Gebäude in eigener Formsprache „Werkstatt der Inselbewohner“ (Spezifikation 8.1):
@@ -162,13 +163,13 @@ export function modelGeo(type: Exclude<BuildingType, 'turret'>, variant: Variant
   const k = `${type}:${variant}`;
   let m = cache.get(k);
   if (!m) {
-    m = type === 'windmill' ? windmill(variant) : type === 'generator' ? generator(variant) : type === 'vault' ? vault(variant) : type === 'hailTower' ? hailTower(variant) : type === 'lightningRod' ? lightningRod(variant) : type === 'vent' ? vent(variant) : pylon(variant);
+    m = type === 'windmill' ? windmill(variant) : type === 'generator' ? generator(variant) : type === 'vault' ? vault(variant) : type === 'hailTower' ? hailTower(variant) : type === 'lightningRod' ? lightningRod(variant) : type === 'vent' ? vent(variant) : type === 'hangar' ? hangarModel(variant) : pylon(variant);
     cache.set(k, m);
   }
   return m;
 }
 
-function finishGhost(lists: PartList[]): { ghost: THREE.BufferGeometry; ghostEdges: THREE.BufferGeometry } {
+export function finishGhost(lists: PartList[]): { ghost: THREE.BufferGeometry; ghostEdges: THREE.BufferGeometry } {
   // eigene Kopien zusammenführen (die Stufen-Geometrien bleiben unberührt)
   const all = new PartList();
   for (const l of lists) if (!l.empty) all.add(l.merge(), '#ffffff');
@@ -177,12 +178,12 @@ function finishGhost(lists: PartList[]): { ghost: THREE.BufferGeometry; ghostEdg
   return { ghost, ghostEdges };
 }
 
-function stage(matte: PartList, metal: PartList) {
+export function stage(matte: PartList, metal: PartList) {
   return { matte: matte.empty ? null : matte.merge(), metal: metal.empty ? null : metal.merge() };
 }
 
 /** Ghost-Kopien vorab anlegen (PartList.merge leert die Liste). */
-function cloneParts(src: THREE.BufferGeometry | null, into: PartList) {
+export function cloneParts(src: THREE.BufferGeometry | null, into: PartList) {
   if (src) into.add(src.clone(), '#ffffff');
 }
 
@@ -713,6 +714,12 @@ export function symbolGeo(type: BuildingType): THREE.BufferGeometry {
       p.add(new THREE.BoxGeometry(0.08, 0.7, 0.08), c, [0, -0.1, 0]);
       for (const s of [-1, 1]) p.add(new THREE.BoxGeometry(0.07, 0.45, 0.07), c, [s * 0.14, -0.32, 0], [0, 0, s * 0.5]);
       p.add(new THREE.OctahedronGeometry(0.17, 0), c, [0, 0.36, 0]);
+      break;
+    case 'hangar':
+      // M9: Schwingenhalle – umgedrehter Rumpf (Bogen) mit Schiene
+      p.add(new THREE.TorusGeometry(0.32, 0.06, 4, 10, Math.PI), c, [0, -0.15, 0]);
+      p.add(new THREE.BoxGeometry(0.7, 0.06, 0.1), c, [0, -0.2, 0]);
+      p.add(new THREE.BoxGeometry(0.1, 0.24, 0.1), c, [0, 0.27, 0]);
       break;
     case 'vent':
       // M9: Steigschlot – nach oben verjüngter Schlot, schräge Klappe, zwei Aufwind-Bögen

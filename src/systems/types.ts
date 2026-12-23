@@ -2,15 +2,15 @@ import { TUNING } from '../config/tuning';
 
 /** Gebäudetypen und Varianten (M2, docs/specs/M2-aufbau.md 2.1/2.2). */
 /** M9: 'vent' (Steigschlot) – in Stufe 1 nur als Relikt (nicht baubar, `build.buildings.vent.buildable`) */
-export type BuildingType = 'windmill' | 'generator' | 'turret' | 'pylon' | 'vault' | 'hailTower' | 'lightningRod' | 'vent';
+export type BuildingType = 'windmill' | 'generator' | 'turret' | 'pylon' | 'vault' | 'hailTower' | 'lightningRod' | 'vent' | 'hangar';
 export type Variant = 'crystal' | 'glut';
 export type RelicKey = `${BuildingType}:${Variant}`;
 
-export const BUILDING_TYPES: readonly BuildingType[] = ['turret', 'windmill', 'generator', 'pylon', 'vault', 'hailTower', 'lightningRod', 'vent'];
+export const BUILDING_TYPES: readonly BuildingType[] = ['turret', 'windmill', 'generator', 'pylon', 'vault', 'hailTower', 'lightningRod', 'vent', 'hangar'];
 export const VARIANTS: readonly Variant[] = ['crystal', 'glut'];
 
 export const BUILDING_NAMES: Record<BuildingType, string> = {
-  turret: 'Geschützturm', windmill: 'Windrad', generator: 'Generator', pylon: 'Schildpylon', vault: 'Truhenhaus', hailTower: 'Hagelturm', lightningRod: 'Blitzfänger', vent: 'Steigschlot',
+  turret: 'Geschützturm', windmill: 'Windrad', generator: 'Generator', pylon: 'Schildpylon', vault: 'Truhenhaus', hailTower: 'Hagelturm', lightningRod: 'Blitzfänger', vent: 'Steigschlot', hangar: 'Schwingenhalle',
 };
 export const VARIANT_NAMES: Record<Variant, string> = { crystal: 'Kristall', glut: 'Glut' };
 
@@ -74,6 +74,8 @@ export function buildingStats(type: BuildingType, variant: Variant): BuildingSta
       return { ...base, hp: B.lightningRod.hp * (glut ? G.rodHpMul : 1), output: 0, capacity: 0, drain: 0, domeRadius: 0, heatMul: 1 };
     case 'vent':
       return { ...base, hp: B.vent.hp * (glut ? G.ventHpMul : 1), output: B.vent.output * (glut ? G.ventOutputMul : 1), capacity: 0, drain: 0, domeRadius: 0, heatMul: 1 };
+    case 'hangar':
+      return { ...base, hp: B.hangar.hp * (glut ? B.hangar.glutHpMul : 1), output: 0, capacity: 0, drain: 0, domeRadius: 0, heatMul: 1 };
   }
 }
 
@@ -89,6 +91,7 @@ export function rodMaxCharges(variant: Variant): number {
 /** M4: höchstens so viele Gebäude dieses Typs je Insel (Truhenhaus 1), sonst unbegrenzt */
 export function maxCount(type: BuildingType): number {
   if (type === 'vent') return TUNING.build.buildings.vent.maxCount;
+  if (type === 'hangar') return TUNING.build.buildings.hangar.maxCount;
   return type === 'vault' ? TUNING.build.buildings.vault.maxCount : Infinity;
 }
 
@@ -115,4 +118,24 @@ export function allowedOnSocket(type: BuildingType, socket: number): boolean {
 /** Zahl mit deutschem Dezimalkomma. */
 export function fmt(n: number, digits = 1): string {
   return n.toFixed(digits).replace('.', ',');
+}
+
+/**
+ * M9 9.1: Gleiter-Werte nach der Schwingenhalle (variant = Variante einer fertigen, nicht blockierten Halle; null = keine): Nachbau-Kosten
+ * (E) und -Dauer (s), Flicken am Steg (HP/s, E je HP), Höchst-HP. Ohne Halle die Werte aus `glider` (unverändert).
+ */
+export interface GliderShop { rebuildCost: number; rebuildTime: number; patchRate: number; patchCostPerHp: number; maxHp: number }
+export function gliderShop(variant: Variant | null, out: GliderShop): GliderShop {
+  const GL = TUNING.glider, H = TUNING.build.buildings.hangar;
+  if (!variant) {
+    out.rebuildCost = GL.rebuildCost; out.rebuildTime = GL.rebuildTime; out.patchRate = GL.dockRepairHpPerSec; out.patchCostPerHp = GL.dockRepairCostPerHp; out.maxHp = GL.hp;
+    return out;
+  }
+  const g = variant === 'glut';
+  out.rebuildCost = g ? H.glutRebuildCost : H.rebuildCost;
+  out.rebuildTime = g ? H.glutRebuildTime : H.rebuildTime;
+  out.patchRate = g ? H.glutPatchRate : H.patchRate;
+  out.patchCostPerHp = H.patchCostPerHp;
+  out.maxHp = GL.hp + (g ? H.glutGliderHp : 0);
+  return out;
 }

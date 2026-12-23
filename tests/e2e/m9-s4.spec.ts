@@ -118,15 +118,14 @@ test.describe('M9 Stufe 4a: Mission 8 Aschestrom und fester Händler', () => {
     await expect(page.locator('#panel')).toContainText(M8.victoryTitle);
     // Steigschlot-Relikt (kein Schlot im Besitz) liegt als Belohnung aus
     expect((await call(page, 'dropped')).some((d: S) => d.key === M8.ventRelic)).toBe(true);
-    // M–N: Mission 9 folgt (Stufe 4b)
+    // Stufe 4b: am Glutriff-Kern folgt Mission 9 – erste Schaltfläche beginnt sie
+    await expect(page.locator('#panel .pn-btn').first()).toContainText(TUNING.missions.m9.name);
     await page.locator('#panel .pn-btn').first().click();
     await adv(page, 10);
-    expect(await call(page, 'mapOpen')).toBe(true);
-    await adv(page, 10);
-    expect(await call(page, 'mapTap', 'N')).toBe(true);
-    await adv(page, 10);
-    const ms: S = await call(page, 'mapState');
-    expect(ms.info.canGo).toBe(false);
+    s = await st(page);
+    expect(s.mission.id).toBe('m9');
+    expect(s.mission.phase).toBe('calm');
+    expect(s.mission.seals.closed).toBe(0);
     expect(errors).toEqual([]);
   });
 

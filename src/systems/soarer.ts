@@ -32,6 +32,12 @@ export interface CoreHook {
   lost(i: number): void;
 }
 
+/** M9 9.2: Siegelringe der Mission 9 (von der Mission gestellt) */
+export interface SealHook {
+  /** Mitte des Rings i (Welt); false = Siegel geschlossen (Wächter gibt auf) */
+  ring(i: number, out: { x: number; y: number; z: number }): boolean;
+}
+
 export interface SoarerCtx {
   ember: Ember;
   /** Herzstein-Fuß (Welt-y): Glut-Höhen sind relativ dazu */
@@ -42,6 +48,7 @@ export interface SoarerCtx {
   pickTarget(e: Enemy): number;
   targetGeo(socket: number, out: TargetGeo): boolean;
   cores: CoreHook | null;
+  seals: SealHook | null;
   dropDart(e: Enemy, tx: number, ty: number, tz: number): void;
   escaped(e: Enemy): void;
 }
@@ -119,6 +126,31 @@ function liftHere(e: Enemy, ctx: SoarerCtx): number {
 
 function startLeave(e: Enemy) { e.state = 'leave'; e.col = -1; e.st = 0; }
 
+const rp = { x: 0, y: 0, z: 0 };
+/**
+ * M9 9.2: Wächter – fliegt zu seinem Siegelring und kreist darin (Radius guardR m, im Ring auf und ab um guardBob m), stößt nie auf die
+ * Insel. Siegel geschlossen ⇒ wird ein gewöhnlicher Segler (sucht eine Säule).
+ */
+function stepGuard(e: Enemy, h: number, seals: SealHook, turn: number) {
+  const Q = S(), G = Q.guard;
+  if (!seals.ring(e.guard, rp)) { e.guard = -1; e.state = 'approach'; e.col = -1; e.st = 0; return; }
+  const dx = e.x - rp.x, dz = e.z - rp.z, r = Math.hypot(dx, dz) || 1e-6;
+  const ty = rp.y + Math.sin(e.st * G.bobHz * Math.PI * 2 + e.id) * G.bob;
+  let want: number;
+  if (r > G.r + Q.captureBand) {
+    want = Math.atan2(-dz, -dx);
+    e.state = 'approach';
+  } else {
+    want = Math.atan2(dx / r * e.orbitDir, -dz / r * e.orbitDir) + Math.atan(Q.circleInward * (r - G.r)) * e.orbitDir;
+    e.state = 'circle';
+  }
+  e.yaw = turnTo(e.yaw, want, turn * Q.circleTurnMul);
+  const sp = e.state === 'circle' ? Q.circleSpeed : Q.glide;
+  e.vy = clamp((ty - e.y) * G.gain, -G.climb, G.climb);
+  e.vx = Math.cos(e.yaw) * sp; e.vz = Math.sin(e.yaw) * sp;
+  e.x += e.vx * h; e.y += e.vy * h; e.z += e.vz * h;
+}
+
 /** Ein fester Schritt eines Seglers. */
 export function stepSoarer(e: Enemy, h: number, ctx: SoarerCtx) {
   const Q = S(), em = ctx.ember;
@@ -127,6 +159,8 @@ export function stepSoarer(e: Enemy, h: number, ctx: SoarerCtx) {
   e.tumble = Math.max(0, e.tumble - h);
   e.tumbleLock = Math.max(0, e.tumbleLock - h);
   e.facingPitch = 0;
+  // M9 9.2: Wächter (ohne Siegel-Haken – z. B. vor dem ersten Missionsschritt – fliegt er wie ein Segler, bleibt aber Wächter)
+  if (e.guard >= 0 && e.state !== 'leave' && ctx.seals) { stepGuard(e, h, ctx.seals, turn); return; }
   switch (e.state) {
     case 'leave': {
       // vom Herzstein weg, leicht sinkend; bei escapeRange entkommen

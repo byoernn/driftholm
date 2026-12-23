@@ -5,6 +5,7 @@ import type { BuildingType, Variant } from '../systems/types';
 import { buildingMaterials, modelGeo, type ModelGeo } from '../world/buildingModels';
 import { Kit, bevelCyl, chamferBox, lathe, rodBetween, taperTube, type MatKey, type PartOpts, type V3 } from './kit';
 import { atlasMaterial, toAtlas } from './atlas';
+import { hangarArt } from './hangarArt';
 import { ART_RUNTIME, ART_STATS, tris } from './config';
 import { color, float, fract, normalView, positionViewDirection, positionWorld, pow, smoothstep, time } from 'three/tsl';
 
@@ -623,7 +624,7 @@ export function artModelGeo(type: Exclude<BuildingType, 'turret'>, variant: Vari
   const key = `${type}:${variant}`;
   let m = cache.get(key);
   if (!m) {
-    m = type === 'windmill' ? windmill(variant) : type === 'generator' ? generator(variant) : type === 'vault' ? vault(variant) : type === 'hailTower' ? hailTower(variant) : type === 'lightningRod' ? lightningRod(variant) : type === 'vent' ? vent(variant) : pylon(variant);
+    m = type === 'windmill' ? windmill(variant) : type === 'generator' ? generator(variant) : type === 'vault' ? vault(variant) : type === 'hailTower' ? hailTower(variant) : type === 'lightningRod' ? lightningRod(variant) : type === 'vent' ? vent(variant) : type === 'hangar' ? hangarArt(variant, modelGeo('hangar', variant)) : pylon(variant);
     // Runde 5: Geister-Vorschau aus dem neuen Modell (Lage der Teile wie im BaseView), ohne Kantenlinien
     const gh = ghostGeo(type, m);
     m.ghost.dispose(); m.ghostEdges.dispose();

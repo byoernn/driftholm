@@ -496,14 +496,29 @@ durchfliegt, getragen vom Aufwind. Ein waagrechter Durchflug zählt nicht (Ring 
 
 | Welle | Inhalt (Richtungen aus dem Los) | Härte | Belohnung |
 |---|---|---|---|
-| 1 | 10 S + 2 B; 4 G (2 Wächter) | 1,65 | +40 E |
-| 2 | 12 S + 3 B; 1 Traube K; 4 G (2 W) | 1,7 | Relikt `hangar:crystal` (falls keiner im Besitz, sonst `vent:glut`) |
-| 3 | 12 S + 4 B; 2 Trauben K; 6 G (2 W) | 1,75 | +40 E |
-| 4 (+) | 14 S + 4 B; 2 Trauben; 6 G (3 W) | 1,8 (+0,05) | +20 E |
-| **Schluss** | 10 S + 6 B; 2 Trauben; 6 G | 1,8 | Relikt `generator:glut` + **Sieg** |
+| 1 | 10 S + 2 B; 4 G (2 Wächter) | 1,6 | +40 E |
+| 2 | 12 S + 2 B; 1 Traube K; 4 G (2 W) | 1,65 | Relikt `hangar:crystal` (falls keiner im Besitz, sonst `vent:glut`) |
+| 3 | 12 S + 2 B; 2 Trauben K; 6 G (2 W) | 1,7 | +40 E |
+| 4 (+) | 12 S + 2 B; 2 Trauben; 6 G (3 W) | 1,75 (+0,05) | +20 E |
+| **Schluss** | 10 S + 2 B; 1 Traube; 6 G | 1,75 | Relikt `generator:glut` + **Sieg** |
 
 - **Rechnung:** Ost ≈ 30 s, Süd ≈ 45 s (unten, Rückweg in der Säule), Nord ≈ 40–60 s (Stoß abwarten). Mit 1–2 Gleiter-Verlusten
   und Nachbau ⇒ ≈ 3–4 min Flugzeit, verteilt auf 2–3 Wellen ⇒ Mission ≈ 9–12 min (V14).
+- **Umsetzung Stufe 4b (Abweichung nach Messung V14/V15, `tests/sim/m9m9.test.ts`):** Härte je Welle −0,05 gegenüber dem Entwurf,
+  Bomber in W2–W4 und Schluss auf 2 (Entwurf 3/4/4/6), Schlusswelle mit 1 Traube. Grund: Die Insel steht in M9 ohne Figur
+  (Gleiter unterwegs), mit dem Entwurf verlor der Siegel-Bot 4–7 von 10 Läufen, fast immer in der Schlusswelle durch Bomben.
+  Wächter entstehen mit dem Wellenbeginn unter dem Ring (`enemies.soarer.guard`: Ring r 3,5 m, Auf/Ab 1,2 m, steigen 4 m/s, höchstens
+  `guardMax` 2 je Ring), zählen zu keiner Welle (die Welle endet ohne sie) und drehen ab, sobald ihr Siegel zu ist oder die Mission
+  endet. Der Siegel-Bot fliegt einmal je Wellenzyklus (Ruhe bzw. Welle ohne Bomber in 80 m und ≤ 4 Gegnern), schießt die Wächter
+  am Ring ab und holt das letzte Siegel (es ruft die Schlusswelle) erst ab 60 % Herz; Verlustwahrscheinlichkeit 10 % je Flug + 30 %
+  je Wächter.
+- **Messung (Seeds 1–10):** V14 mit Halle: Sieg 10/10, Dauer Ø 7,5 min, Herz Ende Ø 94 % (Minimum Ø 82 %), Gleiter-Verluste Ø 1,2
+  (Nachbau Ø 5 s). V15 Turm statt Halle: Sieg 10/10, Ø 8,1 min, Herz Ø 94 % (Differenz 0,1 Pp), Verluste Ø 1,2 (Nachbau Ø 16 s,
+  Wiederholwellen Ø 0,3). „Nie fliegen“: 0/10, im Schnitt 2,5 Wiederholwellen bis zum Verlust (keine Sackgasse, Druck steigt).
+  **Abweichung V14:** Dauer unter 9–12 min – die Dauer ergibt sich aus Ruhe 90 s + 4 Wellen; der Bot schließt Ost schon in der ersten
+  Ruhe. Längere Ruhen (`calmBetween` 40) verkürzten die Dauer nicht (der Bot fliegt früher). Ein menschlicher Spieler braucht für die
+  Flüge (Rückweg Süd, Stoß Nord) deutlich länger als der Bot; Abgleich im Playtest. Die Halle lohnt sich messbar nur über die Nachbauzeit
+  (5 s statt 16 s), nicht über Sieg oder Herz – im Sinne von V15 „nicht dominant“.
 
 ---
 
@@ -726,7 +741,7 @@ Die Information liegt in der Welt (Spirale, Flimmern).
 | **Invertierte Nickachse** (Gleiter, Standard „Flugzeug“, M3.1 8) | Thermik braucht kein Nicken (Kreisen = Rollen/Gieren). Alle Hinweistexte sagen „Nase runter/hoch“, nie „Stick runter“. Der Sturz zur Esse ist der erste Pflicht-Sturzflug: Beim ersten Start in M10 erscheint der bestehende Nick-Hinweis (M3.1) erneut einmal, falls der Spieler die Achse nie geändert hat. |
 | **Gleiter-Flugraum** | `boundsMinY` −60 m, im Glutriff an N und für die Siegelsäule Süd (M) **−150 m** (`ember.boundsMinY`); Warnwind wie bisher. |
 | **Touch** | Klappe/Lösen über den vorhandenen Kontextknopf (≥ 48 px). Neue HUD-Zeilen (Kerne, Siegel, Esse-Leiste, Atem-Bogen) ohne Überlappung mit Gürtel (ein-/aufgeklappt, kompakt), Weiche, Zeitschalter, Hebel, Pause, Medaillon; Pixel 7 quer und hoch, 640 × 360, 844 × 390, 915 × 412 (A29). Hitzeflimmern auf Touch nur als Flocken (Leistung). |
-| **Gamepad** | Zielhilfe des Gleiter-MG (neu, nur Gamepad/Touch, wie Turm M3): 2° Kegel auf Bälge, Segler, Krampen – Bälge sind große, langsame Ziele, die Hilfe macht Phase 2 für Pad/Touch fair. |
+| **Gamepad** | Zielhilfe des Gleiter-MG (neu, nur Gamepad/Touch, wie Turm M3): 2° Kegel auf Bälge, Segler, Krampen – Bälge sind große, langsame Ziele, die Hilfe macht Phase 2 für Pad/Touch fair. **Umsetzung 4b:** Die Zielhilfe des Gleiter-MG gab es schon (M3, `glider.gun.aimAssistDeg` 4° Pad/Touch, `aimAssistDegMouse` 1,5° Maus) für alle Gegner einschließlich Segler und Krampen; die Werte bleiben (2° wäre eine Verschlechterung gegenüber M3–M8). Test: `tests/unit/m9seals.test.ts`. |
 
 ---
 
@@ -792,7 +807,7 @@ dem Seed.
 | `enemies.soarer` | `{ hp: 45, glide: 13, sink: 2.5, circleR: 10, circleSpeed: 7, tipAbove: 40, tipJitter: 6, dive: 32, dropAt: 10, dartDamage: 40, dartSplash: 2.5, seekRange: 150, giveUp: 25, hitRadius: 1.6, spawnBelow: [60, 90], poolSlots: 1, killBonus: 0.5, guardShare: 0.4, coreCarry: 12, coreCarrySink: 1, targetOrder: ['vent', 'generator', 'windmill'] }` | 7.2, 9.2 |
 | `enemies.clamp` | `{ hp: 50, speed: 10, cluster: 3, spacing: 3, hitRadius: 1.0, dps: 3, maxAttached: 4, freeHold: 0.8, freeRange: 2.6, boostDomeRepels: true, targetOrder: ['vent', 'generator', 'windmill', 'mannedTurret', 'turret'], killBonus: 0.25 }` | 8.2 |
 | `enemies.forge` | `{ poolSlots: 6, dist: 70, top: -75, riseDist: 80, riseTop: 5, riseTime: 12, cycleBars: 16, glowBars: 11, warnBars: 2, parts: { bellows: { hp: 700, r: 3.5 }, core: { hp: 3200, r: 5 } }, bellowsGlowCut: 3, bellowsReward: 30, bellowsReserve: 2, slag: { every: 9, everyP3: 7, count: 3, warn: 3, flight: 4, damage: 45, splash: 3, hitRadius: 1.2, groundShare: 0.25 }, soarersPerGlow: 2, soarersP3: [3, 20], clampEveryOther: true, clampEveryP3: 30, suck: { radius: 30, accel: 2 }, tireFrom: 6, tireRise: 6, tireMax: -45, crashTime: 6, coolTime: 3 }` | 10 |
-| `glider.aimAssistDeg` | 2 (nur Gamepad/Touch) | 14.2 |
+| `glider.aimAssistDeg` | 2 (nur Gamepad/Touch) – umgesetzt: bestehende `glider.gun.aimAssistDeg` 4 / Maus 1,5 (14) | 14.2 |
 | `travel.sheets` | + `{ id: 'ember', label: 'Glutriff', nodes: ['I','J','K','L','M','N'], edge: [{ node: 'H', x: 6, y: 30 }], unlock: 'm5' }`; Blatt `storm` edge + `{ node: 'I', x: 97, y: 6 }` | 3.1 |
 | `travel.nodes`, `relics.spawns` | I–N laut 3.2; I1, I2, K1 (Hochfunde mit `height` über Plateau) | 3.2 |
 | `travel.legs`, `travel.regions` | laut 3.3; Regionen `glowfringe`, `ashbank`, `ventlane`, `sparkfield`, `risewall`, `ashstream`(+`Done`), `ashstreamEdge`, `maw`, `emberLocked` | 3.3 |

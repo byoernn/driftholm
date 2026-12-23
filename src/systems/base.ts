@@ -9,7 +9,8 @@ import { Voyage, legDef, voyageRegion } from './voyage';
 import { Storm, stormWind, type StormContext } from './storm';
 import { Ember, emberWind, isVentMission, m6WindMean, newVentSlots, VENT_SLOTS, type EmberContext } from './ember';
 import type { CoreData } from './cores';
-import { allowedOnSocket, atMaxCount, buildingStats, parseRelicKey, relicKey, rodMaxCharges, typeCount, ventFullOutput, type BuildingType, type RelicKey, type Variant } from './types';
+import type { SealData } from './seals';
+import { allowedOnSocket, atMaxCount, buildingStats, gliderShop, parseRelicKey, relicKey, rodMaxCharges, typeCount, ventFullOutput, type BuildingType, type GliderShop, type RelicKey, type Variant } from './types';
 
 /**
  * Aufbau-Simulation (M2): Sockel, Bauzustände, Energie, Gürtel, abgelegte Relikte, Reparatur, Relikt-Rückkehr.
@@ -96,6 +97,8 @@ export interface MissionData {
   carrier?: CarrierData | null;
   /** M9 7.3: Glutkerne der Mission 7 (geborgen, Nachwachsen, Schlusswelle) */
   cores?: CoreData | null;
+  /** M9 9.2: Siegel der Mission 9 (geschlossen, Wiederholungen, Schlusswelle) */
+  seals?: SealData | null;
 }
 export interface LanternData { sparks: number; auto: number; finalDue: boolean; final: boolean }
 
@@ -478,7 +481,7 @@ export class BaseSim {
     if (this.progress.job && !this.progress.job.held) m = true;
     // M5 4.2: Antrieb (Fahrt) im Kreis Wartung
     if (this.voyage.driveActive) m = true;
-    if (this.heartRepairing || g.state === 'rebuilding' || (g.state === 'docked' && this.gliderAtPad && g.hp < TUNING.glider.hp)) m = true;
+    if (this.heartRepairing || g.state === 'rebuilding' || (g.state === 'docked' && this.gliderAtPad && g.hp < this.gliderShop().maxHp)) m = true;
     const cs = this.circles, r = this.lastReq;
     // wer im letzten Schritt Energie angefordert hat, hat offensichtlich einen Verbraucher (auch ohne Gebäude, z. B. Tests)
     cs[0].users = d || r[0]; cs[1].users = sh || r[1]; cs[2].users = m || r[2];
@@ -1236,11 +1239,11 @@ export class BaseSim {
       if (announce) { n++; cost += this.repairCost(s.id); }
     }
     if (!announce) return;
-    const GL = TUNING.glider;
+    const GL = this.gliderShop();
     const g = this.glider;
-    const glider = g.state === 'rebuilding' || (g.state === 'docked' && g.hp < GL.hp - 1e-6);
-    if (g.state === 'rebuilding') cost += g.rebuildLeft * GL.rebuildCost / GL.rebuildTime;
-    else if (glider) cost += (GL.hp - g.hp) * GL.dockRepairCostPerHp;
+    const glider = g.state === 'rebuilding' || (g.state === 'docked' && g.hp < GL.maxHp - 1e-6);
+    if (g.state === 'rebuilding') cost += Math.min(g.rebuildLeft, GL.rebuildTime) * GL.rebuildCost / GL.rebuildTime;
+    else if (glider) cost += (GL.maxHp - g.hp) * GL.patchCostPerHp;
     if (n > 0 || glider) this.events.push({ kind: 'maintenanceStart', buildings: n, glider, cost });
   }
 
@@ -1279,19 +1282,23 @@ export class BaseSim {
     const heartWant = this.heartRepairing ? Math.min(H.repairHpPerSec * h, H.hp - this.heartHp) * H.repairCostPerHp : 0;
     want += heartWant;
     // Gleiter (M3.1 5): Nachbau / Reparatur am Steg – im Kampf wartend, außer ausdrücklich oder „Wartung vor“
-    const GL = TUNING.glider, gRate = GL.rebuildCost / GL.rebuildTime;
+    // M9 9.1: Schwingenhalle – Nachbau/Flicken nach gliderShop; ein laufender Nachbau dauert höchstens noch rebuildTime s, die Höchst-HP
+    // folgen der Halle (Glut +glutGliderHp; ohne Halle zurück auf glider.hp)
+    const GL = this.gliderShop(), gRate = GL.rebuildCost / GL.rebuildTime;
     const g = this.glider;
+    if (g.state === 'rebuilding' && g.rebuildLeft > GL.rebuildTime) g.rebuildLeft = GL.rebuildTime;
+    if (g.hp > GL.maxHp) g.hp = GL.maxHp;
     // ausdrücklicher Auftrag gilt nur für den Gleiter am Steg: Abheben oder Zerstörung beenden ihn (sonst startete ein späterer
     // Nachbau im Kampf ungefragt)
     if (this.gliderOrdered && ((g.state === 'docked' && !this.gliderAtPad) || (g.state === 'rebuilding' && this.gliderSeen === 'docked'))) this.gliderOrdered = false;
     this.gliderSeen = g.state;
-    const gNeeds = g.state === 'rebuilding' || (g.state === 'docked' && this.gliderAtPad && g.hp < GL.hp);
+    const gNeeds = g.state === 'rebuilding' || (g.state === 'docked' && this.gliderAtPad && g.hp < GL.maxHp);
     g.held = gNeeds && heldAuto && !this.gliderOrdered;
     if (g.held) maint.held++;
     const gliderWant = g.state === 'rebuilding' && !g.held ? Math.min(gRate * h, g.rebuildLeft * gRate) : 0;
     want += gliderWant;
-    const gRepair = g.state === 'docked' && this.gliderAtPad && g.hp < GL.hp && !g.held
-      ? Math.min(GL.dockRepairHpPerSec * h, GL.hp - g.hp) * GL.dockRepairCostPerHp : 0;
+    const gRepair = g.state === 'docked' && this.gliderAtPad && g.hp < GL.maxHp && !g.held
+      ? Math.min(GL.patchRate * h, GL.maxHp - g.hp) * GL.patchCostPerHp : 0;
     want += gRepair;
     // M4 2.4: Werkbank-Auftrag wie ein Bau (Wunsch cost/time), ruht im Kampf (held, zählt zur Sanduhr)
     const job = this.progress.job;
@@ -1326,14 +1333,14 @@ export class BaseSim {
     if (gRepair > 0) {
       const got = gRepair * ratio;
       this.gliderWaiting = got < gRepair - EPS;
-      g.hp = Math.min(GL.hp, g.hp + got / GL.dockRepairCostPerHp);
-      if (GL.hp - g.hp <= 1e-7) { g.hp = GL.hp; this.gliderOrdered = false; }
+      g.hp = Math.min(GL.maxHp, g.hp + got / GL.patchCostPerHp);
+      if (GL.maxHp - g.hp <= 1e-7) { g.hp = GL.maxHp; this.gliderOrdered = false; }
     }
     if (g.state === 'rebuilding' && gliderWant > 0) {
       const got = gliderWant * ratio;
       g.rebuildLeft = Math.max(0, g.rebuildLeft - got / gRate);
       if (g.rebuildLeft <= 1e-7) {
-        this.glider = { state: 'docked', hp: GL.hp, rebuildLeft: 0, held: false };
+        this.glider = { state: 'docked', hp: GL.maxHp, rebuildLeft: 0, held: false };
         this.gliderOrdered = false;
         this.events.push({ kind: 'gliderRebuilt' });
       }
@@ -1661,10 +1668,21 @@ export class BaseSim {
     return true;
   }
 
+  private readonly shopBuf: GliderShop = { rebuildCost: 0, rebuildTime: 0, patchRate: 0, patchCostPerHp: 0, maxHp: 0 };
+  /**
+   * M9 9.1: Gleiter-Werte nach der Schwingenhalle – eine fertige Halle ohne Krampe gibt Nachbau, Flicken und (Glut) Höchst-HP vor;
+   * sonst die Werte aus `glider`. Ohne Allokation (je Schritt).
+   */
+  gliderShop(): GliderShop {
+    let v: Variant | null = null;
+    for (const s of this.sockets) if (s.state === 'ready' && s.type === 'hangar' && !(s.clamps > 0)) { v = s.variant; break; }
+    return gliderShop(v, this.shopBuf);
+  }
+
   /** M3.1 5: ausdrücklicher Gleiter-Auftrag (Halten am Steg): Nachbau bzw. Reparatur laufen sofort. false = nichts zu tun. */
   orderGlider(): boolean {
     const g = this.glider;
-    const need = g.state === 'rebuilding' || (g.state === 'docked' && g.hp < TUNING.glider.hp - 1e-6);
+    const need = g.state === 'rebuilding' || (g.state === 'docked' && g.hp < this.gliderShop().maxHp - 1e-6);
     if (!need || this.gliderOrdered) return false;
     this.gliderOrdered = true;
     g.held = false;

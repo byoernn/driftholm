@@ -234,7 +234,8 @@ describe('M9 Flaute (4.5, A11, V5)', () => {
 
 describe('M9 Steigfund (5.1, A17)', () => {
   const U = TUNING.travel.updraft;
-  it('Säule 220 m voraus, seitlich 50–80 m; 2 verschiedene Relikte aus dem Pool (ohne Arten dieser Stufe); erster mit vent:crystal', () => {
+  it('Säule 220 m voraus, seitlich 50–80 m; 2 verschiedene Relikte aus dem Pool (ab Stufe 4b mit Schwingenhalle); erster mit vent:crystal', () => {
+    let hangar = 0;
     for (let seed = 1; seed <= 200; seed++) {
       const p = updraftPart(seed, false, 100, true);
       expect(p.s).toBe(100 + U.ahead);
@@ -242,12 +243,13 @@ describe('M9 Steigfund (5.1, A17)', () => {
       expect(Math.abs(p.lat)).toBeLessThanOrEqual(U.lateral[1]);
       expect(p.keys.length).toBe(U.items);
       expect(new Set(p.keys).size).toBe(U.items);
-      for (const k of p.keys) { expect(U.pool).toContain(k); expect(k.startsWith('hangar')).toBe(false); }
+      for (const k of p.keys) { expect(U.pool).toContain(k); if (k.startsWith('hangar')) hangar++; }
       const f = updraftPart(seed, true, 100, true);
       expect(f.keys[0]).toBe(U.firstKey);
       expect(f.keys[1]).not.toBe(U.firstKey);
       expect(updraftPart(seed, true, 100, false).keys).not.toContain(U.firstKey);
     }
+    expect(hangar).toBeGreaterThan(0);
   });
   it('steigt von −40 m mit 2,5 m/s, weg bei +120 m (64 s); Fanghaken, Abliefern, Rückweg', () => {
     expect(updraftHeight(0)).toBe(U.start);
@@ -272,14 +274,16 @@ describe('M9 Steigfund (5.1, A17)', () => {
     expect(v.deliver().length).toBe(2);
     expect(v.taken).toEqual(['u0']);
   });
-  it('Händler im Glutriff: Angebot aus buyPoolEmber ohne Schwingenhalle; Wolkenmeer/Sturm unverändert', () => {
+  it('Händler im Glutriff: Angebot aus buyPoolEmber (ab Stufe 4b mit Schwingenhalle); Wolkenmeer/Sturm unverändert', () => {
+    let hangar = 0;
     for (let seed = 1; seed <= 300; seed++) {
       const k = traderOffer(seed, 'ember');
       expect(TUNING.travel.trader.buyPoolEmber).toContain(k);
-      expect(k.startsWith('hangar')).toBe(false);
+      if (k.startsWith('hangar')) hangar++;
       expect(traderOffer(seed, 'storm')).toBe(traderOffer(seed, true));
       expect(traderOffer(seed, 'cloud')).toBe(traderOffer(seed));
     }
+    expect(hangar).toBeGreaterThan(0);
   });
 });
 

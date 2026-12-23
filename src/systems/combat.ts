@@ -4,7 +4,7 @@ import type { BaseSim } from './base';
 import { newEnemy, stepBomber, stepSwarmer, type Enemy, type EnemyCtx, type EnemyType, type GliderTarget, type TargetGeo, type TargetRef } from './enemies';
 import { chainHitDamage, chainTargets, pickWeighted, redirectToRod, type StrikeTarget } from './storm';
 import { buildingStats, rodRadius } from './types';
-import { stepSoarer, type CoreHook, type SoarerCtx } from './soarer';
+import { stepSoarer, type CoreHook, type SealHook, type SoarerCtx } from './soarer';
 import { stepClamp, type ClampCtx } from './clamp';
 
 /**
@@ -153,8 +153,20 @@ export class CombatSim {
   readonly darts: Dart[] = [];
   /** M9 7.3: Glutkerne der Mission 7 (von der Mission gesetzt; sonst null) */
   cores: CoreHook | null = null;
+  /** M9 9.2: Siegelringe der Mission 9 (Wächter) – von der Mission gesetzt */
+  seals: SealHook | null = null;
+  /** M9 9.2: lebende Wächter am Ring i (Zählung ohne Allokation) */
+  guardsAt(i: number): number { let n = 0; for (const e of this.enemies) if (e.alive && e.type === 'soarer' && e.guard === i) n++; return n; }
+  /** M9 9.2: Wächter am Ring i (alle: −1) geben auf und werden gewöhnliche Segler der Welle wave (Siegel zu) bzw. drehen ab (Sieg) */
+  releaseGuards(i: number, leave: boolean) {
+    for (const e of this.enemies) {
+      if (!e.alive || e.type !== 'soarer' || e.guard < 0 || (i >= 0 && e.guard !== i)) continue;
+      e.guard = -1;
+      if (leave) { e.state = 'leave'; e.countedOut = true; e.col = -1; } else { e.state = 'approach'; e.col = -1; e.st = 0; }
+    }
+  }
   /** M9 V10: Zähler – Glutpfeile, Taumeln */
-  readonly soarerStats = { darts: 0, dartHits: 0, tumbles: 0, dives: 0, grabs: 0 };
+  readonly soarerStats = { darts: 0, dartHits: 0, tumbles: 0, dives: 0, grabs: 0, guards: 0 };
   /** Zahl der erschienenen Segler (Messung) */
   soarerSpawned = 0;
   private soarerCtx!: SoarerCtx;
@@ -236,6 +248,7 @@ export class CombatSim {
       pickTarget: (e) => this.pickSoarerTarget(e),
       targetGeo: (id, out) => this.targetGeo(id, out),
       get cores() { return self.cores; },
+      get seals() { return self.seals; },
       dropDart: (e, tx, ty, tz) => this.dropDart(e, tx, ty, tz),
       escaped: (e) => this.escape(e),
     };
@@ -507,7 +520,7 @@ export class CombatSim {
   // ---------- Erzeugen / Entfernen ----------
 
   /** Gegner erzeugen; −1, wenn maxEnemies erreicht. yaw = Anfangskurs (Standard: zum Herzstein). */
-  spawn(type: EnemyType, x: number, y: number, z: number, opts: { target?: TargetRef; wave?: number; lateral?: number; yaw?: number; hpMul?: number } = {}): number {
+  spawn(type: EnemyType, x: number, y: number, z: number, opts: { target?: TargetRef; wave?: number; lateral?: number; yaw?: number; hpMul?: number; guard?: number } = {}): number {
     const e = this.enemies.find((q) => !q.alive);
     if (!e) return -1;
     if (this.reserve > 0 && type !== 'carrier') {
@@ -548,6 +561,8 @@ export class CombatSim {
       this.soarerSpawned++;
       e.tipY = this.heartTop + Q.tipAbove + this.rng.range(-Q.tipJitter, Q.tipJitter);
       e.target = -1; e.col = -1; e.core = -1; e.vy = -Q.sink;
+      // M9 9.2: Wächter am Siegelring
+      if (opts.guard !== undefined && opts.guard >= 0) { e.guard = opts.guard; this.soarerStats.guards++; }
     }
     if (type === 'clamp') {
       // M9 8.2: Krampe – Ziel nach targetOrder (nie Herzstein); Kreisen über dem Ziel im Drehsinn orbitDir
@@ -601,7 +616,8 @@ export class CombatSim {
   allLeave(): number {
     let n = 0;
     for (const e of this.enemies) {
-      if (!e.alive || e.countedOut || e.carrierPart) continue;
+      // M9 9.2: Wächter bleiben an ihren Ringen (zählen zu keiner Welle, drehen nicht ab)
+      if (!e.alive || e.countedOut || e.carrierPart || e.guard >= 0) continue;
       // M9 R1: ein Segler im Sturz auf einen Kern gibt ihn auf; ein tragender behält seinen Kern (e.core) bis Entkommen/Abschuss
       if (e.type === 'soarer' && e.state !== 'carry') e.core = -1;
       e.state = 'leave'; e.countedOut = true; n++;

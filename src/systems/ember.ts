@@ -1,3 +1,4 @@
+import { SEAL_NODE, sealSpot } from './seals';
 import { TUNING, type EmberLevel, type LegId, type NodeId, type SheetId } from '../config/tuning';
 import { DEG } from '../core/math';
 import { clampDir, hashStr, legDef, mulberry32, nodeDef, tripHeading, voyageRegion } from './voyage';
@@ -36,6 +37,8 @@ export interface EmberColumn {
    * Oberkante (relativ zum Herzstein-Fuß). Segler unterhalb der Oberkante kreisen um die Insel statt durch den Fels.
    */
   iox: number; ioz: number; ir: number; itop: number;
+  /** M9 9.2: Oberkante ohne Steigstoß (Nordsiegel: der Ring liegt darüber; Infinity = wie top) */
+  ptop: number;
 }
 
 /** M9 6.2: Steigschlot für die Glut (vom Spiel/Harness je Schritt gesetzt): Lage, Radien, Glocke, Stärke (Klappe) */
@@ -177,7 +180,7 @@ export class Ember {
 
   constructor() {
     for (let i = 0; i < POOL; i++) {
-      this.columns.push({ id: '', kind: 'riff', x: 0, z: 0, core: 0, outer: 0, bottom: 0, top: 0, on: false, pulse: 'idle', next: 0, pt: 0, pmul: 1, kick: false, str: 1, iox: 0, ioz: 0, ir: 0, itop: 0 });
+      this.columns.push({ id: '', kind: 'riff', x: 0, z: 0, core: 0, outer: 0, bottom: 0, top: 0, on: false, pulse: 'idle', next: 0, pt: 0, pmul: 1, kick: false, str: 1, iox: 0, ioz: 0, ir: 0, itop: 0, ptop: Infinity });
       this.src.push({ node: null, bx: 0, bz: 0, s: 0, lat: 0 });
     }
   }
@@ -199,7 +202,7 @@ export class Ember {
     const i = this.count++;
     const R = TUNING.ember.thermal.riff, c = this.columns[i], q = this.src[i];
     c.id = id; c.kind = kind; c.core = R.core; c.outer = R.outer; c.bottom = R.bottom; c.top = R.top; c.on = false; c.pulse = 'idle'; c.next = 0;
-    c.pt = 0; c.pmul = 1; c.kick = false; c.str = 1; c.iox = 0; c.ioz = 0; c.ir = 0; c.itop = 0;
+    c.pt = 0; c.pmul = 1; c.kick = false; c.str = 1; c.iox = 0; c.ioz = 0; c.ir = 0; c.itop = 0; c.ptop = Infinity;
     q.node = node; q.bx = bx; q.bz = bz; q.s = s; q.lat = lat;
     return i;
   }
@@ -218,6 +221,18 @@ export class Ember {
       const i = this.add(`${id}:${n.id}`, 'needle', id, d.x + n.lx, d.z + n.lz);
       isl(i, n.lx, n.lz);
       if (i >= 0) { this.columns[i].core = MC.core; this.columns[i].outer = MC.outer; }
+    }
+    // M9 9.2: Siegelsäulen am Siegelriff (Lage vom Heimat-Mittelpunkt, solange die Insel dort liegt; unterwegs mit dem Ankerplatz)
+    if (id === SEAL_NODE) {
+      const M9 = TUNING.missions.m9;
+      M9.seals.forEach((q, k) => {
+        sealSpot(k, sp);
+        const i = this.add(`${id}:seal-${q.id}`, 'riff', id, sp.x, sp.z);
+        if (i < 0) return;
+        const c = this.columns[i];
+        c.core = q.core; c.outer = q.outer; c.bottom = M9.column.bottom; c.top = q.h + M9.column.topAbove;
+        if (q.pulseOnly) c.ptop = q.h - M9.column.pulseShort;
+      });
     }
   }
 
@@ -395,11 +410,13 @@ export class Ember {
     let best = 0;
     for (let i = 0; i < this.count; i++) {
       const c = this.columns[i];
-      if (!c.on || y < c.bottom || y > c.top) continue;
+      // M9 9.2: Nordsiegel – ohne Steigstoß endet die Säule unter dem Ring
+      const top = c.pulse === 'blow' ? c.top : Math.min(c.top, c.ptop);
+      if (!c.on || y < c.bottom || y > top) continue;
       const dx = x - c.x, dz = z - c.z;
       if (dx * dx + dz * dz >= c.outer * c.outer) continue;
       let f = liftFrac(Math.sqrt(dx * dx + dz * dz), c.core, c.outer) * c.str;
-      if (y > c.top - fade) f *= (c.top - y) / fade;
+      if (y > top - fade) f *= (top - y) / fade;
       if (pulsed) f *= c.pmul;
       if (f > best) best = f;
     }
@@ -453,3 +470,5 @@ export class Ember {
   /** Zahl der wirkenden Säulen (Debug) */
   get onCount(): number { let n = 0; for (let i = 0; i < this.count; i++) if (this.columns[i].on) n++; return n; }
 }
+
+const sp = { x: 0, y: 0, z: 0 };

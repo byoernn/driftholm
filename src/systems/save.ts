@@ -2,6 +2,7 @@ import { TUNING, type KniffId, type MissionId } from '../config/tuning';
 import { BaseSim, freshChapter2, freshMission, type Chapter2Data, type CrystalReturn, type LanternData, type MissionData, type SideWave, type SocketSim } from './base';
 import { CARRIER_WAVE, freshLantern, isCarrierMission, isCoreMission, isLanternMission, isMissionId, isPassageMission, missionCalm, missionWarning, missionWaves } from './mission';
 import { freshCores, type CoreData } from './cores';
+import { freshSeals, isSealMission, SEAL_IDS, sealsClosed, type SealData } from './seals';
 import { CARRIER_PARTS, freshCarrierData, partMax, type CarrierData } from './carrier';
 import { buildingStats, isBuildingType, isVariant, parseRelicKey, rodMaxCharges, type RelicKey } from './types';
 import { emberPlan, migrateVoyage, stormPlan, type VoyageSave } from './voyage';
@@ -38,7 +39,7 @@ export interface SaveData {
   crystalReturns: CrystalReturn[];
   sockets: SaveSocket[];
   /** M3: Missionsstand (gespeichert nur in calm/won; im Checkpoint warning) */
-  mission?: { id: string; wavesDone: number; phase: string; calmLeft: number; heartHp: number; heartRepairing?: boolean; stats: MissionData['stats']; side?: SideWave; passage?: NonNullable<MissionData['passage']>; lantern?: LanternData; carrier?: CarrierData; cores?: CoreData };
+  mission?: { id: string; wavesDone: number; phase: string; calmLeft: number; heartHp: number; heartRepairing?: boolean; stats: MissionData['stats']; side?: SideWave; passage?: NonNullable<MissionData['passage']>; lantern?: LanternData; carrier?: CarrierData; cores?: CoreData; seals?: SealData };
   /** M3: Turm-Automatik je Sockel */
   turretAuto?: Record<string, boolean>;
   /** M3: Gleiter (steht nach dem Laden am Steg oder wird nachgebaut) */
@@ -77,7 +78,7 @@ export function snapshot(sim: BaseSim, savedAt: number): SaveData {
   for (const s of sim.sockets) if (s.type === 'turret' || s.type === 'hailTower') turretAuto[String(s.id)] = s.auto;
   return {
     ...serializeBase(sim, savedAt),
-    mission: { id: m.id, wavesDone: m.wavesDone, phase: m.phase, calmLeft: m.timer, heartHp: sim.heartHp, heartRepairing: sim.heartRepairing, stats: { ...m.stats }, ...(m.side ? { side: { ...m.side } } : {}), ...(m.passage ? { passage: { time: m.passage.time, lastEnd: m.passage.lastEnd, skipped: [...m.passage.skipped], ...(m.passage.gateT !== undefined ? { gateT: m.passage.gateT } : {}) } } : {}), ...(m.lantern ? { lantern: { ...m.lantern } } : {}), ...(m.carrier ? { carrier: { phase: m.carrier.phase, hp: { ...m.carrier.hp }, hatchDown: m.carrier.hatchDown } } : {}), ...(m.cores ? { cores: { got: [...m.cores.got], regrow: { ...m.cores.regrow }, finalDue: m.cores.finalDue, final: m.cores.final } } : {}) },
+    mission: { id: m.id, wavesDone: m.wavesDone, phase: m.phase, calmLeft: m.timer, heartHp: sim.heartHp, heartRepairing: sim.heartRepairing, stats: { ...m.stats }, ...(m.side ? { side: { ...m.side } } : {}), ...(m.passage ? { passage: { time: m.passage.time, lastEnd: m.passage.lastEnd, skipped: [...m.passage.skipped], ...(m.passage.gateT !== undefined ? { gateT: m.passage.gateT } : {}) } } : {}), ...(m.lantern ? { lantern: { ...m.lantern } } : {}), ...(m.carrier ? { carrier: { phase: m.carrier.phase, hp: { ...m.carrier.hp }, hatchDown: m.carrier.hatchDown } } : {}), ...(m.cores ? { cores: { got: [...m.cores.got], regrow: { ...m.cores.regrow }, finalDue: m.cores.finalDue, final: m.cores.final } } : {}), ...(m.seals ? { seals: { ...m.seals } } : {}) },
     turretAuto,
     glider: { state: sim.glider.state, hp: sim.glider.hp, rebuildLeft: sim.glider.rebuildLeft, held: !!sim.glider.held },
     priority: sim.priority,
@@ -382,6 +383,22 @@ function parseCores(raw: unknown, warning: boolean): CoreData {
   return d;
 }
 
+/**
+ * M9 15.1/15.4: Siegel (Mission 9) geprüft – nur bekannte Schlüssel (boolesch), Wiederholungen ganzzahlig in [0, 99]; finalDue bei drei
+ * geschlossenen Siegeln; final (Schlusswelle läuft) nur im Checkpoint einer Vorwarnung mit drei Siegeln.
+ */
+function parseSeals(raw: unknown, warning: boolean): SealData {
+  const d = freshSeals();
+  if (!raw || typeof raw !== 'object') return d;
+  const r = raw as Record<string, unknown>;
+  for (const id of SEAL_IDS) d[id] = r[id] === true;
+  d.repeats = num(r.repeats) ? Math.max(0, Math.min(99, Math.floor(r.repeats))) : 0;
+  const all = sealsClosed(d) >= SEAL_IDS.length;
+  d.final = warning && r.final === true && all;
+  d.finalDue = !d.final && all;
+  return d;
+}
+
 /** Missionsdaten prüfen (Härtung M3 10). allowWarning: nur im Checkpoint ist die Phase `warning` erlaubt. */
 function parseMission(raw: unknown, allowWarning: boolean, id: string = TUNING.mission.id): { mission: MissionData; heartHp: number; heartRepairing: boolean } | null {
   const fresh = freshMission();
@@ -439,6 +456,7 @@ function parseMission(raw: unknown, allowWarning: boolean, id: string = TUNING.m
     ...(pass && phase !== 'won' ? { passage: pass } : {}),
     ...(isLanternMission(id) ? { lantern: parseLantern(m.lantern, phase === 'warning') } : {}),
     ...(isCoreMission(id) && phase !== 'won' ? { cores: parseCores(m.cores, phase === 'warning') } : {}),
+    ...(isSealMission(id) && phase !== 'won' ? { seals: parseSeals(m.seals, phase === 'warning') } : {}),
   };
   if (isCarrierMission(id) && waves === CARRIER_WAVE && phase !== 'won') { const c = parseCarrier(m.carrier); if (c) mission.carrier = c; }
   return { mission, heartHp, heartRepairing: !!m.heartRepairing && heartHp < H.hp };
@@ -485,13 +503,18 @@ export function applySave(sim: BaseSim, raw: unknown, inCheckpoint = false, inSt
   // Sockel
   // M9 15.4: höchstens maxCount Steigschlote – Überzählige werden zu Relikten (Truhe bzw. abgelegt)
   const excess: RelicKey[] = [];
-  let vents = 0;
+  let vents = 0, hangars = 0;
   for (const so of d.sockets) {
     if (!so || !num(so.id)) return false;
     const s = fresh.sockets[so.id];
     if (!s) return false;
     if (so.type === 'vent' && so.state !== 'empty' && isVariant(so.variant) && ++vents > TUNING.build.buildings.vent.maxCount) {
       excess.push(`vent:${so.variant}`);
+      continue;
+    }
+    // M9 15.4: höchstens eine Schwingenhalle
+    if (so.type === 'hangar' && so.state !== 'empty' && isVariant(so.variant) && ++hangars > TUNING.build.buildings.hangar.maxCount) {
+      excess.push(`hangar:${so.variant}`);
       continue;
     }
     if (so.state === 'empty') { Object.assign(s, { state: 'empty', type: null, variant: null, progress: 0, drawn: 0, hp: 0, repairing: false, on: false, powered: false, free: false }); continue; }
@@ -582,9 +605,11 @@ export function applySave(sim: BaseSim, raw: unknown, inCheckpoint = false, inSt
   if (gl && typeof gl === 'object') {
     const G = TUNING.glider;
     const rebuilding = gl.state === 'rebuilding' || gl.state === 'destroyed';
+    // M9 9.1: Glut-Halle hebt die Höchst-HP (Sockel sind schon geladen)
+    const maxHp = fresh.gliderShop().maxHp;
     fresh.glider = {
       state: rebuilding ? 'rebuilding' : 'docked',
-      hp: num(gl.hp) ? Math.max(1, Math.min(G.hp, gl.hp)) : G.hp,
+      hp: num(gl.hp) ? Math.max(1, Math.min(maxHp, gl.hp)) : maxHp,
       rebuildLeft: rebuilding && num(gl.rebuildLeft) ? Math.max(0, Math.min(G.rebuildTime, gl.rebuildLeft)) : 0,
       // M3.1 7: Laden in Ruhe hebt das Warten auf (Auto-Wartung läuft); im Checkpoint (Vorwarnung) bleibt es
       held: gl.held === true && (fresh.mission.phase === 'warning' || fresh.mission.phase === 'attack'),

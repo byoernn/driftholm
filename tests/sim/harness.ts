@@ -196,7 +196,24 @@ export interface Scenario {
   m8?: 'free' | 'ignore';
   /** M8 V13: Vorrang durchgehend festhalten (shield = überladene Kuppel, defense = Abwehr); fehlt: Vorrang-Regel priorityRule */
   m8Prio?: 'shield' | 'defense';
+  // ----- M9 17.1 (Stufe 4b) -----
+  /**
+   * Mission 9 „Kalte Siegel“ wie im Spiel am Siegelriff (Missionen 1–8 gewonnen). Siegel-Bot (17.1): bot = der Gleiter fliegt die
+   * Siegel in fester Reihenfolge Ost → Süd → Nord (SEAL_BOT), wartet am Nordsiegel auf den Steigstoß, schießt Wächter im Ring zuerst
+   * ab (je Wächter guardKill s, Verlustrisiko lossGuard statt lossBase); unterwegs ist der Turm unbemannt; Nachbau sofort beauftragt.
+   * none = nie fliegen (Wiederholwellen bis maxTime).
+   */
+  m9?: 'bot' | 'none';
+  /** Abbruch nach so vielen s Simulationszeit (Standard 1800) */
+  m9MaxTime?: number;
 }
+/**
+ * M9 Stufe 4b: Annahmen des Siegel-Bots (keine Spielwerte; Spec 9.2 „Ost ≈ 30 s, Süd ≈ 45 s (unten, Rückweg in der Säule), Nord ≈
+ * 40–60 s (Stoß abwarten)“): Flugdauer je Siegel (s, ± jitter), Stoß-Wartezeit am Nordsiegel (gleichverteilt), Anteil bis zum Durchflug,
+ * Wächter abschießen guardKill s je Wächter, Verlust des Gleiters je Flug (lossBase; mit Wächtern lossGuard), Flug im Kampf nur bei
+ * höchstens calmEnemies lebenden Gegnern ohne Bomber ≤ bomberRange m; das letzte Siegel (es ruft die Schlusswelle) erst ab Herz ≥ lastSealHeart.
+ */
+export const SEAL_BOT = { time: [30, 45, 40] as readonly number[], pulseWait: [0, 20] as readonly number[], jitter: 4, touchAt: 0.6, guardKill: 6, lossBase: 0.1, lossGuard: 0.3, calmEnemies: 4, bomberRange: 80, lastSealHeart: 0.6 };
 /**
  * M9 Stufe 4a: Annahmen des Lösen-Bots (keine Spielwerte; Spec 8.3 „Lösen kostet einschließlich Laufweg ≈ 4–7 s je Krampe“):
  * Reaktion react s, Aussteigen/Einsteigen exit s, Laufweg mit walk m/s zwischen Turm und Sockeln, je Krampe hold s (Halten) plus
@@ -337,6 +354,8 @@ export interface Result {
     /** Abschüsse: Abstand vom Herz (m) und Quelle */ killR: number[]; killBy: Record<string, number>;
     /** Fahrzeit bei Vorwarnung/Ende je Welle */ waveTimes: { wave: number; warn: number; end: number }[];
   } | null;
+  /** M9 Mission 9: Sieg, Dauer (s), Siegel-Zeiten (s seit Missionsbeginn), Gleiter-Verluste, Flüge, Herz (Ende, Minimum), Wellen, Wächter */
+  m9?: { won: boolean; time: number; sealTimes: number[]; gliderLosses: number; flights: number; heartEnd: number; heartMin: number; waves: number; repeats: number; guards: number; guardKills: number; blocked: number; rebuildSec: number } | null;
   passage: { arriveTime: number; gateTime: number; wavesFaced: number; wavesSkipped: number; lootE: number; rewardsTaken: number; supplyCalm: number; supplyCombat: number; storedAtGate: number; heartEnd: number; heartGate: number; heartMin: number; won: boolean; /** Stufe und Räuber der Torwache (gateGrow) */ gateGrown: number; gateSize: number; /** QA-Nachbesserung: Fahrzeit bei Vorwarnung/Ende je Welle (Torwelle zuletzt) */ waveTimes: { wave: number; warn: number; end: number }[] } | null;
 }
 
@@ -943,6 +962,109 @@ export async function runScenario(sc: Scenario): Promise<Result> {
       landedDome, byTarget, killR: clampKillR, killBy: clampKillBy, waveTimes,
     };
     t = mt;
+  } else if (sc.m9) {
+    // M9 9.2: Kalte Siegel am Siegelriff – wie im Spiel nach dem Sieg in Mission 8
+    sim.missionsWon = ['m1', 'm2', 'm3', 'm4', 'm5', 'm6', 'm7', 'm8'];
+    sim.campaign.chapter2.unlocked = true;
+    sim.voyage.node = 'M';
+    sim.voyage.visited = ['A', 'D', 'E', 'G', 'H', 'I', 'J', 'K', 'L', 'M'];
+    sim.voyage.driveUnlocked = true;
+    sim.collected.add('E1');
+    sim.mission.id = 'm9';
+    mission.begin('m9');
+    if (sc.energy !== undefined) sim.setEnergy(sc.energy);
+    if (tc) tc.configureReserve(sim.reserveMax, sim.reserveRegen, true);
+    const SB = SEAL_BOT;
+    let lastCycle = -1, trip = 0, tripT = 0, touch = 0, seal = -1, flights = 0, losses = 0, guardKills = 0, rebuildSec = 0, heartMin9 = sim.heartHp, waves9 = 0;
+    const sealTimes: number[] = [];
+    const sealsLeft = (d: { east: boolean; south: boolean; north: boolean }) => (d.east ? 0 : 1) + (d.south ? 0 : 1) + (d.north ? 0 : 1);
+    const fightCalm = () => {
+      let n = 0;
+      for (const e of combat.enemies) {
+        if (!e.alive || e.guard >= 0) continue;
+        n++;
+        if (e.type === 'bomber' && Math.hypot(e.x, e.z) <= SB.bomberRange) return false;
+      }
+      return n <= SB.calmEnemies;
+    };
+    const sealBot = () => {
+      const S9 = mission.sealData;
+      // Herz-Reparatur in der Ruhe (wie der Passagen-Bot)
+      if (sc.repairHeartInCalm && mission.phase === 'calm' && !sim.heartRepairing && sim.heartHp < TUNING.heart.hp - 1e-6) sim.repairHeart();
+      if (sc.m9 !== 'bot' || !S9 || mission.phase === 'won' || mission.phase === 'lost') return;
+      if (sim.glider.state === 'rebuilding') { rebuildSec += h; if (!sim.glider.held) { /* läuft */ } else sim.orderGlider(); }
+      if (trip > 0) {
+        tripT += h;
+        if (seal >= 0 && tripT >= touch) {
+          // am Ring: Wächter abschießen (Zeit schon in der Flugdauer), dann Durchflug – oder der Gleiter geht verloren
+          let had = 0;
+          for (const e of combat.enemies) if (e.alive && e.type === 'soarer' && e.guard === seal) { had++; if (combat.damageEnemy(e.id, 1e6, 'glider')) guardKills++; }
+          if (botRng.next() < (had > 0 ? SB.lossGuard : SB.lossBase)) {
+            losses++; lastCycle = -1;
+            sim.glider = { state: 'rebuilding', hp: 0, rebuildLeft: sim.gliderShop().rebuildTime, held: false };
+            trip = 0; botAway = false; seal = -1;
+            return;
+          }
+          if (mission.closeSeal(seal)) sealTimes.push(sim.mission.stats.time);
+          seal = -1;
+        }
+        if (tripT >= trip) { trip = 0; botAway = false; }
+        return;
+      }
+      if (sim.glider.state !== 'docked') return;
+      const next = [0, 1, 2].find((i) => !S9[(['east', 'south', 'north'] as const)[i]]);
+      if (next === undefined) return;
+      if (sealsLeft(S9) === 1 && sim.heartHp < SB.lastSealHeart * TUNING.heart.hp) return;
+      let guards = 0;
+      for (const e of combat.enemies) if (e.alive && e.type === 'soarer' && e.guard === next) guards++;
+      const dur = SB.time[next] + botRng.range(-SB.jitter, SB.jitter) + (next === 2 ? botRng.range(SB.pulseWait[0], SB.pulseWait[1]) : 0) + guards * SB.guardKill;
+      // ein Flug je Wellen-Zyklus (Ruhe + Angriff derselben Welle), wie der Bergungs-Bot in M7: zuerst in der Ruhe, sonst im Angriff
+      // bei beherrschter Lage; ein abgebrochener Flug (Gleiter verloren) darf im selben Zyklus wiederholt werden
+      if (lastCycle === sim.mission.wavesDone + (S9.final ? 100 : 0)) return;
+      const calm = mission.phase === 'calm';
+      if (calm ? sim.mission.timer < dur * SB.touchAt : !(mission.phase === 'attack' && fightCalm())) return;
+      trip = dur; tripT = 0; touch = dur * SB.touchAt; seal = next; flights++; botAway = true; lastCycle = sim.mission.wavesDone + (S9.final ? 100 : 0);
+    };
+    // Krampen lösen wie der M8-Bot (free), solange der Gleiter nicht fliegt
+    const CB = CLAMP_BOT, home = sim.sockets[sc.manned ?? 0];
+    let react = -1, walkT = 0, curX = home.x, curZ = home.z, target = -1, back = false, freeing = false;
+    const clampBot = () => {
+      if (trip > 0 || mission.phase === 'won' || mission.phase === 'lost') return;
+      const any = () => { let b = -1, bd = Infinity; for (const so of sim.sockets) if (so.clamps > 0) { const d = Math.hypot(so.x - curX, so.z - curZ); if (d < bd) { bd = d; b = so.id; } } return b; };
+      if (!freeing) {
+        if (any() < 0) { react = -1; return; }
+        if (react < 0) react = CB.react;
+        react -= h;
+        if (react > 0) return;
+        freeing = true; botAway = true; curX = home.x; curZ = home.z; target = -1; back = false; walkT = CB.exit;
+      }
+      walkT -= h;
+      if (walkT > 0) return;
+      if (target >= 0) { if (sim.sockets[target].clamps > 0) combat.freeClamp(target); target = -1; }
+      if (back) { freeing = false; botAway = false; react = -1; return; }
+      const nx = any();
+      if (nx < 0) { back = true; walkT = Math.hypot(home.x - curX, home.z - curZ) / CB.walk + CB.exit; curX = home.x; curZ = home.z; return; }
+      const so = sim.sockets[nx];
+      walkT = Math.hypot(so.x - curX, so.z - curZ) / CB.walk + CB.hold + botRng.range(0, CB.jitter);
+      curX = so.x; curZ = so.z; target = nx;
+    };
+    const maxM = (sc.m9MaxTime ?? 1800) / h;
+    for (let guard = 0; guard < maxM; guard++) {
+      if (!freeing) sealBot();
+      clampBot();
+      const w0 = sim.mission.phase;
+      step();
+      if (w0 !== 'warning' && sim.mission.phase === 'warning') waves9++;
+      heartMin9 = Math.min(heartMin9, sim.heartHp);
+      if (tc && Math.abs(tc.reserveMax - sim.reserveMax) > 1e-9) tc.configureReserve(sim.reserveMax, sim.reserveRegen);
+      if (mission.phase === 'won' || mission.phase === 'lost') break;
+    }
+    if (mission.phase === 'lost') res.lostWave = sim.mission.wavesDone + 1;
+    res.m9 = {
+      won: mission.phase === 'won', time: sim.mission.stats.time, sealTimes, gliderLosses: losses, flights, heartEnd: sim.heartHp, heartMin: heartMin9,
+      waves: waves9, repeats: sim.mission.seals?.repeats ?? 0, guards: combat.soarerStats.guards, guardKills, blocked: 0, rebuildSec,
+    };
+    t = sim.mission.stats.time;
   } else if (sc.passage) {
     // M5 9: Passage D→E wie im Spiel – Mission 3 beginnt mit dem Ablegen an der Sturmkante
     sim.missionsWon = ['m1', 'm2'];
