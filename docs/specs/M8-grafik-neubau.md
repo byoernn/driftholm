@@ -465,3 +465,77 @@ SwiftShader-WebGL2 ohne GPU, Maschine geteilt – Startzeiten schwanken stark (P
 
 Ehrliche Einordnung: Der Kaltstart auf schwachen Geräten bleibt der teuerste Punkt (Texturen backen, Shader übersetzen, Netze bauen);
 der Textur-Cache hilft beim zweiten Start. Gerätetest auf einem echten Handy steht aus.
+
+## 19. Runde 4: Gebäudeformen und Materialwirkung (umgesetzt, `?art=neu`)
+
+Ziel: Bauwerke, Herzstein, Bauplätze, Steg und Wasserfall in der Formsprache „handgebaut, zusammengebastelt“: **Stein gründet,
+Holz trägt, Eisen hält, Messing ist Mechanik, Glimmen ist der Farbakzent der Variante**. Mauerwerk und Maserung trägt die
+Textur, die Geometrie trägt die Silhouette (wenige markante Teile statt vieler kleiner). Gegner und Figur bleiben unverändert.
+
+### 19.1 Werkstoff-Atlas (Technik)
+- Holz, Stein, Messing, Eisen, Fels, Tau und Segeltuch liegen in **einer** Textur (4 × 2 Zellen, je 256 px; große Texturen
+  verkleinert), dazu eine Zelle „Glimmen“ ohne Textur (leuchtet in der Vertex-Farbe). Jedes Teil trägt seine Zelle im Attribut
+  `cell` (`src/art/atlas.ts`). Abtastung mit eigenen Ableitungen (keine Mip-Naht), Normalen-Rahmen aus der ungekachelten UV.
+- Ergebnis: **eine Baustufe = ein Zeichenaufruf** (vorher einer je Werkstoff). Der Geschützturm nutzt den Atlas ebenfalls.
+- Im Shader: Holz verwittert (heller, leicht grau), Moos in den Fugen nach oben zeigender Stein-/Felsflächen, Metalle halb matt
+  (ohne Umgebungsbild wirken volle Metalle im Schatten schwarz).
+- Touch-Sparstufe: feine Fasen (≤ 2 cm) als schlichte Quader (12 statt 44 Dreiecke).
+
+### 19.2 Entwürfe (je mit Begründung der eigenen Form)
+Alle Modelle halten die Schnittstelle `ModelGeo` (vier Baustufen, gleiche Drehpunkte und Knoten): Bauanimation (Stufen mit
+Überschwingen), Gerüst, Abriss-Trümmer, Treffer-Effekte, Lebensbalken und alle Animationen laufen unverändert.
+Geister-Vorschau bleibt die schlichte alte Form (bewusst: Lesbarkeit im Baumodus).
+
+| Bauwerk | Entwurf | Eigene Form, weil … | Farbakzent |
+|---|---|---|---|
+| Windrad | „Bockmühle“: verbrettertes, nach oben verjüngtes Mühlenhaus mit Schindelkragen auf vier Steinfüßen, darüber der offene Bock mit Leiter, Plattform mit Geländer, Haube mit Schindeldach, vier Gitterruten mit Tuchsegeln, Sterz mit Windfahne | … die hohe, offene Silhouette mit großem Kreuz als einziges Bauwerk „Wind“ liest; unten schwer, oben leicht | Nabenring, Laterne, Naht am zweiten Kranz |
+| Generator | „Glutkessel“: gemauerter Feuerkasten mit Ecksteinen und Feuertür (Bullauge), liegender genieteter Kupferkessel in Holzsätteln, hoher Eisenschlot mit Funkenhut, Schwungrad seitlich am A-Bock, Holzstapel; Kniff: stehender Druckkessel | … er als einziges Bauwerk waagrecht-massig ist (Kessel + Schlot = „hier brennt etwas“) | Glimmspalt über der Feuertür, Nabe des Schwungrads |
+| Kraftmast | „Steinmann mit Klaue“: dreilagiger Feldsteinhaufen, Kantholzmast mit Streben, Tau-Bunden und Eisenbändern, Messingklaue mit drei Fingern hält den schwebenden Kristall | … er die schmalste, spitzeste Silhouette ergibt | Ring unter der Klaue, Kristall |
+| Truhenhaus | „Speicher“: Bruchsteinsockel, Fachwerk mit Bohlenwänden und Kopfbändern, steiles Bretterdach mit Überstand, beschlagene Tür, Gittertür hinten (Fächer-Glimmer), Truhe, Ladebaum mit Tau und Kiste | … es das einzige Haus ist – „hier wird verwahrt“ ohne Symbol | Laterne über der Tür, Glimmer |
+| Hagelturm | „Mörserbastei“: gedrungene Feldsteintrommel, Kragsteine mit umlaufendem Holzgang und Tau-Geländer, Daubentrommel mit Eisenbändern, Messing-Drehkranz, drehbare Lafette mit fünf aufgeweiteten Mörserrohren | … er breit-niedrig mit „Stacheln“ nach oben wirkt, klar getrennt vom Geschützturm (liegende Läufe) | Drehkranz, Mündungsringe |
+| Geschützturm | unverändert aus Runde 1 („Fasswall-Kanone“), jetzt im Atlas | – | Glimmband |
+| Gerüst | geschälte Stangen mit Taubunden, Bohlenböden, Leiter, Rolle mit Eimer, je Typ passend zum Collider | … es zur Bauweise der Bauwerke gehört | – |
+| Bauplatz | „Fundament“: sechs behauene Deckplatten mit Messing in den Fugen, geböschte Mauer nach unten (so tief, wie der Hang verlangt), Fußsteine, wo das Gelände unter die Platte fällt, Stützsteine, wo es dahinter ansteigt | … der Platz sichtbar im Gelände verankert ist (kein Teller, keine Mulde) | Messingrand, Kraftlinien-Bänder |
+| Herzstein | „Krone im Steinring“: gestufter Sockel (grobe Feldsteine, behauene Lage, Deckplatte mit Messingring und Glimmfugen), Messingschale, vier patinierte Bronzeklauen mit Eisenbünden und oberem Ring als offene Krone, großer unregelmäßig facettierter Kristall mit drei Nebenkristallen, flache Wurzeln am Sockel | … er Mittelpunkt und Ziel aller Angriffe ist: die Krone ist von überall erkennbar | Kristall (Farbe folgt den HP wie bisher) |
+| Steg | „Bohlensteg auf Kragbalken“: Widerlager aus Feldsteinen, ungleich breite Bohlen, Streben mit Eisenschuhen, Messing-Startschiene, Drehteller, Fangbügel, Poller mit Tau, Mast mit Laternenarm, Werkzeugkiste, Windsack | … der Steg aus der Inselkante wächst statt aufgesetzt zu wirken | Signallaterne |
+| Wasserfall (Knoten E) | Lippe aus Felsbrocken, Band mit feinen, versetzt fallenden Fäden (Shader), unten zerstäubt, Gischt als drei weiche Bälle | … das Wasser über eine echte Kante fällt statt als Fläche zu hängen | – |
+
+Herzstein: Puls, HP-Farbe, drei Rissstufen und Trefferblitz laufen unverändert; der Lichtball um den Kristall entfällt im neuen
+Stil (verdeckte die Facetten), das Eigenleuchten ist gedämpft.
+
+### 19.3 Gelände an Bauplätzen und Trümmer
+- Bauplätze: innerhalb der Schutzzone exakt eben auf der Höhe der Mitte, Übergang 2,5 m (vorher folgte der Platz dem alten,
+  leicht schrägen Gelände; das neue Relief ringsum ließ ihn eingesunken wirken). Höhe der Mitte unverändert (Unit-Test).
+- Trümmer an der Bruchkante: **1–3 markante mittlere Brocken** nah an der Kante plus wenige kleine (vorher 2 große, 4 mittlere,
+  6 kleine je Kante); rund um die Insel 3 statt 5 kleine.
+
+### 19.4 Fehlerbehebung im Hauptcode
+- Windrad: Der Rotor wurde beim Einhängen der Baustufen an die Wurzel umgehängt und saß am Boden. Jetzt bleibt er am Kopf
+  (`baseView.ts`, gilt auch im alten Stil).
+
+### 19.5 Iterationen
+1. Atlas, alle Bauwerke, Herz, Fundamente, Steg, Wasserfall – Selbstkritik: Windrad wie ein Bohrturm (offen, dunkel), Herz als
+   gelber Lichtball mit schwarzen „Spinnenbeinen“, Metalle im Gegenlicht schwarz, Bauplätze in Mulden, Pixel 7 bei 311 k.
+   → Mühlenhaus mit Schindelkragen, größere Haube, Rotor-Fehler behoben, ebene Bauplätze mit Stützsteinen, Touch-Sparstufe (289 k).
+2. Herz ohne Lichtball, facettierter größerer Kristall, höhere Bronzekrone, flache Wurzeln; Holz verwittert, Moos in Steinfugen,
+   Metalle halb matt; Wasserfall mit feinen Fäden; Holzstapel am Kessel – Selbstkritik: Kristall noch etwas flach gelb (folgt
+   der HP-Farbe), Moos aus der Ferne kaum sichtbar, Gerüst schlicht.
+
+Collage: `docs/qa/grafik-shots/iteration-collage-r4.jpg` (Alter Stil | Runde 4; Totale, Herzstein nah, Gebäudegruppe,
+Spielsicht); Einzelansichten `neu-webgl-desktop-nah*.jpg`, `-herz`, `-gruppe2`, `-steg`, `-wasserfall`; Zwischenstand
+`r4-iteration1.jpg`. Gerüst: `GERUEST=1` (Hagelturm im Bau).
+
+### 19.6 Messung Runde 4
+SwiftShader-WebGL2 ohne GPU, Maschine geteilt (Bildzeiten schwanken je nach Last um den Faktor 2).
+
+| Wert | alt | Runde 3 | Runde 4 |
+|---|---|---|---|
+| Draw-Calls Totale | 489 | 515–519 | **420–425** (Budget ≤ 520) |
+| Dreiecke Totale Desktop | 129 k | 323–328 k | 366–372 k (≤ 400 k) |
+| Dreiecke Totale Pixel 7 | 129 k | 269 k | 289–291 k (≤ 300 k) |
+| CPU-Bildzeit Totale Desktop | 4,5 ms | 4,5–5,8 ms | 4,8–5,8 ms (unter Last bis 9 ms) |
+| Start Desktop kalt / warm | – | 3,9–4,5 / 3,6–3,9 s | 6,8–7,2 / 5,1–7,2 s (Maschine stark belastet) |
+| gzip Hauptpaket / Stil-Paket | – | 2 081,9 / 24,1 kB | 2 062,0 / 34,5 kB |
+
+Dreiecke je Bauwerk (Desktop): Windrad ~6,1 k, Glutkessel ~4,6 k, Kraftmast ~2,0 k, Speicher ~3,9 k, Mörserbastei ~3,7 k,
+Herzstein ~3,0 k, Fundament ~1,1–1,7 k, Steg ~3,2 k (alt: 0,4–0,8 k je Bauwerk).
