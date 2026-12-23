@@ -463,6 +463,9 @@ body.touch-mode #drive.dim { opacity: var(--prio-dim, .8); }
   background: #2b1d12d0; border-radius: 6px; padding: 0 6px; }
 #prio .peta:empty { display: none; }
 body.touch-mode #prio .peta { font-size: 11px; }
+/* QA M7 (15): Desktop – Warnzeile in eigener Zeile unter der Wellenzeile bzw. unter der Bedrohungs-Leiste (nie daneben/darüber) */
+body:not(.touch-mode) #prio .peta { top: calc(100% + 24px); margin-top: 0; }
+body:not(.touch-mode) #energy.threat-on #prio .peta { top: calc(100% + 54px); }
 /* Touch: Energieleiste am oberen Bildrand – Kerben-Symbole in die Leiste, links neben der Kerbe (weg von der mittigen Zahl,
    L2); die Zahl liegt darüber (z-index) und bleibt mit Schatten lesbar */
 body.touch-mode #energy-notches .notch svg { left: -12px; top: auto; bottom: 1px; width: 10px; height: 10px; opacity: .85; }
@@ -684,8 +687,10 @@ body.left-handed.touch-mode #belt .belt-tab span { border-radius: 10px 0 0 10px;
 /* Hochformat (Pixel 7 hoch): Energie rechtsbündig vor dem Medaillon, Trefferzähler links unter dem Fahrthebel (kein Überlappen) */
 @media (orientation: portrait) and (max-width: 520px) {
   body.touch-mode #energy { left: auto; right: calc(64px + env(safe-area-inset-right)); transform: none; gap: 4px; }
-  body.touch-mode #energy-bar { width: 94px; }
+  /* QA M7 (16): schmaler, damit die Leiste samt Abfluss-Symbol und „−12,9/s“ rechts vom Zeitschalter bleibt; lange Wellenzeilen umbrechen */
+  body.touch-mode #energy-bar { width: 82px; }
   body.touch-mode #energy-net { min-width: 40px; font-size: 11px; }
+  body.touch-mode #wave-line { white-space: normal; line-height: 1.25; }
   /* M7 Stufe 2 (Lead-Punkt 2): „Räuber besiegt:“ ist breiter als „Treffer“ – unter den Gürtel statt daneben */
   body.touch-mode #score-box { right: auto; left: calc(14px + env(safe-area-inset-left)); top: calc(var(--belt-top-portrait, 112px) + 56px + env(safe-area-inset-top)); }
   body.touch-mode #fps { right: auto; left: calc(14px + env(safe-area-inset-left)); top: calc(var(--belt-top-portrait, 112px) + 76px + env(safe-area-inset-top)); }

@@ -233,6 +233,8 @@ export class Hud {
   private threatParts = Array.from(this.threatEl.querySelectorAll('.tp')) as HTMLElement[];
   private threatSig = -1;
   private threatPlace = 0;
+  /** gleiche Bedingung wie das Hochformat-Layout in style.css (Energie rechtsbündig) */
+  private readonly portraitMq = matchMedia('(orientation: portrait) and (max-width: 520px)');
   private markersEl = $('markers');
   private ehpEl = $('ehp');
   private panel = $('panel');
@@ -615,6 +617,8 @@ export class Hud {
     if (sig === this.threatSig) return;
     this.threatSig = sig;
     this.threatEl.classList.toggle('on', !!t);
+    // QA M7 (15): Desktop-Warnzeile rückt unter die Leiste
+    this.energyBox.classList.toggle('threat-on', !!t);
     if (!t) return;
     for (let i = 0; i < 3; i++) {
       const v = i === 0 ? t.podL : i === 1 ? t.core : t.podR;
@@ -627,7 +631,7 @@ export class Hud {
   }
   private placeThreat() {
     const el = this.threatEl;
-    if (!document.body.classList.contains('touch-mode')) { el.style.top = ''; el.style.marginTop = ''; el.style.width = ''; el.style.left = ''; el.style.transform = ''; return; }
+    if (!document.body.classList.contains('touch-mode')) { el.style.top = ''; el.style.marginTop = ''; el.style.width = ''; el.style.left = ''; el.style.right = ''; el.style.transform = ''; return; }
     const par = el.offsetParent as HTMLElement | null, belt = document.getElementById('belt');
     if (!par) return;
     const p = par.getBoundingClientRect(), w = this.waveLine.getBoundingClientRect();
@@ -651,7 +655,10 @@ export class Hud {
     el.style.marginTop = '0';
     el.style.top = `${Math.round(y - p.top)}px`;
     el.style.width = `${Math.round(bw)}px`;
-    el.style.left = `${Math.round(bx - p.left)}px`;
+    // Hochformat: Energie hängt rechts – an der rechten Kante ausrichten, sonst wandert die Leiste mit der Breite der Energiezeile
+    // (Abfluss-Symbol, Bilanz) bis zur nächsten Lageprüfung in den Zeitschalter
+    if (this.portraitMq.matches && !document.body.classList.contains('left-handed')) { el.style.left = 'auto'; el.style.right = `${Math.round(p.right - (bx + bw))}px`; }
+    else { el.style.right = ''; el.style.left = `${Math.round(bx - p.left)}px`; }
     el.style.transform = 'none';
   }
   get threatOn() { return this.threatEl.classList.contains('on'); }
