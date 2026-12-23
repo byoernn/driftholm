@@ -1,6 +1,7 @@
 import { TUNING, type KniffId } from '../config/tuning';
 import { BaseSim, freshMission, type CrystalReturn, type LanternData, type MissionData, type SideWave, type SocketSim } from './base';
-import { freshLantern, isLanternMission, isMissionId, isPassageMission, missionCalm, missionWarning, missionWaves } from './mission';
+import { CARRIER_WAVE, freshLantern, isCarrierMission, isLanternMission, isMissionId, isPassageMission, missionCalm, missionWarning, missionWaves } from './mission';
+import { CARRIER_PARTS, freshCarrierData, partMax, type CarrierData } from './carrier';
 import { buildingStats, isBuildingType, isVariant, parseRelicKey, rodMaxCharges, type RelicKey } from './types';
 import { migrateVoyage, stormPlan, type VoyageSave } from './voyage';
 
@@ -34,7 +35,7 @@ export interface SaveData {
   crystalReturns: CrystalReturn[];
   sockets: SaveSocket[];
   /** M3: Missionsstand (gespeichert nur in calm/won; im Checkpoint warning) */
-  mission?: { id: string; wavesDone: number; phase: string; calmLeft: number; heartHp: number; heartRepairing?: boolean; stats: MissionData['stats']; side?: SideWave; passage?: NonNullable<MissionData['passage']>; lantern?: LanternData };
+  mission?: { id: string; wavesDone: number; phase: string; calmLeft: number; heartHp: number; heartRepairing?: boolean; stats: MissionData['stats']; side?: SideWave; passage?: NonNullable<MissionData['passage']>; lantern?: LanternData; carrier?: CarrierData };
   /** M3: Turm-Automatik je Sockel */
   turretAuto?: Record<string, boolean>;
   /** M3: Gleiter (steht nach dem Laden am Steg oder wird nachgebaut) */
@@ -66,7 +67,7 @@ export function snapshot(sim: BaseSim, savedAt: number): SaveData {
   for (const s of sim.sockets) if (s.type === 'turret' || s.type === 'hailTower') turretAuto[String(s.id)] = s.auto;
   return {
     ...serializeBase(sim, savedAt),
-    mission: { id: m.id, wavesDone: m.wavesDone, phase: m.phase, calmLeft: m.timer, heartHp: sim.heartHp, heartRepairing: sim.heartRepairing, stats: { ...m.stats }, ...(m.side ? { side: { ...m.side } } : {}), ...(m.passage ? { passage: { time: m.passage.time, lastEnd: m.passage.lastEnd, skipped: [...m.passage.skipped], ...(m.passage.gateT !== undefined ? { gateT: m.passage.gateT } : {}) } } : {}), ...(m.lantern ? { lantern: { ...m.lantern } } : {}) },
+    mission: { id: m.id, wavesDone: m.wavesDone, phase: m.phase, calmLeft: m.timer, heartHp: sim.heartHp, heartRepairing: sim.heartRepairing, stats: { ...m.stats }, ...(m.side ? { side: { ...m.side } } : {}), ...(m.passage ? { passage: { time: m.passage.time, lastEnd: m.passage.lastEnd, skipped: [...m.passage.skipped], ...(m.passage.gateT !== undefined ? { gateT: m.passage.gateT } : {}) } } : {}), ...(m.lantern ? { lantern: { ...m.lantern } } : {}), ...(m.carrier ? { carrier: { phase: m.carrier.phase, hp: { ...m.carrier.hp }, hatchDown: m.carrier.hatchDown } } : {}) },
     turretAuto,
     glider: { state: sim.glider.state, hp: sim.glider.hp, rebuildLeft: sim.glider.rebuildLeft, held: !!sim.glider.held },
     priority: sim.priority,
@@ -274,6 +275,27 @@ function parseLantern(raw: unknown, warning: boolean): LanternData {
   return L;
 }
 
+/**
+ * M7 13.4: Sturmträger-Stand (Mission 5, nur vor bzw. in der Sturmträger-Welle) geprüft – Phase 2/3, Teil-HP in [0, max], Kiel > 0
+ * (sonst wäre die Mission gewonnen); Phase 3 nur unter der Schwelle. Unlesbar ⇒ null (frischer Sturmträger).
+ */
+function parseCarrier(raw: unknown): CarrierData | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const r = raw as Record<string, unknown>;
+  const hp = (r.hp && typeof r.hp === 'object' ? r.hp : null) as Record<string, unknown> | null;
+  if (!hp) return null;
+  const d = freshCarrierData();
+  for (const p of CARRIER_PARTS) {
+    const v = hp[p], mx = partMax(p);
+    if (!num(v)) return null;
+    d.hp[p] = Math.max(0, Math.min(mx, v));
+  }
+  if (d.hp.core <= 0) return null;
+  d.phase = r.phase === 3 && d.hp.core < TUNING.missions.m5.phase3At * partMax('core') ? 3 : 2;
+  d.hatchDown = num(r.hatchDown) ? Math.max(0, Math.min(TUNING.enemies.carrier.hatchClosed, r.hatchDown)) : 0;
+  return d;
+}
+
 /** Missionsdaten prüfen (Härtung M3 10). allowWarning: nur im Checkpoint ist die Phase `warning` erlaubt. */
 function parseMission(raw: unknown, allowWarning: boolean, id: string = TUNING.mission.id): { mission: MissionData; heartHp: number; heartRepairing: boolean } | null {
   const fresh = freshMission();
@@ -329,6 +351,7 @@ function parseMission(raw: unknown, allowWarning: boolean, id: string = TUNING.m
     ...(pass && phase !== 'won' ? { passage: pass } : {}),
     ...(isLanternMission(id) ? { lantern: parseLantern(m.lantern, phase === 'warning') } : {}),
   };
+  if (isCarrierMission(id) && waves === CARRIER_WAVE && phase !== 'won') { const c = parseCarrier(m.carrier); if (c) mission.carrier = c; }
   return { mission, heartHp, heartRepairing: !!m.heartRepairing && heartHp < H.hp };
 }
 

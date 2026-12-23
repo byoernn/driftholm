@@ -1,3 +1,4 @@
+import type { CarrierData } from './carrier';
 import { TUNING, type DriveStage, type EnergyCircle, type KniffId } from '../config/tuning';
 import { windAt } from './wind';
 import { Belt } from './belt';
@@ -81,6 +82,8 @@ export interface MissionData {
    * Schlusswelle folgt nach der laufenden Welle bzw. Ruhe; final = die Schlusswelle läuft (Vorwarnung/Angriff/Niederlage).
    */
   lantern?: LanternData | null;
+  /** M7 8.3: Sturmträger-Stand ab Phase 3 (Checkpoint „Stand beim Unterschreiten“); fehlt = frisch beim Angriff der Welle 2 */
+  carrier?: CarrierData | null;
 }
 export interface LanternData { sparks: number; auto: number; finalDue: boolean; final: boolean }
 
@@ -922,6 +925,10 @@ export class BaseSim {
     c.legLevel = l?.storm?.level ?? 0;
     // M7 4.1/7.3: Schlusswelle der Gewitterwacht = Sturmruf (Stufe 3)
     if (c.fighting && m.lantern?.final && !m.side) c.legLevel = 3;
+    // M7 8.3: Phase 3 von Mission 5 „Sturmruf“ (Stufe 3)
+    if (c.fighting && m.id === 'm5' && m.carrier?.phase === 3 && !m.side) c.legLevel = 3;
+    // M7 9: nach dem Kampagnenende herrscht im Gürtel nur Böenzeit (Stufe 1) – außer beim erneuten Spielen von Mission 5
+    c.calmOnly = this.campaign.done && !(m.id === 'm5' && c.fighting && !m.side);
     c.gustMul = l?.storm?.gustMul ?? 1;
     c.place = l ? l.id : v.node;
     c.wave = c.fighting ? (m.side ? TUNING.travel.ambush.wave : m.wavesDone + 1) : 0;

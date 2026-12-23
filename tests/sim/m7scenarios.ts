@@ -22,3 +22,13 @@ export const M4 = (seed: number, rule: NonNullable<Scenario['lantern']>, builds:
   wave: 1, seed, lantern: rule, builds, manned: 0, priorityRule: 'active', rebuildInCalm: true, repairHeartInCalm: true, kniffPolicy: 'afterHeart',
   kniffe: { ...M3_KNIFFE }, energy: 1e6, calmRules: true, ...extra,
 });
+
+/**
+ * M7 15.1 (Stufe 4): „M4-Insel + Belohnungen aus M4“ für Mission 5 – Glut-Kuppel (W4) statt der Kristall-Kuppel auf Sockel 3,
+ * Glut-Turm (Schlusswelle) statt des Kristall-Turms auf Sockel 2; Glut-Blitzfänger (W2) bleibt im Gürtel (alle Sockel belegt).
+ */
+export const M5_ISLAND: B = M4_ISLAND.map((b) => (b.socket === 3 && b.type === 'pylon' ? { ...b, variant: 'glut' } : b.socket === 2 && b.type === 'turret' ? { ...b, variant: 'glut' } : b));
+export const M5 = (seed: number, rule: NonNullable<Scenario['carrierRule']>, extra: Partial<Scenario> = {}): Scenario => ({
+  wave: 1, seed, carrierRule: rule, builds: M5_ISLAND, manned: rule === 'passive' ? undefined : 0, aimGust: true, priorityRule: rule === 'passive' ? undefined : 'active', rebuildInCalm: true,
+  repairHeartInCalm: true, kniffPolicy: 'afterHeart', kniffe: { ...M3_KNIFFE }, energy: 1e6, calmRules: true, ...extra,
+});

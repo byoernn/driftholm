@@ -13,6 +13,8 @@ import { TimeControl } from '../../src/systems/time';
 import { newHailRuns, newHailShot, stepHail } from '../../src/turret/hailTower';
 import { CombatSim, leadPoint } from '../../src/systems/combat';
 import { Mission } from '../../src/systems/mission';
+import type { EnemyType } from '../../src/systems/enemies';
+import type { CarrierPart } from '../../src/config/tuning';
 import { ambushSetup } from '../../src/systems/travelEvents';
 import { neighborPlacement } from '../../src/systems/geometry';
 import { buildingStats, type BuildingType, type Variant } from '../../src/systems/types';
@@ -152,6 +154,16 @@ export interface Scenario {
    * Kristall-Generator wieder auf. Fehlt: keine Reaktion.
    */
   hintSwap?: { socket: number; type: BuildingType; variant: Variant };
+  // ----- M7 15.1 (Stufe 4) -----
+  /**
+   * Mission 5 „Auge des Sturms“ wie im Spiel nach der Ankunft an H (Mission 4 gewonnen): Ruhe, Vorhut, Sturmträger. Ziel-Regel des
+   * bemannten Bots (15.1): podsFirst = Segelwerke, dann Kiel; hatchFirst = offene Luke, sonst Segelwerke, dann Kiel; coreFirst = Kiel;
+   * passive = kein bemannter Turm (nur Automatik). Ein Bomber ≤ autoTurret.bomberPriorityRange vom Herz geht immer vor; Teile
+   * außerhalb der Reichweite ⇒ Zielwahl wie die Automatik.
+   */
+  carrierRule?: 'podsFirst' | 'hatchFirst' | 'coreFirst' | 'passive';
+  /** Abbruch nach so vielen s Simulationszeit (Standard 1500) */
+  carrierMaxTime?: number;
 }
 /** M7 15.1: Schwellen der Ladungs-Regel rhythm (Anteile; keine Spielwerte) */
 export const RHYTHM_CHARGE = { stored: 0.5, heart: 0.6, bomberRange: 120 };
@@ -195,8 +207,8 @@ export interface Result {
   /** autoFree = Automatik-Schüsse im Notbetrieb (kostenlos) */
   shots: { auto: number; manned: number; autoFree: number };
   /** Schüsse je Zieltyp zum Schusszeitpunkt */
-  shotsAt: { auto: { swarmer: number; bomber: number }; manned: { swarmer: number; bomber: number } };
-  hits: { auto: { swarmer: number; bomber: number }; manned: { swarmer: number; bomber: number } };
+  shotsAt: { auto: Record<EnemyType, number>; manned: Record<EnemyType, number> };
+  hits: { auto: Record<EnemyType, number>; manned: Record<EnemyType, number> };
   bySt: { approach: { shots: number; hits: number }; circle: { shots: number; hits: number } };
   turretsLost: number; buildingDmg: number; energyEnd: number; minEnergy: number;
   /** Herzschaden nach Quelle (Bomben / Bolzen, Rohschaden > Bolzenschaden = Bombe) und von Kuppeln abgefangen */
@@ -248,6 +260,8 @@ export interface Result {
     hintAt: number; swapped: boolean;
   } | null;
   rod: { strikes: number; caught: number; chains: number; chainKills: number; domes: number; energy: number; buildingDmg: number; destroyed: number } | null;
+  /** M7 Stufe 4: Mission 5 – Sieg, Dauer Phase 1 (Ruhe-Ende bis Ende Vorhut), Phase 2+3 (Auftauchen bis Absturz, s), Phase 3 (s), Reihenfolge der zerstörten Teile, Teppiche/Rufe/Luken, Zeitlupe-Anteil je Phase */
+  carrier: { won: boolean; p1: number; p23: number; p3: number; partsOrder: string[]; carpets: number; calls: number; hatches: number; slowP1: number; slowP23: number; coreLeft: number } | null;
   passage: { arriveTime: number; gateTime: number; wavesFaced: number; wavesSkipped: number; lootE: number; rewardsTaken: number; supplyCalm: number; supplyCombat: number; storedAtGate: number; heartEnd: number; heartGate: number; heartMin: number; won: boolean; /** Stufe und Räuber der Torwache (gateGrow) */ gateGrown: number; gateSize: number; /** QA-Nachbesserung: Fahrzeit bei Vorwarnung/Ende je Welle (Torwelle zuletzt) */ waveTimes: { wave: number; warn: number; end: number }[] } | null;
 }
 
@@ -348,13 +362,13 @@ export async function runScenario(sc: Scenario): Promise<Result> {
   const lead = { x: 0, y: 0, z: 0, t: 0 };
   const shotDir = { x: 0, y: 0, z: 0 };
   const res: Result = {
-    phase: '', heartDmg: 0, time: 0, kills: 0, escaped: 0, shots: { auto: 0, manned: 0, autoFree: 0 }, shotsAt: { auto: { swarmer: 0, bomber: 0 }, manned: { swarmer: 0, bomber: 0 } },
-    hits: { auto: { swarmer: 0, bomber: 0 }, manned: { swarmer: 0, bomber: 0 } }, bySt: { approach: { shots: 0, hits: 0 }, circle: { shots: 0, hits: 0 } }, turretsLost: 0, buildingDmg: 0, energyEnd: 0, minEnergy: Infinity,
+    phase: '', heartDmg: 0, time: 0, kills: 0, escaped: 0, shots: { auto: 0, manned: 0, autoFree: 0 }, shotsAt: { auto: { swarmer: 0, bomber: 0, carrier: 0 }, manned: { swarmer: 0, bomber: 0, carrier: 0 } },
+    hits: { auto: { swarmer: 0, bomber: 0, carrier: 0 }, manned: { swarmer: 0, bomber: 0, carrier: 0 } }, bySt: { approach: { shots: 0, hits: 0 }, circle: { shots: 0, hits: 0 } }, turretsLost: 0, buildingDmg: 0, energyEnd: 0, minEnergy: Infinity,
     circles: { defense: newCs(), shield: newCs(), maintenance: newCs() }, shieldSupplyAvg: 1, waves: [], heartEnd: 0, lostWave: 0,
     gliderHeldAtEnd: false, gliderRebuildStart: -1, switches: 0, shieldTime: 0, combats: 0, heartBy: { bomb: 0, bolt: 0, absorbed: 0 },
     hail: { bursts: 0, swarmerHits: 0, bomberHits: 0, bombsDowned: 0, energy: 0, byKind: {}, watchTime: 0, idleTime: 0, busyTime: 0 }, bombsDropped: 0, waveStats: [], kniffeDone: [], kniffLog: [],
     heartRepairDeferred: 0, calmIncome: 0, kniffSpent: 0, energyUsed: 0, rebuilt: 0, ambush: null, passage: null,
-    storm: { gusts: 0, leeHits: 0, luvHits: 0, heartBombHits: 0, emberHits: 0, strikeHits: 0 }, lantern: null, rod: null,
+    storm: { gusts: 0, leeHits: 0, luvHits: 0, heartBombHits: 0, emberHits: 0, strikeHits: 0 }, lantern: null, rod: null, carrier: null,
   };
   // Energieverbrauch messen: jede Abbuchung läuft über draw (Kreise der Weiche)
   {
@@ -380,6 +394,23 @@ export async function runScenario(sc: Scenario): Promise<Result> {
   const autoCtx: AutoTurretCtx = { combat, sim, los: losFrom, rnd: spreadRnd, pivot };
   const autoShot = newAutoShot();
 
+  /** M7 Stufe 4: Ziel-Regel des bemannten Bots gegen den Sturmträger (Teil in Automatik-Reichweite, freie Sicht) */
+  const carrierPick = (): number => {
+    const r = sc.carrierRule;
+    if (!r || r === 'passive' || !mission.carrier.alive) return -1;
+    const ok = (p: CarrierPart) => { const e = mission.carrier.part(p); return e && Math.hypot(e.x - pivot.x, e.y - pivot.y, e.z - pivot.z) <= C.autoTurret.range && losFrom(e.x, e.y, e.z) ? e.id : -1; };
+    const near = (a: CarrierPart, b: CarrierPart) => {
+      const x = ok(a), y = ok(b);
+      if (x < 0 || y < 0) return x < 0 ? y : x;
+      const ex = combat.get(x)!, ey = combat.get(y)!;
+      return Math.hypot(ex.x - pivot.x, ex.z - pivot.z) <= Math.hypot(ey.x - pivot.x, ey.z - pivot.z) ? x : y;
+    };
+    let best = -1;
+    if (r === 'hatchFirst') best = ok('hatch');
+    if (best < 0 && r !== 'coreFirst') best = near('podL', 'podR');
+    if (best < 0) best = ok('core');
+    return best;
+  };
   const stepTurret = (id: number, h: number) => {
     const t = getTurret(id);
     const run = runs[id];
@@ -408,6 +439,8 @@ export async function runScenario(sc: Scenario): Promise<Result> {
       run.timer += A.retarget;
       t.getPivot(pivot);
       run.target = autoTarget(pivot.x, pivot.y, pivot.z, combat.enemies, 0, 0, losFrom);
+      const cp = carrierPick();
+      if (cp >= 0 && !(run.target >= 0 && combat.get(run.target)?.type === 'bomber' && Math.hypot(combat.get(run.target)!.x, combat.get(run.target)!.z) <= A.bomberPriorityRange)) run.target = cp;
       e = run.target >= 0 ? combat.get(run.target) : null;
     }
     botErrTimer -= h;
@@ -780,6 +813,39 @@ export async function runScenario(sc: Scenario): Promise<Result> {
     const cs = combat.strikeStats;
     res.lantern = { sparks: L?.sparks ?? 0, auto: L?.auto ?? 0, rodSparks: cs.sparks - st0.sparks, wavesBeforeFinal: before, time: sim.mission.stats.time, won: mission.phase === 'won', finalReached: before >= 0, hintAt, swapped: swapSt > 0 };
     res.rod = { strikes: cs.ground + cs.building + cs.rod, caught: cs.caught, chains: cs.chains, chainKills: cs.chainKills, domes: cs.domes, energy: cs.energy, buildingDmg: cs.damage, destroyed: destroyedN };
+    t = sim.mission.stats.time;
+  } else if (sc.carrierRule) {
+    // M7 8: Auge des Sturms – wie im Spiel nach der Ankunft an H (Mission 4 gewonnen)
+    sim.missionsWon = ['m1', 'm2', 'm3', 'm4'];
+    sim.voyage.node = 'H';
+    sim.voyage.visited = ['A', 'D', 'E', 'G', 'H'];
+    sim.voyage.driveUnlocked = true;
+    sim.collected.add('E1');
+    sim.mission.id = 'm5';
+    mission.begin('m5');
+    if (sc.energy !== undefined) sim.setEnergy(sc.energy);
+    const maxC = (sc.carrierMaxTime ?? 1500) / h;
+    let p1a = -1, p1b = -1, p2a = -1, p2b = -1, p3a = -1, slow1 = 0, slow23 = 0, at1 = 0, at23 = 0;
+    const cStat = { carpets: 0, calls: 0, hatches: 0, order: [] as string[], core: 1 };
+    for (let guard = 0; guard < maxC; guard++) {
+      const s0 = slowT;
+      step();
+      const T = sim.mission.stats.time, d = sim.mission;
+      if (d.phase === 'attack' && d.wavesDone === 0) { if (p1a < 0) p1a = T; at1 += h; slow1 += slowT - s0; }
+      if (d.wavesDone >= 1 && p1b < 0) p1b = T;
+      if (mission.carrierWave && d.phase === 'attack') { if (p2a < 0) p2a = T; at23 += h; slow23 += slowT - s0; }
+      if (mission.carrier.phase === 3 && p3a < 0) p3a = T;
+      if (mission.carrier.state === 'crash' && p2b < 0) p2b = T;
+      if (mission.carrier.active) { cStat.carpets = mission.carrier.carpets; cStat.calls = mission.carrier.calls; cStat.hatches = mission.carrier.hatches; cStat.order = [...mission.carrier.partsOrder]; cStat.core = mission.carrier.hp.core / Math.max(1, mission.carrier.max.core); }
+      if (mission.phase === 'won' || mission.phase === 'lost') break;
+    }
+    if (mission.phase === 'lost') res.lostWave = sim.mission.wavesDone + 1;
+    const end = p2b >= 0 ? p2b : sim.mission.stats.time;
+    res.carrier = {
+      won: mission.phase === 'won', p1: p1a >= 0 && p1b >= 0 ? p1b - p1a : -1, p23: p2a >= 0 ? end - p2a : -1, p3: p3a >= 0 ? end - p3a : -1,
+      partsOrder: cStat.order, carpets: cStat.carpets, calls: cStat.calls, hatches: cStat.hatches, slowP1: at1 > 0 ? slow1 / at1 : 0, slowP23: at23 > 0 ? slow23 / at23 : 0,
+      coreLeft: cStat.core,
+    };
     t = sim.mission.stats.time;
   } else if (sc.ambush) {
     // M5 8: Mission gewonnen (Fahrt), Nebenwelle wie beim Beidrehen; Vorwarnung läuft mit (Kuppeln fahren hoch)

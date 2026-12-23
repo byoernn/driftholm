@@ -59,7 +59,7 @@ export type CombatEvent =
   /** M5 QA F1: Bombe/Bolzen der plündernden Räuber verpufft harmlos in der Luft (kleiner Effekt, kein Schaden) */
   | { kind: 'fizzle'; x: number; y: number; z: number; bomb: boolean }
   /** M7 4.3: Blitzmal beginnt (Ziel nach dem Umlenken), Einschlag; nudge = Figur geschubst (Richtung) */
-  | { kind: 'strikeWarn'; target: StrikeTarget['kind']; socket: number; from: number; x: number; y: number; z: number }
+  | { kind: 'strikeWarn'; target: StrikeTarget['kind']; socket: number; from: number; x: number; y: number; z: number; /** M7 8.2: Warnzeit des Blitzrufs (fehlt = storm.strike.warn) */ warn?: number }
   | { kind: 'strike'; target: StrikeTarget['kind']; socket: number; from: number; x: number; y: number; z: number; top: number; damage: number; nudge: boolean; nx: number; nz: number }
   /** M7 5.3: Ladung im Mast (overflow: voll, +E) bzw. ausgegeben */
   | { kind: 'rodCharge'; socket: number; overflow: boolean; energy: number; x: number; y: number; z: number }
@@ -155,6 +155,11 @@ export class CombatSim {
   private readonly chainIdx: number[] = [0, 0, 0, 0, 0, 0, 0, 0];
   private serial = 0;
   private nextId = 1;
+  /**
+   * M7 8.2: freigehaltene Pool-Plätze (Sturmträger: poolSlots minus lebende Teile) – andere Gegner erscheinen nur, solange mehr
+   * Plätze frei sind. Teile selbst (type 'carrier') nutzen sie.
+   */
+  reserve = 0;
   private ctx: EnemyCtx;
 
   constructor(readonly sim: BaseSim, public world: CombatWorld) {
@@ -257,6 +262,11 @@ export class CombatSim {
   spawn(type: EnemyType, x: number, y: number, z: number, opts: { target?: TargetRef; wave?: number; lateral?: number; yaw?: number; hpMul?: number } = {}): number {
     const e = this.enemies.find((q) => !q.alive);
     if (!e) return -1;
+    if (this.reserve > 0 && type !== 'carrier') {
+      let free = 0;
+      for (const q of this.enemies) if (!q.alive) free++;
+      if (free <= this.reserve) return -1;
+    }
     const T = TUNING.enemies, D = TUNING.mission.difficulty;
     const S = T.swarmer;
     Object.assign(e, newEnemy(this.nextId++));
@@ -290,6 +300,7 @@ export class CombatSim {
   /** Alle Gegner, Bolzen, Bomben und Spielergeschosse entfernen (Niederlage, Laden). */
   clearAll() {
     this.heartFloor = 0; this.heartFloorWave = -1;
+    this.reserve = 0;
     for (const e of this.enemies) e.alive = false;
     for (const b of this.bolts) b.alive = false;
     for (const b of this.bombs) b.alive = false;
@@ -323,7 +334,7 @@ export class CombatSim {
   allLeave(): number {
     let n = 0;
     for (const e of this.enemies) {
-      if (!e.alive || e.countedOut) continue;
+      if (!e.alive || e.countedOut || e.carrierPart) continue;
       e.state = 'leave'; e.countedOut = true; n++;
     }
     return n;
@@ -366,12 +377,12 @@ export class CombatSim {
   }
 
   /** Bombe erzeugen (Bomber-Abwurf; Debug dropBomb für Hagelturm-Tests). false = Grenze maxBombs. */
-  dropBombAt(x: number, y: number, z: number, vx = 0, vz = 0, wave = 0): boolean {
+  dropBombAt(x: number, y: number, z: number, vx = 0, vz = 0, wave = 0, dmgMul = 1): boolean {
     const b = this.bombs.find((q) => !q.alive);
     if (!b) return false; // Grenze maxBombs: Abwurf ausgelassen
     b.alive = true; b.x = x; b.y = y; b.z = z;
     b.vx = vx; b.vy = 0; b.vz = vz; b.age = 0; b.wave = wave;
-    b.damage = TUNING.enemies.bomb.damage * TUNING.mission.difficulty.enemyDamage;
+    b.damage = TUNING.enemies.bomb.damage * TUNING.mission.difficulty.enemyDamage * dmgMul;
     b.serial = this.serial++;
     b.fallTime = Math.sqrt(Math.max(0, 2 * (b.y - this.world.heartBase) / TUNING.enemies.bomb.gravity));
     this.events.push({ kind: 'bombDropped', x: b.x, y: b.y, z: b.z, fallTime: b.fallTime });
@@ -537,7 +548,8 @@ export class CombatSim {
   damageEnemy(id: number, n: number, source: ShotSource | 'debug' = 'debug', at?: { x: number; y: number; z: number }): boolean {
     const e = this.get(id);
     if (!e) return false;
-    e.hp -= n;
+    // M7 8.2: Sturmhülle (Kiel × hullMul, solange ein Segelwerk steht)
+    e.hp -= n * e.dmgMul;
     e.flash = TUNING.enemies.hitFlash;
     const kill = e.hp <= 1e-9;
     this.events.push({ kind: 'enemyHit', id, type: e.type, x: at?.x ?? e.x, y: at?.y ?? e.y, z: at?.z ?? e.z, source, kill });
@@ -719,6 +731,25 @@ export class CombatSim {
     return true;
   }
 
+  /**
+   * M7 8.2 Blitzruf des Sturmträgers: ein Gebäude nach Höhe (wie 4.3), ohne die Gebäude in `exclude` (ursprüngliche Ziele der
+   * übrigen Blitzmale dieses Rufs), mit Umlenken auf Masten. Meldet das Blitzmal mit seiner Warnzeit. false = kein Gebäude.
+   */
+  pickCallStrike(out: StrikeTarget, r: () => number, exclude: readonly number[], nEx: number, warn: number): boolean {
+    for (let i = 0; i < this.heights.length; i++) this.heights[i] = this.strikeHeight(i);
+    for (let k = 0; k < nEx; k++) if (exclude[k] >= 0 && exclude[k] < this.heights.length) this.heights[exclude[k]] = 0;
+    const id = pickWeighted(this.heights, r());
+    if (id < 0) return false;
+    this.updateRods();
+    const s = this.sim.sockets[id];
+    const rod = redirectToRod(s.x, s.z, this.rodSpots, TUNING.storm.strike.rodEdge ? TUNING.build.buildings[s.type!].collider.radius : 0);
+    const t = rod >= 0 ? rod : id;
+    out.kind = rod >= 0 ? 'rod' : 'building'; out.socket = t; out.from = id;
+    out.x = this.sim.sockets[t].x; out.z = this.sim.sockets[t].z; out.y = this.world.socketBase(t) + TUNING.build.socketHeight;
+    this.events.push({ kind: 'strikeWarn', target: out.kind, socket: out.socket, from: out.from, x: out.x, y: out.y, z: out.z, warn });
+    return true;
+  }
+
   /** Einschlag (4.3 Schritt 4): Schaden × Härte (Kuppeln dämpfen), Mast lädt, Figur nah ⇒ Schubs. */
   strikeImpact(t: StrikeTarget, mul: number) {
     const S = TUNING.storm.strike, st = this.strikeStats;
@@ -814,6 +845,8 @@ export class CombatSim {
         if (!e.alive) continue;
         e.age += h;
         e.flash = Math.max(0, e.flash - h);
+        // M7 8.2: Teile des Sturmträgers bewegt carrier.ts
+        if (e.carrierPart) continue;
         if (e.type === 'swarmer') stepSwarmer(e, h, this.ctx);
         else stepBomber(e, h, this.ctx);
         if (e.alive && Math.hypot(e.x, e.z) > TUNING.enemies.despawnRange) this.escape(e);
@@ -912,7 +945,7 @@ export class CombatSim {
       let bestT = 2, bestE: Enemy | null = null, bestBomb: Bomb | null = null;
       for (const e of this.enemies) {
         if (!e.alive) continue;
-        const t = segmentSphere(s.px, s.py, s.pz, s.x, s.y, s.z, e.x, e.y, e.z, TUNING.enemies[e.type].hitRadius);
+        const t = segmentSphere(s.px, s.py, s.pz, s.x, s.y, s.z, e.x, e.y, e.z, enemyHitRadius(e));
         if (t >= 0 && t < bestT) { bestT = t; bestE = e; }
         // Schwärmer bemerken Geschosse in der Nähe (Ausweichschwenk, M3 3.2)
         if (e.type === 'swarmer' && segmentSphere(s.px, s.py, s.pz, s.x, s.y, s.z, e.x, e.y, e.z, S.threatRadius) >= 0) e.threat = S.threatMemory;
@@ -937,6 +970,11 @@ export class CombatSim {
       if (s.life <= 0) s.alive = false;
     }
   }
+}
+
+/** M7 8.2: Trefferkugel eines Gegners (Teile des Sturmträgers je Teil) */
+export function enemyHitRadius(e: Pick<Enemy, 'type' | 'carrierPart'>): number {
+  return e.carrierPart ? TUNING.enemies.carrier.parts[e.carrierPart].r : TUNING.enemies[e.type].hitRadius;
 }
 
 const leadTmp = { x: 0, y: 0, z: 0, t: 0 };

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { TUNING } from '../../src/config/tuning';
 import { runScenario } from '../sim/harness';
-import { M4 } from '../sim/m7scenarios';
+import { M4, M5 } from '../sim/m7scenarios';
 
 /**
  * M7 Balance-Regressionen (docs/specs/M7-sturmguertel.md 15.2, Stufe 3): V7 (Auszug, Seeds 1–3), V9 (Auszug, Seeds 1–4) – Mission 4 `rhythm` auf der
@@ -29,6 +29,18 @@ describe('M7 Balance (Stufe 3)', { timeout: 120_000 }, () => {
       expect(r.lantern!.finalReached).toBe(true);
       expect(r.lantern!.wavesBeforeFinal).toBe(2);
       expect(r.lantern!.time).toBeLessThanOrEqual(7 * 60);
+    }
+  });
+
+  it('V10 (Auszug): Auge des Sturms – podsFirst gewinnt, Phase 2+3 4–7 min, Segelwerk fällt zuerst; Messwerte Kap. 27', async () => {
+    const rs = await Promise.all([1, 2].map((s) => runScenario(M5(s, 'podsFirst'))));
+    for (const r of rs) {
+      expect(r.carrier!.won).toBe(true);
+      expect(r.carrier!.p23).toBeGreaterThanOrEqual(240);
+      expect(r.carrier!.p23).toBeLessThanOrEqual(420);
+      expect(r.carrier!.partsOrder[0]).toMatch(/^pod/);
+      expect(r.carrier!.carpets).toBeGreaterThanOrEqual(1);
+      expect(r.heartEnd).toBeGreaterThan(0);
     }
   });
 });

@@ -790,6 +790,26 @@ export const TUNING = {
    * M6 6 (Stufe 3): Musik – prozedural aus gebackenen Instrumenten. Grundton D (root Hz = D4), Drift D-Dorisch, Sturm D-Äolisch;
    * 96 BPM (Achtel-Raster), Ruhe im halben Zeitgefühl. motif = eigenes Kernmotiv „Heimkehr“ (Tonstufen ab Grundton, Dauer in Achteln).
    */
+  /**
+   * M7 9: Abschluss der ersten Kampagne. Epilog-Tafel epilogDelay s nach dem Sieg in Mission 5 (Absturz des Sturmträgers), fünf
+   * Zeilen eigener Text, danach Stille silenceAfter s; Ausblick teaser auf Blatt 2 (Randknoten ohne Ziel, Lage teaserMap).
+   */
+  campaign: {
+    epilogDelay: 4,
+    title: 'Das Auge schließt sich',
+    lines: [
+      'Der Sturm, der die Räuber trug, fiel in sich zusammen.',
+      'Über Driftholm riss der Himmel auf.',
+      'Die Laterne am Laternenfels brennt weiter, für alle, die nach euch kommen.',
+      'Die Insel ist euer Zuhause – und sie hat gelernt zu reisen.',
+      'Hinter dem Sturmgürtel glimmt der Horizont rot …',
+    ] as readonly string[],
+    silenceAfter: 20,
+    teaser: 'Glutriff',
+    teaserMap: { x: 97, y: 52 },
+    /** nach dem Epilog: Sonne/klarer Himmel an H (s Überblendung) */
+    clearTime: 6,
+  },
   music: {
     bpm: 96, rootHz: 293.66,
     dorian: [0, 2, 3, 5, 7, 9, 10] as readonly number[], aeolian: [0, 2, 3, 5, 7, 8, 10] as readonly number[],
@@ -804,11 +824,20 @@ export const TUNING = {
     phrase: [45, 90] as readonly number[], silence: [25, 60] as readonly number[],
     stormBarsIn: 2, calmLeadRest: 8, victoryTime: 4, defeatBellHz: 110,
     /** Pegel je Instrument (Gain vor dem Musik-Bus) */
-    gain: { pluck: 0.38, flute: 0.24, drum: 0.9, block: 0.35, shaker: 0.22, chime: 0.2, bell: 0.5, pad: 0.055 },
+    gain: { pluck: 0.38, flute: 0.24, drum: 0.9, block: 0.35, shaker: 0.22, chime: 0.2, bell: 0.5, pad: 0.055, glass: 0.3, pulse: 0.8 },
     /** Teppich: Tiefpass Ruhe/Sturm (Hz), Anschwellen (s), Verstimmung (Cent) */
     pad: { calmLp: 1200, stormLp: 800, swell: 2, detune: 7, release: 3 },
     /** Wahrscheinlichkeiten je Takt/Achtel: Windspiel, Holzblock, Lead-Gruppe spielt */
     chimeChance: 0.04, blockChance: 0.6, leadChance: 0.75,
+    /**
+     * M7 10: Lead je Region (flute = Flöte, glass = Glas-Lead: Sinus-Teiltöne 1 : 2 : 3,01, langsames Anschwellen glassSwell s);
+     * Sturm-Puls auf den Zählzeiten stormPulse.beats (1-basiert, Rahmentrommel tiefer, Stärke gain) im Sturm-Zustand der Region
+     * Sturm; Phase 3 von Mission 5 (boss): Ostinato in Sechzehnteln im letzten Takt jeder 4-Takt-Phrase. Epilog: Heimkehr-Motiv
+     * voll mit Zupf, Glocke und Glas-Lead.
+     */
+    regionLead: { cloud: 'flute', storm: 'glass' } as Record<string, 'flute' | 'glass'>,
+    glassSwell: 0.12,
+    stormPulse: { beats: [1, 3] as readonly number[], gain: 0.75 },
   },
   /** Zeitsteuerung (Spezifikation 6) */
   time: {
@@ -846,7 +875,7 @@ export const TUNING = {
       maxCap: 30,
       regenCap: 2,
       /** M3: Abschuss-Bonus auf die Reserve (s), gedeckelt durch die Kapazität */
-      killBonus: { swarmer: 0.25, bomber: 1.0 },
+      killBonus: { swarmer: 0.25, bomber: 1.0, /** M7 8.3: Abschuss eines Sturmträger-Teils */ carrier: 2 },
     },
     /** M3: Hinweis „Im Kampf kein Schnellvorlauf“ höchstens so oft (s, Echtzeit) */
     fastDeniedHintCooldown: 3,
@@ -935,9 +964,9 @@ export const TUNING = {
       { id: 'E', name: 'Stille Bucht', kind: 'rest', map: { x: 82, y: 30 }, anchor: { seed: 83, radius: 11, plateau: 0.8, depth: 14, edgeGap: 12, yOffset: -4 } },
       // M7 3.3: Sturmgürtel (Blatt 'storm'). Stufe 1: G ohne Laterne/Mission 4, H ohne Mission 5 (teaser im Infofeld)
       { id: 'F', name: 'Funkenriff', kind: 'rest', sheet: 'storm', map: { x: 30, y: 16 }, anchor: { seed: 91, radius: 9, plateau: 0.8, depth: 16, edgeGap: 12, yOffset: -3 } },
-      // M7 Stufe 3: G trägt Mission 4 „Gewitterwacht“ (Sturmlaterne); H bleibt bis Stufe 4 Rastplatz mit Hinweis
+      // M7 Stufe 3: G trägt Mission 4 „Gewitterwacht“ (Sturmlaterne); Stufe 4: H trägt Mission 5 „Auge des Sturms“
       { id: 'G', name: 'Laternenfels', kind: 'mission', mission: 'm4', sheet: 'storm', map: { x: 58, y: 40 }, anchor: { seed: 97, radius: 10, plateau: 1.0, depth: 22, edgeGap: 14, yOffset: -2 } },
-      { id: 'H', name: 'Sturmauge', kind: 'rest', sheet: 'storm', map: { x: 88, y: 24 }, anchor: { seed: 103, radius: 7, plateau: 0.6, depth: 10, edgeGap: 16, yOffset: -6 }, teaser: 'Mission 5 „Auge des Sturms“ – folgt' },
+      { id: 'H', name: 'Sturmauge', kind: 'mission', mission: 'm5', sheet: 'storm', map: { x: 88, y: 24 }, anchor: { seed: 103, radius: 7, plateau: 0.6, depth: 10, edgeGap: 16, yOffset: -6 } },
     ] as readonly TravelNodeDef[],
     /** Teilstücke (5.1): Länge m, Kurs (nur Darstellung), Gegend; mission = Passage (ohne umgesetzte Mission: „folgt“) */
     legs: [
@@ -1281,6 +1310,37 @@ export const TUNING = {
       loot: 10,
       length: 7,
     },
+    /**
+     * M7 8.2: Sturmträger – Endgegner aus vier Trefferteilen (je ein Platz im Gegner-Pool, poolSlots). Kreisbahn um den Herzstein
+     * (radius m, Höhe altitude über der Herzstein-Oberkante; Phase 3 altitudeP3, Sinkrate sinkRate m/s), speed m/s, Kurvenrate
+     * turnDeg °/s; Anflug aus appearDist m (Richtung appearDir °) mit approachSpeed m/s. Teile: hp (× missions.m5.hpMul),
+     * Trefferkugel r m, Lage am Rumpf (fwd/side/up m). hullMul: Schaden am Kiel, solange ein Segelwerk steht. Je zerstörtem
+     * Segelwerk Tempo × (1 − podSlow), Blitzruf + podStrikeDelay s, + podRewardE E, + podReserve s Zeitreserve (time.reserve.
+     * killBonus.carrier). Luke: alle hatchEvery s für hatchOpen s offen, setzt hatchSwarmers Schwärmer aus (im Abstand
+     * hatchSpawnGap s); zerstört ⇒ hatchClosed s zu, dann neu. Teppich: alle carpetEvery s (Phase 3 carpetEveryP3) Überflug über den
+     * Herzstein, carpetBombs Bomben im Abstand carpetSpacing s, Bodenkreise carpetWarn s vorher. Blitzruf: alle callEvery s
+     * (+ podStrikeDelay je fehlendem Segelwerk, ohne Segelwerk keiner) callStrikes Blitzmale auf verschiedene Gebäude (Warnzeit
+     * callWarn s), Segel leuchten callGlow s vorher. Absturz crashTime s. loot/hp/hitRadius: Pool-Werte (Beute über die Regeln).
+     */
+    carrier: {
+      length: 32, poolSlots: 4, radius: [55, 65] as readonly number[], altitude: 32, altitudeP3: 22, sinkRate: 2,
+      speed: 7, turnDeg: 12, approachSpeed: 22, appearDist: 300, appearDir: 20, appearCam: 2,
+      parts: {
+        podL: { hp: 1100, r: 2.8, fwd: -3, side: -6.5, up: 3.2 },
+        podR: { hp: 1100, r: 2.8, fwd: -3, side: 6.5, up: 3.2 },
+        hatch: { hp: 300, r: 2.0, fwd: 1, side: 0, up: -3.2 },
+        core: { hp: 3000, r: 3.5, fwd: 13, side: 0, up: 0 },
+      },
+      hullMul: 0.3, podSlow: 0.35, podStrikeDelay: 10, podRewardE: 40, podReserve: 2,
+      hatchEvery: 25, hatchOpen: 5, hatchSwarmers: 4, hatchSpawnGap: 1, hatchClosed: 40,
+      carpetEvery: 45, carpetEveryP3: 30, carpetBombs: 8, carpetBombMul: 0.7, carpetSpacing: 0.3, carpetWarn: 1.5, carpetGiveUp: 60, carpetEntryR: 100, carpetEntryDeg: 40, carpetEntryReach: 35,
+      callEvery: 30, callStrikes: 3, callWarn: 2.5, callGlow: 2,
+      crashTime: 4, crashFall: 9,
+      /** Bahnregler (rad je m Abweichung), Teppich nur bei seitlichem Versatz ≤ carpetLateral m, erste Luke/Teppich/Ruf nach
+       *  diesem Anteil des Abstands; Anflug: doppelte Kurvenrate, bremst ab approachBrake m vor der Bahn */
+      orbitGain: 0.08, carpetLateral: 12, firstHatch: 0.6, firstCarpet: 0.7, firstCall: 0.5, approachBrake: 60,
+      hp: 1, hitRadius: 3, loot: 0,
+    },
     bomb: {
       radius: 0.6, damage: 50,
       /** Abwurf so weit unter der Bombermitte (m) */
@@ -1360,7 +1420,7 @@ export const TUNING = {
    * M4 8 – Missionsfolge. m1 nutzt `waves` (Ruhezeiten, Liste); m2 „Sturmkante“ eigene Liste, Vorwarnung/Timeout wie `waves`.
    */
   missions: {
-    order: ['m1', 'm2', 'm3', 'm4'] as readonly MissionId[],
+    order: ['m1', 'm2', 'm3', 'm4', 'm5'] as readonly MissionId[],
     m1: { name: 'Erste Wacht', victoryTitle: 'Die Insel hält stand' },
     m2: {
       name: 'Sturmkante',
@@ -1491,6 +1551,25 @@ export const TUNING = {
          */
         far: { minDist: 260, base: -60, height: 360, radius: 14, opacity: 0.4 },
       },
+    },
+    /**
+     * M7 8 – Mission 5 „Auge des Sturms“. Ruhe calmFirst s, Phase 1 Vorhut (Welle 1), carrierDelay s nach ihrem Ende greift der
+     * Sturmträger an (Welle 2: Begleitung + Sturmträger, ohne Zeitgrenze, endet mit dem Kiel); Phase 3 „Sturmruf“, sobald der Kiel
+     * unter phase3At × max fällt. hpMul = Härte des Sturmträgers (Teil-HP ×). Zeit zwischen den Phasen: carrierDelay =
+     * Ruhe (carrierDelay − waves.warningTime) + Vorwarnung.
+     */
+    m5: {
+      name: 'Auge des Sturms',
+      victoryTitle: 'Das Auge schließt sich',
+      calmFirst: 120,
+      carrierDelay: 20,
+      phase3At: 0.35,
+      /** Härte des Sturmträgers (Messung V10/V11/V15, Kap. 27): 3,0 – Spec-Lage 1,0 endete mit dem aktiven Bot nach ≈ 2 min */
+      hpMul: 3.0,
+      list: [
+        { groups: [{ t: 0, dir: 0, swarmers: 10, bombers: 2 }, { t: 15, dir: 180, swarmers: 8, bombers: 2 }], rewards: [{ kind: 'energy', amount: 40 }], hpMul: 1.4 },
+        { groups: [{ t: 2, dir: 20, swarmers: 6, bombers: 0, dist: 180 }], rewards: [{ kind: 'relic', key: 'lightningRod:glut' }], hpMul: 1.4 },
+      ] as readonly WaveDef[],
     },
   },
   /** Kampf: Grenzen, Automatik-Türme, Rückmeldung (Spezifikation 5, 8, 12) */
@@ -1917,7 +1996,7 @@ export type AutoLevel = 'normal' | 'strong' | 'off';
 export interface WaveGroupDef { t: number; dir: number; swarmers: number; bombers: number; dist?: number }
 /** M4: Kniff-IDs (Spezifikation M4 2.2) */
 export type KniffId = 'beltSlot' | 'stack' | 'reserve' | 'regen' | 'windmill' | 'generator' | 'sail';
-export type MissionId = 'm1' | 'm2' | 'm3' | 'm4';
+export type MissionId = 'm1' | 'm2' | 'm3' | 'm4' | 'm5';
 /** M7 8.2: Trefferteile des Sturmträgers (Stufe 4); Stufe 3 bereitet den Kettenblitz-Bonus vor */
 export type CarrierPart = 'podL' | 'podR' | 'hatch' | 'core';
 /** M5: Wegpunkte, Teilstücke, Fahrtstufen, Ereignisarten */

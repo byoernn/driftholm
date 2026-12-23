@@ -6,7 +6,8 @@ import { angleDelta, clamp, DEG, type Rng } from '../core/math';
  * (atan2(z, x)), horizontale Geschwindigkeit konstant (Typwert), Höhe über einen begrenzten Steig-/Sinkregler.
  * Die Kampf-Simulation (combat.ts) stellt Ziele, Gelände und Waffen über EnemyCtx bereit.
  */
-export type EnemyType = 'swarmer' | 'bomber';
+/** M7 8.2: 'carrier' = Trefferteil des Sturmträgers (carrierPart gesetzt; Bewegung und Regeln in carrier.ts, keine KI hier) */
+export type EnemyType = 'swarmer' | 'bomber' | 'carrier';
 export type EnemyState = 'approach' | 'circle' | 'bombRun' | 'leave';
 /** Ziel: Herzstein, Gleiter oder Sockel-ID */
 export type TargetRef = 'heart' | 'glider' | number;
@@ -49,6 +50,8 @@ export interface Enemy {
    * trifft Teile × combat.rod.chain.carrierMul („Der Sturmträger zieht Blitze an – auch die eigenen“). Gesetzt ab Stufe 4.
    */
   carrierPart: CarrierPart | null;
+  /** M7 8.2: Schadensfaktor (Sturmhülle am Kiel: hullMul, solange ein Segelwerk steht); sonst 1 */
+  dmgMul: number;
 }
 
 export function newEnemy(id: number): Enemy {
@@ -56,7 +59,7 @@ export function newEnemy(id: number): Enemy {
     id, alive: false, type: 'swarmer', x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, yaw: 0, facingYaw: 0, facingPitch: 0,
     hp: 0, maxHp: 0, state: 'approach', target: 'heart', wave: 0, countedOut: false, lateral: 0,
     orbitR: 18, orbitUp: 6, orbitDir: 1, jink: 0, jinkTimer: 0, weavePhase: 0, weaveRate: 0, threat: 0, evadeCooldown: 0, fireTimer: 0, aggroTimer: 0, groundTimer: 0, groundMin: -Infinity,
-    bombsLeft: 0, passBombs: 0, bombTimer: 0, overshoot: 0, flash: 0, bayGlow: 0, age: 0, carrierPart: null,
+    bombsLeft: 0, passBombs: 0, bombTimer: 0, overshoot: 0, flash: 0, bayGlow: 0, age: 0, carrierPart: null, dmgMul: 1,
   };
 }
 

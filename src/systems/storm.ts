@@ -132,11 +132,14 @@ export interface StormContext {
   firstGround?: number;
   /** Blitze freigeschaltet (Blitzfänger-Relikt gefunden, 2: „nie ist der Gegenspieler zuerst da“) */
   strikeOk?: boolean;
+  /** M7 9: nach dem Kampagnenende nur Böenzeit (Stufe 1, auch im Kampf; Zellen auf Fahrt bleiben) */
+  calmOnly?: boolean;
 }
 
 /** Stufe aus der Lage (4.1): Wolkenmeer 0; Sturmgürtel in Ruhe 1 (bzw. Stufe des Teilstücks), im Kampf mindestens 2 */
-export function stormLevelFor(c: Pick<StormContext, 'region' | 'fighting' | 'legLevel'>): StormLevel {
+export function stormLevelFor(c: Pick<StormContext, 'region' | 'fighting' | 'legLevel' | 'calmOnly'>): StormLevel {
   if (c.region !== 'storm') return 0;
+  if (c.calmOnly) return 1;
   const base = Math.max(1, c.legLevel) as StormLevel;
   return c.fighting ? (Math.max(2, base) as StormLevel) : base;
 }
