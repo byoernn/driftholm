@@ -3,7 +3,7 @@ import { TUNING } from '../../src/config/tuning';
 import { BaseSim } from '../../src/systems/base';
 import { CombatSim, type CombatWorld } from '../../src/systems/combat';
 import { newEnemy } from '../../src/systems/enemies';
-import { lanternWaves, Mission, missionWaves, type MissionEvent } from '../../src/systems/mission';
+import { lanternFinal, lanternWaves, Mission, missionWaves, type MissionEvent } from '../../src/systems/mission';
 import { applySave, serialize, snapshot } from '../../src/systems/save';
 import { chainDamage, chainHitDamage } from '../../src/systems/storm';
 
@@ -149,6 +149,69 @@ describe('M7 Mission 4 – Laterne', () => {
     expect(applySave(c, cp, true)).toBe(true);
     expect(c.mission.lantern!.final).toBe(true);
     expect(c.mission.phase).toBe('warning');
+  });
+
+  it('Kap. 26 (a) Ladungsbindung: Funke im Kampf hält Wartung chargeBind s fest; in der Ruhe bindet nichts', () => {
+    const s = setup();
+    s.sim.build(4, 'lightningRod', 'crystal', { instant: true, free: true });
+    // Ruhe: Funke ohne Bindung
+    s.sim.sockets[4].charges = 1;
+    s.sim.setPriority('maintenance');
+    step(s, 1);
+    expect(s.sim.mission.lantern!.sparks).toBe(1);
+    expect(s.sim.chargeBind).toBe(0);
+    expect(s.sim.setPriority('defense')).toBe(true);
+    // Kampf (Vorwarnung): Funke ⇒ Bindung, Umschalten abgewiesen
+    expect(step(s, 200, { until: () => s.sim.mission.phase === 'warning' })).toBe(true);
+    s.sim.setPriority('maintenance');
+    s.sim.sockets[4].charges = 1;
+    step(s, 1);
+    expect(s.sim.mission.lantern!.sparks).toBe(2);
+    expect(s.sim.chargeBind).toBeGreaterThan(M4.chargeBind - 1);
+    expect(s.sim.setPriority('shield')).toBe(false);
+    expect(s.sim.cyclePriority()).toBe('maintenance');
+    expect(s.sim.priority).toBe('maintenance');
+    // nach chargeBind s wieder frei
+    step(s, M4.chargeBind);
+    expect(s.sim.chargeBind).toBe(0);
+    expect(s.sim.setPriority('defense')).toBe(true);
+    // Ende des Kampfs löst eine laufende Bindung
+    s.sim.chargeBind = 5;
+    s.sim.mission.phase = 'calm';
+    s.sim.beginStep(H); s.sim.endStep(H);
+    expect(s.sim.chargeBind).toBe(0);
+  });
+
+  it('Kap. 26 (b): Schlusswelle wächst mit den überstandenen Wellen (Bomber statt Schwärmer, 24 Räuber, mehr Belohnung)', () => {
+    const G = M4.finalGrow;
+    const count = (w: ReturnType<typeof lanternFinal>, k: 'swarmers' | 'bombers') => w.groups.reduce((a, g) => a + g[k], 0);
+    const base = lanternFinal(G.from);
+    expect(count(base, 'bombers')).toBe(count(M4.final, 'bombers'));
+    expect(lanternFinal(1)).toBe(lanternFinal(G.from));
+    for (const w of [G.from + 1, G.from + 2, G.from + 4]) {
+      const f = lanternFinal(w), k = Math.min(G.max, w - G.from);
+      expect(count(f, 'bombers')).toBe(count(M4.final, 'bombers') + k * G.bomberPer);
+      expect(count(f, 'swarmers') + count(f, 'bombers')).toBe(24);
+      expect(f.hpMul).toBeCloseTo(M4.final.hpMul! + k * G.hpPer);
+      expect(f.rewards.some((r) => r.kind === 'energy' && r.amount === k * G.energyPer)).toBe(G.energyPer > 0);
+    }
+    // gecacht: gleiche Stufe ⇒ dasselbe Objekt (keine Allokation je Bild)
+    expect(lanternFinal(G.from + 2)).toBe(lanternFinal(G.from + 2));
+    // Mission liefert die gewachsene Schlusswelle
+    const s = setup();
+    s.sim.mission.wavesDone = G.from + 2;
+    s.sim.mission.lantern!.final = true;
+    expect(count(s.mission.def(s.sim.mission.wavesDone)!, 'bombers')).toBe(count(M4.final, 'bombers') + 2 * G.bomberPer);
+  });
+
+  it('Kap. 26 (V8): ohne fertigen Blitzfänger treffen Blitze im Kampf Gebäude nur mit noRodStrikeMul', () => {
+    const s = setup();
+    expect(step(s, 200, { until: () => s.sim.mission.phase === 'attack' })).toBe(true);
+    const mul = () => (s.sim.storm as unknown as { damageMul: number }).damageMul;
+    expect(mul()).toBeCloseTo(s.sim.waveHardness * M4.noRodStrikeMul);
+    s.sim.build(4, 'lightningRod', 'crystal', { instant: true, free: true });
+    s.sim.beginStep(H); s.sim.endStep(H);
+    expect(mul()).toBeCloseTo(s.sim.waveHardness);
   });
 
   it('13.4: Mission 4 ohne gewonnene Mission 3 ⇒ Rückfall auf „Mission 3 gewonnen“', () => {

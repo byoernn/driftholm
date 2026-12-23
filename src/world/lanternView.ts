@@ -131,3 +131,31 @@ export class LanternView {
     if (this.burning) this.beamMat.opacity = 0.22 + 0.05 * Math.sin(realT * 1.3);
   }
 }
+
+/**
+ * Kap. 26 Nachtrag (7.5): Fernlicht der brennenden Laterne – Lichtsäule am Himmel in Richtung Laternenfels, solange die Ankerinsel G
+ * nicht selbst zu sehen ist (vom Funkenriff F und auf der Fahrt F–G). Ein Mesh, additiv, nebelfrei; keine Allokation je Bild.
+ */
+export class LanternFarBeam {
+  readonly mesh: THREE.Mesh;
+  private mat: THREE.MeshBasicMaterial;
+  constructor() {
+    const F = L().far;
+    this.mat = new THREE.MeshBasicMaterial({ color: '#cfeaff', transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, fog: false, toneMapped: false, side: THREE.DoubleSide });
+    const geo = new THREE.CylinderGeometry(F.radius * 0.55, F.radius, F.height, 12, 1, true);
+    geo.translate(0, F.height / 2, 0);
+    this.mesh = new THREE.Mesh(geo, this.mat);
+    this.mesh.visible = false;
+    this.mesh.renderOrder = 6;
+    this.mesh.frustumCulled = false;
+  }
+  /** Fernlicht an (Kurs headingDeg, Abstand dist m) oder aus */
+  set(on: boolean, headingDeg = 0, dist = 0, realT = 0) {
+    this.mesh.visible = on;
+    if (!on) { this.mat.opacity = 0; return; }
+    const F = L().far, h = headingDeg * Math.PI / 180, d = Math.max(F.minDist, dist);
+    this.mesh.position.set(Math.cos(h) * d, F.base, Math.sin(h) * d);
+    this.mat.opacity = F.opacity * (0.9 + 0.1 * Math.sin(realT * 1.3));
+  }
+  get visible(): boolean { return this.mesh.visible; }
+}

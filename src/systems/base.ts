@@ -352,6 +352,8 @@ export class BaseSim {
   waveHardness = 1;
   /** M7 5.3: Vorrang gerade gewechselt – Ladungen folgen erst nach switchDelay s (Restzeit) */
   rodHold = 0;
+  /** M7 Kap. 26 (a): Ladungsbindung – Restzeit (s), in der der Vorrang nach einem Funken im Kampf auf Wartung festsitzt */
+  chargeBind = 0;
 
   constructor() {
     // M7 3.4: Freischaltung der Sturm-Teilstücke folgt den gewonnenen Missionen (auch nach dem Laden: Referenz wird getauscht)
@@ -406,6 +408,7 @@ export class BaseSim {
     this.boostStrain = 0;
     this.sparkDome = 0;
     this.rodHold = 0;
+    this.chargeBind = 0;
     this.resetCircles();
   }
 
@@ -494,6 +497,8 @@ export class BaseSim {
 
   setPriority(c: EnergyCircle): boolean {
     if (!CIRCLES.includes(c)) return false;
+    // M7 Kap. 26 (a): Ladungsbindung – nach einem Funken im Kampf bleibt Wartung chargeBind s vorn
+    if (this.chargeBind > 0 && c !== this.priority) return false;
     // neue Schwellen: Vorwarnung Stufe 2 wieder scharf (die Lage ist neu, Spezifikation 6.4.2)
     if (c !== this.priority) { for (const k of this.circles) k.rearm = true; this.rodHold = TUNING.combat.rod.switchDelay; }
     this.priority = c;
@@ -926,6 +931,8 @@ export class BaseSim {
     const cell = l?.storm?.cell, tr = v.trip;
     c.cell = !!cell && !!tr && !c.fighting && tr.dist >= cell[0] * tr.length && tr.dist <= cell[1] * tr.length;
     c.damageMul = c.cell ? (l?.storm?.cellDamageMul ?? 1) : this.waveHardness;
+    // M7 Kap. 26 (V8): Mission 4 ohne fertigen Blitzfänger – Blitzschaden im Kampf × noRodStrikeMul (kein Sackgassen-Lauf)
+    if (c.fighting && m.lantern && !m.side && !this.hasRod()) c.damageMul *= TUNING.missions.m4.noRodStrikeMul;
     c.firstGround = c.cell ? (l?.storm?.firstGround ?? 0) : 0;
     c.strikeOk = this.collected.has('E1') || v.cargoSeen > 0 || this.storm.forced !== null;
     this.storm.step(h, c);
@@ -1148,6 +1155,7 @@ export class BaseSim {
   endStep(h: number) {
     this.stepStorm(h);
     if (this.rodHold > 0) this.rodHold = Math.max(0, this.rodHold - h);
+    if (this.chargeBind > 0) this.chargeBind = this.inCombat ? Math.max(0, this.chargeBind - h) : 0;
     // M5 5.4: Zugsegel senkt den Antriebs-Bedarf (exakt 1 ohne Ausbau)
     this.voyage.rateMul = this.progress.sailMul;
     // M5 9.2: nach einer Niederlage hält die Insel (Stand für „Welle wiederholen“ kommt aus dem Checkpoint)

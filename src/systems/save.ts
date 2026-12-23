@@ -509,6 +509,8 @@ function copyInto(sim: BaseSim, fresh: BaseSim) {
   sim.mission = fresh.mission;
   sim.glider = fresh.glider;
   sim.checkpoint = fresh.checkpoint;
+  // Ladungsbindung (Kap. 26 a) gilt nur im laufenden Kampf, nicht über einen geladenen Stand hinweg
+  sim.chargeBind = 0;
   sim.setPriority(fresh.priority);
   sim.gliderOrdered = false;
   for (const k of sim.circles) k.credit = 0;

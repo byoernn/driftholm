@@ -17,7 +17,7 @@ import { Sig } from './core/sig';
 import { Targets } from './world/targets';
 import { HeartView } from './world/heartView';
 import { CombatView, type BurstKind } from './world/combatView';
-import { LanternView } from './world/lanternView';
+import { LanternFarBeam, LanternView } from './world/lanternView';
 import { StormView } from './world/stormView';
 import { FlashLimiter, newStrikeTarget } from './systems/storm';
 import { createLaunchPad } from './world/launchPad';
@@ -168,6 +168,10 @@ async function boot() {
   const lanternView = new LanternView();
   const lanternTop = { x: 0, y: 0, z: 0 };
   const lanternArc = [0, 0, 0, 0, 0, 0, 0, 0, 0];
+  /** Kap. 26 Nachtrag (7.5): Fernlicht der Laterne vom Funkenriff F und auf F–G */
+  const lanternFar = new LanternFarBeam();
+  scene.add(lanternFar.mesh);
+  const lanternFarLeg = legBetween('F', 'G');
   for (const nd of TUNING.travel.nodes) {
     const A = nd.anchor;
     if (!A || nd.id === 'A') continue;
@@ -946,6 +950,8 @@ async function boot() {
   let vaultHintAt = -1;
   /** Werkbank-Feilen (Echtzeit-Takt, Simulationszeit) */
   let benchFileTimer = 0;
+  /** Kap. 26 (a): laufende Ladungsbindung schon angesagt (zurück, sobald sie endet) */
+  let bindAnnounced = false;
   const prioKey = () => (input.usingTouch ? '' : ` [${kt('priorityNext')}]`);
   /**
    * Rückmeldung zum Umschalten: Klang und sofort ein kurzer Toast. Ein gerade sichtbarer anderer Toast geht dabei nicht verloren:
@@ -960,10 +966,23 @@ async function boot() {
     // im Kampf gilt im Speicher der Checkpoint (doSave schreibt dort nicht): Stellung dort nachtragen (F3, Neuladen im Kampf)
     if (store && saveEnabled && sim.checkpoint && sim.mission.phase !== 'calm' && sim.mission.phase !== 'won') saveCheckpoint();
   };
-  const setPriority = (c: EnergyCircle) => { sim.setPriority(c); announcePriority(); };
+  /**
+   * Kap. 26 (a) Ladungsbindung: Umschalten abgewiesen – Klang und Toast mit der Restzeit (Vorrang bleibt Wartung, bis der Funke
+   * „gebunden“ ist).
+   */
+  const announceBound = () => {
+    sfx.deny();
+    const text = `Ladungsbindung – Wartung hält noch ${Math.max(1, Math.ceil(sim.chargeBind))} s`;
+    for (let i = toastQueue.length - 1; i >= 0; i--) if (toastQueue[i].text.startsWith('Ladungsbindung')) toastQueue.splice(i, 1);
+    toastNow({ text, time: PRI.switchToastTime }, (cur) => !cur.startsWith('Ladungsbindung') && !cur.startsWith('Vorrang: '));
+  };
+  const setPriority = (c: EnergyCircle): boolean => {
+    if (c !== sim.priority && !sim.setPriority(c)) { announceBound(); return false; }
+    sim.setPriority(c); announcePriority(); return true;
+  };
   /** V / View weiterschalten, Symbol antippen/anklicken wählt direkt – in allen Modi, nicht in Pause/Tafeln (Aufrufer). */
   const handlePriority = () => {
-    if (input.pressed('priorityNext')) { sim.cyclePriority(); announcePriority(); }
+    if (input.pressed('priorityNext')) { const p0 = sim.priority; sim.cyclePriority(); if (sim.priority === p0 && sim.chargeBind > 0) announceBound(); else announcePriority(); }
     if (input.pressed('priorityDefense')) setPriority('defense');
     if (input.pressed('priorityShield')) setPriority('shield');
     if (input.pressed('priorityMaintenance')) setPriority('maintenance');
@@ -1520,6 +1539,8 @@ async function boot() {
         lanternArc[6] = lanternTop.x; lanternArc[7] = lanternTop.y; lanternArc[8] = lanternTop.z;
         stormView.chain(lanternArc, Math.random, TUNING.missions.m4.lantern.arcTime);
         burstAt('coldSpark', lanternTop.x, lanternTop.y, lanternTop.z, 8, 4);
+        // Kap. 26 (a): Funke im Kampf bindet den Vorrang – einmal je Bindung ansagen
+        if (sim.chargeBind > 0 && !bindAnnounced) { bindAnnounced = true; queueToast(`Ladung gebunden – Vorrang Wartung für ${Math.round(TUNING.missions.m4.chargeBind)} s`, TUNING.ui.toastTime, false); }
         break;
       }
       case 'emberThrown': stormView.ember(e.x, e.y, e.z, e.tx, e.ty, e.tz, e.time); break;
@@ -3400,6 +3421,15 @@ async function boot() {
       lanternView.setSparks(won4 ? TUNING.missions.m4.lanternNeed : Lm?.sparks ?? 0);
       lanternView.setBurning(won4);
       if (lanternView.group.parent?.visible) lanternView.update(realDt, realClock);
+      // Fernlicht: Laternenfels liegt von jedem Punkt auf F–G in Kursrichtung F → G; Abstand = Weg bis G
+      const tr = voyage.trip;
+      let farDist = -1;
+      if (won4 && lanternFarLeg && !lanternView.group.parent?.visible) {
+        if (!tr) farDist = voyage.node === 'F' ? lanternFarLeg.length : -1;
+        else if (tr.leg === lanternFarLeg.id) farDist = tr.to === 'G' ? tr.length - tr.dist : tr.dist;
+      }
+      const farHeading = lanternFarLeg ? (lanternFarLeg.a === 'F' ? lanternFarLeg.heading : lanternFarLeg.heading + 180) : 0;
+      lanternFar.set(farDist >= 0, farHeading, farDist, realClock);
     }
     // M7 5.4: bei Ladung kriechen Funken die Zinken hinauf (× Effektdichte)
     if (simDt > 0) {
@@ -3664,6 +3694,7 @@ async function boot() {
       const pr = sim.inCombat || lan ? sim.priority : 'maintenance';
       ph.sparkLine = ph.sparks >= 0 ? `Ladung → ${pr === 'maintenance' && lan ? 'Laterne' : SPARK_TARGET[pr]}` : '';
     }
+    if (sim.chargeBind <= 0) bindAnnounced = false;
     hud.setPriority(ph, dt);
     // M5 9.4: Fahrthebel und Antriebs-Zeile
     const dh = driveHud, tr = voyage.trip;
@@ -3915,7 +3946,7 @@ async function boot() {
         },
         rods: {
           list: sim.sockets.filter((q) => q.state === 'ready' && q.type === 'lightningRod').map((q) => ({ socket: q.id, variant: q.variant, charges: q.charges, max: rodMaxCharges(q.variant!), radius: rodRadius(q.variant!), x: q.x, z: q.z })),
-          total: sim.rodCharges, sparkDome: sim.sparkDome, hold: sim.rodHold, hud: hud.sparkText,
+          total: sim.rodCharges, sparkDome: sim.sparkDome, hold: sim.rodHold, bind: sim.chargeBind, hud: hud.sparkText,
         },
         cargo: cargo.active ? {
           parts: cargo.parts.map((q, i) => ({ id: q.id, key: q.key, x: cargo.pos[i].x, y: cargo.pos[i].y, z: cargo.pos[i].z, s: q.s, lat: q.lat, taken: cargo.taken.includes(q.id), hooked: cargo.hooked.includes(q.id), gone: cargo.gone.includes(q.id), returning: cargo.returning(i) })),
@@ -3989,6 +4020,7 @@ async function boot() {
           lantern: mission.lantern ? { ...mission.lantern, need: TUNING.missions.m4.lanternNeed, open: mission.lanternOpen } : null,
         },
         lantern: (() => { lanternView.top(lanternTop); return { x: lanternTop.x, y: lanternTop.y, z: lanternTop.z, visible: !!lanternView.group.parent?.visible }; })(),
+        lanternFar: { visible: lanternFar.visible, x: lanternFar.mesh.position.x, z: lanternFar.mesh.position.z },
         heart: (() => {
           const hr = Math.max(0, sim.heartHp / HT.hp);
           return { hp: sim.heartHp, max: HT.hp, ratio: hr, crackStage: crackStage(hr), shielded: combat.coveringPylon(0, 0) >= 0, repairing: sim.heartRepairing, x: 0, y: heartBase, z: 0, near: nearHeartNow };
@@ -4126,7 +4158,7 @@ async function boot() {
     demolish: (socket: number, opts: { instant?: boolean } = {}) => sim.demolish(socket, opts),
     repair: (socket: number, opts: { auto?: boolean } = {}) => sim.repair(socket, opts),
     // ----- M3.1 -----
-    setPriority: (c: EnergyCircle) => { if (!CIRCLES.includes(c)) return false; setPriority(c); return true; },
+    setPriority: (c: EnergyCircle) => { if (!CIRCLES.includes(c)) return false; return setPriority(c); },
     setAutoMaintenance: (on: boolean) => { sim.autoMaintenance = on; },
     setCalmRules: (on: boolean) => { sim.calmRules = on; },
     gliderDestroy: () => { if (!glider.present) return false; if (mode === 'glider') leaveGlider(null, null); glider.destroy(); handleGliderEvents(); return true; },

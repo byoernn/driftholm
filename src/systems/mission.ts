@@ -104,6 +104,31 @@ export function lanternWaves(): readonly WaveDef[] {
   return out;
 }
 
+let finalCache: WaveDef | null = null;
+let finalKey = '';
+/**
+ * Lead-Entscheidung Kap. 26 (b): Schlusswelle der Gewitterwacht nach `waves` überstandenen Wellen – ab finalGrow.from je Welle
+ * bomberPer Schwärmer werden zu Bombern (reihum über die Gruppen, Gesamtzahl bleibt 24), Härte + hpPer, Belohnung + energyPer E
+ * (höchstens max Stufen). Gecacht je Stand (keine Allokation je Bild).
+ */
+export function lanternFinal(waves: number): WaveDef {
+  const M = TUNING.missions.m4, G = M.finalGrow, F = M.final;
+  const k = Math.max(0, Math.min(G.max, waves - G.from));
+  const key = `${k}|${G.bomberPer}|${G.hpPer}|${G.energyPer}|${F.hpMul}|${F.groups.length}`;
+  if (finalCache && key === finalKey) return finalCache;
+  const groups = F.groups.map((g) => ({ ...g }));
+  let left = k * G.bomberPer;
+  for (let guard = 0; left > 0 && guard < 1000; guard++) {
+    const g = groups[guard % groups.length];
+    if (g.swarmers > 0) { g.swarmers--; g.bombers++; left--; }
+    else if (groups.every((x) => x.swarmers === 0)) break;
+  }
+  const rewards = k > 0 && G.energyPer > 0 ? [...F.rewards, { kind: 'energy' as const, amount: G.energyPer * k }] : F.rewards;
+  finalCache = { ...F, groups, hpMul: (F.hpMul ?? 1) + G.hpPer * k, rewards };
+  finalKey = key;
+  return finalCache;
+}
+
 /** M4 8: Wellenliste einer Mission */
 export function missionWaves(id: string): readonly WaveDef[] {
   return id === 'm2' ? TUNING.missions.m2.list : id === 'm3' ? PASSAGE_WAVES : id === 'm4' ? lanternWaves() : WAVES;
@@ -208,7 +233,7 @@ export class Mission {
   def(i: number): WaveDef | undefined {
     const d = this.sim.mission, w = this.waves;
     // M7 7.3: Schlusswelle der Gewitterwacht (nach dem Füllen der Laterne, unabhängig von der Wellenzahl)
-    if (d.lantern?.final && isLanternMission(d.id)) return TUNING.missions.m4.final;
+    if (d.lantern?.final && isLanternMission(d.id)) return lanternFinal(d.wavesDone);
     if (d.passage && isPassageMission(d.id) && i === w.length - 1) {
       const t = d.passage.gateT ?? d.passage.time;
       if (!this.gateWave || this.gateWaveT !== t) { this.gateWave = passageGateWave(t); this.gateWaveT = t; }

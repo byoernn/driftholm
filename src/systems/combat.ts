@@ -767,6 +767,8 @@ export class CombatSim {
           s.charges--;
           this.sparkSink!.add(s.id);
           this.strikeStats.sparks++;
+          // Kap. 26 (a): Funke im Kampf ⇒ Ladungsbindung (Vorrang bleibt chargeBind s auf Wartung)
+          if (sim.inCombat) sim.chargeBind = TUNING.missions.m4.chargeBind;
           this.events.push({ kind: 'lanternSpark', socket: s.id, x: s.x, y: top, z: s.z });
         }
         if (s.charges <= 0) continue;

@@ -137,16 +137,18 @@ export interface Scenario {
   // ----- M7 15.1 (Stufe 3) -----
   /**
    * Mission 4 „Gewitterwacht“ wie im Spiel: Insel liegt am Laternenfels (G, Sturmgürtel), Mission 3 gewonnen, Blitzfänger-Relikt
-   * gefunden; Mission.begin('m4') mit Ruhe 150 s, Wellen bis zur Schlusswelle (oder Niederlage). Ladungs-Regel des Bots (15.1):
+   * gefunden; Mission.begin('m4') mit Ruhe calmFirst, Wellen bis zur Schlusswelle (oder Niederlage). Ladungs-Regel des Bots (15.1):
    * lanternFirst = Vorrang Wartung, sobald eine Ladung im Mast ist (danach zurück auf active); defense = nie Wartung (Regel active);
-   * rhythm = Wartung nur bei Speicher > rhythmStored, Herz > rhythmHeart und keiner Bombe in der Luft, sonst active.
+   * rhythm = Wartung nur bei Speicher > rhythmStored, Herz > rhythmHeart und keiner Bombe in der Luft, im Kampf zusätzlich kein
+   * Bomber ≤ RHYTHM_CHARGE.bomberRange m (Kap. 26 Nachtrag: „Welle beherrscht“), sonst active. Die Ladungsbindung (chargeBind)
+   * gilt für den Bot wie für Spieler: abgewiesenes Umschalten zählt nicht als Wechsel.
    */
   lantern?: 'lanternFirst' | 'defense' | 'rhythm';
   /** Abbruch nach so vielen s Simulationszeit (Standard 1500) */
   lanternMaxTime?: number;
 }
 /** M7 15.1: Schwellen der Ladungs-Regel rhythm (Anteile; keine Spielwerte) */
-export const RHYTHM_CHARGE = { stored: 0.5, heart: 0.6 };
+export const RHYTHM_CHARGE = { stored: 0.5, heart: 0.6, bomberRange: 120 };
 
 export interface CircleStats {
   /** Zeit gedrosselt mit Bedarf (s, nur Angriff) */
@@ -431,7 +433,7 @@ export async function runScenario(sc: Scenario): Promise<Result> {
   let atk = -1;
   let scriptI = 0, shieldWarned = false, activeRest = false;
   let lastSwitch = -Infinity;
-  const setPrio = (c: EnergyCircle) => { if (sim.priority !== c) { sim.setPriority(c); res.switches++; lastSwitch = simT; } };
+  const setPrio = (c: EnergyCircle) => { if (sim.priority !== c && sim.setPriority(c)) { res.switches++; lastSwitch = simT; } };
   /** je Welle: Beginn der laufenden Vorwarnung (simT, -1 = keine), Drosselung schon gezählt; Kampf im letzten Schritt */
   const wWarn = { defense: -1, shield: -1, maintenance: -1 }, wThr = { defense: false, shield: false, maintenance: false };
   const wPre = { defense: -1, shield: -1, maintenance: -1 };
@@ -497,6 +499,8 @@ export async function runScenario(sc: Scenario): Promise<Result> {
     if (sc.lantern === 'lanternFirst') return true;
     let bomb = false;
     for (const b of combat.bombs) if (b.alive) { bomb = true; break; }
+    // Kap. 26 Nachtrag: „wenn die Welle gerade beherrscht ist“ – im Kampf zusätzlich kein Bomber ≤ bomberRange m vom Herz
+    if (!bomb && sim.inCombat) for (const e of combat.enemies) if (e.alive && e.type === 'bomber' && Math.hypot(e.x, e.z) <= RHYTHM_CHARGE.bomberRange) { bomb = true; break; }
     return !bomb && sim.stored > RHYTHM_CHARGE.stored * sim.capacity && sim.heartHp > RHYTHM_CHARGE.heart * TUNING.heart.hp;
   };
   const bot = () => {

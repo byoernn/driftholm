@@ -1434,10 +1434,27 @@ export const TUNING = {
     m4: {
       name: 'Gewitterwacht',
       victoryTitle: 'Das Licht hält',
-      calmFirst: 150, calmBetween: 75, lanternNeed: 6, autoSpark: 1, finalDelay: 20, repeatHpStep: 0.05, hintTime: 5,
+      calmFirst: 75, calmBetween: 35, lanternNeed: 6, autoSpark: 1, finalDelay: 12, repeatHpStep: 0.05, hintTime: 5,
+      /**
+       * Lead-Entscheidung Kap. 26 (a) „Ladungsbindung“: gibt ein Mast im Kampf (Vorwarnung/Angriff) bei Vorrang Wartung einen Funken
+       * in die Laterne, hält der Vorrang chargeBind s auf Wartung fest (Umschalten wird abgewiesen; jeder weitere Funke erneuert sie).
+       * In der Ruhe bindet nichts.
+       */
+      chargeBind: 12,
+      /**
+       * Lead-Entscheidung Kap. 26 (b): Die Schlusswelle wächst mit der Zahl der überstandenen Wellen w vor ihr – ab `from` je Welle
+       * werden bomberPer Schwärmer zu Bombern (Gesamtzahl bleibt 24, Pool), Härte + hpPer, Belohnung + energyPer E (höchstens `max`
+       * Stufen).
+       */
+      finalGrow: { from: 4, bomberPer: 1, hpPer: 0, energyPer: 10, max: 6 },
+      /**
+       * Lead-Entscheidung Kap. 26 (V8): steht in Mission 4 kein fertiger Blitzfänger, treffen Blitze im Kampf Gebäude nur mit diesem
+       * Anteil (Sackgassen-Schutz ohne Mast). Mit Mast unverändert.
+       */
+      noRodStrikeMul: 0.75,
       list: [
         { groups: [{ t: 0, dir: 220, swarmers: 8, bombers: 0 }, { t: 12, dir: 250, swarmers: 6, bombers: 1 }], rewards: [{ kind: 'energy', amount: 30 }], hpMul: 1.43, strikeMul: 1.3 },
-        { groups: [{ t: 0, dir: 40, swarmers: 8, bombers: 2 }, { t: 20, dir: 200, swarmers: 8, bombers: 0 }], rewards: [{ kind: 'relic', key: 'lightningRod:glut' }], hpMul: 1.43, strikeMul: 1.3 },
+        { groups: [{ t: 0, dir: 40, swarmers: 8, bombers: 4 }, { t: 20, dir: 200, swarmers: 8, bombers: 0 }], rewards: [{ kind: 'relic', key: 'lightningRod:glut' }], hpMul: 1.43, strikeMul: 1.3 },
         { groups: [{ t: 0, dir: 120, swarmers: 10, bombers: 2 }, { t: 15, dir: 300, swarmers: 6, bombers: 2 }], rewards: [{ kind: 'energy', amount: 40 }], hpMul: 1.49, strikeMul: 1.35 },
         { groups: [{ t: 0, dir: 250, swarmers: 8, bombers: 3 }, { t: 20, dir: 70, swarmers: 8, bombers: 2 }, { t: 35, dir: 160, swarmers: 4, bombers: 0 }], rewards: [{ kind: 'relic', key: 'pylon:glut' }], hpMul: 1.54, strikeMul: 1.4 },
         { groups: [{ t: 0, dir: 0, swarmers: 10, bombers: 3 }, { t: 15, dir: 180, swarmers: 8, bombers: 3 }], rewards: [{ kind: 'energy', amount: 40 }], hpMul: 1.6, strikeMul: 1.45 },
@@ -1449,12 +1466,20 @@ export const TUNING = {
       repeat: { groups: [{ t: 0, dir: 0, swarmers: 10, bombers: 3 }, { t: 15, dir: 180, swarmers: 8, bombers: 3 }], rewards: [{ kind: 'energy', amount: 20 }], hpMul: 1.65, strikeMul: 1.5 } as WaveDef,
       /** Schlusswelle „Lichtlöscher“: genau 24 Räuber; Bomber zielen weiter auf den Herzstein. Härte 3,2 / Blitz 0,6 (Kap. 26) */
       final: {
-        groups: [{ t: 0, dir: 135, swarmers: 6, bombers: 3, dist: 160 }, { t: 10, dir: 315, swarmers: 6, bombers: 3 }, { t: 25, dir: 45, swarmers: 6, bombers: 0 }],
-        rewards: [{ kind: 'relic', key: 'turret:glut' }], hpMul: 3.2, strikeMul: 0.6,
+        groups: [{ t: 0, dir: 135, swarmers: 3, bombers: 6, dist: 160 }, { t: 10, dir: 315, swarmers: 3, bombers: 6 }, { t: 25, dir: 45, swarmers: 4, bombers: 2 }],
+        rewards: [{ kind: 'relic', key: 'turret:glut' }], hpMul: 3.0, strikeMul: 0.6,
       } as WaveDef,
       lanternAngleDeg: 135,
       /** Darstellung der Sturmlaterne: Höhe (m), Kammern, Lichtbogen Mast → Laterne (s), Lichtsäule nach dem Sieg (Höhe m) */
-      lantern: { height: 7, arcTime: 0.4, beamHeight: 160, edgeInset: 2.5 },
+      lantern: {
+        height: 7, arcTime: 0.4, beamHeight: 160, edgeInset: 2.5,
+        /**
+         * Kap. 26 Nachtrag (7.5): Fernlicht – nach dem Sieg ist die Lichtsäule auch vom Funkenriff (F) und auf F–G zu sehen: eine
+         * nebelfreie Säule in Kursrichtung F → G, Abstand = Weg bis G (mindestens minDist m), Fuß base m, Höhe height m, Radius
+         * radius m, Deckkraft opacity (1 Draw Call; aus, sobald die Ankerinsel G selbst zu sehen ist).
+         */
+        far: { minDist: 260, base: -60, height: 360, radius: 14, opacity: 0.4 },
+      },
     },
   },
   /** Kampf: Grenzen, Automatik-Türme, Rückmeldung (Spezifikation 5, 8, 12) */
