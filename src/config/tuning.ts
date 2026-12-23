@@ -1165,6 +1165,12 @@ export const TUNING = {
       markRadius: 1.6, sparks: 12, glowHeight: 60, shake: 0.15, shakeRange: 30, nearSound: 40,
       /** M7 Stufe 3 (V5): Fangradius bis zur Gebäudekante (Collider-Radius) statt bis zur Mitte – robuster gegen die Aufstellung */
       rodEdge: true,
+      /**
+       * M7 Stufe 3 Lesbarkeit (auch vor hellem Himmel): dunkle Kontrastkante um Strahl/Bögen (Breite × edgeWidth, Deckkraft edgeOpacity)
+       * und unter dem Blitzmal (markEdge); Himmel dunkelt gloomLead s vor dem Einschlag um bis zu gloom ab (keine Aufhellung, V17
+       * unberührt; „Blitze dämpfen“ halbiert); Leuchtring am Boden (ringRadius m, ringTime s)
+       */
+      read: { edgeWidth: 2.6, edgeOpacity: 0.55, markEdge: 0.5, gloom: 0.28, gloomLead: 0.6, ringRadius: 4.5, ringTime: 0.6 },
     },
     /** Regen-Streifen je Stufe 0..3 (Windlinien-Pool), schräg nach fromDeg; Fallgeschwindigkeit m/s, Länge m */
     rain: { count: [0, 20, 36, 36] as readonly number[], countTouch: [0, 12, 18, 18] as readonly number[], slantDeg: 20, fallSpeed: 22, length: 3.2 },
@@ -1448,7 +1454,7 @@ export const TUNING = {
       } as WaveDef,
       lanternAngleDeg: 135,
       /** Darstellung der Sturmlaterne: Höhe (m), Kammern, Lichtbogen Mast → Laterne (s), Lichtsäule nach dem Sieg (Höhe m) */
-      lantern: { height: 7, arcTime: 0.4, beamHeight: 160 },
+      lantern: { height: 7, arcTime: 0.4, beamHeight: 160, edgeInset: 2.5 },
     },
   },
   /** Kampf: Grenzen, Automatik-Türme, Rückmeldung (Spezifikation 5, 8, 12) */

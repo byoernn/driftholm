@@ -791,6 +791,15 @@ export class Sfx {
   }
   /** Heimkehr-Motiv (Ankunft an einem Wegpunkt) mit Glocke */
   homecoming() { this.seq.motif(); this.bell(); this.record('motif', -1, 1); }
+  /**
+   * M7 7.2: Funke in der Sturmlaterne – Glockenton n von 6 aus dem Heimkehr-Motiv (Motiv-Stufen nacheinander, danach eine Oktave
+   * höher); Tonhöhe über die Tonleiter des Sequenzers
+   */
+  lanternBell(n: number) {
+    const M = TUNING.music, k = Math.max(0, n - 1), step = M.motif[k % M.motif.length] + 7 * Math.floor(k / M.motif.length);
+    const s = this.seq.semis(step + 7);
+    this.play('bell', 0.9, 0, 0, M.rootHz * Math.pow(2, s / 12) / TUNING.audio.bellHz, 0, 0, 'ui');
+  }
   /** Kniff gelernt: zwei Töne über dem Heimkehr-Motiv */
   kniffLearned() {
     const M = TUNING.music, top = M.motif[M.motif.length - 1] + 7;

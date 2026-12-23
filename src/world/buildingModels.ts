@@ -472,7 +472,16 @@ function lightningRod(v: Variant): ModelGeo {
   s1x.add(new THREE.CylinderGeometry(0.09, 0.12, collarY, 7), C.copper, [0, collarY / 2, 0]);
   // Stufe 2: oberer Mast mit Ringen und Seilabspannung
   const s2m = new PartList(), s2x = new PartList();
-  s2x.add(new THREE.CylinderGeometry(0.07, 0.09, mastTop - collarY, 7), C.copper, [0, (mastTop + collarY) / 2, 0]);
+  s2x.add(new THREE.CylinderGeometry(0.1, 0.12, mastTop - collarY, 7), C.copper, [0, (mastTop + collarY) / 2, 0]);
+  // Stufe 3 (Lesbarkeit): Zickzack-Fahne aus Kupferblech seitlich am Mast – erkennbar an der Umrisslinie, auch von fern
+  {
+    const zy = 5.0, zw = 0.16, pts: [number, number][] = [[0.12, zy + 1.1], [0.95, zy + 0.75], [0.45, zy + 0.45], [1.15, zy - 0.05]];
+    for (let i = 0; i < pts.length - 1; i++) {
+      const [ax, ay] = pts[i], [bx, by] = pts[i + 1];
+      const len = Math.hypot(bx - ax, by - ay);
+      s2x.add(new THREE.BoxGeometry(len + zw * 0.6, zw, 0.05), acc, [(ax + bx) / 2, (ay + by) / 2, 0], [0, 0, Math.atan2(by - ay, bx - ax)]);
+    }
+  }
   for (const y of [4.6, 6.0]) s2x.add(new THREE.TorusGeometry(0.12, 0.03, 4, 10), C.brassDark, [0, y, 0], [Math.PI / 2, 0, 0]);
   for (let i = 0; i < 3; i++) {
     const a = (i / 3) * Math.PI * 2 + 0.2 + Math.PI / 3;

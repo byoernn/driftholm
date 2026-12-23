@@ -128,6 +128,8 @@ export function createSky(scene: THREE.Scene, shadowMapSize = 2048) {
   let target = 0, blend = 1;
   /** M7 4.5: Aufhellung (Einschlag, Wetterleuchten) – Anteil zusätzliche Helligkeit, vom Spiel je Bild gesetzt */
   let flash = 0;
+  /** M7 Stufe 3: kurzes Abdunkeln vor einem Einschlag (Lesbarkeit; keine Aufhellung, zählt nicht für V17) */
+  let gloom = 0;
   const white = new THREE.Color('#e8f0ff');
 
   return {
@@ -142,7 +144,7 @@ export function createSky(scene: THREE.Scene, shadowMapSize = 2048) {
         lookOf(level, to);
         blend = 0;
       }
-      if (blend >= 1 && level === 0 && cur.near === 180 && flash <= 0) return;
+      if (blend >= 1 && level === 0 && cur.near === 180 && flash <= 0 && gloom <= 0) return;
       blend = Math.min(1, blend + dt / TUNING.storm.blendTime);
       const k = blend;
       cur.near = from.near + (to.near - from.near) * k; cur.far = from.far + (to.far - from.far) * k;
@@ -158,6 +160,13 @@ export function createSky(scene: THREE.Scene, shadowMapSize = 2048) {
       hemi.intensity = hemi0 * (0.55 + 0.45 * cur.sun);
       hemi.color.copy(hemiSky0).lerp(coolTint, cur.cool);
       hemi.groundColor.copy(hemiGround0).lerp(hemiGroundStorm, d * 0.7);
+      if (gloom > 0) {
+        // Himmel und Licht ziehen sich kurz zusammen – der folgende Strahl hebt sich klar ab
+        hemi.intensity *= 1 - gloom;
+        sun.intensity *= 1 - gloom * 0.8;
+        skyMat.color.multiplyScalar(1 - gloom);
+        fog.color.multiplyScalar(1 - gloom * 0.7);
+      }
       if (flash > 0) {
         // Wolken leuchten von innen: Himmelslicht und Kuppel heller, Nebel etwas lichter (kein Vollbild-Weiß)
         hemi.intensity *= 1 + flash * 2.2;
@@ -168,6 +177,9 @@ export function createSky(scene: THREE.Scene, shadowMapSize = 2048) {
     },
     /** M7 4.5: Aufhellung 0..1 (bereits durch „Blitze dämpfen“ und den Begrenzer gegangen) */
     setFlash(f: number) { flash = Math.max(0, f); },
+    /** M7 Stufe 3: Abdunkeln 0..1 vor einem Einschlag (vom Spiel je Bild gesetzt) */
+    setGloom(g: number) { gloom = Math.max(0, Math.min(0.6, g)); },
+    get gloom() { return gloom; },
     get flash() { return flash; },
     /** M5 4.3: Verschiebung der vorbeiziehenden Welt (m, Weltachsen); 0,0 = Lage wie bisher */
     setTravelOffset(x: number, z: number) { ox = x; oz = z; },

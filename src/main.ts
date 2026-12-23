@@ -17,13 +17,14 @@ import { Sig } from './core/sig';
 import { Targets } from './world/targets';
 import { HeartView } from './world/heartView';
 import { CombatView, type BurstKind } from './world/combatView';
+import { LanternView } from './world/lanternView';
 import { StormView } from './world/stormView';
 import { FlashLimiter, newStrikeTarget } from './systems/storm';
 import { createLaunchPad } from './world/launchPad';
 import { GliderView } from './world/gliderView';
 import { GliderSim, forwardOf, type CastHit, type GliderInput } from './systems/glider';
 import { CombatSim, type CombatEvent } from './systems/combat';
-import { gateGrowth, gateNextGrowth, gateSize, isMissionId, isPassageMission, Mission, missionName, nextMission, type MissionEvent } from './systems/mission';
+import { gateGrowth, gateNextGrowth, gateSize, isLanternMission, isMissionId, isPassageMission, Mission, missionCalm, missionName, nextMission, type MissionEvent } from './systems/mission';
 import { isKniffId, KNIFF_IDS, kniffCost, kniffName, kniffTime } from './systems/progress';
 import { crackStage, heartPercent, mss } from './systems/heart';
 import { CIRCLE_NAMES, Hud, newWorldLabel, type DriveHud, type EdgeMarker, type EnemyBar, type HudState, type PrioHud, type WorldLabel } from './ui/hud';
@@ -163,6 +164,10 @@ async function boot() {
     mist.position.set(Math.cos(a) * (e + 2.9), top - WF.drop, Math.sin(a) * (e + 2.9));
     d.group.add(band, mist);
   };
+  /** M7 7.2: Sturmlaterne (Ankerinsel der Gewitterwacht) und Lichtbogen vom Mast zur Laterne */
+  const lanternView = new LanternView();
+  const lanternTop = { x: 0, y: 0, z: 0 };
+  const lanternArc = [0, 0, 0, 0, 0, 0, 0, 0, 0];
   for (const nd of TUNING.travel.nodes) {
     const A = nd.anchor;
     if (!A || nd.id === 'A') continue;
@@ -174,7 +179,17 @@ async function boot() {
     const an = anchors.add(nd.id, d, pos, A.edgeGap);
     anchors.collider(an, world.createCollider(RAPIER.ColliderDesc.trimesh(d.colliderVertices, d.colliderIndices).setTranslation(pos.x, pos.y, pos.z)), 0, 0, 0);
     anchors.collider(an, world.createCollider(RAPIER.ColliderDesc.trimesh(d.rockVertices, d.rockIndices).setTranslation(pos.x, pos.y, pos.z).setCollisionGroups(ROCK_GROUPS)), 0, 0, 0);
-    decorateIsland(d, A.seed + 5, TUNING.relics.spawns.filter((r) => r.island === nd.id).map((r) => ({ x: Math.cos(r.angleDeg * DEG) * r.r, z: Math.sin(r.angleDeg * DEG) * r.r, r: 2 })), { count: Math.round(A.radius * 0.7), roots: 10, crowns: anchorCrowns });
+    // M7 7.2: Sturmlaterne am Rand zur Heimatinsel (Ankerinsel der Mission 4) – Platz frei von Bäumen
+    const keep = TUNING.relics.spawns.filter((r) => r.island === nd.id).map((r) => ({ x: Math.cos(r.angleDeg * DEG) * r.r, z: Math.sin(r.angleDeg * DEG) * r.r, r: 2 }));
+    if (nd.kind === 'mission' && nd.mission === 'm4') {
+      const la = Math.atan2(-pos.z, -pos.x), lr = Math.max(0, d.edge(la) - TUNING.missions.m4.lantern.edgeInset);
+      const lx = Math.cos(la) * lr, lz = Math.sin(la) * lr;
+      lanternView.group.position.set(lx, d.heightAt(lx, lz) - 0.15, lz);
+      lanternView.group.rotation.y = -la;
+      d.group.add(lanternView.group);
+      keep.push({ x: lx, z: lz, r: 4 });
+    }
+    decorateIsland(d, A.seed + 5, keep, { count: Math.round(A.radius * 0.7), roots: 10, crowns: anchorCrowns });
     d.group.children.forEach((c, i) => {
       if (i === 0 || c.position.y < -1) return;
       anchors.collider(an, world.createCollider(RAPIER.ColliderDesc.cylinder(1.0, 0.35 * c.scale.x + 0.15).setTranslation(c.position.x + pos.x, c.position.y + pos.y + 1, c.position.z + pos.z)), c.position.x, c.position.y + 1, c.position.z);
@@ -1497,6 +1512,18 @@ async function boot() {
       }
       case 'sparkDome': sfx.sparkDome(); baseView.domeFlash = 1; queueToast('Funkenkuppel – Kuppeln verstärkt', TUNING.ui.toastTime, false); break;
       case 'rodEnergy': burstAt('brass', e.x, e.y, e.z, 6, 3); break;
+      case 'lanternSpark': {
+        // M7 7.2: Lichtbogen vom Mast zur Laterne (arcTime s)
+        lanternView.top(lanternTop);
+        lanternArc[0] = e.x; lanternArc[1] = e.y; lanternArc[2] = e.z;
+        lanternArc[3] = (e.x + lanternTop.x) / 2; lanternArc[4] = Math.max(e.y, lanternTop.y) + 4; lanternArc[5] = (e.z + lanternTop.z) / 2;
+        lanternArc[6] = lanternTop.x; lanternArc[7] = lanternTop.y; lanternArc[8] = lanternTop.z;
+        stormView.chain(lanternArc, Math.random, TUNING.missions.m4.lantern.arcTime);
+        burstAt('coldSpark', lanternTop.x, lanternTop.y, lanternTop.z, 8, 4);
+        break;
+      }
+      case 'emberThrown': stormView.ember(e.x, e.y, e.z, e.tx, e.ty, e.tz, e.time); break;
+      case 'emberLand': burstAt(e.hit ? 'fire' : 'warm', e.x, e.y + 0.2, e.z, e.hit ? 8 : 4, 3); break;
       case 'hailBurst': {
         burstAt('brass', e.x, e.y, e.z, C.hail.burstParticles, 6);
         const sp = spatial(e.x, e.y, e.z); sfx.hailBurst(sp.dist, sp.pan);
@@ -1660,7 +1687,7 @@ async function boot() {
         // wartende Kampf-Hinweise (Drosselung, Zeitlupe) sind mit dem Wellenende veraltet
         const pending = toastQueue.splice(0).filter((q) => q.calm);
         if (hud.toastVisible && toastShown.at === realClock && toastShown.calm) pending.unshift({ text: toastShown.text, time: toastShown.time, calm: true });
-        hud.toast(`Welle ${e.wave} überstanden`);
+        hud.toast(mission.lantern?.final ? 'Schlusswelle überstanden' : `Welle ${e.wave} überstanden`);
         const rt = rewardText(e.rewards);
         if (rt) toastQueue.push({ text: `Belohnung: ${rt}`, time: TUNING.ui.toastTime });
         // M4 2.3: Wellen-Kniffe sind schon gelernt – je Kniff ein Toast hinter „Welle n überstanden“
@@ -1686,6 +1713,18 @@ async function boot() {
         queueToast(e.grown === 1 ? `Die Verfolger holen auf – Torwache wächst auf ${e.size} Räuber` : `Torwache wächst: ${e.size} Räuber`, TUNING.ui.toastTime);
         break;
       }
+      case 'spark': {
+        // M7 7.2: Kammer leuchtet, Glockenton n von 6; Selbst-Funke mit eigenem Hinweis
+        lanternView.setSparks(e.sparks, gameTime);
+        sfx.lanternBell(e.sparks);
+        if (e.auto) queueToast('Das Gewitter streift die Laterne', TUNING.ui.toastTime, true);
+        saveDirty = true;
+        if (store && saveEnabled) saveTo(store, sim, Date.now());
+        break;
+      }
+      case 'lanternFull':
+        queueToast('Die Laterne brennt – die Räuber kommen, um sie zu löschen!', TUNING.ui.toastTime, true, { front: true });
+        break;
       case 'won': openPanel('victory'); sfx.victory(); saveDirty = true; break;
       case 'lost': startDefeat(); break;
       default: break;
@@ -1772,6 +1811,8 @@ async function boot() {
     sim.missionStart = snapshot(sim, Date.now()) as unknown as Record<string, unknown>;
     if (store && saveEnabled) saveTo(store, sim, Date.now());
     hud.toast(`${missionName(id)} – erste Welle in ${mss(sim.mission.timer)}`);
+    // M7 7.3: einmaliger Hinweis zur Laterne (hinter dem Start-Toast)
+    if (isLanternMission(id)) queueToast('Ladungen folgen dem Vorrang – Wartung füllt die Laterne', TUNING.missions.m4.hintTime, true);
     saveDirty = true;
   };
   /**
@@ -1985,7 +2026,8 @@ async function boot() {
     if (d.kind === 'mission' && !missionWon(d.mission) && d.mission === nextMission(mission.id)) {
       const mc = TUNING.missions[d.mission as MissionId] as { waves?: readonly unknown[] } | undefined;
       const waves = mc?.waves?.length;
-      lines.push(`${missionName(d.mission as MissionId)}${waves ? ` · ${waves} Wellen` : ''} · Ankunft beginnt die Ruhe (${mss(TUNING.waves.calmFirst * TUNING.mission.difficulty.calmMul)})`);
+      if (isLanternMission(d.mission as MissionId)) lines.push(`${missionName(d.mission as MissionId)} · Laterne braucht ${TUNING.missions.m4.lanternNeed} Funken · Ankunft beginnt die Ruhe (${mss(missionCalm(d.mission as MissionId, 0))})`);
+      else lines.push(`${missionName(d.mission as MissionId)}${waves ? ` · ${waves} Wellen` : ''} · Ankunft beginnt die Ruhe (${mss(TUNING.waves.calmFirst * TUNING.mission.difficulty.calmMul)})`);
     }
     const warn = est.drift ? `Speicher reicht für ≈ ${Math.round(est.coverage * 100)} % – danach Grundfahrt (langsamer, ≈ ${mss(round5(est.time))})` : '';
     const blocked = blockReason();
@@ -3348,7 +3390,17 @@ async function boot() {
     }
     flashState.t = Math.max(0, flashState.t - realDt);
     sky.setFlash(flashState.t > 0 ? flashState.amp * (flashState.t / flashState.time) : 0);
+    // Stufe 3 Lesbarkeit: kurz dunklerer Himmel vor dem Einschlag („Blitze dämpfen“: halb so stark)
+    sky.setGloom(stormView.gloom * SS.read.gloom * (dimFlashes ? 0.5 : 1));
     stormView.update(simDt, realClock, dimFlashes);
+    // M7 7.2/7.5: Laterne zeigt den Funkenstand; nach dem Sieg Lichtsäule
+    {
+      const Lm = isLanternMission(sim.mission.id) ? sim.mission.lantern : null;
+      const won4 = sim.missionsWon.includes('m4');
+      lanternView.setSparks(won4 ? TUNING.missions.m4.lanternNeed : Lm?.sparks ?? 0);
+      lanternView.setBurning(won4);
+      if (lanternView.group.parent?.visible) lanternView.update(realDt, realClock);
+    }
     // M7 5.4: bei Ladung kriechen Funken die Zinken hinauf (× Effektdichte)
     if (simDt > 0) {
       const rate = TUNING.build.buildings.lightningRod.sparkRate * stormView.fx;
@@ -3474,6 +3526,19 @@ async function boot() {
       else { const k = mission.enemiesLeft; waveOut[0] = `${gateWave ? 'Torwelle' : `Welle ${d.wavesDone + 1}/${n}`} · ${k} Räuber · ${way}`; waveOut[1] = ''; }
       return waveOut;
     }
+    const L = d.lantern && isLanternMission(mission.id) && d.phase !== 'won' && d.phase !== 'lost' && !d.side ? d.lantern : null;
+    if (L) {
+      // M7 7.2: Gewitterwacht – Laterne statt Wellenzahl („/7“ gibt es nicht: die Zahl der Wellen hängt von den Funken ab)
+      const lan = `Laterne ${L.sparks}/${TUNING.missions.m4.lanternNeed}`;
+      const fin = L.final || L.finalDue;
+      if (d.phase === 'calm') {
+        const next = fin ? 'Schlusswelle' : input.usingTouch ? `W${d.wavesDone + 1}` : `Welle ${d.wavesDone + 1}`;
+        waveOut[0] = `${named}${lan} · ${next}${input.usingTouch ? ' ' : ' in '}${mss(d.timer)}`;
+        waveOut[1] = '';
+      } else if (d.phase === 'warning') { waveOut[0] = `${L.final ? 'Schlusswelle' : 'Räuber im Anflug'} · ${mss(d.timer)} · ${lan}`; waveOut[1] = 'warn'; }
+      else { const k = mission.enemiesLeft; waveOut[0] = `${L.final ? 'Schlusswelle' : `Welle ${d.wavesDone + 1}`} · ${k} Räuber · ${lan}`; waveOut[1] = ''; }
+      return waveOut;
+    }
     if (d.phase === 'calm') { waveOut[0] = `${named}Welle ${Math.min(n, d.wavesDone + 1)}/${n} in ${mss(d.timer)}`; waveOut[1] = ''; }
     else if (d.side && d.phase === 'warning') { waveOut[0] = `Hinterhalt · ${mss(d.timer)}`; waveOut[1] = 'warn'; }
     else if (d.side && d.phase === 'attack') { const k = mission.enemiesLeft; waveOut[0] = `Hinterhalt · ${k} Räuber`; waveOut[1] = ''; }
@@ -3593,7 +3658,12 @@ async function boot() {
     for (let i = 0; i < 3; i++) if (sim.circles[i].got > sGot) { sGot = sim.circles[i].got; strongest = i; }
     ph.flow = anyActive && strongest >= 0 ? CIRCLES[strongest] : null;
     ph.sparks = sim.hasRod() ? sim.rodCharges : -1;
-    ph.sparkLine = ph.sparks >= 0 ? `Ladung → ${SPARK_TARGET[sim.inCombat ? sim.priority : 'maintenance']}` : '';
+    {
+      // M7 7.2: in der Gewitterwacht folgt die Ladung auch in der Ruhe dem Vorrang; Wartung füllt die Laterne
+      const lan = mission.lanternOpen;
+      const pr = sim.inCombat || lan ? sim.priority : 'maintenance';
+      ph.sparkLine = ph.sparks >= 0 ? `Ladung → ${pr === 'maintenance' && lan ? 'Laterne' : SPARK_TARGET[pr]}` : '';
+    }
     hud.setPriority(ph, dt);
     // M5 9.4: Fahrthebel und Antriebs-Zeile
     const dh = driveHud, tr = voyage.trip;
@@ -3841,6 +3911,7 @@ async function boot() {
             marks: stormView.marksShown, bolts: stormView.boltsShown,
           },
           flashes: { shown: flashLimiter.shown, dropped: flashLimiter.dropped, times: flashLimiter.times(), sheets: flashState.sheets, strikes: flashState.strikes, level: sky.flash, dim: dimFlashes },
+          gloom: sky.gloom,
         },
         rods: {
           list: sim.sockets.filter((q) => q.state === 'ready' && q.type === 'lightningRod').map((q) => ({ socket: q.id, variant: q.variant, charges: q.charges, max: rodMaxCharges(q.variant!), radius: rodRadius(q.variant!), x: q.x, z: q.z })),
@@ -3915,7 +3986,9 @@ async function boot() {
           id: mission.id, name: mission.name, missionStart: !!sim.missionStart, missionsWon: [...sim.missionsWon],
           side: sim.mission.side ? { ...sim.mission.side } : null,
           passage: sim.mission.passage ? { ...sim.mission.passage, skipped: [...sim.mission.passage.skipped] } : null,
+          lantern: mission.lantern ? { ...mission.lantern, need: TUNING.missions.m4.lanternNeed, open: mission.lanternOpen } : null,
         },
+        lantern: (() => { lanternView.top(lanternTop); return { x: lanternTop.x, y: lanternTop.y, z: lanternTop.z, visible: !!lanternView.group.parent?.visible }; })(),
         heart: (() => {
           const hr = Math.max(0, sim.heartHp / HT.hp);
           return { hp: sim.heartHp, max: HT.hp, ratio: hr, crackStage: crackStage(hr), shielded: combat.coveringPylon(0, 0) >= 0, repairing: sim.heartRepairing, x: 0, y: heartBase, z: 0, near: nearHeartNow };
@@ -4295,6 +4368,16 @@ async function boot() {
       const q = sim.sockets[socket];
       if (!q || q.state !== 'ready' || q.type !== 'lightningRod') return false;
       q.charges = Math.max(0, Math.min(rodMaxCharges(q.variant!), Math.floor(n)));
+      return true;
+    },
+    /** M7 16: Funken der Sturmlaterne setzen (0…lanternNeed; voll ⇒ Schlusswelle nach der laufenden Welle bzw. Ruhe) */
+    setLantern: (n: number) => {
+      const L0 = mission.lantern;
+      if (!L0 || L0.final) return false;
+      const was = L0.sparks;
+      mission.setLantern(n);
+      if (L0.sparks >= TUNING.missions.m4.lanternNeed && was < TUNING.missions.m4.lanternNeed) handleMissionEvent({ kind: 'lanternFull' });
+      saveDirty = true;
       return true;
     },
     /** M7 16: Sturmgut jetzt (laufende Fahrt) */
