@@ -1,6 +1,8 @@
+import { geoCacheLoad } from './geoCache';
 import * as THREE from 'three/webgpu';
 import { ART } from './config';
 import { bakeRaw, texSize, texVersion, TEX_KEYS, type RawTex, type TexKey } from './bakeCore';
+import { cloudVersion } from './cloudBake';
 
 export type { TexKey } from './bakeCore';
 
@@ -17,6 +19,8 @@ export let bakeMs = 0;
 /** Backzeit je Textur (ms, Debug) */
 export const bakeEach: Record<string, number> = {};
 export let bakeMode: 'worker' | 'main' | 'cache' | 'cache+worker' = 'main';
+/** M8 Runde 13: vorab gebackener Wolken-Atlas (Worker oder IndexedDB), null = noch nicht da */
+export let cloudRaw: Uint8Array | null = null;
 /** Texturen aus dem Cache (IndexedDB) beim letzten Start */
 export let cacheHits = 0;
 
@@ -100,7 +104,32 @@ export async function prebakeTextures(): Promise<void> {
       keys = keys.filter((k) => !hits.has(k));
     } catch { /* ohne Cache weiter */ }
   }
-  if (!keys.length) { bakeMode = 'cache'; bakeMs = performance.now() - t0; return; }
+  // Runde 13: Geometrie-Cache (Bauwerke/Modelle) parallel in den Speicher holen
+  const geoJob = geoCacheLoad(db, STORE);
+  // Wolken-Atlas parallel: aus dem Cache oder in einem eigenen Worker (nach dem Cache-Abgleich, der den Speicher ggf. leert)
+  const cloudJob = (async () => {
+    const ck = cloudVersion();
+    if (db) {
+      try {
+        const r = await req(db.transaction(STORE, 'readonly').objectStore(STORE).get(ck) as IDBRequest<Uint8Array | undefined>);
+        if (r instanceof Uint8Array && r.length > 0) { cloudRaw = r; bakeEach.cloud = 0; return; }
+      } catch { /* weiter ohne Cache */ }
+    }
+    if (typeof Worker === 'undefined') return;
+    await new Promise<void>((resolve) => {
+      try {
+        const w = new Worker(new URL('./cloudWorker.ts', import.meta.url), { type: 'module' });
+        w.onmessage = (e: MessageEvent<{ data: Uint8Array; ms: number }>) => {
+          cloudRaw = e.data.data; bakeEach.cloud = Math.round(e.data.ms);
+          if (db) { try { db.transaction(STORE, 'readwrite').objectStore(STORE).put(cloudRaw, ck); } catch { /* optional */ } }
+          w.terminate(); resolve();
+        };
+        w.onerror = () => { w.terminate(); resolve(); };
+        w.postMessage(0);
+      } catch { resolve(); }
+    });
+  })();
+  if (!keys.length) { await cloudJob; await geoJob; bakeMode = 'cache'; bakeMs = performance.now() - t0; return; }
   if (typeof Worker === 'undefined') return;
   const n = Math.max(1, Math.min(4, (navigator.hardwareConcurrency || 2) - 1, keys.length));
   const lanes: TexKey[][] = Array.from({ length: n }, () => []);
@@ -119,6 +148,7 @@ export async function prebakeTextures(): Promise<void> {
       w.onerror = (e) => { w.terminate(); reject(e); };
       w.postMessage(lane.map((key) => ({ key, size: texSize(key) })));
     })));
+    await cloudJob; await geoJob;
     bakeMode = cacheHits ? 'cache+worker' : 'worker';
   } catch (e) {
     console.warn('M8: Texturen im Worker nicht gebacken, Rückfall auf Hauptthread', e);

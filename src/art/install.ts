@@ -14,6 +14,7 @@ import { benchArt, helmArt } from './helmArt';
 import { findMossRock, findRock } from './findArt';
 import { padArt, waterfallArt } from './padArt';
 import { ART_RUNTIME, ART_STATS } from './config';
+import { geoHits, geoMisses } from './geoCache';
 import { isTouchDevice } from '../input/touch';
 import { bakeEach, bakeMode, bakeMs, cacheHits, prebakeTextures } from './textures';
 
@@ -70,7 +71,7 @@ export function tuneArtScene(scene: THREE.Scene, sun: THREE.DirectionalLight) {
   });
 }
 
-export const artInfo = () => ({ bakeMs: Math.round(bakeMs), bakeMode, cacheHits, bakeEach: { ...bakeEach }, tris: { ...ART_STATS }, homeGap: { ...GAP_CHECK }, hookMs: Object.fromEntries(Object.entries(HOOK_MS).map(([k, v]) => [k, `${Math.round(v)} ms × ${HOOK_N[k]}`])) });
+export const artInfo = () => ({ bakeMs: Math.round(bakeMs), bakeMode, cacheHits, geoCache: { hits: geoHits, misses: geoMisses }, bakeEach: { ...bakeEach }, tris: { ...ART_STATS }, homeGap: { ...GAP_CHECK }, hookMs: Object.fromEntries(Object.entries(HOOK_MS).map(([k, v]) => [k, `${Math.round(v)} ms × ${HOOK_N[k]}`])) });
 
 /** Texturen vorab in Workern backen (parallel zum Start von Physik und Renderer) */
 export const prebakeArt = () => prebakeTextures();

@@ -1,3 +1,4 @@
+import { cachedGeo, geoKey } from './geoCache';
 import * as THREE from 'three/webgpu';
 import { Kit, chamferBox, lathe } from './kit';
 import { atlasMaterial, toAtlas } from './atlas';
@@ -11,6 +12,13 @@ import { ART_RUNTIME, ART_STATS, tris } from './config';
  * Füllstand) bleiben in LanternView. Gleiche Maße wie das alte Gerüst (Radius 1,4, Höhe H).
  */
 export function lanternFrameArt(H: number, n: number, bottom: number, top: number) {
+  // Runde 13: Geometrie-Cache (IndexedDB)
+  const geometry = cachedGeo(geoKey('lantern', H, n, bottom, top, ART_RUNTIME.touch), () => lanternBuild(n, bottom, top));
+  ART_STATS['sturmlaterne'] = tris(geometry);
+  return { geometry, material: atlasMaterial() as unknown as THREE.Material };
+}
+
+function lanternBuild(n: number, bottom: number, top: number) {
   const k = new Kit(611), lo = ART_RUNTIME.touch;
   const T = { dark: '#b49c86', mid: '#d8c4ac', light: '#fff2e0', copper: '#9fd8c0' };
   // Sockel: Sechseck aus Bruchstein, darauf Bohlendeck
@@ -48,7 +56,5 @@ export function lanternFrameArt(H: number, n: number, bottom: number, top: numbe
   k.add(band(0.14, 0.05, 0.03, 8), 'brass', { pos: [0, top + 1.55, 0], uv: 'cyl' });
   const geometry = toAtlas(k.finish({ ground: 0 }));
   geometry.computeBoundingSphere();
-  ART_STATS['sturmlaterne'] = tris(geometry);
-  void H;
-  return { geometry, material: atlasMaterial() as unknown as THREE.Material };
+  return geometry;
 }

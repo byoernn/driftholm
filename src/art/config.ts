@@ -40,9 +40,13 @@ export const CLOUD_ART = {
   width: 2.7,
   height: 3.0,
   lit: [1.0, 0.97, 0.92] as [number, number, number],
-  shade: [0.7, 0.71, 0.82] as [number, number, number],
-  silver: 0.35,
-  backCore: 0.26,
+  shade: [0.6, 0.62, 0.76] as [number, number, number],
+  silver: 0.18,
+  backCore: 0.18,
+  /** nahe Puffs ausblenden: unsichtbar unter [0] m, voll ab [1] m (Abstand zur Puffmitte) */
+  nearFade: [14, 42] as [number, number],
+  /** Maßstab des großräumigen Licht-Rauschens (1/m) */
+  volScale: 0.035,
   opacity: 0.95,
   breathe: 0.03,
   breatheSpeed: 0.15,

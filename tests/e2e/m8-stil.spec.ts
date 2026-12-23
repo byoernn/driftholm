@@ -110,7 +110,7 @@ test.describe('M8 Runde 10 – Startzeit (Pixel 7)', () => {
           await waitBoot(page);
           const ready = Date.now() - t0;
           const i = await call(page, 'artInfo');
-          rows.push({ cpu, style: q, kind, readyMs: ready, worldMs: i.worldMs, bakeMs: i.bakeMs ?? 0, bakeMode: i.bakeMode ?? '-', cacheHits: i.cacheHits ?? 0 });
+          rows.push({ cpu, style: q, kind, readyMs: ready, worldMs: i.worldMs, boot: i.boot, bakeMs: i.bakeMs ?? 0, bakeMode: i.bakeMode ?? '-', cacheHits: i.cacheHits ?? 0 });
         }
       }
     }
