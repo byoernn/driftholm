@@ -1733,13 +1733,17 @@ export const TUNING = {
       hintTime: 5,
       hintVent: 'Flaute – baue einen Steigschlot auf einen Sockel',
       hintNoVent: 'Flaute – spar Energie für die Wellen',
+      /**
+       * Wellen nach Spezifikation 6.4 (Richtungen, Zeiten, Belohnungen), Bomber und Härte nach Messung V6/V7 (Stufe 2): mit der Tabelle
+       * (1/3/4/6 Bomber, Härte 1,55–1,7) hielt die M6-Insel + Schlot 94 % Herz und ohne Schlot 10/10 – Bomber × 2, Härte × 1,45.
+       */
       list: [
-        { groups: [{ t: 0, dir: 200, swarmers: 8, bombers: 1 }, { t: 12, dir: 240, swarmers: 4, bombers: 0 }], rewards: [{ kind: 'energy', amount: 30 }], hpMul: 1.55 },
-        { groups: [{ t: 0, dir: 30, swarmers: 8, bombers: 2 }, { t: 18, dir: 330, swarmers: 6, bombers: 1 }], rewards: [{ kind: 'relic', key: 'vent:glut' }], hpMul: 1.6 },
-        { groups: [{ t: 0, dir: 120, swarmers: 10, bombers: 2 }, { t: 15, dir: 300, swarmers: 6, bombers: 2 }], rewards: [{ kind: 'energy', amount: 40 }], hpMul: 1.65 },
+        { groups: [{ t: 0, dir: 200, swarmers: 8, bombers: 2 }, { t: 12, dir: 240, swarmers: 4, bombers: 0 }], rewards: [{ kind: 'energy', amount: 30 }], hpMul: 2.25 },
+        { groups: [{ t: 0, dir: 30, swarmers: 8, bombers: 4 }, { t: 18, dir: 330, swarmers: 6, bombers: 2 }], rewards: [{ kind: 'relic', key: 'vent:glut' }], hpMul: 2.3 },
+        { groups: [{ t: 0, dir: 120, swarmers: 10, bombers: 4 }, { t: 15, dir: 300, swarmers: 6, bombers: 4 }], rewards: [{ kind: 'energy', amount: 40 }], hpMul: 2.4 },
         {
-          groups: [{ t: 0, dir: 250, swarmers: 8, bombers: 3 }, { t: 15, dir: 70, swarmers: 8, bombers: 3 }, { t: 30, dir: 160, swarmers: 4, bombers: 0 }],
-          rewards: [{ kind: 'relic', key: 'pylon:glut' }], hpMul: 1.7,
+          groups: [{ t: 0, dir: 250, swarmers: 8, bombers: 6 }, { t: 15, dir: 70, swarmers: 8, bombers: 6 }, { t: 30, dir: 160, swarmers: 4, bombers: 0 }],
+          rewards: [{ kind: 'relic', key: 'pylon:glut' }], hpMul: 2.45,
         },
       ] as readonly WaveDef[],
     },

@@ -130,6 +130,34 @@ describe('M9 Steigschlot: Speichern (15.2, 15.4, A28)', () => {
   });
 });
 
+describe('M9 warme Glocke (6.2, A9, V4)', () => {
+  /** Bombe aus 28 m über dem Inselgrund bei (x, z) – gemessene Fallzeit bis zum Boden und Vorhersage des Bombenkreises */
+  const fall = (vent: boolean, x: number, z: number) => {
+    const sim = atJ();
+    if (vent) sim.build(SOCK, 'vent', 'crystal', { instant: true, free: true });
+    const combat = new CombatSim(sim, flat());
+    steps(sim, Math.round(V.toggleTime / H) + 2);
+    combat.events = [];
+    combat.dropBombAt(x, 28, z);
+    const pred = (combat.events.find((e) => e.kind === 'bombDropped') as { fallTime: number }).fallTime;
+    const b = combat.bombs.find((q) => q.alive)!;
+    let t = 0;
+    while (b.alive && t < 10) { sim.beginStep(H); combat.step(H); sim.endStep(H); t += H; }
+    return { t, pred };
+  };
+  it('Bombe aus 28 m in der Glocke: Fallzeit 2,28 ± 0,05 s (ohne 1,53 s); der Bombenkreis zeigt sie', () => {
+    // neben dem Herzstein (Herz-Collider nicht im Weg), innerhalb der Glocke des Schlots auf Sockel 6
+    const S = TUNING.build.sockets[SOCK];
+    const x = S.x * 0.35, z = S.z * 0.35;
+    const a = fall(true, x, z), b = fall(false, x, z);
+    console.log(`[M9 V4/A9] Fallzeit aus 28 m: Glocke ${a.t.toFixed(2)} s (Kreis ${a.pred.toFixed(2)} s), ohne ${b.t.toFixed(2)} s (Kreis ${b.pred.toFixed(2)} s)`);
+    expect(Math.abs(a.t - 2.28)).toBeLessThanOrEqual(0.05);
+    expect(Math.abs(b.t - 1.53)).toBeLessThanOrEqual(0.05);
+    expect(Math.abs(a.pred - a.t)).toBeLessThanOrEqual(0.05);
+    expect(Math.abs(b.pred - b.t)).toBeLessThanOrEqual(0.05);
+  });
+});
+
 describe('M9 Steigstoß (4.3, A10)', () => {
   it('nur im Kampf (Stufe ≥ 2): Vorwarnung 2 s, Stoß 2 s, Pausen 16–24 s; höchstens maxVisible gleichzeitig', () => {
     const sim = atJ();

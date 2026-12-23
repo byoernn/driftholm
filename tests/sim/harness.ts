@@ -164,6 +164,16 @@ export interface Scenario {
   carrierRule?: 'podsFirst' | 'hatchFirst' | 'coreFirst' | 'passive';
   /** Abbruch nach so vielen s Simulationszeit (Standard 1500) */
   carrierMaxTime?: number;
+  // ----- M9 17.1 (Stufe 2) -----
+  /**
+   * Mission 6 „Schlotfeuer“ wie im Spiel nach der Ankunft an J (Missionen 1–5 gewonnen): Ruhe 90 s, W1–W4 mit Flaute je Welle,
+   * Glutstufe 1/2/3, Riffsäulen mit Steigstößen, Schlote der Insel mit Säule und Glocke.
+   */
+  m6?: boolean;
+  /** Abbruch nach so vielen s Simulationszeit (Standard 1500) */
+  m6MaxTime?: number;
+  /** alle Steigschlote mit geschlossener Klappe (V4-Vergleich ohne Glocke bei gleicher Insel) */
+  ventClosed?: boolean;
 }
 /** M7 15.1: Schwellen der Ladungs-Regel rhythm (Anteile; keine Spielwerte) */
 export const RHYTHM_CHARGE = { stored: 0.5, heart: 0.6, bomberRange: 120 };
@@ -262,6 +272,15 @@ export interface Result {
   rod: { strikes: number; caught: number; chains: number; chainKills: number; domes: number; energy: number; buildingDmg: number; destroyed: number } | null;
   /** M7 Stufe 4: Mission 5 – Sieg, Dauer Phase 1 (Ruhe-Ende bis Ende Vorhut), Phase 2+3 (Auftauchen bis Absturz, s), Phase 3 (s), Reihenfolge der zerstörten Teile, Teppiche/Rufe/Luken, Zeitlupe-Anteil je Phase */
   carrier: { won: boolean; p1: number; p23: number; p3: number; partsOrder: string[]; carpets: number; carpetGiveUps: number; calls: number; hatches: number; slowP1: number; slowP23: number; coreLeft: number } | null;
+  /**
+   * M9: Glut – Steigstöße, Bomben, die ein Stoß zurückwarf, gemessene Fallzeit aller Bomben (Abwurf bis Einschlag/Abfang, Ø s) und
+   * Fallzeit der Bomben, die in einer Glocke abgeworfen wurden (Bombenkreis-Vorhersage beim Abwurf, Ø s; heartBombs = ihre Zahl)
+   */
+  ember: { pulses: number; bombKicks: number; bombFallTime: number; heartFallTime: number; heartBombs: number } | null;
+  /** M9: Steigschlote – erzeugte Energie (E), Klappen-Umschaltungen */
+  vent: { energy: number; toggles: number } | null;
+  /** M9 Mission 6: Sieg, Dauer (s Missionszeit ab Ankunft), größter Zeitlupe-Anteil je Welle */
+  m6: { won: boolean; time: number; slowMax: number } | null;
   passage: { arriveTime: number; gateTime: number; wavesFaced: number; wavesSkipped: number; lootE: number; rewardsTaken: number; supplyCalm: number; supplyCombat: number; storedAtGate: number; heartEnd: number; heartGate: number; heartMin: number; won: boolean; /** Stufe und Räuber der Torwache (gateGrow) */ gateGrown: number; gateSize: number; /** QA-Nachbesserung: Fahrzeit bei Vorwarnung/Ende je Welle (Torwelle zuletzt) */ waveTimes: { wave: number; warn: number; end: number }[] } | null;
 }
 
@@ -369,7 +388,11 @@ export async function runScenario(sc: Scenario): Promise<Result> {
     hail: { bursts: 0, swarmerHits: 0, bomberHits: 0, bombsDowned: 0, energy: 0, byKind: {}, watchTime: 0, idleTime: 0, busyTime: 0 }, bombsDropped: 0, waveStats: [], kniffeDone: [], kniffLog: [],
     heartRepairDeferred: 0, calmIncome: 0, kniffSpent: 0, energyUsed: 0, rebuilt: 0, ambush: null, passage: null,
     storm: { gusts: 0, leeHits: 0, luvHits: 0, heartBombHits: 0, emberHits: 0, strikeHits: 0 }, lantern: null, rod: null, carrier: null,
+    ember: null, vent: null, m6: null,
   };
+  // M9: Fallzeit je Bombe (Abwurf bis Ende) und Schlot-Energie
+  const bombBorn = new Map<number, number>();
+  let fallSum = 0, fallN = 0, heartFall = 0, heartFallN = 0, ventE = 0;
   // Energieverbrauch messen: jede Abbuchung läuft über draw (Kreise der Weiche)
   {
     const draw = sim.draw.bind(sim);
@@ -619,6 +642,7 @@ export async function runScenario(sc: Scenario): Promise<Result> {
       }
     }
     if (mission.phase === 'calm') res.calmIncome += sim.productionRate() * h;
+    if (sc.m6) for (const s of sim.sockets) if (s.state === 'ready' && s.type === 'vent') ventE += sim.ventOutput(s) * h;
     if (sc.gustAlways) holdGust();
     combat.step(h);
     if (sc.holdHeart && sim.heartHp < 1) sim.heartHp = 1;
@@ -650,7 +674,12 @@ export async function runScenario(sc: Scenario): Promise<Result> {
       if (sc.trace && (ev.kind === 'bombDropped' || (ev.kind === 'kill' && ev.type === 'bomber') || (ev.kind === 'damage' && ev.target.kind !== 'socket') )) sc.trace.push(`${atk.toFixed(1)} E${sim.stored.toFixed(0)} ${sim.priority[0]} ${ev.kind} ${'x' in ev ? `${ev.x.toFixed(0)},${ev.z.toFixed(0)}` : ''} ${ev.kind === 'damage' ? ev.amount.toFixed(0) : ''}`);
       if (ev.kind === 'kill') { lootE += ev.loot; mission.countKill(ev.wave); if (tc && ev.source !== 'script') tc.reserve = Math.min(tc.reserveMax, tc.reserve + TUNING.time.reserve.killBonus[ev.type]); }
       else if (ev.kind === 'enemyHit' && ev.source === 'hail') res.hail[ev.type === 'swarmer' ? 'swarmerHits' : 'bomberHits']++;
-      else if (ev.kind === 'bombDropped') res.bombsDropped++;
+      else if (ev.kind === 'bombDropped') {
+        res.bombsDropped++;
+        if (sc.m6) {
+          if (sim.ember.bells.some((q) => q.on && Math.hypot(ev.x - q.x, ev.z - q.z) < q.r)) { heartFall += ev.fallTime; heartFallN++; }
+        }
+      }
       else if (ev.kind === 'bombIntercepted') res.hail.bombsDowned++;
       else if (ev.kind === 'escaped') mission.countEscaped(1, ev.wave);
       else if (ev.kind === 'enemyHit' && (ev.source === 'auto' || ev.source === 'manned')) {
@@ -672,6 +701,13 @@ export async function runScenario(sc: Scenario): Promise<Result> {
       }
     }
     combat.events = [];
+    if (sc.m6) {
+      for (const q of combat.bombs) if (q.alive && !bombBorn.has(q.serial)) bombBorn.set(q.serial, simT - q.age);
+      for (const [serial, t0] of bombBorn) {
+        if (combat.bombs.some((q) => q.alive && q.serial === serial)) continue;
+        fallSum += simT - t0; fallN++; bombBorn.delete(serial);
+      }
+    }
     for (const ev of mission.events) {
       if (ev.kind === 'attack' || ev.kind === 'sideAttack') { atk = 0; scriptI = 0; shieldWarned = false; }
       if (ev.kind === 'sideEnd') res.ambush = { outcome: ev.outcome, time: atk, plunderE: ev.plunderE, plunderRelic: ev.plunderRelic };
@@ -846,6 +882,29 @@ export async function runScenario(sc: Scenario): Promise<Result> {
       partsOrder: cStat.order, carpets: cStat.carpets, carpetGiveUps: cStat.giveUps, calls: cStat.calls, hatches: cStat.hatches, slowP1: at1 > 0 ? slow1 / at1 : 0, slowP23: at23 > 0 ? slow23 / at23 : 0,
       coreLeft: cStat.core,
     };
+    t = sim.mission.stats.time;
+  } else if (sc.m6) {
+    // M9 6.4: Schlotfeuer am Kesselgrund – wie im Spiel nach der Ankunft an J (Missionen 1–5 gewonnen, Kapitel 2 frei)
+    sim.missionsWon = ['m1', 'm2', 'm3', 'm4', 'm5'];
+    sim.campaign.chapter2.unlocked = true;
+    sim.voyage.node = 'J';
+    sim.voyage.visited = ['A', 'D', 'E', 'G', 'H', 'I', 'J'];
+    sim.voyage.driveUnlocked = true;
+    sim.collected.add('E1');
+    if (sc.ventClosed) for (const s of sim.sockets) if (s.type === 'vent') { sim.toggleVent(s.id, false); s.flap = 0; }
+    sim.mission.id = 'm6';
+    mission.begin('m6');
+    if (sc.energy !== undefined) sim.setEnergy(sc.energy);
+    const maxM = (sc.m6MaxTime ?? 1500) / h;
+    for (let guard = 0; guard < maxM; guard++) {
+      if (mission.phase === 'attack') runAttack();
+      else step();
+      if (mission.phase === 'won' || mission.phase === 'lost') break;
+    }
+    if (mission.phase === 'lost') res.lostWave = sim.mission.wavesDone + 1;
+    res.m6 = { won: mission.phase === 'won', time: sim.mission.stats.time, slowMax: Math.max(0, ...res.waveStats.map((w) => w.slowShare)) };
+    res.ember = { pulses: sim.ember.pulses, bombKicks: combat.bombKicks, bombFallTime: fallN ? fallSum / fallN : 0, heartFallTime: heartFallN ? heartFall / heartFallN : 0, heartBombs: heartFallN };
+    res.vent = { energy: ventE, toggles: sim.ventToggles };
     t = sim.mission.stats.time;
   } else if (sc.ambush) {
     // M5 8: Mission gewonnen (Fahrt), Nebenwelle wie beim Beidrehen; Vorwarnung läuft mit (Kuppeln fahren hoch)
