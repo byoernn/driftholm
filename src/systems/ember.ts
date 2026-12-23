@@ -13,7 +13,7 @@ import { clampDir, hashStr, legDef, mulberry32, nodeDef, tripHeading, voyageRegi
  * Ankerinsel, world/voyageView AnchorPlace); Säulen eines Teilstücks liegen weltfest entlang des Kurses (wie Sturmgut).
  */
 
-export type EmberColumnKind = 'riff' | 'needle' | 'leg' | 'updraft';
+export type EmberColumnKind = 'riff' | 'needle' | 'leg' | 'updraft' | 'vent';
 
 export interface EmberColumn {
   id: string;
@@ -22,10 +22,21 @@ export interface EmberColumn {
   x: number; z: number; core: number; outer: number; bottom: number; top: number;
   /** in Benutzung (Pool) */
   on: boolean;
-  /** Steigstoß (Stufe 2 der Umsetzung): Phase und Zeit bis zum nächsten Stoß */
+  /** Steigstoß (4.3): Phase, Zeit bis zum nächsten Stoß (idle) bzw. seit Beginn der Phase (pt), Faktor auf das Steigen */
   pulse: 'idle' | 'warn' | 'blow';
   next: number;
+  pt: number;
+  pmul: number;
+  /** Stoß hat in diesem Schritt eingesetzt (Bomben-Kick, Klang) – gilt bis zum nächsten stepPulse */
+  kick: boolean;
+  /** Stärke 0..1 (Schlotsäule: Klappe baut die Säule in toggleTime s auf bzw. ab; sonst 1) */
+  str: number;
 }
+
+/** M9 6.2: Steigschlot für die Glut (vom Spiel/Harness je Schritt gesetzt): Lage, Radien, Glocke, Stärke (Klappe) */
+export interface VentSlot { on: boolean; x: number; z: number; core: number; outer: number; bell: number; str: number }
+export const VENT_SLOTS = 2;
+export const newVentSlots = (): VentSlot[] => Array.from({ length: VENT_SLOTS }, () => ({ on: false, x: 0, z: 0, core: 0, outer: 0, bell: 0, str: 0 }));
 
 /** Lage einer Säule vor der Verschiebung durch die Fahrt: Wegpunkt-Säule (relativ zur Heimatinsel) bzw. Teilstück (s, seitlich) */
 interface ColumnSrc { node: NodeId | null; bx: number; bz: number; s: number; lat: number }
@@ -98,12 +109,26 @@ export interface EmberContext {
   final?: boolean;
   /** Steigfund-Säule (vom Ereignis gesetzt): an, Lage */
   extra?: { on: boolean; x: number; z: number };
+  /** M9 6.2: Steigschlote der Heimatinsel (höchstens VENT_SLOTS) */
+  vents?: VentSlot[];
+  /** 4.1: Zufallsstrom der Steigstöße – Spielstand-Seed und Welle (emberRng) */
+  seed?: number;
+  wave?: number;
+  /** M9 6.4: Flaute der Mission (windMean je Welle) – fehlt: ember.windMean */
+  windMean?: number;
+}
+
+/** M9 6.4: Schlotfeuer – Flaute je Welle (windMean der Ruhe vor und der Welle i, 0-basiert), Schlusswelle mit Glutstufe 3 */
+export const isVentMission = (id: string) => id === 'm6';
+export function m6WindMean(wavesDone: number): number {
+  const W = TUNING.missions.m6.windByWave;
+  return W[Math.max(0, Math.min(W.length - 1, wavesDone))];
 }
 
 /** Glut-Wind (4.5): gleiche Schwankung um ember.windMean, Grenzen windMin…windMax */
-export function emberWind(t: number): number {
+export function emberWind(t: number, mean: number = TUNING.ember.windMean): number {
   const W = TUNING.wind, E = TUNING.ember;
-  const v = E.windMean + W.slowAmp * Math.sin((2 * Math.PI * t) / W.slowPeriod) + W.fastAmp * Math.sin((2 * Math.PI * t) / W.fastPeriod + W.fastPhase);
+  const v = mean + W.slowAmp * Math.sin((2 * Math.PI * t) / W.slowPeriod) + W.fastAmp * Math.sin((2 * Math.PI * t) / W.fastPeriod + W.fastPhase);
   return Math.max(E.windMin, Math.min(E.windMax, v));
 }
 
@@ -136,7 +161,7 @@ export class Ember {
 
   constructor() {
     for (let i = 0; i < POOL; i++) {
-      this.columns.push({ id: '', kind: 'riff', x: 0, z: 0, core: 0, outer: 0, bottom: 0, top: 0, on: false, pulse: 'idle', next: 0 });
+      this.columns.push({ id: '', kind: 'riff', x: 0, z: 0, core: 0, outer: 0, bottom: 0, top: 0, on: false, pulse: 'idle', next: 0, pt: 0, pmul: 1, kick: false, str: 1 });
       this.src.push({ node: null, bx: 0, bz: 0, s: 0, lat: 0 });
     }
   }
@@ -148,8 +173,9 @@ export class Ember {
   dockOf(id: NodeId): DockPos { return this.docks.get(id) ?? estimateDock(id); }
 
   reset() {
-    this.level = 0; this.region = 'cloud'; this.count = 0; this.key = ''; this.extraIdx = -1;
-    for (const c of this.columns) c.on = false;
+    this.level = 0; this.region = 'cloud'; this.count = 0; this.key = ''; this.extraIdx = -1; this.pulseKey = null; this.pulses = 0;
+    for (const c of this.columns) { c.on = false; c.pulse = 'idle'; c.pmul = 1; c.kick = false; }
+    for (const b of this.bells) b.on = false;
   }
 
   private add(id: string, kind: EmberColumnKind, node: NodeId | null, bx: number, bz: number, s = 0, lat = 0) {
@@ -157,6 +183,7 @@ export class Ember {
     const i = this.count++;
     const R = TUNING.ember.thermal.riff, c = this.columns[i], q = this.src[i];
     c.id = id; c.kind = kind; c.core = R.core; c.outer = R.outer; c.bottom = R.bottom; c.top = R.top; c.on = false; c.pulse = 'idle'; c.next = 0;
+    c.pt = 0; c.pmul = 1; c.kick = false; c.str = 1;
     q.node = node; q.bx = bx; q.bz = bz; q.s = s; q.lat = lat;
     return i;
   }
@@ -181,7 +208,24 @@ export class Ember {
       for (let k = 0; k < lc.length; k++) this.add(`${tr.leg}:${k + 1}`, 'leg', null, 0, 0, lc[k].s, lc[k].lat);
     }
     this.extraIdx = this.add('updraft', 'updraft', null, 0, 0);
+    // M9 6.2: Schlotsäulen der Heimatinsel (Lage = Sockel, fährt mit der Insel)
+    this.ventIdx = this.count;
+    const VC = TUNING.build.buildings.vent.column;
+    for (let k = 0; k < VENT_SLOTS; k++) {
+      const i = this.add(`vent${k}`, 'vent', null, 0, 0);
+      if (i >= 0) { const c = this.columns[i]; c.bottom = VC.bottom; c.top = VC.top; }
+    }
+    this.pulseKey = null;
   }
+  private ventIdx = -1;
+  /** M9 6.2: warme Glocken der offenen Schlote (Bomben-Fall × bombGravMul im Radius, ab der Inselkante) */
+  readonly bells: { on: boolean; x: number; z: number; r: number }[] = Array.from({ length: VENT_SLOTS }, () => ({ on: false, x: 0, z: 0, r: 0 }));
+  /** Zufallsstrom der Steigstöße (emberRng), Schlüssel Ort|Welle */
+  private rng: () => number = () => 0;
+  /** Takt-Schlüssel (Säulensatz, Welle, Stufe 2/3): ändert er sich, beginnt ein neuer Zufallstakt – ohne Zeichenketten je Schritt */
+  private pulseKey: string | null = null; private pulseWave = -1; private pulseLvl = 0;
+  /** Zähler: begonnene Steigstöße (Ergebnis `ember.pulses`) */
+  pulses = 0;
 
   /**
    * Ein fester Schritt: Stufe aus Region/Kampf, Säulen-Lagen aus dem Reisezustand. Keine Zufallszüge, keine Allokation je Schritt
@@ -194,7 +238,8 @@ export class Ember {
     const lv = this.forced ?? emberLevelFor(this.region, c.fighting, legLevel, c.final);
     this.level = lv;
     if (lv === 0) {
-      if (this.count > 0) { this.count = 0; this.key = ''; for (const col of this.columns) col.on = false; }
+      if (this.count > 0) { this.count = 0; this.key = ''; for (const col of this.columns) { col.on = false; col.pulse = 'idle'; col.pmul = 1; col.kick = false; } }
+      for (const b of this.bells) b.on = false;
       return;
     }
     const key = tr ? `${tr.leg}:${tr.from}` : v.node;
@@ -213,6 +258,12 @@ export class Ember {
         if (e) { col.x = e.x; col.z = e.z; }
         continue;
       }
+      if (col.kind === 'vent') {
+        const vs = c.vents?.[i - this.ventIdx];
+        col.on = !!vs && vs.on && vs.str > 0;
+        if (vs) { col.x = vs.x; col.z = vs.z; col.core = vs.core; col.outer = vs.outer; col.str = vs.str; }
+        continue;
+      }
       if (q.node) {
         let off = -1, dir = 0;
         if (!tr) { if (q.node === v.node) off = 0; }
@@ -227,13 +278,88 @@ export class Ember {
         col.x = fx * rel - fz * q.lat; col.z = fz * rel + fx * q.lat;
       } else col.on = false;
     }
+    // Glocken: offene (aufgebaute) Schlote; Zu-Klappe ⇒ keine Glocke (6.3)
+    for (let k = 0; k < VENT_SLOTS; k++) {
+      const vs = c.vents?.[k], b = this.bells[k];
+      b.on = !!vs && vs.on && vs.str >= 0.5 && vs.bell > 0;
+      if (vs) { b.x = vs.x; b.z = vs.z; b.r = vs.bell; }
+    }
+  }
+
+  /** Darf diese Säule stoßen? Riff-, Teilstück- und Nadelsäulen ab Stufe 2, Schlotsäulen erst in Stufe 3 (6.4 W4), Steigfund nie */
+  private pulsable(c: EmberColumn): boolean {
+    if (!c.on || c.kind === 'updraft') return false;
+    return c.kind === 'vent' ? this.level >= 3 : this.level >= 2;
+  }
+  private pauseOf(): number {
+    const P = TUNING.ember.pulse, ev = P.every[this.level >= 3 ? 3 : 2];
+    return ev[0] + (ev[1] - ev[0]) * this.rng();
+  }
+
+  /**
+   * 4.3 Steigstoß, ein fester Schritt (nach step): je Säule Pause → Vorwarnung warn s → Stoß duration s (Anstieg rampIn, Abfall rampOut),
+   * Pausen aus emberRng = mulberry32(seed ^ hash(Ort) ^ Welle) – je Spielstand und Welle reproduzierbar. Höchstens maxVisible Säulen
+   * zugleich in Vorwarnung/Stoß (die übrigen warten). Unter Stufe 2 ruhen alle Säulen (Faktor 1). Keine Allokation je Schritt.
+   */
+  stepPulse(h: number, c: EmberContext) {
+    const P = TUNING.ember.pulse;
+    for (let i = 0; i < this.count; i++) this.columns[i].kick = false;
+    if (this.level < 2 && this.forcedPulses === 0) {
+      for (let i = 0; i < this.count; i++) { const col = this.columns[i]; col.pulse = 'idle'; col.pmul = 1; col.next = 0; }
+      this.pulseKey = null;
+      return;
+    }
+    const wave = c.wave ?? 0, lvl = this.level >= 3 ? 3 : 2;
+    if (this.key !== this.pulseKey || wave !== this.pulseWave || lvl !== this.pulseLvl) {
+      this.pulseKey = this.key; this.pulseWave = wave; this.pulseLvl = lvl;
+      this.rng = mulberry32(((c.seed ?? 0) ^ hashStr(this.key) ^ (c.wave ?? 0)) >>> 0);
+      // versetzter Takt: erste Vorwarnung irgendwo in der ersten Pause
+      for (let i = 0; i < this.count; i++) { const col = this.columns[i]; if (col.pulse === 'idle') col.next = this.pauseOf() * this.rng(); }
+    }
+    let busy = 0;
+    for (let i = 0; i < this.count; i++) if (this.columns[i].on && this.columns[i].pulse !== 'idle') busy++;
+    for (let i = 0; i < this.count; i++) {
+      const col = this.columns[i];
+      if (col.pulse === 'idle') {
+        col.pmul = 1;
+        if (!this.pulsable(col)) continue;
+        col.next -= h;
+        if (col.next <= 0 && busy < P.maxVisible) { col.pulse = 'warn'; col.pt = 0; busy++; }
+        continue;
+      }
+      if (!col.on) { col.pulse = 'idle'; col.pmul = 1; col.next = this.pauseOf(); busy--; continue; }
+      col.pt += h;
+      if (col.pulse === 'warn') {
+        col.pmul = 1;
+        if (col.pt >= P.warn - 1e-9) { col.pulse = 'blow'; col.pt = 0; col.kick = true; this.pulses++; }
+      } else if (col.pt >= P.duration - 1e-9) {
+        col.pulse = 'idle'; col.pmul = 1; col.next = this.pauseOf(); busy--;
+        if (this.forcedPulses > 0) this.forcedPulses--;
+      }
+      if (col.pulse === 'blow') {
+        const e = Math.min(1, col.pt / P.rampIn, (P.duration - col.pt) / P.rampOut);
+        col.pmul = 1 + (P.mul - 1) * Math.max(0, e);
+      }
+    }
+  }
+  /** Debug forcePulse: Steigstoß jetzt (Vorwarnung läuft) an Säule id bzw. der ersten ruhenden – auch unter Stufe 2 */
+  private forcedPulses = 0;
+  forcePulse(id?: string): string {
+    for (let i = 0; i < this.count; i++) {
+      const col = this.columns[i];
+      if (!col.on || col.kind === 'updraft' || (id ? col.id !== id : col.pulse !== 'idle')) continue;
+      col.pulse = 'warn'; col.pt = 0; col.pmul = 1;
+      if (this.level < 2) this.forcedPulses++;
+      return col.id;
+    }
+    return '';
   }
 
   /**
    * Stärkster lift-Anteil 0..1 an (x, y, z) über alle Säulen (Kern 1, Rand 0), oben über topFade m auslaufend, unter der Unterkante 0.
    * Stufe 0: 0.
    */
-  frac(x: number, y: number, z: number): number {
+  frac(x: number, y: number, z: number, pulsed = false): number {
     if (this.level === 0) return 0;
     const fade = TUNING.ember.thermal.figure.topFade;
     let best = 0;
@@ -242,13 +368,24 @@ export class Ember {
       if (!c.on || y < c.bottom || y > c.top) continue;
       const dx = x - c.x, dz = z - c.z;
       if (dx * dx + dz * dz >= c.outer * c.outer) continue;
-      let f = liftFrac(Math.sqrt(dx * dx + dz * dz), c.core, c.outer);
+      let f = liftFrac(Math.sqrt(dx * dx + dz * dz), c.core, c.outer) * c.str;
       if (y > c.top - fade) f *= (c.top - y) / fade;
+      if (pulsed) f *= c.pmul;
       if (f > best) best = f;
     }
     return best;
   }
 
+  /** 4.3: Liegt (x, y, z) in einer Säule, deren Steigstoß in diesem Schritt einsetzt? (Bomben-Kick) */
+  kicked(x: number, y: number, z: number): boolean {
+    if (this.level === 0) return false;
+    for (let i = 0; i < this.count; i++) {
+      const c = this.columns[i];
+      if (!c.kick || !c.on || y < c.bottom || y > c.top) continue;
+      if ((x - c.x) ** 2 + (z - c.z) ** 2 < c.outer * c.outer) return true;
+    }
+    return false;
+  }
   /** Index der Säule, in deren Rand (x, z) liegt (−1 = keine) – Debug, Hinweise */
   columnAt(x: number, z: number, y = 0): number {
     if (this.level === 0) return -1;
@@ -263,15 +400,22 @@ export class Ember {
   /** Stufenfaktor 1,0 / 1,1 / 1,2 */
   get mul(): number { return TUNING.ember.levelMul[this.level] ?? 0; }
   /** Ziel-Steigrate des Gleiters (m/s) an (x, y, z) */
-  gliderLift(x: number, y: number, z: number): number { const f = this.frac(x, y, z); return f > 0 ? f * TUNING.ember.thermal.glider.lift * this.mul : 0; }
+  gliderLift(x: number, y: number, z: number): number {
+    // 4.3: im Steigstoß × pulse.mul; oberhalb boundsMaxY − ceilingDamp auf × 1 gedämpft (nie über den Flugraum)
+    const ceil = TUNING.glider.boundsMaxY - TUNING.ember.pulse.ceilingDamp;
+    const f = this.frac(x, y, z, y < ceil);
+    return f > 0 ? f * TUNING.ember.thermal.glider.lift * this.mul : 0;
+  }
   /** Ziel-Steigrate der Figur in der Luft (m/s) */
   figureLift(x: number, y: number, z: number): number { const f = this.frac(x, y, z); return f > 0 ? f * TUNING.ember.thermal.figure.lift * this.mul : 0; }
   /** Fallbeschleunigungs-Faktor einer Bombe an (x, y, z): × bombGravMul innerhalb des Rands, sonst 1 */
   bombGravMul(x: number, y: number, z: number): number {
     if (this.level === 0) return 1;
+    // 6.2 warme Glocke: horizontal im Radius eines offenen Schlots, oberhalb der Säulen-Unterkante (Faktor gilt einmal)
+    for (const b of this.bells) if (b.on && y >= TUNING.build.buildings.vent.column.bottom && (x - b.x) ** 2 + (z - b.z) ** 2 < b.r * b.r) return TUNING.ember.thermal.bombGravMul;
     for (let i = 0; i < this.count; i++) {
       const c = this.columns[i];
-      if (!c.on || y < c.bottom || y > c.top) continue;
+      if (!c.on || y < c.bottom || y > c.top || c.str < 0.5) continue;
       if ((x - c.x) ** 2 + (z - c.z) ** 2 < c.outer * c.outer) return TUNING.ember.thermal.bombGravMul;
     }
     return 1;

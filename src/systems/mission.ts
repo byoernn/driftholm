@@ -134,6 +134,8 @@ export function lanternFinal(waves: number): WaveDef {
   return finalCache;
 }
 
+export { isVentMission, m6WindMean } from './ember';
+
 /** M7 8: Mission mit Sturmträger (Welle 2 = Sturmträger + Begleitung) */
 export const isCarrierMission = (id: string) => id === 'm5';
 /** Index der Sturmträger-Welle (0-basiert) */
@@ -141,7 +143,7 @@ export const CARRIER_WAVE = 1;
 
 /** M4 8: Wellenliste einer Mission */
 export function missionWaves(id: string): readonly WaveDef[] {
-  return id === 'm2' ? TUNING.missions.m2.list : id === 'm3' ? PASSAGE_WAVES : id === 'm4' ? lanternWaves() : id === 'm5' ? TUNING.missions.m5.list : WAVES;
+  return id === 'm2' ? TUNING.missions.m2.list : id === 'm3' ? PASSAGE_WAVES : id === 'm4' ? lanternWaves() : id === 'm5' ? TUNING.missions.m5.list : id === 'm6' ? TUNING.missions.m6.list : WAVES;
 }
 
 /** M7 7.2: frische Laterne (0 Funken) */
@@ -170,7 +172,7 @@ export function missionCalm(id: string, wavesDone: number): number {
   if (id === 'm3') { const M = TUNING.missions.m3; return Math.max(0, (M.list[0].at ?? 0) - M.warningTime); }
   // M7 8.3: Sturmträger carrierDelay s nach dem Ende der Vorhut (Ruhe + Vorwarnung)
   if (id === 'm5') return wavesDone === 0 ? TUNING.missions.m5.calmFirst * TUNING.mission.difficulty.calmMul : Math.max(0, TUNING.missions.m5.carrierDelay - TUNING.waves.warningTime);
-  const c = id === 'm2' ? TUNING.missions.m2 : id === 'm4' ? TUNING.missions.m4 : TUNING.waves;
+  const c = id === 'm2' ? TUNING.missions.m2 : id === 'm4' ? TUNING.missions.m4 : id === 'm6' ? TUNING.missions.m6 : TUNING.waves;
   return (wavesDone === 0 ? c.calmFirst : c.calmBetween) * TUNING.mission.difficulty.calmMul;
 }
 /** Vorwarnung und Angriffs-Höchstdauer einer Mission (s) */
@@ -199,7 +201,7 @@ export function ambushWave(side: Pick<SideWave, 'dirOffset' | 'reward' | 'hpMul'
 }
 
 export function missionName(id: string): string {
-  return id === 'm2' ? TUNING.missions.m2.name : id === 'm3' ? TUNING.missions.m3.name : id === 'm4' ? TUNING.missions.m4.name : id === 'm5' ? TUNING.missions.m5.name : TUNING.missions.m1.name;
+  return id === 'm2' ? TUNING.missions.m2.name : id === 'm3' ? TUNING.missions.m3.name : id === 'm4' ? TUNING.missions.m4.name : id === 'm5' ? TUNING.missions.m5.name : id === 'm6' ? TUNING.missions.m6.name : TUNING.missions.m1.name;
 }
 
 /** Nächste Mission in der Folge oder null */

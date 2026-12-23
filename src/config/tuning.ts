@@ -560,14 +560,18 @@ export const TUNING = {
         markColors: { defense: '#ff9a4a', shield: '#8fd0ff', maintenance: '#e6c46a' } as Readonly<Record<EnergyCircle, string>>,
       },
       /**
-       * M9 6.2 – Steigschlot (Werte laut Spec). M9 Stufe 1: nur als Relikt (Fund I1/K1, Steigfund) – baubar erst mit Stufe 2
-       * (`buildable` false ⇒ jeder Sockel „ungeeignet“, Hinweis „Bau folgt“). Erzeugung/Klappe/Glocke folgen in Stufe 2.
+       * M9 6.2 – Steigschlot: Erzeugung im Glutriff output E/s bei offener Klappe (zu × closedMul), außerhalb outsideOutput E/s ohne Säule
+       * (Glut × glut.ventOutputMul). Schlotsäule über dem Schlot (Kern/Rand m, Glut × glut.pylonRadiusMul; Unter-/Oberkante relativ zum
+       * Herzstein-Fuß), warme Glocke bell m (Bomben-Fall × ember.thermal.bombGravMul; Glut × pylonRadiusMul). Klappe: E tippen, Umschalten
+       * toggleTime s (Säule baut sich auf bzw. fällt in sich zusammen). Höchstens maxCount je Insel. buildable: Stufe 1 = nur Relikt.
+       * Darstellung: Flap-Winkel offen (Grad), Rauch-/Funkenrate.
        */
       vent: {
-        cost: 40, buildTime: 9, hp: 220, output: 1.6, closedMul: 0.5, outsideOutput: 0.3, column: { core: 8, outer: 16, top: 90 }, bell: 17,
+        cost: 40, buildTime: 9, hp: 220, output: 1.6, closedMul: 0.5, outsideOutput: 0.3, column: { core: 8, outer: 16, bottom: -20, top: 90 }, bell: 17,
         maxCount: 2, toggleTime: 1.5, collider: { radius: 1.2, height: 4.5 },
         onlySockets: null as readonly number[] | null,
-        buildable: false,
+        buildable: true,
+        flapOpenDeg: 68,
       },
     },
   },
@@ -690,6 +694,11 @@ export const TUNING = {
   audio: {
     /** M7 10: Hörweite der Sturmträger-Klänge (m) */
     carrierRange: 260,
+    /**
+     * M9 13.2: Steigschlot läuft (tiefes Fauchen, Pegel × Erzeugungs-Anteil, Hörweite ventRange m, Gain ventGain) und Klappe; Steigstoß
+     * Vorwarnung/Stoß hörbar bis pulseRange m (nächste Säule)
+     */
+    ventRange: 40, ventGain: 0.09, pulseRange: 160,
     /** M3.1: Grundton der Drossel-Klänge je Kreis (Abwehr, Schild, Wartung; Hz) */
     throttleHz: [523, 440, 349] as readonly number[],
     /** Hörweite räumlicher Bau-Sounds (m) */
@@ -1009,7 +1018,7 @@ export const TUNING = {
       { id: 'H', name: 'Sturmauge', kind: 'mission', mission: 'm5', sheet: 'storm', map: { x: 88, y: 24 }, anchor: { seed: 103, radius: 7, plateau: 0.6, depth: 10, edgeGap: 16, yOffset: -6 } },
       // M9 3.2: Glutriff (Blatt 'ember'), Ankerinseln aus Glutfels (glut). Stufe 1: J/L/M/N noch Rastplätze („Mission – folgt“)
       { id: 'I', name: 'Aschhafen', kind: 'rest', sheet: 'ember', glut: true, map: { x: 24, y: 16 }, anchor: { seed: 109, radius: 9, plateau: 0.9, depth: 14, edgeGap: 12, yOffset: -3 } },
-      { id: 'J', name: 'Kesselgrund', kind: 'rest', sheet: 'ember', glut: true, teaser: 'Mission 6 „Schlotfeuer“ – folgt', map: { x: 26, y: 44 }, anchor: { seed: 113, radius: 10, plateau: 1.0, depth: 20, edgeGap: 14, yOffset: -2 } },
+      { id: 'J', name: 'Kesselgrund', kind: 'mission', mission: 'm6', sheet: 'ember', glut: true, map: { x: 26, y: 44 }, anchor: { seed: 113, radius: 10, plateau: 1.0, depth: 20, edgeGap: 14, yOffset: -2 } },
       { id: 'K', name: 'Glimmhang', kind: 'rest', sheet: 'ember', glut: true, map: { x: 46, y: 30 }, anchor: { seed: 127, radius: 8, plateau: 0.7, depth: 12, edgeGap: 12, yOffset: -5 } },
       { id: 'L', name: 'Basaltwald', kind: 'rest', sheet: 'ember', glut: true, teaser: 'Mission 7 „Hohe Kerne“ – folgt', map: { x: 64, y: 14 }, anchor: { seed: 131, radius: 11, plateau: 1.1, depth: 24, edgeGap: 14, yOffset: -1 } },
       { id: 'M', name: 'Siegelriff', kind: 'rest', sheet: 'ember', glut: true, teaser: 'Mission 9 „Kalte Siegel“ – folgt', map: { x: 76, y: 44 }, anchor: { seed: 137, radius: 9, plateau: 0.9, depth: 18, edgeGap: 14, yOffset: -3 } },
@@ -1556,7 +1565,7 @@ export const TUNING = {
    * M4 8 – Missionsfolge. m1 nutzt `waves` (Ruhezeiten, Liste); m2 „Sturmkante“ eigene Liste, Vorwarnung/Timeout wie `waves`.
    */
   missions: {
-    order: ['m1', 'm2', 'm3', 'm4', 'm5'] as readonly MissionId[],
+    order: ['m1', 'm2', 'm3', 'm4', 'm5', 'm6'] as readonly MissionId[],
     m1: { name: 'Erste Wacht', victoryTitle: 'Die Insel hält stand' },
     m2: {
       name: 'Sturmkante',
@@ -1707,6 +1716,31 @@ export const TUNING = {
       list: [
         { groups: [{ t: 0, dir: 0, swarmers: 10, bombers: 2 }, { t: 15, dir: 180, swarmers: 8, bombers: 2 }], rewards: [{ kind: 'energy', amount: 40 }], hpMul: 1.4 },
         { groups: [{ t: 2, dir: 20, swarmers: 6, bombers: 0, dist: 180 }], rewards: [{ kind: 'relic', key: 'lightningRod:glut' }], hpMul: 1.4 },
+      ] as readonly WaveDef[],
+    },
+    /**
+     * M9 6.4 – Mission 6 „Schlotfeuer“ am Kesselgrund (J). Ruhe calmFirst s, Wellen W1–W4 mit calmBetween s Ruhe; die Flaute wird je
+     * Welle tiefer (windByWave = ember.windMean in Ruhe vor und während Welle i). W1–W3 Glutstufe 2 (Riffsäulen stoßen, die Schlotsäule
+     * nicht), W4 Stufe 3 (finalWave, 0-basiert). hintTime: Einmal-Hinweis bei der Ankunft (s Echtzeit) – mit bzw. ohne Schlot-Relikt.
+     */
+    m6: {
+      name: 'Schlotfeuer',
+      victoryTitle: 'Das Feuer hält',
+      calmFirst: 90,
+      calmBetween: 40,
+      windByWave: [0.45, 0.4, 0.35, 0.3] as readonly number[],
+      finalWave: 3,
+      hintTime: 5,
+      hintVent: 'Flaute – baue einen Steigschlot auf einen Sockel',
+      hintNoVent: 'Flaute – spar Energie für die Wellen',
+      list: [
+        { groups: [{ t: 0, dir: 200, swarmers: 8, bombers: 1 }, { t: 12, dir: 240, swarmers: 4, bombers: 0 }], rewards: [{ kind: 'energy', amount: 30 }], hpMul: 1.55 },
+        { groups: [{ t: 0, dir: 30, swarmers: 8, bombers: 2 }, { t: 18, dir: 330, swarmers: 6, bombers: 1 }], rewards: [{ kind: 'relic', key: 'vent:glut' }], hpMul: 1.6 },
+        { groups: [{ t: 0, dir: 120, swarmers: 10, bombers: 2 }, { t: 15, dir: 300, swarmers: 6, bombers: 2 }], rewards: [{ kind: 'energy', amount: 40 }], hpMul: 1.65 },
+        {
+          groups: [{ t: 0, dir: 250, swarmers: 8, bombers: 3 }, { t: 15, dir: 70, swarmers: 8, bombers: 3 }, { t: 30, dir: 160, swarmers: 4, bombers: 0 }],
+          rewards: [{ kind: 'relic', key: 'pylon:glut' }], hpMul: 1.7,
+        },
       ] as readonly WaveDef[],
     },
   },
@@ -2079,7 +2113,7 @@ export const TUNING = {
      */
     vibrate: { touchGap: 0.25, padGap: 0.1, strongMul: 1.6, logSize: 32,
       patterns: { bomberKill: [30], heartHit: [50], buildingLost: [25, 40, 25], gliderBump: [20], built: [12], strikeNear: [20] } as Readonly<Record<string, readonly number[]>> },
-    rumble: { bomberKill: [0.2, 0.6, 120], heartHit: [0.3, 0.8, 180], buildingLost: [0.2, 0.5, 150], gliderBump: [0.4, 0.2, 80], built: [0.15, 0, 60], shot: [0.08, 0, 30], strikeNear: [0.3, 0.1, 90] } as Readonly<Record<string, readonly number[]>>,
+    rumble: { bomberKill: [0.2, 0.6, 120], heartHit: [0.3, 0.8, 180], buildingLost: [0.2, 0.5, 150], gliderBump: [0.4, 0.2, 80], built: [0.15, 0, 60], shot: [0.08, 0, 30], strikeNear: [0.3, 0.1, 90], /** M9 13.2: Steigstoß im Gleiter (nur Gamepad, weich) */ pulse: [0.15, 0.05, 300] } as Readonly<Record<string, readonly number[]>>,
     /** M7 10: Vibration bei Einschlägen näher als strikeNearRange m */
     strikeNearRange: 20,
     /**
@@ -2177,7 +2211,7 @@ export type AutoLevel = 'normal' | 'strong' | 'off';
 export interface WaveGroupDef { t: number; dir: number; swarmers: number; bombers: number; dist?: number }
 /** M4: Kniff-IDs (Spezifikation M4 2.2) */
 export type KniffId = 'beltSlot' | 'stack' | 'reserve' | 'regen' | 'windmill' | 'generator' | 'sail';
-export type MissionId = 'm1' | 'm2' | 'm3' | 'm4' | 'm5';
+export type MissionId = 'm1' | 'm2' | 'm3' | 'm4' | 'm5' | 'm6';
 /** M7 8.2: Trefferteile des Sturmträgers (Stufe 4); Stufe 3 bereitet den Kettenblitz-Bonus vor */
 export type CarrierPart = 'podL' | 'podR' | 'hatch' | 'core';
 /** M5: Wegpunkte, Teilstücke, Fahrtstufen, Ereignisarten */

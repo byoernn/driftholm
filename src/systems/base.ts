@@ -7,8 +7,8 @@ import { Progress, kniffCost, kniffTime, recordFindIn } from './progress';
 import { Vault } from './vault';
 import { Voyage, legDef, voyageRegion } from './voyage';
 import { Storm, stormWind, type StormContext } from './storm';
-import { Ember, emberWind, type EmberContext } from './ember';
-import { allowedOnSocket, atMaxCount, buildingStats, relicKey, rodMaxCharges, typeCount, type BuildingType, type RelicKey, type Variant } from './types';
+import { Ember, emberWind, isVentMission, m6WindMean, newVentSlots, VENT_SLOTS, type EmberContext } from './ember';
+import { allowedOnSocket, atMaxCount, buildingStats, relicKey, rodMaxCharges, typeCount, ventFullOutput, type BuildingType, type RelicKey, type Variant } from './types';
 
 /**
  * Aufbau-Simulation (M2): Sockel, Bauzustände, Energie, Gürtel, abgelegte Relikte, Reparatur, Relikt-Rückkehr.
@@ -53,6 +53,9 @@ export interface SocketSim {
   spin: number;
   /** M7 5.3: Blitzfänger – gespeicherte Ladungen (0 … rodMaxCharges) */
   charges: number;
+  /** M9 6.3: Steigschlot – Klappe offen (Spieler) und Stellung 0 (zu) … 1 (offen), läuft in toggleTime s nach */
+  open: boolean;
+  flap: number;
 }
 
 /** Missionsphasen (M3 4.1). */
@@ -163,6 +166,8 @@ export function freshMission(): MissionData {
 export type SimEvent =
   | { kind: 'buildStart'; socket: number; type: BuildingType; variant: Variant }
   | { kind: 'buildDone'; socket: number; type: BuildingType; variant: Variant }
+  /** M9 6.3: Klappe des Steigschlots umgeschaltet */
+  | { kind: 'ventFlap'; socket: number; open: boolean }
   | { kind: 'demolishStart'; socket: number; type: BuildingType; variant: Variant }
   | { kind: 'demolishDone'; socket: number; type: BuildingType; variant: Variant; refund: number; relicBack: boolean }
   | { kind: 'cancel'; socket: number; type: BuildingType; variant: Variant; refund: number }
@@ -280,7 +285,7 @@ export class BaseSim {
   /** M9 4: Glut (Glutstufe, Riffsäulen, Flaute) */
   readonly ember = new Ember();
   /** M9 5.1: Steigfund-Säule (vom Spiel/Harness je Schritt gesetzt) */
-  readonly emberCtx: EmberContext = { fighting: false, final: false, extra: { on: false, x: 0, z: 0 } };
+  readonly emberCtx: EmberContext = { fighting: false, final: false, extra: { on: false, x: 0, z: 0 }, vents: newVentSlots(), seed: 0, wave: 0 };
   /** Debug setStorm: wiederverwendeter Kontext (keine Allokation je Schritt) */
   private readonly stormCtx: StormContext = { region: 'cloud', fighting: false, legLevel: 0, gustMul: 1, place: '', wave: 0, seed: 0, cell: false, damageMul: 1, firstGround: 0, strikeOk: false };
   /** M4 8.3: gewonnene Missionen und Missions-Startstand (vollständiger Stand ohne missionStart/checkpoint) */
@@ -386,7 +391,7 @@ export class BaseSim {
     this.sockets = TUNING.build.sockets.map((s) => ({
       id: s.id, x: s.x, z: s.z, state: 'empty' as SocketState, type: null, variant: null,
       progress: 0, drawn: 0, hp: 0, repairing: false, on: false, powered: false, free: false, waiting: false, stalled: false, auto: true, siteDamage: 0,
-      repairAuto: false, held: false, supply: 1, spin: 1, charges: 0,
+      repairAuto: false, held: false, supply: 1, spin: 1, charges: 0, open: false, flap: 0,
     }));
     for (const s of TUNING.build.sockets) {
       if (s.prebuilt) this.finishBuild(this.sockets[s.id], s.prebuilt as BuildingType, 'crystal', false, false);
@@ -669,7 +674,7 @@ export class BaseSim {
   get wind(): number {
     if (this.windOverride !== null) return this.windOverride;
     // M9 4.5: Flaute im Glutriff
-    if (this.ember.region === 'ember') return emberWind(this.time);
+    if (this.ember.region === 'ember') return emberWind(this.time, this.emberCtx.windMean);
     return this.storm.region === 'storm' ? stormWind(this.time) : windAt(this.time);
   }
 
@@ -968,12 +973,39 @@ export class BaseSim {
     this.storm.step(h, c);
   }
 
+  /**
+   * M9 6.2: Erzeugung eines fertigen Steigschlots (E/s): im Glutriff output × (closedMul … 1 nach Klappen-Stellung), außerhalb
+   * outsideOutput (Glut × ventOutputMul, keine Säule).
+   */
+  ventOutput(s: SocketSim): number {
+    const V = TUNING.build.buildings.vent, glut = s.variant === 'glut' ? TUNING.build.glut.ventOutputMul : 1;
+    if (this.ember.region !== 'ember') return V.outsideOutput * glut;
+    return ventFullOutput(s.variant!) * (V.closedMul + (1 - V.closedMul) * s.flap);
+  }
+
   /** M9 4.1: Glut-Schritt – Region aus der Reise, Kampf = Vorwarnung/Angriff (Mission oder Hinterhalt) */
   stepEmber(h: number) {
     const c = this.emberCtx, m = this.mission;
     c.fighting = m.phase === 'warning' || m.phase === 'attack';
-    c.final = false;
+    // M9 6.4: Schlotfeuer – Flaute je Welle, Schlusswelle Glutstufe 3 (nicht im Hinterhalt)
+    const m6 = isVentMission(m.id) && !m.side && m.phase !== 'won';
+    c.final = m6 && c.fighting && m.wavesDone >= TUNING.missions.m6.finalWave;
+    c.windMean = m6 ? m6WindMean(m.wavesDone) : undefined;
+    c.seed = this.voyage.seed;
+    c.wave = m.side ? TUNING.travel.ambush.wave : m.wavesDone;
+    // M9 6.2/6.3: Schlote der Heimatinsel – Klappe läuft nach, Säule und Glocke nur im Glutriff (Stufe ≥ 1)
+    const V = TUNING.build.buildings.vent, G = TUNING.build.glut;
+    let k = 0;
+    for (const s of this.sockets) {
+      if (s.state !== 'ready' || s.type !== 'vent') continue;
+      s.flap = s.open ? Math.min(1, s.flap + h / V.toggleTime) : Math.max(0, s.flap - h / V.toggleTime);
+      if (k >= VENT_SLOTS) continue;
+      const vs = c.vents![k++], mul = s.variant === 'glut' ? G.pylonRadiusMul : 1;
+      vs.on = true; vs.x = s.x; vs.z = s.z; vs.core = V.column.core * mul; vs.outer = V.column.outer * mul; vs.bell = V.bell * mul; vs.str = s.flap;
+    }
+    for (; k < VENT_SLOTS; k++) c.vents![k].on = false;
     this.ember.step(h, this.voyage, c);
+    this.ember.stepPulse(h, c);
   }
 
   // ---------- M7 5: Blitzfänger ----------
@@ -1008,6 +1040,7 @@ export class BaseSim {
       if (s.state !== 'ready') continue;
       if (s.type === 'windmill') inc += buildingStats('windmill', s.variant!).output * w * this.progress.windmillMul * this.storm.millMul;
       else if (s.type === 'generator') inc += buildingStats('generator', s.variant!).output + this.progress.generatorIncome;
+      else if (s.type === 'vent') inc += this.ventOutput(s);
     }
     return inc;
   }
@@ -1621,6 +1654,20 @@ export class BaseSim {
     return buildingStats(type, variant).cost * TUNING.build.demolishRefund;
   }
 
+  /** M9 6.3: Klappe des Steigschlots umschalten (E tippen) – die Stellung läuft in toggleTime s nach. false = kein fertiger Schlot. */
+  toggleVent(id: number, open?: boolean): boolean {
+    const s = this.sockets[id];
+    if (!s || s.state !== 'ready' || s.type !== 'vent') return false;
+    const want = open ?? !s.open;
+    if (want === s.open) return true;
+    s.open = want;
+    this.ventToggles++;
+    this.events.push({ kind: 'ventFlap', socket: id, open: want });
+    return true;
+  }
+  /** Zähler: Klappen-Umschaltungen (Harness `vent.toggles`) */
+  ventToggles = 0;
+
   togglePylon(id: number): boolean {
     const s = this.sockets[id];
     if (!s || s.state !== 'ready' || s.type !== 'pylon') return false;
@@ -1798,6 +1845,8 @@ export class BaseSim {
     s.hp = Math.max(1, st.hp - s.siteDamage); s.siteDamage = 0;
     s.on = type === 'pylon'; s.powered = type === 'pylon'; s.repairAuto = false; s.held = false;
     s.supply = 1; s.spin = this.calmRules && !this.inCombat ? 0 : 1; s.charges = 0;
+    // M9 6.3: neuer Steigschlot steht offen; die Säule baut sich in toggleTime s auf
+    s.open = type === 'vent'; s.flap = 0;
     if (emit) this.events.push({ kind: 'buildDone', socket: s.id, type, variant });
   }
 
@@ -1832,7 +1881,7 @@ export class BaseSim {
   private clear(s: SocketSim) {
     s.state = 'empty'; s.type = null; s.variant = null; s.progress = 0; s.drawn = 0; s.hp = 0;
     s.repairing = false; s.on = false; s.powered = false; s.free = false; s.waiting = false; s.stalled = false; s.auto = true; s.siteDamage = 0;
-    s.repairAuto = false; s.held = false; s.supply = 1; s.spin = 1; s.charges = 0;
+    s.repairAuto = false; s.held = false; s.supply = 1; s.spin = 1; s.charges = 0; s.open = false; s.flap = 0;
   }
 
   /** Abriss im Gange sofort abschließen (beim Laden). */

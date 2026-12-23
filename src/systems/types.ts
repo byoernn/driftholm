@@ -45,6 +45,11 @@ export interface BuildingStats {
 }
 
 /** Werte eines Gebäudes inkl. Glut-Multiplikatoren. */
+/** M9 6.2: volle Erzeugung eines Steigschlots im Glutriff (E/s) – ohne Allokation (je Schritt/Bild) */
+export function ventFullOutput(variant: Variant): number {
+  return TUNING.build.buildings.vent.output * (variant === 'glut' ? TUNING.build.glut.ventOutputMul : 1);
+}
+
 export function buildingStats(type: BuildingType, variant: Variant): BuildingStats {
   const B = TUNING.build.buildings, G = TUNING.build.glut;
   const glut = variant === 'glut';

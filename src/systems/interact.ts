@@ -7,7 +7,8 @@ import type { SocketSim } from './base';
  * öffnen das Gebäudemenü beim Drücken; ein leerer Sockel öffnet die Bauansicht mit diesem Sockel.
  */
 export function usesHold(s: SocketSim): boolean {
-  return s.state === 'ready' && (s.type === 'turret' || s.type === 'pylon');
+  // M9 6.3: Steigschlot – Tippen schaltet die Klappe, Halten öffnet das Gebäudemenü (wie Pylon)
+  return s.state === 'ready' && (s.type === 'turret' || s.type === 'pylon' || s.type === 'vent');
 }
 
 export type InteractKind = 'buildView' | 'hold' | 'menu' | 'demolishing';

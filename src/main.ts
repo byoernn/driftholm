@@ -25,7 +25,7 @@ import { createLaunchPad } from './world/launchPad';
 import { GliderView } from './world/gliderView';
 import { GliderSim, forwardOf, type CastHit, type GliderInput } from './systems/glider';
 import { CombatSim, type CombatEvent } from './systems/combat';
-import { CARRIER_WAVE, finalEnergyForecast, gateGrowth, gateNextGrowth, gateSize, isCarrierMission, isLanternMission, isMissionId, isPassageMission, Mission, missionCalm, missionName, missionWaves, nextMission, type MissionEvent } from './systems/mission';
+import { CARRIER_WAVE, finalEnergyForecast, gateGrowth, gateNextGrowth, gateSize, isCarrierMission, isLanternMission, isMissionId, isPassageMission, isVentMission, Mission, missionCalm, missionName, missionWaves, nextMission, type MissionEvent } from './systems/mission';
 import type { CarrierEvent } from './systems/carrier';
 import { kniffLevels } from './systems/progress';
 import { isKniffId, KNIFF_IDS, kniffCost, kniffName, kniffTime } from './systems/progress';
@@ -67,7 +67,7 @@ import { diagStored, loadDiag, type DiagBootInfo, type DiagRuntime } from './dia
 import { applyCheckpointHeartFloor, applySave, freshVoyageSeed, loadFrom, saveTo, snapshot } from './systems/save';
 import { DRIVE_STAGES, EVENT_KINDS, departBlock, legBetween, legOpen, legSheet, legUnlocked, missionSheet, nodeDef, nodeName, nodeSheet, NODE_IDS, sheetUnlocked, voyagePlan as computePlan, voyageRegion } from './systems/voyage';
 import {
-  allowedOnSocket, BUILDING_NAMES, buildingStats, fmt, isBuildingType, isVariant, parseRelicKey, relicKey,
+  allowedOnSocket, BUILDING_NAMES, buildingStats, ventFullOutput, fmt, isBuildingType, isVariant, parseRelicKey, relicKey,
   VARIANT_NAMES, rodMaxCharges, rodRadius, type BuildingType, type Variant,
 } from './systems/types';
 
@@ -1268,7 +1268,7 @@ async function boot() {
       case 'more': benchPage++; menu.hovered = 0; refreshBenchRows(true); sfx.paper(); break;
       case 'map': closeMenu(); openMap(); break;
       case 'enter': closeMenu(); enterTurret(id); break;
-      case 'toggle': sim.togglePylon(id); sfx.woodClick(); break;
+      case 'toggle': if (sim.sockets[id]?.type === 'vent') sim.toggleVent(id); else { sim.togglePylon(id); sfx.woodClick(); } break;
       case 'repair': if (id === HEART_MENU) sim.repairHeart(); else sim.repair(id); sfx.woodClick(); break;
       case 'auto': sim.setTurretAuto(id, !sim.sockets[id].auto); sfx.woodClick(); saveDirty = true; break;
       case 'demolish': case 'cancel': sim.demolish(id); closeMenu(); break;
@@ -1387,6 +1387,12 @@ async function boot() {
         const p = player.position;
         const out = pushOut(p.x, p.z, s.x, s.z, col.radius + P.radius, TUNING.build.pushOutMargin);
         if (out && mode === 'foot') player.setPosition({ x: out.x, y: Math.max(p.y, island.heightAt(out.x, out.z) + footOffset + 0.05), z: out.z });
+        saveDirty = true;
+        break;
+      }
+      case 'ventFlap': {
+        // M9 6.3/13.2: Messing-Klack + Kettenrasseln; gespeichert mit dem nächsten Autosave (15.2)
+        const b = socketPos(e.socket); const s = spatial(b.x, b.y, b.z); sfx.ventFlap(e.open, s.dist, s.pan);
         saveDirty = true;
         break;
       }
@@ -1828,7 +1834,7 @@ async function boot() {
       // M9 2.2: Glutriff frei – Zusatzzeile unter der glimmenden letzten Märchenzeile
       ...(sim.campaign.chapter2.unlocked ? [C9.chapter2.epilogNew] : []),
       ...(rt ? [`Belohnung: <b>${rt}</b>`] : []),
-      `Spielzeit <b>${mss(Math.round(sim.time))}</b> · Missionen <b>${sim.missionsWon.length}/${TUNING.missions.order.length}</b> · Relikte <b>${Math.min(total, sim.collected.size)}/${total}</b>`,
+      `Spielzeit <b>${mss(Math.round(sim.time))}</b> · Missionen <b>${sim.missionsWon.filter((m) => (TUNING.missions.order as readonly string[]).indexOf(m) <= TUNING.missions.order.indexOf('m5')).length}/${TUNING.missions.order.indexOf('m5') + 1}</b> · Relikte <b>${Math.min(total, sim.collected.size)}/${total}</b>`,
       `Kniff-Stufen <b>${kn}/${knMax}</b> · Abschüsse <b>${sim.campaign.stats.kills}</b>${ct > 0 ? ` · Sturmträger <b>${mss(ct)}</b>` : ''}`,
     ];
   };
@@ -2886,6 +2892,12 @@ async function boot() {
         if (d.kind === 'mission' && d.mission && sim.mission.phase === 'won' && nextMission(mission.id) === d.mission) {
           startMission(d.mission as MissionId);
           hud.toast(`${d.name} erreicht – Räuber in ${mss(sim.mission.timer)}`);
+          // M9 6.4: Schlotfeuer – Einmal-Hinweis zur Flaute (mit Schlot-Relikt im Gürtel/in der Truhe: Bauhinweis)
+          if (isVentMission(d.mission)) {
+            const has = (['vent:crystal', 'vent:glut'] as const).some((k) => sim.belt.count(k) > 0 || sim.vault.count(k) > 0);
+            const M6 = TUNING.missions.m6;
+            queueToast(has ? M6.hintVent : M6.hintNoVent, M6.hintTime, true);
+          }
         } else hud.toast(`${d.name} erreicht`);
       }
     }
@@ -3328,6 +3340,7 @@ async function boot() {
           const s = sim.sockets[sock];
           if (s.state === 'ready' && s.type === 'turret') { enterTurret(sock); contextChanged = true; }
           else if (s.state === 'ready' && s.type === 'pylon') { sim.togglePylon(sock); sfx.woodClick(); }
+          else if (s.state === 'ready' && s.type === 'vent') sim.toggleVent(sock);
         } else if (r === 'openMenu') { openMenu(sock, true); contextChanged = true; }
         if (hold.active && (nearSocketNow !== hold.socket || mode !== 'foot')) hold.cancel();
       }
@@ -3719,12 +3732,14 @@ async function boot() {
   /** Wind, Generator-Summen, Windrad-Knarzen, Feilen bei Reparatur. */
   const playAmbient = (simDt: number) => {
     sfx.setWind(sim.wind);
-    let hum = 0, nearestMill = Infinity, millPos: THREE.Vector3 | null = null;
+    let hum = 0, ventHum = 0, nearestMill = Infinity, millPos: THREE.Vector3 | null = null;
     for (const s of sim.sockets) {
       if (s.state !== 'ready') continue;
       const b = baseView.socketBottom(s.id);
       const d = Math.hypot(b.x - player.position.x, b.z - player.position.z);
       if (s.type === 'generator') hum = Math.max(hum, 1 - d / TUNING.audio.humRange);
+      // M9 13.2: Steigschlot faucht nach Erzeugung (offen im Glutriff voll, zu halb, außerhalb leise)
+      if (s.type === 'vent') ventHum = Math.max(ventHum, (1 - d / TUNING.audio.ventRange) * sim.ventOutput(s) / ventFullOutput(s.variant!));
       if (s.type === 'windmill' && d < nearestMill) { nearestMill = d; millPos = b; }
       if (s.repairing && !s.held) {
         const t = (repairTimers.get(s.id) ?? 0) - simDt;
@@ -3736,6 +3751,7 @@ async function boot() {
       }
     }
     sfx.setHum(Math.max(0, hum));
+    sfx.setVent(Math.max(0, ventHum));
     creakTimer += simDt * Math.max(TUNING.audio.creakMinSpeed, TUNING.build.buildings.windmill.rotorSpeed * sim.wind);
     if (creakTimer >= TUNING.audio.creakInterval) {
       creakTimer = 0;
@@ -3777,8 +3793,20 @@ async function boot() {
   const emberView = new EmberView(input.usingTouch || touchDevice);
   scene.add(emberView.group);
   const hiLeg = legBetween('H', 'I');
+  /** M9 4.3: Stoß-Phase je Säule im letzten Bild (Klang beim Wechsel) */
+  const pulsePrev = new Uint8Array(64);
   const emberVisuals = (_simDt: number, _realDt: number) => {
     const em = sim.ember;
+    // Steigstoß: Vorwarnung (Fauchen) und Stoß (Wummern) hörbar an der Säule; im Gleiter weiche Vibration (Gamepad)
+    for (let i = 0; i < em.count && i < pulsePrev.length; i++) {
+      const c = em.columns[i], st = c.on ? (c.pulse === 'warn' ? 1 : c.pulse === 'blow' ? 2 : 0) : 0;
+      if (st !== pulsePrev[i] && st > 0) {
+        const sp = spatial(c.x, heartBase + Math.min(c.top, Math.max(c.bottom, camera.position.y - heartBase)), c.z);
+        sfx.emberPulse(st === 2, sp.dist, sp.pan);
+        if (st === 2 && mode === 'glider' && glider.airborne && em.frac(glider.x, glider.y - heartBase, glider.z) > 0) haptic('pulse');
+      }
+      pulsePrev[i] = st;
+    }
     emberView.update(em, camera.position.x, camera.position.z, heartBase, realClock, true);
     sky.setCloudsThin(em.level > 0);
     // Fernsäule an H in Kursrichtung H → I (nach der Freischaltung, bis I besucht ist)
@@ -4017,11 +4045,11 @@ async function boot() {
     else if (ns && !player.dead && !view.open && !menu.open) {
       if (ns.state === 'empty') touchLabel = 'Bauen';
       else if (ns.state === 'building') touchLabel = '⚙ Baustelle';
-      else if (ns.state === 'ready') touchLabel = ns.type === 'turret' ? 'Turm besetzen' : ns.type === 'pylon' ? 'Schild an/aus' : '⚙ Gebäude';
+      else if (ns.state === 'ready') touchLabel = ns.type === 'turret' ? 'Turm besetzen' : ns.type === 'pylon' ? 'Schild an/aus' : ns.type === 'vent' ? 'Klappe' : '⚙ Gebäude';
     } else if (nearHeartNow && mode === 'foot' && !view.open && !menu.open) touchLabel = '⚙ Herzstein';
     else if (nearTraderNow && !view.open && !menu.open) touchLabel = 'Handeln';
     if (panel !== 'none' || defeatTimer >= 0) touchLabel = '';
-    const gear = !!ns && mode === 'foot' && !view.open && !menu.open && ns.state === 'ready' && (ns.type === 'turret' || ns.type === 'pylon');
+    const gear = !!ns && mode === 'foot' && !view.open && !menu.open && ns.state === 'ready' && (ns.type === 'turret' || ns.type === 'pylon' || ns.type === 'vent');
     // Kontextobjekte werden wiederverwendet (keine Speicheranlage je Bild, Review R7)
     const tc = touchCtx;
     tc.mode = view.open ? 'view' : menu.open || panel !== 'none' || skyMap.isOpen ? 'menu' : mode; tc.paused = paused; tc.interactLabel = touchLabel; tc.gear = gear;
@@ -4041,6 +4069,8 @@ async function boot() {
       else if (ns && ns.state === 'demolishing') h = 'Wird abgerissen';
       else if (ns && ns.type === 'turret') h = `${E} Turm besetzen · <span class="holdkey">${E}<i></i></span> halten: Gebäude`;
       else if (ns && ns.type === 'pylon') h = `${E} Schild an/aus · <span class="holdkey">${E}<i></i></span> halten: Gebäude`;
+      // M9 14.1: am Schlot „E Klappe · E halten Menü“
+      else if (ns && ns.type === 'vent') h = `${E} Klappe · <span class="holdkey">${E}<i></i></span> halten: Menü`;
       else if (ns) h = `${E} Gebäude`;
       else if (nearHeartNow) h = `${E} Herzstein`;
       else if (nearTraderNow) h = `${E} Handeln`;
@@ -4394,10 +4424,11 @@ async function boot() {
           const em = sim.ember, gl = glider.airborne ? em.frac(glider.x, glider.y - heartBase, glider.z) : 0;
           return {
             level: em.level, region: em.region, forced: em.forced, wind: sim.wind, mul: em.mul,
-            columns: em.columns.slice(0, em.count).map((c) => ({ id: c.id, kind: c.kind, x: c.x, z: c.z, core: c.core, outer: c.outer, bottom: c.bottom + heartBase, top: c.top + heartBase, on: c.on, pulse: c.pulse })),
+            columns: em.columns.slice(0, em.count).map((c) => ({ id: c.id, kind: c.kind, x: c.x, z: c.z, core: c.core, outer: c.outer, bottom: c.bottom + heartBase, top: c.top + heartBase, on: c.on, pulse: c.pulse, next: c.next, pt: c.pt, mul: c.pmul, str: c.str })),
+            pulses: em.pulses, bombKicks: combat.bombKicks,
             glider: { lift: glider.liftV, target: glider.liftTarget, inColumn: gl > 0, frac: gl },
             figure: { lift: player.state.lift, frac: player.liftFrac },
-            bell: { active: false, radius: 0 },
+            bell: { active: em.bells.some((b) => b.on), radius: em.bells.reduce((m, b) => (b.on ? Math.max(m, b.r) : m), 0), bells: em.bells.filter((b) => b.on).map((b) => ({ ...b })) },
             view: { ...emberView.shown, beam: emberView.beam.visible, bundle: emberView.bundle.visible, clouds: sky.cloudCount, chalk: combatView.chalkShown },
             updraft: updraft.active ? { keys: updraft.part!.keys, x: updraft.pos.x, y: updraft.pos.y + heartBase, z: updraft.pos.z, col: { ...updraft.col }, open: updraft.open, hooked: updraft.hooked.length > 0, gone: updraft.gone.length > 0, taken: updraft.taken.length > 0 } : null,
             chapter: { open: chapterT >= 0, left: chapterT, shown: hud.chapterOpen },
@@ -4448,6 +4479,8 @@ async function boot() {
         score: targets.score, shots: combat.shotCount, shotsFired,
         nearTurret: near >= 0 && isReadyTurret(near) ? near : -1,
         nearSocket: near,
+        // M9 18: Steigschlote (Klappe, Stellung, Erzeugung jetzt)
+        vents: sim.sockets.filter((q) => q.state === 'ready' && q.type === 'vent').map((q) => ({ socket: q.id, variant: q.variant, open: q.open, flap: q.flap, output: sim.ventOutput(q), x: q.x, z: q.z })),
         energy: {
           stored: e.stored, capacity: e.capacity, income: e.income, drain: e.drain, net: e.net, netSmoothed: e.netSmoothed, wind: e.wind, starved: e.starved,
           // M3.1 10
@@ -4989,6 +5022,10 @@ async function boot() {
       sim.ember.forced = level as 0 | 1 | 2 | 3;
       return true;
     },
+    /** M9 18: Steigschlot-Klappe setzen (true = offen); false = kein fertiger Schlot */
+    setVent: (socket: number, open: boolean) => sim.toggleVent(socket, open),
+    /** M9 18: Steigstoß jetzt (Vorwarnung läuft) an Säule id bzw. der ersten ruhenden; Rückgabe = Säulen-ID ('' = keine) */
+    forcePulse: (id?: string) => sim.ember.forcePulse(id),
     /** M9 18: Steigfund jetzt (laufende Fahrt) */
     spawnUpdraft: () => {
       if (!voyage.forceEvent('updraft')) return false;
@@ -5088,7 +5125,7 @@ async function boot() {
       for (const m of order.slice(0, k + 1)) if (!sim.missionsWon.includes(m)) sim.missionsWon.push(m);
       const leg = TUNING.travel.legs.find((q) => q.mission === id);
       const node = (leg ? leg.b : TUNING.travel.nodes.find((n) => n.mission === id)!.id) as NodeId;
-      const path: NodeId[] = id === 'm1' ? ['A'] : id === 'm2' ? ['A', 'B', 'D'] : ['A', 'B', 'D', 'E'];
+      const path: NodeId[] = id === 'm1' ? ['A'] : id === 'm2' ? ['A', 'B', 'D'] : id === 'm6' ? ['A', 'B', 'D', 'E', 'G', 'H', 'I', 'J'] : ['A', 'B', 'D', 'E'];
       // M9 2.1: Sieg in Mission 5 schaltet Kapitel 2 frei
       if (sim.missionsWon.includes('m5') && !sim.campaign.chapter2.unlocked) { sim.campaign.chapter2.unlocked = true; sim.campaign.chapter2.pulseSeen = false; }
       for (const n of path) if (!voyage.visited.includes(n)) voyage.visited.push(n);

@@ -43,8 +43,8 @@ export function rateText(type: BuildingType, variant: Variant, wind?: number): s
       return `${H.energyPerBurst} E je Salve · ${H.rangeMin}–${H.rangeMax} m · ${Math.round(st.hp)} HP`;
     }
     case 'lightningRod': return `Fängt Blitze ${fmt(rodRadius(variant), 0)} m · ${rodMaxCharges(variant)} Ladung${rodMaxCharges(variant) > 1 ? 'en' : ''} · ${Math.round(st.hp)} HP`;
-    // M9 Stufe 1: nur Relikt – Bau folgt mit Stufe 2
-    case 'vent': return `+${fmt(st.output)} E/s im Glutriff · Aufwind · Bau folgt`;
+    // M9 6.2: Erzeuger im Glutriff (offen), außerhalb Restwärme; Säule und warme Glocke
+    case 'vent': return `+${fmt(st.output)} E/s im Glutriff · außerhalb +${fmt(TUNING.build.buildings.vent.outsideOutput * (variant === 'glut' ? TUNING.build.glut.ventOutputMul : 1))} · Aufwind`;
   }
 }
 
@@ -62,6 +62,7 @@ export function menuRows(s: SocketSim, sim: Pick<BaseSim, 'demolishRefund' | 're
     // M4 5: Hagelturm nur Automatik (nicht bemannbar)
     if (s.type === 'hailTower') row('auto', s.auto ? 'Automatik an' : 'Automatik aus', s.auto ? `${TUNING.combat.hail.energyPerBurst} E/Salve · ausschalten` : 'einschalten');
     if (s.type === 'pylon') row('toggle', s.on ? 'Schild aus' : 'Schild an');
+    if (s.type === 'vent') row('toggle', s.open ? 'Klappe zu' : 'Klappe auf', s.open ? 'halbe Erzeugung, keine Säule' : 'Säule und warme Glocke');
     const full = s.hp >= st.hp - 1e-6;
     // M3.1 3.1: wartender automatischer Auftrag (im Kampf) – „Reparieren“ startet ihn jetzt (ausdrücklich)
     if (s.repairing && s.held) row('repair', 'Reparieren', `jetzt statt nach der Welle · ≈ ${Math.round(sim.repairCost(s.id))} E`);

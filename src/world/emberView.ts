@@ -81,6 +81,9 @@ export class EmberView {
   private dim = new THREE.Color();
   private visIdx = new Int16Array(MAX_COLS);
   private visN = 0;
+  /** M9 4.3: je Säule aufgelaufene Flocken-Zeit (Steigstoß: schnellerer Wirbel ohne Sprung), letzte Echtzeit */
+  private colT = new Float32Array(64);
+  private lastT = -1;
   /** Debug: sichtbare Säulen und Flocken */
   shown = { columns: 0, flakes: 0 };
 
@@ -167,13 +170,20 @@ export class EmberView {
       return;
     }
     this.ground.position.set(camX, y0 - V().groundDepth, camZ);
+    const dt = this.lastT < 0 ? 0 : Math.min(0.1, Math.max(0, t - this.lastT));
+    this.lastT = t;
+    const P = TUNING.ember.pulse;
     // sichtbare Säulen (höchstens MAX_COLS, nächste zur Kamera zuerst wäre teurer – die Belegung ist klein)
     let n = 0;
     for (let i = 0; i < ember.count && n < MAX_COLS; i++) {
       const c = ember.columns[i];
       if (!c.on) continue;
       this.visIdx[n] = i;
-      const r = (c.core + c.outer) * 0.5;
+      // M9 4.3: Vorwarnung – Säule wird heller und flackert; Stoß – heller und etwas breiter; Schlotsäule wächst mit der Klappe (str)
+      const warn = c.pulse === 'warn' ? Math.min(1, c.pt / P.warn) : 0, blow = c.pulse === 'blow' ? (c.pmul - 1) / (P.mul - 1) : 0;
+      const boost = (1 + 0.9 * warn * (0.75 + 0.25 * Math.sin(t * 18 + i)) + 0.7 * blow) * c.str;
+      const r = (c.core + c.outer) * 0.5 * (0.6 + 0.4 * c.str) * (1 + 0.08 * blow);
+      if (i < this.colT.length) this.colT[i] += dt * (1 + 1.5 * warn + 2.5 * blow);
       this.v.set(c.x, y0 + c.bottom, c.z);
       this.q.identity();
       this.s.set(r, c.top - c.bottom, r);
@@ -181,7 +191,8 @@ export class EmberView {
       this.cols.setMatrixAt(n, this.m);
       // nahe Säulen (Kamera im oder am Mantel) blassen aus – additiv heißt: dunklere Farbe = durchsichtiger
       const d = Math.hypot(camX - c.x, camZ - c.z), k = Math.min(1, Math.max(0.18, (d - r * 0.5) / (r * 2.5)));
-      this.cols.setColorAt(n, this.dim.setRGB(k, k, k));
+      const kb = Math.min(1.6, k * boost);
+      this.cols.setColorAt(n, this.dim.setRGB(kb, kb, kb));
       n++;
     }
     this.visN = n;
@@ -193,11 +204,12 @@ export class EmberView {
     if (flakesOn) {
       const per = this.flakePer, rise = TUNING.ember.ash.rise * 4;
       for (let k = 0; k < this.visN && f + per <= this.flakeN; k++) {
-        const c = ember.columns[this.visIdx[k]];
-        const cr = c.core * 1.1;
+        const ci = this.visIdx[k], c = ember.columns[ci];
+        const cr = c.core * 1.1 * (0.6 + 0.4 * c.str);
+        const ct = ci < this.colT.length ? this.colT[ci] : t;
         for (let j = 0; j < per; j++, f++) {
-          const ph = (this.fp[f] + t * rise / 90) % 1;
-          const a = this.fa[f] + t * 0.6 * (1 - ph);
+          const ph = (this.fp[f] + ct * rise / 90) % 1;
+          const a = this.fa[f] + ct * 0.6 * (1 - ph);
           const rr = this.fr[f] * cr;
           this.v.set(c.x + Math.cos(a) * rr, y0 - 30 + ph * 90, c.z + Math.sin(a) * rr);
           this.e.set(t * 2 + f, t * 1.3 + f * 0.7, 0);

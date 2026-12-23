@@ -449,6 +449,24 @@ export const R: Record<string, Recipe> = {
     saw(k, 0.85, 175, 147, 650, 5, 0.34, 0.1, 1.0);
     saw(k, 0.85, 175, 147, 1050, 7, 0.17, 0.1, 1.0);
   }, 0.3),
+  // ---------- M9 Stufe 2: Steigschlot, Steigstoß (live, kein Back-Budget) ----------
+  /** Klappe des Steigschlots: Messing-Klack + Kettenrasseln; v 1 = auf (Klack zuletzt, heller), v 0 = zu (dumpfer Schlag) */
+  ventFlap: r(1, 0.9, 0, 'fx', (k, v) => {
+    for (let i = 0; i < 7; i++) noise(k, i * 0.06 + k.r() * 0.02, 0.022, 'bandpass', 3400 + 500 * k.r(), 2800, 6, 0.14);
+    brass(k, 0.45, v ? 1700 : 1100, 0.5);
+    tone(k, 0.45, 'sine', v ? 220 : 150, v ? 180 : 90, 0.3, 0.25, 0.004);
+  }),
+  /** Steigstoß-Vorwarnung: Fauchen schwillt 2 s an, Bandpass wandert 200 → 900 Hz */
+  pulseWarn: r(2, 2.1, 0, 'amb', (k) => {
+    noise(k, 0, 2.05, 'bandpass', 200, 900, 1.1, 0.42, 1.8);
+    crackle(k, 0.8, 1.2, 10, 0.06);
+  }),
+  /** Steigstoß: tiefes Wummern + Funkenknistern */
+  pulseBlow: r(2, 2.2, 0, 'amb', (k) => {
+    tone(k, 0, 'sine', 52, 38, 1.6, 0.5, 0.08);
+    noise(k, 0, 1.8, 'lowpass', 320, 120, 0.8, 0.45, 0.1);
+    crackle(k, 0.05, 1.8, 26, 0.14);
+  }),
   /** Luke öffnet: Messing-Klack + Kettenrasseln */
   hatchOpen: r(2, 0.9, 0, 'fx', (k) => {
     brass(k, 0, 1900, 0.5); brass(k, 0.05, 1400, 0.35);

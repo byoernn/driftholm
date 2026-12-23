@@ -17,6 +17,8 @@ export interface SaveSocket {
   repairAuto?: boolean;
   /** M7 5.3: Ladungen eines Blitzfängers */
   charges?: number;
+  /** M9 15.1: Klappe des Steigschlots (fehlt ⇒ offen) */
+  open?: boolean;
 }
 export interface SaveData {
   version: number;
@@ -114,6 +116,7 @@ function serializeBase(sim: BaseSim, savedAt: number): SaveData {
       if (s.repairing && s.repairAuto) o.repairAuto = true;
       if (s.free) o.free = true;
       if (s.type === 'lightningRod' && s.state === 'ready' && s.charges > 0) o.charges = s.charges;
+      if (s.type === 'vent' && s.state === 'ready') o.open = s.open;
       return o;
     }),
     progress: (() => { const p = sim.progress.snapshot(); return { learned: p.learned, done: p.done, job: p.job, found: p.found }; })(),
@@ -453,10 +456,17 @@ export function applySave(sim: BaseSim, raw: unknown, inCheckpoint = false, inSt
   const fresh = new BaseSim();
   fresh.groundAt = sim.groundAt;
   // Sockel
+  // M9 15.4: höchstens maxCount Steigschlote – Überzählige werden zu Relikten (Truhe bzw. abgelegt)
+  const excess: RelicKey[] = [];
+  let vents = 0;
   for (const so of d.sockets) {
     if (!so || !num(so.id)) return false;
     const s = fresh.sockets[so.id];
     if (!s) return false;
+    if (so.type === 'vent' && so.state !== 'empty' && isVariant(so.variant) && ++vents > TUNING.build.buildings.vent.maxCount) {
+      excess.push(`vent:${so.variant}`);
+      continue;
+    }
     if (so.state === 'empty') { Object.assign(s, { state: 'empty', type: null, variant: null, progress: 0, drawn: 0, hp: 0, repairing: false, on: false, powered: false, free: false }); continue; }
     if (!['building', 'ready', 'demolishing'].includes(so.state) || !isBuildingType(so.type) || !isVariant(so.variant)) return false;
     const st = buildingStats(so.type, so.variant);
@@ -470,6 +480,9 @@ export function applySave(sim: BaseSim, raw: unknown, inCheckpoint = false, inSt
     // M7 A26: Ladungen nur am fertigen Blitzfänger, geklemmt auf 0 … Höchstzahl der Variante
     s.charges = so.type === 'lightningRod' && so.state === 'ready' && num(so.charges) ? Math.max(0, Math.min(rodMaxCharges(s.variant!), Math.floor(so.charges))) : 0;
     s.on = so.type === 'pylon' && so.state !== 'building' ? so.on !== false : false;
+    // M9 15.4: Klappe boolesch, sonst offen; die Stellung steht beim Laden fest (keine Aufbauzeit)
+    s.open = so.type === 'vent' && so.state === 'ready' ? (so as { open?: unknown }).open !== false : false;
+    s.flap = s.open ? 1 : 0;
     s.powered = s.on;
     s.waiting = false;
     // Baustellen-Schaden (M3 3.4): auf [0, max HP] geklemmt
@@ -495,6 +508,7 @@ export function applySave(sim: BaseSim, raw: unknown, inCheckpoint = false, inSt
   // Truhe ohne Truhenhaus (fremder Stand): Inhalt liegt nahe dem Spawn; was nicht in den Gürtel passt, geht in die Truhe
   // (mit fertigem Truhenhaus) bzw. liegt nahe dem Spawn – nie verloren, Grenze maxDropped
   const lost: RelicKey[] = [...vaultSpill];
+  for (const k of excess) if (!(fresh.vaultSocket() >= 0 && fresh.vault.canAccept(k) && fresh.vault.add(k, 1) === 1)) lost.push(k);
   if (!fresh.hasVaultSite()) lost.push(...fresh.vault.takeAll());
   const vaultReady = fresh.vaultSocket() >= 0;
   for (const k of spill) if (!(vaultReady && fresh.vault.canAccept(k) && fresh.vault.add(k, 1) === 1)) lost.push(k);
@@ -530,6 +544,13 @@ export function applySave(sim: BaseSim, raw: unknown, inCheckpoint = false, inSt
     if (inCheckpoint) return false;
     const fm = freshMission();
     fm.id = 'm3'; fm.phase = 'won'; fm.wavesDone = missionWaves('m3').length; fm.timer = 0;
+    fresh.mission = fm;
+  }
+  // M9 15.4: Mission 6 nur nach dem Sieg in Mission 5 – sonst Rückfall auf „Mission 5 gewonnen“
+  if (fresh.mission.id === 'm6' && !fresh.missionsWon.includes('m5')) {
+    if (inCheckpoint) return false;
+    const fm = freshMission();
+    fm.id = 'm5'; fm.phase = 'won'; fm.wavesDone = missionWaves('m5').length; fm.timer = 0;
     fresh.mission = fm;
   }
   fresh.heartHp = ms.heartHp;

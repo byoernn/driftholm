@@ -903,6 +903,8 @@ export class CombatSim {
     }
   }
 
+  /** M9 4.3: Bomben, die ein Steigstoß zurückgeworfen hat (Zähler) */
+  bombKicks = 0;
   private stepBombs(h: number) {
     const B = TUNING.enemies.bomb;
     const g = tmpGeo;
@@ -911,8 +913,11 @@ export class CombatSim {
     for (const b of this.bombs) {
       if (!b.alive) continue;
       // M9 4.2: über warmer Luft (innerhalb des Säulenrands) fällt die Bombe langsamer – nur im Glutriff (Stufe ≥ 1, sonst bitgleich)
-      if (this.sim.ember.level > 0) b.vy -= B.gravity * this.sim.ember.bombGravMul(b.x, b.y - this.world.heartBase, b.z) * h;
-      else b.vy -= B.gravity * h;
+      if (this.sim.ember.level > 0) {
+        // M9 4.3: Steigstoß setzt ein – die Glut wirft die Bombe zurück (+bombKick m/s, einmal je Stoß)
+        if (this.sim.ember.kicked(b.x, b.y - this.world.heartBase, b.z)) { b.vy += TUNING.ember.pulse.bombKick; this.bombKicks++; }
+        b.vy -= B.gravity * this.sim.ember.bombGravMul(b.x, b.y - this.world.heartBase, b.z) * h;
+      } else b.vy -= B.gravity * h;
       if (gb > 0) { b.vx += this.sim.storm.ux * gb; b.vz += this.sim.storm.uz * gb; }
       const ax = b.x, ay = b.y, az = b.z;
       b.x += b.vx * h; b.y += b.vy * h; b.z += b.vz * h;

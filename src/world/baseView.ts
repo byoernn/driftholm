@@ -4,7 +4,7 @@ import { TUNING } from '../config/tuning';
 import { Turret } from '../turret/turret';
 import type { BaseSim, SimEvent, SocketSim } from '../systems/base';
 import type { Mark } from '../systems/buildView';
-import { buildingStats, parseRelicKey, type BuildingType, type RelicKey, type Variant } from '../systems/types';
+import { buildingStats, parseRelicKey, ventFullOutput, type BuildingType, type RelicKey, type Variant } from '../systems/types';
 import { buildingMaterials, COLORS, domeGeometry, modelGeo, PartList, scaffoldGeo, socketGeometry, type ModelGeo } from './buildingModels';
 import { artHooks } from '../art/hooks';
 
@@ -28,6 +28,8 @@ interface BuildingVisual {
   rotor2?: THREE.Object3D; boiler?: THREE.Object3D; glimmers?: THREE.Mesh[]; hailHead?: THREE.Group;
   /** M7: Blitzfänger-Glaskugel (eigenes Material: glimmt mit der Ladung), Ladungszeichen, Zinken-Spitzen (lokal) */
   orb?: THREE.Mesh; orbMat?: THREE.MeshStandardMaterial; rodMark?: THREE.Mesh; tips?: [number, number, number][]; markPr?: string;
+  /** M9: Steigschlot-Klappe (Drehung um x am Scharnier), Glutfenster (eigenes Material: glüht nach Erzeugung), Kehle (lokal) */
+  flap?: THREE.Group; ventMat?: THREE.MeshStandardMaterial; mouth?: [number, number, number];
 }
 
 interface SocketVisual {
@@ -407,6 +409,13 @@ export class BaseView {
         b.rodMark.scale.setScalar(0.8 + 0.25 * s.charges);
       }
     }
+    // M9 6.3: Klappe schwingt mit der Stellung (Simulation: flap 0..1 über toggleTime), Glutfenster glüht nach Erzeugung
+    if (b.flap) b.flap.rotation.x = -(TUNING.build.buildings.vent.flapOpenDeg * Math.PI / 180) * (working ? s.flap : 0);
+    if (b.ventMat) {
+      const full = ventFullOutput(b.variant);
+      const k = working ? sim.ventOutput(s) / full : 0;
+      b.ventMat.emissiveIntensity = 0.15 + 1.1 * k * (0.85 + 0.15 * Math.sin(this.realTime * 5.3 + s.id));
+    }
     // Kuppel sichtbar, solange eingeschaltet (Ruhebetrieb matt, Teilversorgung blass – nie schlagartig weg)
     if (b.dome) b.dome.visible = working && s.type === 'pylon' && s.on;
   }
@@ -537,6 +546,23 @@ export class BaseView {
         mark.visible = false;
         groups[3].add(mark);
         b.orb = orb; b.orbMat = mat; b.rodMark = mark; b.tips = g.tips;
+      } else if (type === 'vent') {
+        // M9: Klappe am Scharnier (Stufe 3), Glutfenster am Schlotkörper (Stufe 1)
+        const flap = new THREE.Group();
+        if (g.flap && g.flapAt) {
+          flap.position.set(...g.flapAt);
+          const fx = new THREE.Mesh(g.flap.metal, this.mats.metal); fx.castShadow = true; flap.add(fx);
+          if (g.flap.matte && has(g.flap.matte)) { const fm = new THREE.Mesh(g.flap.matte, this.mats.matte); fm.castShadow = true; flap.add(fm); }
+          groups[3].add(flap);
+        }
+        b.flap = flap;
+        const mat = (variant === 'glut' ? this.mats.glowGlut : this.mats.glowCrystal).clone() as THREE.MeshStandardMaterial;
+        if (g.glowWindow) {
+          const w = new THREE.Mesh(g.glowWindow.geo, mat);
+          w.position.set(...g.glowWindow.pos); w.rotation.y = g.glowWindow.rotY;
+          groups[1].add(w);
+        }
+        b.ventMat = mat; b.mouth = g.mouth;
       } else {
         const cw = new THREE.Group();
         const c = new THREE.Mesh(g.crystal!, variant === 'glut' ? this.mats.glowGlut : this.mats.glowCrystal);
@@ -576,6 +602,7 @@ export class BaseView {
     if (sv.collider) { this.world.removeCollider(sv.collider, false); sv.collider = null; }
     // eigene Materialien des Blitzfängers (Kugel, Ladungszeichen) freigeben
     b.orbMat?.dispose();
+    b.ventMat?.dispose();
     (b.rodMark?.material as THREE.Material | undefined)?.dispose();
     sv.building = null;
   }

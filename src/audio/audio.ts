@@ -55,6 +55,8 @@ export class Sfx {
   private loops: Loop[] = [];
   private jet!: Loop;
   private hum!: Loop;
+  /** M9 13.2: Steigschlot läuft (tiefes Fauchen) */
+  private vent!: Loop;
   private edge!: Loop;
   private height!: Loop;
   private pad!: Loop;
@@ -244,6 +246,11 @@ export class Sfx {
     // Generator-Summen
     this.hum = loop(G(0), this.ambIn, 4);
     O('sine', 58, this.hum.g); O('triangle', 116.5).connect(G(0.25, this.hum.g));
+    // M9 13.2: Steigschlot – tiefes Fauchen (Rauschen durch Tiefpass, langsames Wogen)
+    this.vent = loop(G(0), this.ambIn, 3);
+    const vlp = F('lowpass', 240, 0.9);
+    O('sine', 0.3).connect(G(70, vlp.frequency));
+    src().connect(vlp).connect(this.vent.g);
 
     // Gegner (Feind = kalt): je Typ zwei Schleifen für die zwei nächsten, zweite leicht verstimmt
     const mk = (freqs: number[], type: OscillatorType, hz: number, depth: number, amp: boolean, lp: number) => {
@@ -557,6 +564,12 @@ export class Sfx {
 
   /** Generator-Summen 0..1 (Nähe). */
   setHum(level: number) { if (this.hum) this.lv(this.hum, TUNING.audio.humGain * level, 0.3); }
+  /** M9 13.2: Steigschlot läuft – Pegel 0..1 (Nähe × Erzeugungs-Anteil) */
+  setVent(level: number) { if (this.vent) this.lv(this.vent, TUNING.audio.ventGain * level, 0.4); }
+  /** M9 6.3: Klappe auf/zu */
+  ventFlap(open: boolean, dist: number, pan: number) { const a = this.att(dist, TUNING.audio.hammerRange * 2); if (a >= 0) this.play('ventFlap', a, pan, 0, 1, -1, open ? 1 : 0); }
+  /** M9 4.3: Steigstoß – Vorwarnung (Fauchen) bzw. Stoß (Wummern) an der nächsten Säule */
+  emberPulse(blow: boolean, dist: number, pan: number) { this.at(blow ? 'pulseBlow' : 'pulseWarn', dist, pan, TUNING.audio.pulseRange); }
 
   // ---------- M1/M2 ----------
 
