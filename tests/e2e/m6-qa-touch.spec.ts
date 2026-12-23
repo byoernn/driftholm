@@ -91,7 +91,7 @@ test.describe('QA M6 – Touch', () => {
       const errors = await boot(page);
       await call(page, 'resetSettings');
       await touchAgain(page);
-      const tapEl = async (sel: string) => { const b = (await page.locator(sel).first().boundingBox())!; await page.touchscreen.tap(b.x + b.width / 2, b.y + b.height / 2); await adv(page, 2); };
+      const tapEl = async (sel: string) => { const l = page.locator(sel).first(); await l.scrollIntoViewIfNeeded(); const b = (await l.boundingBox())!; await page.touchscreen.tap(b.x + b.width / 2, b.y + b.height / 2); await adv(page, 2); };
       await tapEl('.tbtn-pause');
       expect((await st(page)).paused).toBe(true);
       await tapEl('#opt-settings');
@@ -121,6 +121,7 @@ test.describe('QA M6 – Touch', () => {
       expect(s.settings.audio.fx).toBeLessThan(100);
       // Steuerung: Linkshänder per Tipp
       await tapEl('#settings .st-tab[data-tab="controls"]');
+      expect((await st(page)).settingsMenu.tab).toBe('controls');
       await page.locator('#settings .st-row[data-id="touch.leftHanded"]').scrollIntoViewIfNeeded();
       await tapEl('#settings .st-row[data-id="touch.leftHanded"] .st-choice');
       expect((await st(page)).settings.touch.leftHanded).toBe(true);
