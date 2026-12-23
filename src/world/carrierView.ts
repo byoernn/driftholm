@@ -46,6 +46,9 @@ export class CarrierView {
   private cHit = new THREE.Color('#ffffff');
   private cMark = new THREE.Color('#ffd166');
   private cMarkDim = new THREE.Color('#8a7a52');
+  private cSeam = new THREE.Color('#5ff0e0');
+  private cSeamHot = new THREE.Color('#e8fffc');
+  private cSeamP3 = new THREE.Color('#ffb48a');
   private tmp = { x: 0, y: 0, z: 0 };
   /** Lage der Teile für Bildschirm-Marker (main.ts) */
   readonly hatchWorld = new THREE.Vector3();
@@ -178,7 +181,7 @@ export class CarrierView {
       this.coreMat.opacity = hot ? 0.8 + 0.2 * Math.sin(realT * 5) : 0.7;
       this.core.visible = !c.down.core;
       // Leuchtnähte: Phase 3 rötlich-hell, Blitzruf flackert mit den Segeln
-      this.seamMat.color.set(c.phase === 3 ? '#ffb48a' : this.glow > 0 && Math.sin(realT * 18) > 0 ? '#e8fffc' : '#5ff0e0');
+      this.seamMat.color.copy(c.phase === 3 ? this.cSeamP3 : this.glow > 0 && Math.sin(realT * 18) > 0 ? this.cSeamHot : this.cSeam);
       c.partPos('hatch', this.tmp);
       this.hatchWorld.set(this.tmp.x, this.tmp.y, this.tmp.z);
     }

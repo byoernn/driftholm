@@ -231,7 +231,7 @@ export class Hud {
   private threatEl = $('threat');
   private threatFill = Array.from(this.threatEl.querySelectorAll('.tp b')) as HTMLElement[];
   private threatParts = Array.from(this.threatEl.querySelectorAll('.tp')) as HTMLElement[];
-  private threatSig = '';
+  private threatSig = -1;
   private threatPlace = 0;
   private markersEl = $('markers');
   private ehpEl = $('ehp');
@@ -610,15 +610,16 @@ export class Hud {
   setThreat(t: { podL: number; core: number; podR: number; shell: boolean; hatch: boolean; phase3: boolean } | null) {
     // Touch: der Gürtel liegt oben unter der Wellenzeile – die Leiste rückt darunter (Lage alle 20 Aufrufe geprüft: ein-/aufgeklappt, kompakt)
     if (t && (this.threatPlace-- <= 0 || !this.threatEl.classList.contains('on'))) { this.threatPlace = 20; this.placeThreat(); }
-    const sig = t ? `${Math.ceil(t.podL * 100)},${Math.ceil(t.core * 100)},${Math.ceil(t.podR * 100)},${t.shell},${t.hatch},${t.phase3}` : '';
+    // Signatur als Zahl (keine Zeichenkette je Bild): Prozente der drei Teile + drei Schalter
+    const sig = t ? ((Math.ceil(t.podL * 100) * 101 + Math.ceil(t.core * 100)) * 101 + Math.ceil(t.podR * 100)) * 8 + (t.shell ? 4 : 0) + (t.hatch ? 2 : 0) + (t.phase3 ? 1 : 0) : -1;
     if (sig === this.threatSig) return;
     this.threatSig = sig;
     this.threatEl.classList.toggle('on', !!t);
     if (!t) return;
-    const v = [t.podL, t.core, t.podR];
     for (let i = 0; i < 3; i++) {
-      this.threatFill[i].style.width = `${Math.max(0, Math.min(1, v[i])) * 100}%`;
-      this.threatParts[i].classList.toggle('down', v[i] <= 0);
+      const v = i === 0 ? t.podL : i === 1 ? t.core : t.podR;
+      this.threatFill[i].style.width = `${Math.max(0, Math.min(1, v)) * 100}%`;
+      this.threatParts[i].classList.toggle('down', v <= 0);
     }
     this.threatParts[1].classList.toggle('shell', t.shell);
     this.threatEl.classList.toggle('hatch', t.hatch);

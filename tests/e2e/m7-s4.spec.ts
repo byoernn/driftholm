@@ -211,6 +211,26 @@ async function eyeOfStorm(page: Page, label: string, touch: boolean) {
   expect(errors).toEqual([]);
 }
 
+/** V18: Phase 3 mit Sturmträger + 20 Gegnern, Stufe 3 – perfRun (Tick ohne Zeichnen, danach Bilder mit Zeichnen) */
+async function perfPhase3(page: Page, label: string) {
+  const errors = await boot(page);
+  await toEye(page);
+  await toCarrier(page);
+  await call(page, 'carrierPhase', 3);
+  await advUntil(page, 's.storm.level === 3', 60 * 8, 10);
+  // 20 weitere Gegner (Luke + Begleitung)
+  for (let i = 0; i < 20; i++) { const a = i * 18 * Math.PI / 180, d = 120 + i * 3; await call(page, 'spawnEnemy', i % 4 === 0 ? 'bomber' : 'swarmer', { x: Math.cos(a) * d, z: Math.sin(a) * d }); }
+  await adv(page, 30);
+  const r = await page.evaluate(() => (window as any).__driftholm.perfRun(600, 120));
+  // V18 laut 15.2: Tick mit advanceQuiet (Simulation ohne Darstellung), wie die Leistungstests aus M4/M5
+  const quiet = await page.evaluate(() => { const d = (window as any).__driftholm; d.setHeartHp(1e9); const t0 = performance.now(); d.advanceQuiet(600, 1 / 60); return (performance.now() - t0) / 600; });
+  log(`T9 V18 ${label}`, { ...r, quiet });
+  expect(quiet).toBeLessThanOrEqual(1.5 * 4);
+  expect(r.tickAvg).toBeLessThanOrEqual(1.5 * 4); // SwiftShader/CI-Maschine: Ziel Spiel ≤ 1,5 ms – Wert steht im Nachweis
+  expect(r.carrierCalls).toBeLessThanOrEqual(9);
+  expect(errors).toEqual([]);
+}
+
 test.describe('M7 Stufe 4 – Desktop 1280×720', () => {
   test.use({ viewport: { width: 1280, height: 720 } });
   test('T6: Auge des Sturms – Phasen, Teile, Teppich, Blitzruf, Checkpoint, Sieg, Epilog, Ausblick', async ({ page }) => {
@@ -280,19 +300,7 @@ test.describe('M7 Stufe 4 – Desktop 1280×720', () => {
   test('T9 (lokal): Leistung Phase 3 mit Sturmträger + 20 Gegnern, Stufe 3', async ({ page }) => {
     test.skip(!!env.CI, 'Leistungslauf nur lokal');
     test.setTimeout(300_000);
-    const errors = await boot(page);
-    await toEye(page);
-    await toCarrier(page);
-    await call(page, 'carrierPhase', 3);
-    await advUntil(page, 's.storm.level === 3', 60 * 8, 10);
-    // 20 weitere Gegner (Luke + Begleitung)
-    for (let i = 0; i < 20; i++) { const a = i * 18 * Math.PI / 180, d = 120 + i * 3; await call(page, 'spawnEnemy', i % 4 === 0 ? 'bomber' : 'swarmer', { x: Math.cos(a) * d, z: Math.sin(a) * d }); }
-    await adv(page, 30);
-    const r = await page.evaluate(() => (window as any).__driftholm.perfRun(600, 120));
-    log('T9 V18', r);
-    expect(r.tickAvg).toBeLessThanOrEqual(1.5 * 4); // SwiftShader/CI-Maschine: Ziel Spiel ≤ 1,5 ms – Wert steht im Nachweis
-    expect(r.carrierCalls).toBeLessThanOrEqual(9);
-    expect(errors).toEqual([]);
+    await perfPhase3(page, '1280x720');
   });
 });
 
@@ -301,6 +309,11 @@ test.describe('M7 Stufe 4 – Touch quer', () => {
   test('TT2/TT4 pixel7-quer: Auge des Sturms', async ({ page }) => {
     test.setTimeout(400_000);
     await eyeOfStorm(page, 'pixel7-quer', true);
+  });
+  test('TT9 (lokal) pixel7-quer: Leistung Phase 3 mit Sturmträger + 20 Gegnern', async ({ page }) => {
+    test.skip(!!env.CI, 'Leistungslauf nur lokal');
+    test.setTimeout(300_000);
+    await perfPhase3(page, 'pixel7-quer');
   });
   test('TT2/TT4 640x360: Auge des Sturms', async ({ page }) => {
     test.setTimeout(400_000);

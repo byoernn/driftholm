@@ -356,6 +356,7 @@ async function boot() {
   const combatView = new CombatView(scene, touchDevice);
   /** M7 8: Sturmträger (Darstellung; Logik in systems/carrier.ts) */
   const carrierView = new CarrierView(scene);
+  const threatHud = { podL: 1, core: 1, podR: 1, shell: true, hatch: false, phase3: false };
   // M7 Stufe 2: Blitzmal, Blitzstrahl, Kettenblitz, Brandflecken
   const stormView = new StormView(scene);
 
@@ -3916,7 +3917,13 @@ async function boot() {
     {
       // M7 8.3: Bedrohungs-Leiste, solange der Sturmträger kämpft
       const K = mission.carrier;
-      hud.setThreat(K.alive && panel === 'none' ? { podL: K.down.podL ? 0 : K.hp.podL / K.max.podL, core: K.hp.core / K.max.core, podR: K.down.podR ? 0 : K.hp.podR / K.max.podR, shell: K.podsUp > 0, hatch: K.hatchIsOpen, phase3: K.phase === 3 } : null);
+      if (K.alive && panel === 'none') {
+        // wiederverwendetes Objekt – keine Allokation je Bild
+        const T = threatHud;
+        T.podL = K.down.podL ? 0 : K.hp.podL / K.max.podL; T.core = K.hp.core / K.max.core; T.podR = K.down.podR ? 0 : K.hp.podR / K.max.podR;
+        T.shell = K.podsUp > 0; T.hatch = K.hatchIsOpen; T.phase3 = K.phase === 3;
+        hud.setThreat(T);
+      } else hud.setThreat(null);
     }
     updateMarkers(dt);
     hud.setPanel(panel === 'none' ? null : {
