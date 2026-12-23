@@ -172,6 +172,27 @@ async function shoot(page: Page, backend: string, device: string) {
     await page.locator('canvas').first().screenshot({ path: `${DIR}/${ART}-${backend}-${device}-geist.jpg`, quality: 82, type: 'jpeg' });
     await press(page, 'Escape'); await adv(page, 2); await release(page, 'Escape'); await adv(page, 40);
   }
+  if (ONLY && ONLY.includes('objekte')) {
+    // Runde 11: kleine Objekte nah – Bombe im Fall, Explosion mit Trümmern, Fracht-Schirme (vorher|nachher mit ART=alt|neu)
+    const shot = async (nm: string) => page.locator('canvas').first().screenshot({ path: `${DIR}/${ART}-${backend}-${device}-${nm}.jpg`, quality: 82, type: 'jpeg' });
+    await call(page, 'dropBomb', { x: 30, z: 30, y: 60 });
+    await adv(page, 6);
+    const b = (await call(page, 'bombs'))[0];
+    await call(page, 'photoCam', b.x + 2.6, b.y + 0.8, b.z + 2.6, b.x, b.y, b.z);
+    await call(page, 'stopLoop');
+    await adv(page, 1);
+    await shot('bombe');
+    await call(page, 'fxTest', 'explosion', 40, 40, -40);
+    await adv(page, 9);
+    await call(page, 'photoCam', 40 + 9, 42, -40 + 9, 40, 40, -40);
+    await adv(page, 1);
+    await shot('truemmer');
+    await call(page, 'chuteTest', -40, 50, 40);
+    await adv(page, 90);
+    await call(page, 'photoCam', -36 + 9, 44, 40 + 10, -38, 44, 40);
+    await adv(page, 1);
+    await shot('schirme');
+  }
   if (ONLY && ONLY.includes('blitz')) {
     // Runde 9: Blitzfänger (Kristall auf Sockel 2, Glut auf Sockel 6) nah, Kugel und Zinken
     for (const [sock, v] of [[2, 'crystal'], [6, 'glut']] as const) {

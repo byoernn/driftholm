@@ -1,7 +1,8 @@
 import * as THREE from 'three/webgpu';
 import { float, normalView, positionViewDirection, pow, uniform } from 'three/tsl';
 import { PartList } from '../world/buildingModels';
-import { Kit, chamferBox, lathe, taperTube, type MatKey, type PartOpts, type V3 } from './kit';
+import { Kit, chamferBox, lathe, rodBetween, taperTube, type MatKey, type PartOpts, type V3 } from './kit';
+import { band } from './buildingArt';
 import { atlasMaterial, toAtlas } from './atlas';
 import { ART_RUNTIME, ART_STATS, tris } from './config';
 import { TUNING } from '../config/tuning';
@@ -259,6 +260,8 @@ export function enemyArt() {
   return {
     swarmer: { body: swarmerBody(), glow: swarmerGlow() } as FoeSet,
     bomber: { body: bomberBody(), glow: bomberGlow() } as FoeSet,
+    /** Runde 11: Bombe aus dem Bausatz (beleuchtet statt einfarbig flach) */
+    bomb: bombArt(),
     material,
     /** Sturm-Glanz setzen (Farbe × Stärke; 0 = aus) – nur Uniform, keine Neuübersetzung des Shaders */
     setStormRim: (c: THREE.Color, k: number) => { storm.value.copy(c).multiplyScalar(k); },
@@ -267,6 +270,24 @@ export function enemyArt() {
     /** Instanzfarben: Schwärmer türkis über weißen Leuchtteilen; Bomber trägt die Akzente in den Vertexfarben */
     accent: { swarmer: FOE.turquoise, bomber: FOE.white, bomberDim: '#6c6a80' },
   };
+}
+
+/**
+ * Runde 11 – Bombe: gerippter Eisenkörper (Spindel, senkrecht), vier Leitflossen, Glimmring in Türkis (wie die Bomber-Akzente)
+ * und Zündkappe. Vorher einfarbig flaches Ikosaeder ohne Licht. Maße wie bombGeo (Radius ~0,55, Spitze +Y).
+ */
+function bombArt(): THREE.BufferGeometry {
+  const k = new Kit(241), lo = ART_RUNTIME.touch;
+  const up = new THREE.Matrix4().makeRotationZ(Math.PI / 2);
+  spindle(k, [[0, -0.7], [0.32, -0.55], [0.55, -0.15], [0.52, 0.3], [0.3, 0.62], [0, 0.75]], { sides: lo ? 6 : 8, tint: BOM.hullDark, m: up });
+  rib(k, -0.05, 0.57, { sides: lo ? 6 : 8, w: 0.12, t: 0.05, tint: '#2e3244', m: up });
+  for (let i = 0; i < 4; i++) {
+    const a = (i / 4) * Math.PI * 2;
+    plate(k, [0.3, 0.42, 0.04], { pos: [Math.cos(a) * 0.4, -0.6, Math.sin(a) * 0.4], rot: [0, -a, 0], tint: '#7c84a8' });
+  }
+  k.add(new THREE.TorusGeometry(0.47, 0.06, 4, lo ? 8 : 12), 'glow', { rot: [Math.PI / 2, 0, 0], pos: [0, 0.22, 0], tint: FOE.turquoise, vary: 0, occlude: false });
+  k.add(new THREE.OctahedronGeometry(0.11, 0), 'glow', { pos: [0, 0.8, 0], tint: FOE.violet, vary: 0, occlude: false });
+  return finishFoe(k, 'feind:bombe');
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -414,7 +435,37 @@ function carrierCore(): THREE.BufferGeometry {
   return n;
 }
 
+/**
+ * Runde 11 – Fracht-Schirm: Kappe aus acht Bahnen Segeltuch (abwechselnd Sandgelb/Rostrot, gewölbt, mit Scheitelöffnung und
+ * Saum), Fangleinen aus Seil, darunter eine genagelte Bretterkiste mit Eisenecken. Vorher Kegelstücke und Klötze in Flachfarben.
+ * Maße wie cargoChuteGeo (Kappe um y 3, Kiste um y 0,1).
+ */
+function chuteArt(): THREE.BufferGeometry {
+  const k = new Kit(331), lo = ART_RUNTIME.touch;
+  const prof: [number, number][] = [[0.22, 3.62], [0.7, 3.55], [1.15, 3.35], [1.45, 3.02], [1.55, 2.7]];
+  const n = 8, seg = lo ? 2 : 3;
+  for (let i = 0; i < n; i++) {
+    k.add(lathe(prof, seg, (i / n) * Math.PI * 2, (Math.PI * 2) / n), 'canvas', { uv: 'cyl', tint: i % 2 ? '#c8553f' : '#e9c98a', vary: 0.05 });
+  }
+  k.add(band(1.55, 0.06, 0.03, lo ? 12 : 16), 'rope', { pos: [0, 2.68, 0], uv: 'cyl' });
+  for (let i = 0; i < 4; i++) {
+    const a = (i / 4) * Math.PI * 2 + Math.PI / 4;
+    rodBetween(k, [Math.cos(a) * 0.45, 0.52, Math.sin(a) * 0.45], [Math.cos(a) * 1.5, 2.7, Math.sin(a) * 1.5], 0.025, 'rope', { occlude: false }, 3);
+  }
+  // Kiste: Bretter (drei je Seite angedeutet über Fugenleisten), Eisenecken
+  k.add(chamferBox(1.0, 0.8, 1.0, 0.04), 'wood', { pos: [0, 0.1, 0], tint: '#d9b88f' });
+  for (const z of [-0.17, 0.17]) for (const sd of [-1, 1]) {
+    k.add(chamferBox(1.02, 0.04, 0.03, 0.005), 'wood', { pos: [0, 0.1 + z, sd * 0.5], tint: '#8f6a45', occlude: false });
+    k.add(chamferBox(0.03, 0.04, 1.02, 0.005), 'wood', { pos: [sd * 0.5, 0.1 + z, 0], tint: '#8f6a45', occlude: false });
+  }
+  for (const x of [-1, 1]) for (const z of [-1, 1]) k.add(chamferBox(0.12, 0.84, 0.12, 0.01), 'iron', { pos: [x * 0.47, 0.1, z * 0.47] });
+  const g = toAtlas(k.finish({ ground: null }));
+  g.computeBoundingSphere();
+  ART_STATS['sturmträger:schirm'] = tris(g);
+  return g;
+}
+
 /** Runde 9 – Sturmträger im Bausatz: Geometrien je Teil (gleiche Drehpunkte wie carrierModel.ts) und das Feindmaterial */
 export function carrierArt() {
-  return { hull: carrierHull(), seams: carrierSeams(), pod: carrierPod(), sail: carrierSail(), hatch: carrierHatch(), core: carrierCore(), material: atlasMaterial({ rim: FOE.rim, rimPow: 3, rimK: 0.8, lift: 2.6, metal: 0.1 }) };
+  return { hull: carrierHull(), seams: carrierSeams(), pod: carrierPod(), sail: carrierSail(), hatch: carrierHatch(), core: carrierCore(), chute: chuteArt(), chuteMaterial: atlasMaterial({ side: THREE.DoubleSide, lift: 0.45 }), material: atlasMaterial({ rim: FOE.rim, rimPow: 3, rimK: 0.8, lift: 2.6, metal: 0.1 }) };
 }
