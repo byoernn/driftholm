@@ -1811,18 +1811,21 @@ export const TUNING = {
      * Ruhe: calmFirst, dazwischen calmBetween; in der Ruhe geborgene Kerne holen die Segler der nächsten Welle mit der Vorwarnung an
      * die Nadeln (earlySoarers).
      * Messung V8/V9/V10 (tests/sim/m9m7.test.ts, Seeds 1–10): Härte je Welle ≈ Spec × 1,45 und Bomber × 2 – wie M6, weil die Wellen
-     * mit den Spec-Werten (1,6–1,75) gegen die ausgebaute Insel (Kniffe, Hagelturm) zu leicht waren (Herz > 85 %). calmBetween 25
-     * statt 35 (Spec): kürzere Ruhen, damit mehr Bergungen unter Beschuss fallen (Raub ist sonst selten). Ergebnis mixed: Sieg 10/10, Herz Ø 68 %,
-     * Dauer Ø 5,7 min (Spec-Ziel 8–12 min nicht erreicht – die Rechnung der Spec setzt ≈ 2,5 min je Welle voraus, die Wellen sind
-     * nach ≈ 1 min geräumt; längere Wellen nur mit mehr Gegnern, siehe Bericht), geraubt Ø 1,5.
+     * mit den Spec-Werten (1,6–1,75) gegen die ausgebaute Insel (Kniffe, Hagelturm) zu leicht waren (Herz > 85 %).
+     * Lead-Entscheidung V8 (Dauer 7–10 min, Herz 45–70 %): Kerne reifen der Reihe nach (cores[i].ripe = nach Welle k; 0 = von Beginn),
+     * ripeDelay s nach Beginn der Ruhe; bis dahin „schlummern“ sie (Nachwachsen mit dormant s, zählt nicht herunter). Mit dem Aufglühen
+     * steigen ripeSoarers Segler an der Nadel auf (Spawn −ripeSoarerDepth m unter der Plateau-Oberkante, negativ = darüber) – Wettlauf
+     * in der Ruhe. calmBetween 50 (vorher 25). W3 Härte 2,3 (vorher 2,45; nur nach einem Raub nötig). Ergebnis mixed (Seeds 1–10):
+     * Sieg 10/10, Herz Ø 55,5 %, Dauer Ø 8,6 min, geraubt Ø 1,3; Seeds 11–20: 10/10, 68,8 %, 7,7 min, 0,5.
      */
     m7: {
       name: 'Hohe Kerne',
       victoryTitle: 'Die Kerne glühen in Driftholm',
       calmFirst: 90,
-      calmBetween: 25,
+      calmBetween: 50,
       need: 3,
-      cores: [{ id: 'c1', h: 20, deg: 20, r: 6 }, { id: 'c2', h: 26, deg: 110, r: 6.5 }, { id: 'c3', h: 32, deg: 200, r: 6 }, { id: 'c4', h: 38, deg: 290, r: 6.5 }] as readonly { id: string; h: number; deg: number; r: number }[],
+      cores: [{ id: 'c1', h: 20, deg: 20, r: 6, ripe: 0 }, { id: 'c2', h: 26, deg: 110, r: 6.5, ripe: 1 }, { id: 'c3', h: 32, deg: 200, r: 6, ripe: 2 }, { id: 'c4', h: 38, deg: 290, r: 6.5, ripe: 3 }] as readonly { id: string; h: number; deg: number; r: number; ripe: number }[],
+      dormant: 100000, ripeDelay: 15, ripeSoarers: 2, ripeSoarerDepth: -32,
       column: { core: 10, outer: 20 },
       regrow: 90, fall: 1.5, fallBottom: -140, coreEnergy: 40, coreReserveCap: 1, finalDelay: 12, repeatHpStep: 0.05, maxWaves: 16,
       earlySoarers: true,
@@ -1831,7 +1834,7 @@ export const TUNING = {
       list: [
         { groups: [{ t: 0, dir: 300, swarmers: 0, bombers: 0, soarers: 4 }, { t: 10, dir: 220, swarmers: 8, bombers: 0 }], rewards: [{ kind: 'energy', amount: 30 }], hpMul: 2.3 },
         { groups: [{ t: 0, dir: 60, swarmers: 0, bombers: 0, soarers: 6 }, { t: 15, dir: 40, swarmers: 8, bombers: 4 }], rewards: [{ kind: 'energy', amount: 30 }], hpMul: 2.4 },
-        { groups: [{ t: 0, dir: 120, swarmers: 8, bombers: 4 }, { t: 10, dir: 180, swarmers: 0, bombers: 0, soarers: 6 }, { t: 25, dir: 300, swarmers: 6, bombers: 2 }], rewards: [{ kind: 'energy', amount: 30 }], hpMul: 2.45 },
+        { groups: [{ t: 0, dir: 120, swarmers: 8, bombers: 4 }, { t: 10, dir: 180, swarmers: 0, bombers: 0, soarers: 6 }, { t: 25, dir: 300, swarmers: 6, bombers: 2 }], rewards: [{ kind: 'energy', amount: 30 }], hpMul: 2.3 },
       ] as readonly WaveDef[],
       final: { groups: [{ t: 0, dir: 0, swarmers: 0, bombers: 0, soarers: 8 }, { t: 10, dir: 180, swarmers: 8, bombers: 6 }, { t: 20, dir: 90, swarmers: 0, bombers: 0, soarers: 4 }], rewards: [{ kind: 'energy', amount: 40 }], hpMul: 2.55 } as WaveDef,
     },

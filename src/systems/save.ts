@@ -361,7 +361,7 @@ function parseCarrier(raw: unknown): CarrierData | null {
 
 /**
  * M9 15.1: Glutkerne (Mission 7) geprüft – got ⊆ Kern-IDs, ohne Doppel, höchstens need; regrow nur für nicht geborgene Kerne, in
- * [0, regrow]; finalDue bei need Kernen; final (Schlusswelle läuft) nur im Checkpoint einer Vorwarnung mit need Kernen.
+ * [0, regrow] oder dormant (später reifender Kern); finalDue bei need Kernen; final (Schlusswelle läuft) nur im Checkpoint einer Vorwarnung mit need Kernen.
  */
 function parseCores(raw: unknown, warning: boolean): CoreData {
   const d = freshCores(), M = TUNING.missions.m7, ids = M.cores.map((c) => c.id);
@@ -369,7 +369,12 @@ function parseCores(raw: unknown, warning: boolean): CoreData {
   const r = raw as Record<string, unknown>;
   if (Array.isArray(r.got)) for (const g of r.got) if (typeof g === 'string' && ids.includes(g) && !d.got.includes(g) && d.got.length < M.need) d.got.push(g);
   const rg = (r.regrow && typeof r.regrow === 'object' ? r.regrow : {}) as Record<string, unknown>;
-  for (const id of ids) { const v = rg[id]; if (num(v) && !d.got.includes(id)) d.regrow[id] = Math.max(0, Math.min(M.regrow, v)); }
+  // V8: ein später reifender Kern (ripe > 0) darf „schlummern“ (Wert über regrow ⇒ dormant); sonst auf [0, regrow] begrenzt
+  for (const [i, id] of ids.entries()) {
+    const v = rg[id];
+    if (!num(v) || d.got.includes(id)) continue;
+    d.regrow[id] = v > M.regrow && M.cores[i].ripe > 0 ? M.dormant : Math.max(0, Math.min(M.regrow, v));
+  }
   const full = d.got.length >= M.need;
   d.final = warning && r.final === true && full;
   d.finalDue = !d.final && full;

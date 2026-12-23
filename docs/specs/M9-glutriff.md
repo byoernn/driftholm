@@ -382,10 +382,21 @@ aus warmem Glas in einer Steinfassung, aus der die Räuber ihre Glutpfeile ziehe
 
 (G = Aschesegler, „unten“ = Erscheinen unter der Inselkante, Richtung je Gruppe aus dem Los.)
 
-- **Ruhe:** erste 90 s, dazwischen 35 s. Kerne lassen sich **auch in der Ruhe** bergen. Die Segler der nächsten Welle erscheinen
-  dann aber mit der Vorwarnung schon an den Nadeln. Die Ruhe ist die sichere, aber knappe Gelegenheit (Rechnung: Figur mit
-  Jetpack + Säule ≈ 25–40 s je Kern inklusive Rückweg; Gleiter ≈ 20 s für 2 Kerne).
-- **Rechnung Dauer:** 2 Kerne in den Ruhen + 1 im Kampf ⇒ voll nach W2/W3 ⇒ ≈ 8–11 min. Messziel V8.
+- **Ruhe:** erste 90 s, dazwischen **50 s** (Lead-Entscheidung V8, vorher 35 s). Kerne lassen sich **auch in der Ruhe** bergen. Die
+  Segler der nächsten Welle erscheinen dann aber mit der Vorwarnung schon an den Nadeln. Die Ruhe ist die sichere, aber knappe
+  Gelegenheit (Rechnung: Figur mit Jetpack + Säule ≈ 25–40 s je Kern inklusive Rückweg; Gleiter ≈ 20 s für 2 Kerne).
+- **Kerne wachsen in den Ruhen nach (Lead-Entscheidung V8):** Zu Beginn glüht nur der unterste Kern (20 m). Die übrigen reifen der
+  Reihe nach, je einer **15 s nach Beginn der Ruhe nach Welle 1, 2 und 3** („Ein Glutkern ist nachgewachsen“). Mit dem Aufglühen
+  kreisen **2 Segler geplant** aus dem Glutdunst heran (32 m über dem Plateau, um die Nadel verteilt, gleich in ihrer Säule): ein Wettlauf in der Ruhe –
+  wer zögert, verliert den Kern an einen Sturz. Der vierte Kern ist die Reserve nach einem Raub. Bis zu ihrer Welle „schlummern“
+  die Kerne (im Speicherstand als Nachwachsen mit Sonderwert, kein neues Feld).
+- **Rechnung Dauer (neu):** 90 s Ruhe (Kern 1) + W1 + 50 s Ruhe (Kern 2) + W2 + Ruhe (Kern 3, dann 12 s) + Schlusswelle ⇒ ohne Raub
+  ≈ 7,5 min, mit einem verlorenen Kern eine Welle mehr ⇒ ≈ 9–10 min. Messziel V8 (7–10 min).
+- **Warum (V8):** Mit allen vier Kernen von Beginn an und 25–35 s Ruhen war die Mission nach ≈ 5,5 min vorbei (zwei Kerne in der
+  ersten Ruhe, einer in W1), die Wellen selbst sind nach ≈ 1 min geräumt. Härter machen allein hätte die Dauer kaum verlängert, nur
+  das Herz geleert. Das Nachwachsen gibt jeder Ruhe ein Ziel und dem Raub einen festen Takt (Raubdruck bleibt: Ø 1,3 geraubt), die
+  Wellen behalten ihre M6-artige Härte. W3 (nur noch nach einem Raub nötig) ist auf Härte 2,3 gesenkt, damit ein Raub die Mission
+  verlängert, aber selten kippt.
 
 ---
 
@@ -782,7 +793,7 @@ dem Seed.
 | `travel.updraft` | `{ ahead: 220, lateral: [50, 80], start: -40, rise: 2.5, top: 120, beamRange: 220, items: 2, firstKey: 'vent:crystal', pool: [5.1] }`; `travel.trader.buyPoolEmber` laut 5.3, `sellExtra: ['lightningRod:crystal','lightningRod:glut']` | 5 |
 | `missions.order` | `['m1', …, 'm5', 'm6', 'm7', 'm8', 'm9', 'm10']` | |
 | `missions.m6` | `{ name: 'Schlotfeuer', victoryTitle: 'Das Feuer hält', calmFirst: 90, calmBetween: 40, windByWave: [0.45, 0.4, 0.35, 0.3], list: [6.4], hintTime: 5 }` | 6.4 |
-| `missions.m7` | `{ name: 'Hohe Kerne', victoryTitle: 'Die Kerne glühen in Driftholm', calmFirst: 90, calmBetween: 35, need: 3, cores: [{ id: 'c1', h: 20 }, { id: 'c2', h: 26 }, { id: 'c3', h: 32 }, { id: 'c4', h: 38 }], regrow: 90, coreEnergy: 40, coreReserveCap: 1, finalDelay: 12, repeatHpStep: 0.05, list: [7.3], final: {…} }` | 7.3 |
+| `missions.m7` | `{ name: 'Hohe Kerne', victoryTitle: 'Die Kerne glühen in Driftholm', calmFirst: 90, calmBetween: 50, need: 3, cores: [{ id: 'c1', h: 20, ripe: 0 }, { id: 'c2', h: 26, ripe: 1 }, { id: 'c3', h: 32, ripe: 2 }, { id: 'c4', h: 38, ripe: 3 }], ripeDelay: 15, ripeSoarers: 2, regrow: 90, coreEnergy: 40, coreReserveCap: 1, finalDelay: 12, repeatHpStep: 0.05, list: [7.3], final: {…} }` | 7.3 |
 | `missions.m8` | `{ name: 'Aschestrom', victoryTitle: 'Aus der Asche', length: 900, gateAt: 780, list: [8.3 mit at in m] }` (Passage wie `m3`) | 8.3 |
 | `missions.m9` | `{ name: 'Kalte Siegel', victoryTitle: 'Die Glut weicht', calmFirst: 90, calmBetween: 30, seals: [{ id: 'east', dist: 70, deg: 80, h: 10 }, { id: 'south', dist: 95, deg: 200, h: -40 }, { id: 'north', dist: 110, deg: 330, h: 55, pulseOnly: true }], ringR: 6, sealEase: { swarmers: 2, hp: 0.05 }, finalDelay: 12, list: [9.2] }` | 9.2 |
 | `missions.m10` | `{ name: 'Die kalte Esse', victoryTitle: 'Die Esse erkaltet', calmFirst: 120, vanguard: {…10.5}, phase2Delay: 20, escort: { swarmers: 4, bomberFrom: 3 }, hpMul: 1.0, checkpointHeartFloor: 0.4 }` | 10.5 |
@@ -835,7 +846,7 @@ Typen: `BuildingType` + `'vent' | 'hangar'` (`BUILDING_NAMES` „Steigschlot“,
 | V5 | Flaute: Windrad-Erzeugung Glutriff / Wolkenmeer | 0,6–0,7 |
 | V6 | **M6** aktiver Bot, M6-Insel + Schlot | Sieg **10/10**, Herz Ø **45–75 %**, Dauer Ø 8–12 min |
 | V7 | M6 ohne Schlot; M6 „Zwei Schlote“ | ohne: Sieg **6–9/10** (Schlot lohnt, ist nicht Pflicht); zwei: Siege ≤ +1 gegenüber einem, Herz ≤ +8 Pp |
-| V8 | **M7** `mixed`, M7-Insel | Sieg **10/10**, Herz Ø 40–70 %, Dauer Ø 8–12 min, geraubte Kerne Ø 0,5–2 |
+| V8 | **M7** `mixed`, M7-Insel | Sieg **10/10**, Herz Ø **45–70 %**, Dauer Ø **7–10 min** (Lead-Entscheidung, vorher 8–12; siehe 7.3 „Warum (V8)“), geraubte Kerne Ø 0,5–2 |
 | V9 | M7 `ventOpen` vs `ventClosed` vs `ventSmart` | Siege je ≥ 8/10; Herz-Spanne ≤ 12 Pp (keine Stellung dominiert) |
 | V10 | Segler-Trefferquote Automatik: Kreisen vs Sturz | Kreisen **≥ 2 ×** Sturz; im Stoß-Taumeln ≥ Kreisen |
 | V11 | **M8** `free` bei Fahrt / Treiben / Volle Fahrt | Fahrt **10/10**, Herz Ø 45–75 %; Treiben ≥ 8/10; Volle Fahrt ≥ 8/10; Blockade-Zeit `free` ≤ 40 % von `ignore` |

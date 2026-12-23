@@ -144,12 +144,35 @@ export class Cores implements CoreHook {
     if (d.got.length >= TUNING.missions.m7.need && !d.finalDue && !d.final) { d.finalDue = true; this.events.push({ kind: 'coresFull' }); }
   }
 
+  /**
+   * Lead-Entscheidung V8 (Kerne wachsen in den Ruhen nach): ein Kern, der erst nach Welle k reif wird (cores[i].ripe = k), liegt bis dahin
+   * als „wächst nach“ mit dormant s (zählt nicht herunter). Gespeichert wie jedes Nachwachsen – kein neues Feld im Speicherstand.
+   */
+  dormant(d: CoreData) {
+    const M = TUNING.missions.m7;
+    M.cores.forEach((c, i) => { if (c.ripe > 0 && !d.got.includes(c.id) && this.list[i].st !== 'got') { d.regrow[c.id] = M.dormant; } });
+    this.load(d);
+  }
+  /**
+   * Welle `waves` ist vorbei: Kerne mit ripe ≤ waves, die noch schlummern, wachsen in ripeDelay s nach (in der Ruhe). Rückgabe: Anzahl.
+   */
+  ripen(waves: number): number {
+    const M = TUNING.missions.m7;
+    let n = 0;
+    M.cores.forEach((c, i) => {
+      const r = this.list[i];
+      if (c.ripe > 0 && c.ripe <= waves && r.st === 'regrow' && r.t > M.regrow) { r.t = M.ripeDelay; n++; }
+    });
+    return n;
+  }
+
   /** Ein fester Schritt: Nachwachsen, fallende Kerne (am Schirm), am Boden liegend, unter fallBottom verloren */
   step(h: number, d: CoreData) {
     const M = TUNING.missions.m7;
     for (let i = 0; i < this.list.length; i++) {
       const c = this.list[i];
       if (c.st === 'regrow') {
+        if (c.t > M.regrow) continue; // schlummert (V8): reift erst nach seiner Welle (ripen)
         c.t -= h;
         if (c.t <= 1e-9) { c.st = 'needle'; c.t = 0; c.x = c.sx; c.y = c.sy; c.z = c.sz; this.events.push({ kind: 'coreRegrown', core: i, id: c.id }); }
       } else if (c.st === 'falling') {

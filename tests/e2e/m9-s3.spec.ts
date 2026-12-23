@@ -31,7 +31,8 @@ async function t6(page: Page, label: string) {
   expect(s.mission.id).toBe('m7');
   expect(s.mission.phase).toBe('calm');
   expect(s.mission.timer).toBeGreaterThan(M7.calmFirst - 3);
-  expect(s.mission.cores.list.map((q: S) => q.st)).toEqual(['needle', 'needle', 'needle', 'needle']);
+  // V8: zu Beginn glüht nur der erste Kern, die übrigen wachsen in den Ruhen nach (schlummern bis dahin)
+  expect(s.mission.cores.list.map((q: S) => q.st)).toEqual(M7.cores.map((c) => (c.ripe > 0 ? 'regrow' : 'needle')));
   expect(await advUntil(page, `(s.hud.toast || '').includes(${JSON.stringify(M7.hint)})`, 60 * 12, 10)).toBeGreaterThanOrEqual(0);
   s = await st(page);
   expect(s.hud.waveText).toContain('Kerne 0/3');
@@ -46,6 +47,8 @@ async function t6(page: Page, label: string) {
   s = await st(page);
   expect(s.mission.cores.got).toEqual(['c1']);
   expect(s.hud.waveText).toContain('Kerne 1/3');
+  // übrige Kerne auf die Nadeln (Debug; im Spiel reifen sie nach Welle 1–3)
+  expect(await call(page, 'setCores', 1)).toBe(true);
   // Welle: Segler in der Säule von Kern 2 kreisen, kippen und stoßen auf den Kern
   await call(page, 'setMissionPhase', 'calm', 1);
   await advUntil(page, 's.mission.phase === "attack"', 60 * 40, 10);
@@ -93,6 +96,8 @@ async function t6(page: Page, label: string) {
   expect(s.mission.cores.list[2].st).toBe('needle');
   // drei Kerne ⇒ Schlusswelle
   expect(await call(page, 'takeCore', 2)).toBe(true);
+  // ein Bild weiter, damit die Wellenzeile den neuen Stand zeigt (Ruhe ist mit calmBetween 50 jetzt oft schon da)
+  await adv(page, 2);
   // laufende Welle beenden ⇒ Ruhe finalDelay s mit „Schlusswelle“ in der Wellenzeile
   for (let i = 0; i < 60; i++) {
     s = await st(page);

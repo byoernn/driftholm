@@ -129,6 +129,9 @@ describe('M9 Mission 7 „Hohe Kerne“ (7.3, A20)', () => {
     const { sim, combat, mission } = m7();
     run(sim, combat, 0.1, () => { mission.step(H); });
     const C = mission.cores;
+    // V8: zu Beginn glüht nur der erste Kern, die übrigen schlummern bis nach ihrer Welle
+    expect(C.list.map((c) => c.st)).toEqual(TUNING.missions.m7.cores.map((c) => (c.ripe > 0 ? 'regrow' : 'needle')));
+    mission.setCores(0);
     expect(C.list.every((c) => c.st === 'needle')).toBe(true);
     // Raub über die Schnittstelle (wie der Sturz eines Seglers)
     const id = combat.spawn('soarer', C.list[0].x, C.list[0].y + 5, C.list[0].z, { wave: 1 });
@@ -160,6 +163,7 @@ describe('M9 Mission 7 „Hohe Kerne“ (7.3, A20)', () => {
 
   it('entkommener Segler mit Kern ⇒ Kern verloren, wächst in 90 s nach', () => {
     const { sim, combat, mission } = m7();
+    mission.setCores(0);
     run(sim, combat, 0.1, () => { mission.step(H); });
     const C = mission.cores;
     const id = combat.spawn('soarer', C.list[3].x, C.list[3].y, C.list[3].z, { wave: 1 });
@@ -175,6 +179,7 @@ describe('M9 Mission 7 „Hohe Kerne“ (7.3, A20)', () => {
 
   it('Speicherstand: got/regrow bleiben; Kern unterwegs gilt als „wächst nach“; Härtung', () => {
     const { sim, combat, mission } = m7();
+    mission.setCores(0);
     run(sim, combat, 0.1, () => { mission.step(H); });
     mission.takeCore(1, 'figure');
     mission.takeCore(0, 'hook');
@@ -190,8 +195,42 @@ describe('M9 Mission 7 „Hohe Kerne“ (7.3, A20)', () => {
     const sim3 = atNode('L');
     expect(applySave(sim3, raw)).toBe(true);
     expect(sim3.mission.cores!.got).toEqual(['c1', 'c2', 'c3']);
-    expect(sim3.mission.cores!.regrow).toEqual({ c4: TUNING.missions.m7.regrow });
+    // c4 reift erst später (ripe > 0): ein Wert über regrow bedeutet „schlummert“
+    expect(sim3.mission.cores!.regrow).toEqual({ c4: TUNING.missions.m7.dormant });
     expect(sim3.mission.cores!.final).toBe(false);
     expect(sim3.mission.cores!.finalDue).toBe(true);
+    // c1 reift von Beginn an: zu großer Wert wird auf regrow begrenzt
+    raw.mission.cores = { got: [], regrow: { c1: 999, c2: 1e9 } };
+    const sim4 = atNode('L');
+    expect(applySave(sim4, raw)).toBe(true);
+    expect(sim4.mission.cores!.regrow).toEqual({ c1: TUNING.missions.m7.regrow, c2: TUNING.missions.m7.dormant });
+  });
+
+  it('V8: schlummernde Kerne reifen in der Ruhe nach ihrer Welle (ripeDelay s), geplante Segler steigen zu ihnen; Speicherstand', () => {
+    const M = TUNING.missions.m7;
+    const { sim, combat, mission } = m7();
+    run(sim, combat, 0.1, () => { mission.step(H); });
+    const C = mission.cores;
+    const k = M.cores.findIndex((c) => c.ripe === 1);
+    expect(C.list[k].st).toBe('regrow');
+    // Speicherstand mitten in der ersten Ruhe: der schlummernde Kern bleibt schlummernd
+    const raw = JSON.parse(JSON.stringify(serialize(sim, 0)));
+    expect(raw.mission.cores.regrow[M.cores[k].id]).toBe(M.dormant);
+    const sim2 = atNode('L');
+    expect(applySave(sim2, raw)).toBe(true);
+    expect(sim2.mission.cores!.regrow[M.cores[k].id]).toBe(M.dormant);
+    // lange warten: ohne Wellenende reift er nicht
+    run(sim, combat, M.regrow + 5, () => { if (sim.mission.phase === 'calm') sim.mission.timer = 999; mission.step(H); });
+    expect(C.list[k].st).toBe('regrow');
+    // Welle 1 vorbei (Debug-Weg wie im Spiel: Ruhe, Wellenzahl 1) ⇒ ripen ⇒ nach ripeDelay s auf der Nadel, Segler steigen auf
+    sim.mission.wavesDone = 1;
+    expect(C.ripen(1)).toBe(1);
+    expect(C.list[k].t).toBeCloseTo(M.ripeDelay, 9);
+    const soar0 = combat.enemies.filter((e) => e.alive && e.type === 'soarer').length;
+    run(sim, combat, M.ripeDelay + 0.2, () => { sim.mission.timer = 999; mission.step(H); });
+    expect(C.list[k].st).toBe('needle');
+    expect(combat.enemies.filter((e) => e.alive && e.type === 'soarer').length).toBe(soar0 + M.ripeSoarers);
+    // spätere Kerne schlummern weiter
+    for (let i = 0; i < M.cores.length; i++) if (M.cores[i].ripe > 1) expect(C.list[i].st).toBe('regrow');
   });
 });

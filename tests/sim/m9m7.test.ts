@@ -45,7 +45,7 @@ it('M9 V8/V9/V10: Mission 7 „Hohe Kerne“ – Bergung mixed, Klappe offen/zu/
   const fig = sum(await runAll((s) => M7(s, 'figure')));
   const gl = sum(await runAll((s) => M7(s, 'glider')));
   const n = SEEDS.length;
-  const v8 = open.won === n && open.heart >= 0.4 && open.heart <= 0.7 && open.time >= 480 && open.time <= 720 && open.stolen >= 0.5 && open.stolen <= 2;
+  const v8 = open.won === n && open.heart >= 0.45 && open.heart <= 0.7 && open.time >= 420 && open.time <= 600 && open.stolen >= 0.5 && open.stolen <= 2;
   const hs = [open.heart, closed.heart, smart.heart];
   const span = (Math.max(...hs) - Math.min(...hs)) * 100;
   const v9 = Math.min(open.won, closed.won, smart.won) >= Math.ceil(0.8 * n) && span <= 12;
@@ -56,7 +56,7 @@ it('M9 V8/V9/V10: Mission 7 „Hohe Kerne“ – Bergung mixed, Klappe offen/zu/
   console.log([
     '[M9 M7] Insel: Ergebnis',
     line('mixed, Klappe offen', open), line('mixed, Klappe zu', closed), line('mixed, Klappe smart', smart), line('figure', fig), line('glider', gl),
-    `[M9 V8] mixed: Sieg ${open.won}/${n} (10/10), Herz Ø ${pct(open.heart)} (40–70 %), Dauer Ø ${f(open.time / 60, 2)} min (8–12), geraubt Ø ${f(open.stolen, 1)} (0,5–2) ${v8 ? '✓' : '✗'}`,
+    `[M9 V8] mixed: Sieg ${open.won}/${n} (10/10), Herz Ø ${pct(open.heart)} (45–70 %), Dauer Ø ${f(open.time / 60, 2)} min (7–10), geraubt Ø ${f(open.stolen, 1)} (0,5–2) ${v8 ? '✓' : '✗'}`,
     `[M9 V9] Siege offen/zu/smart ${open.won}/${closed.won}/${smart.won} (je ≥ ${Math.ceil(0.8 * n)}), Herz ${pct(open.heart)}/${pct(closed.heart)}/${pct(smart.heart)} – Spanne ${f(span, 1)} Pp (≤ 12) ${v9 ? '✓' : '✗'}`,
     `[M9 V10] Automatik gegen Segler: Kreisen ${pct(c.q)} (${c.h}/${c.s}), Sturz ${pct(d.q)} (${d.h}/${d.s}), Taumeln ${pct(t.q)} (${t.h}/${t.s}) – Kreisen ≥ 2 × Sturz, Taumeln ≥ Kreisen ${v10 ? '✓' : '✗'}`,
   ].join('\n'));

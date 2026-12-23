@@ -391,6 +391,8 @@ export class Mission {
     this.clearRun();
     this.coresRef = d.cores;
     this.syncCores();
+    // V8: spätere Kerne schlummern, bis ihre Welle vorbei ist (wachsen dann in der Ruhe nach)
+    if (d.cores) this.cores.dormant(d.cores);
   }
 
   /** M9 7.3: Laufzeit der Kerne aus dem gespeicherten Stand (Beginn, Laden, Checkpoint) und Haken an den Kampf */
@@ -435,6 +437,8 @@ export class Mission {
         if (d.phase === 'calm') this.cores.calmTaken = true;
       }
       if (e.kind === 'coresFull' && d.phase === 'calm') d.timer = Math.min(d.timer, M.finalDelay);
+      // V8: in der Ruhe nachgewachsen ⇒ geplante Segler steigen aus der Glut zu diesem Kern (Wettlauf in der Ruhe)
+      if (e.kind === 'coreRegrown' && d.phase === 'calm' && !d.cores?.finalDue) this.spawnRipeSoarers(e.core);
       this.events.push({ kind: 'core', e });
     }
     this.cores.events.length = 0;
@@ -662,6 +666,23 @@ export class Mission {
   }
 
   /**
+   * V8 (Lead-Entscheidung): ein in der Ruhe nachgewachsener Kern lockt ripeSoarers Segler, die an der Nadel aus dem Glutdunst kommen
+   * (ripeSoarerDepth m unter der Plateau-Oberkante der Ankerinsel, um die Nadel verteilt) – Wettlauf: die Steigzeit ist der Vorsprung.
+   */
+  private spawnRipeSoarers(core: number) {
+    const M = TUNING.missions.m7, d = this.sim.mission;
+    if (M.ripeSoarers <= 0) return;
+    const w = this.def(Math.min(this.waves.length - 1, d.wavesDone));
+    const c = this.cores.list[core], rng = this.combat.rng, top = this.combat.world.heartBase + nodeDef(CORE_NODE).anchor!.yOffset;
+    const wave = d.wavesDone + 1;
+    for (let i = 0; i < M.ripeSoarers; i++) {
+      const a = rng.range(0, Math.PI * 2), r = rng.range(14, 22);
+      const id = this.combat.spawn('soarer', c.sx + Math.cos(a) * r, top - M.ripeSoarerDepth - rng.range(0, 6), c.sz + Math.sin(a) * r, { wave, yaw: a + Math.PI / 2, hpMul: w?.hpMul });
+      if (id >= 0) this.events.push({ kind: 'spawn', wave, type: 'soarer', id, group: -1 });
+    }
+  }
+
+  /**
    * Herzstein auf 0 → Niederlage (auch bei angehaltener Mission) – nur in warning/attack; in calm/won kann er nicht
    * zerbrechen (Schaden dort auf minHpOutsideWave begrenzt). force (Debug): in jeder Phase.
    */
@@ -879,6 +900,8 @@ export class Mission {
       d.wavesDone = Math.min(d.wavesDone, TUNING.missions.m7.maxWaves - 1);
       d.phase = 'calm';
       d.timer = C.finalDue ? TUNING.missions.m7.finalDelay : this.calmTime(d.wavesDone);
+      // V8: Kerne dieser Welle wachsen in der Ruhe nach (ripeDelay s)
+      if (!C.finalDue) this.cores.ripen(wave);
       return;
     }
     const pass = d.passage && isPassageMission(d.id) ? d.passage : null;
