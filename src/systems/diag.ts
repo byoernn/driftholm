@@ -67,24 +67,29 @@ export function appMessages(records: readonly LogRecord[]): string[] {
   return out;
 }
 
-/** Gleitendes Fenster: höchstens max Nachrichten je windowMs. Warteschlange, die der Aufrufer per pump() leert. */
+/**
+ * Gleitendes Fenster: höchstens max Nachrichten je windowMs (Echtzeit). Warteschlange, die der Aufrufer per pump() leert.
+ * clock (Echtzeit-Uhr, z. B. performance.now): jede Nachricht wird mit dem Zeitpunkt NACH ihrer Übergabe vermerkt – unter Last
+ * dauert die Übergabe einer Reihe spürbar, und ein Vermerk mit dem Zeitpunkt vor der Reihe ließe die nächste Reihe zu früh zu.
+ */
 export class AppQueue {
   private queue: string[] = [];
   private sentAt: number[] = [];
-  constructor(private post: (msg: string) => void, private max = APP_MAX_PER_SEC, private windowMs = 1000) {}
+  constructor(private post: (msg: string) => void, private max = APP_MAX_PER_SEC, private windowMs = 1000, private clock?: () => number) {}
   get pending() { return this.queue.length; }
   push(msgs: readonly string[]) { for (const m of msgs) this.queue.push(m); }
   clear() { this.queue.length = 0; }
   /** sendet, soweit das Fenster erlaubt; Rückgabe: ms bis zum nächsten möglichen Versand oder -1 (leer) */
   pump(now: number): number {
+    const at = () => (this.clock ? Math.max(now, this.clock()) : now);
     while (this.sentAt.length && now - this.sentAt[0] >= this.windowMs) this.sentAt.shift();
     while (this.queue.length && this.sentAt.length < this.max) {
       const m = this.queue.shift()!;
-      this.sentAt.push(now);
       try { this.post(m); } catch { /* App weg: verwerfen */ }
+      this.sentAt.push(at());
     }
     if (!this.queue.length) return -1;
-    return Math.max(1, this.windowMs - (now - this.sentAt[0]));
+    return Math.max(1, Math.ceil(this.windowMs - (at() - this.sentAt[0])));
   }
 }
 

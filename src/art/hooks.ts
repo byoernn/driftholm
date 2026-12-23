@@ -17,7 +17,7 @@ export interface ArtHooks {
   /** Gleiter: Segel, Rahmen, Propeller */
   glider?: () => { canvas: any; frame: any; prop: any };
   /** Wolken: Puff-Geometrie und -Material (gleiche Instanzen, gleiche Bewegung) */
-  clouds?: () => { geometry: any; material: any };
+  clouds?: (sunDir?: any) => { geometry: any; material: any };
   /** Runde 4 – Bauwerke: Modell je Typ/Variante (gleiche Schnittstelle wie modelGeo), Materialsatz, Gerüst */
   buildingGeo?: (type: any, variant: any) => any;
   buildingMats?: () => any;
@@ -31,7 +31,7 @@ export interface ArtHooks {
   /** Wasserfall über die Kante: Objekte (lokal zur Insel) */
   waterfall?: (WF: any, a: number, e: number, top: number) => any[];
   /** Runde 5 – Gegner: je Typ Körper- und Leuchtgeometrie (Nase +X), gemeinsames Körpermaterial, Instanzfarben der Leuchtteile */
-  enemies?: () => { swarmer: { body: any; glow: any }; bomber: { body: any; glow: any }; material: any; setStormRim?: (c: any, k: number) => void; stormRimLevel?: () => number; accent: { swarmer: string; bomber: string; bomberDim: string } };
+  enemies?: () => { swarmer: { body: any; glow: any }; bomber: { body: any; glow: any }; bomb?: any; material: any; setStormRim?: (c: any, k: number) => void; stormRimLevel?: () => number; accent: { swarmer: string; bomber: string; bomberDim: string } };
   /** Runde 5 – Spielfigur: Körper (Füße bei y = 0, Blick −Z), Flamme, optional Gelenke für Lauf-/Flugposen */
   player?: () => { body: any; flame: any; pose: (phase: number, move: number, grounded: boolean, jet: boolean, vy: number, dt: number) => void };
   /** Runde 5 – Steuerpult am Herz: Gruppe (lokal), Rad (dreht um z), Zugsegel (Stufe 1, 2) */
@@ -44,9 +44,13 @@ export interface ArtHooks {
   findRock?: (geo: any, kind: 'ledge' | 'cap' | 'wall') => { geometry: any; material: any };
   findMossRock?: (size: number) => { geometry: any; material: any };
   /** Runde 9 – Sturmträger: Geometrien je Teil (gleiche Drehpunkte wie carrierModel.ts) und Körpermaterial (Rumpf, Gondeln, Luke) */
-  carrier?: () => { hull: any; seams: any; pod: any; sail: any; hatch: any; core: any; material: any };
+  carrier?: () => { hull: any; seams: any; pod: any; sail: any; hatch: any; core: any; chute?: any; chuteMaterial?: any; material: any };
   /** Runde 9 – Sturmlaterne: feste Teile (Sockel, Gerüst, Ringe, Haube) als eine Geometrie samt Material; Kammern bleiben */
   lanternFrame?: (H: number, n: number, bottom: number, top: number) => { geometry: any; material: any };
+  /** Runde 12 – Reise-Ereignisse: Krämerfloß (Wurzel, pulsierende Laternen), Wrack-Trümmer (lokal zur Wrack-Insel), Kiste */
+  traderRaft?: (r: number, plank: number, a: number) => { root: any; lanterns: any[] };
+  wreckDeco?: (seed: number, heightAt: (x: number, z: number) => number, radius: number) => any;
+  crate?: (size: number) => any;
 }
 
 export const artHooks: ArtHooks = {};

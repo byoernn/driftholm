@@ -90,6 +90,9 @@ async function boot() {
   // M8 Grafik-Neubau: ?art=neu lädt den neuen Stil nach (eigenes Paket) und backt seine Texturen in Workern, während Physik
   // und Renderer starten; eingehängt wird er vor dem Bau der Welt
   const artT0 = performance.now();
+  /** M8 Runde 11: Start-Etappen (ms seit artT0) – artInfo().boot */
+  const bootMarks: Record<string, number> = {};
+  const mark = (n: string) => { bootMarks[n] = Math.round(performance.now() - artT0); };
   // M8 Runde 10: Stil aus ?art=…, sonst aus der Einstellung „Grafikstil“ (vor dem Laden der Einstellungen gelesen)
   const artPick = peekArtStyle((() => { try { return window.localStorage; } catch { return null; } })(), location.search, testMode);
   const artLoad = artPick.style === 'neu' ? import('./art/install').then(async (m) => { await m.prebakeArt(); return m; }) : null;
@@ -116,6 +119,7 @@ async function boot() {
   if (diagStored(diagStorage)) void loadDiag(diagOpts).then(bindDiag);
   const rapierT0 = performance.now();
   await RAPIER.init();
+  mark('rapier');
   const rapierMs = performance.now() - rapierT0;
 
   const renderer = new THREE.WebGPURenderer({ antialias: true, forceWebGL: params.has('webgl') });
@@ -128,6 +132,7 @@ async function boot() {
   renderer.toneMappingExposure = 1.05;
   document.getElementById('app')!.appendChild(renderer.domElement);
   await renderer.init();
+  mark('renderer');
   const backendName = (renderer.backend as { isWebGPUBackend?: boolean }).isWebGPUBackend ? 'WebGPU' : 'WebGL2';
 
   // ---------- M6 Stufe 1: Einstellungen (getrennt vom Spielstand, docs/specs/M6-klang-einstellungen.md 11.2) ----------
@@ -143,6 +148,7 @@ async function boot() {
 
   const art = artLoad ? await artLoad : null;
   art?.installArt();
+  mark('stilpaket');
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(settings.s.camera.fovFoot, innerWidth / innerHeight, 0.1, 4000);
   const sky = createSky(scene, shadowApplied || (touchDevice ? TUNING.render.shadowMapSizeTouch : TUNING.render.shadowMapSize));
@@ -170,6 +176,7 @@ async function boot() {
 
   // Nachbarinsel „Mooszahn“ (begehbar, Spezifikation 4.1)
   const NI = TUNING.neighborIsland;
+  mark('heimatinsel');
   const nb = createIsland(NI.seed, NI.radius, { plateau: NI.plateau, depth: NI.depth });
   const place = neighborPlacement(island.edge, nb.edge, NI.angleDeg, NI.edgeGap);
   const nbPos = new THREE.Vector3(place.x, NI.yOffset, place.z);
@@ -366,6 +373,7 @@ async function boot() {
   decorColliders(island, new THREE.Vector3());
   decorColliders(nb, nbPos);
 
+  mark('inseln');
   const baseView = new BaseView(scene, RAPIER, world, island.heightAt);
   const relicsView = new RelicsView(scene, spawnPoints);
   const heartView = new HeartView(scene, heartBase);
@@ -414,6 +422,7 @@ async function boot() {
   // M3.1 3.2: Auto-Wartung und Ruhebetrieb der Kuppeln – im Testmodus aus (M2-Verhalten), per Debug schaltbar
   sim.autoMaintenance = !testMode && TUNING.maintenance.autoInCalm;
   sim.calmRules = !testMode;
+  mark('bauten');
   const combatView = new CombatView(scene, touchDevice);
   /** M7 8: Sturmträger (Darstellung; Logik in systems/carrier.ts) */
   const carrierView = new CarrierView(scene);
@@ -2546,7 +2555,10 @@ async function boot() {
     if (ids.length) { hud.toast(ids.length === 1 ? 'Treibgut abgeliefert' : `${ids.length} Treibgut abgeliefert`); doSave(); }
   };
   /** Fester Schritt: Besucher-Lage, Wrack-Teile, Deck-Kisten, Fanghaken (nach stepAnchors) */
+  /** Debug/Aufnahmen (eventShow): Besucher fest zeigen, Ereignis-Schritt ruht */
+  let eventDebug = '';
   const stepEvents = (h: number) => {
+    if (eventDebug) return;
     computeVisitor();
     const ev = tripEvent();
     const wreckOn = !!ev && ev.kind === 'wreck' && visitor.off >= 0;
@@ -3623,7 +3635,11 @@ async function boot() {
     // M5 3.1: offene Karte auf Touch-Geräten – 3D-Szene nur jedes mapFrameSkip-te Bild
     // M6 9.1: ebenso bei offenen Einstellungen
     mapFrame = (skyMap.isOpen || settingsMenu.isOpen) && input.usingTouch ? (mapFrame + 1) % TUNING.render.mapFrameSkip : 0;
-    if (draw && mapFrame === 0) { renderer.render(scene, camera); renderCount++; }
+    if (draw && mapFrame === 0) {
+      renderer.render(scene, camera); renderCount++;
+      // M8 Runde 11 (Startzeit): ferne Inseln erst nach dem ersten Bild bauen (Bild steht früher)
+      if (renderCount === 1) setTimeout(() => sky.buildFar(), 0);
+    }
     input.endFrame();
     for (const c of releaseNext.splice(0)) input.simulate(c, false);
   };
@@ -4300,6 +4316,7 @@ async function boot() {
   });
   const firstTurret = () => (activeTurret >= 0 && isReadyTurret(activeTurret) ? activeTurret : readyTurrets()[0] ?? -1);
   const worldMs = performance.now() - artT0;
+  mark('welt');
   // M8 Runde 10: Rückfall – Standard-Stil „Neu“ startete zu langsam → künftig „Einfach“ (wirkt beim nächsten Start), einmal Hinweis
   if (art && artPick.source === 'default' && worldMs > TUNING.art.fallbackMs && !settings.s.graphics.styleFallback) {
     settings.set('graphics.styleFallback', true);
@@ -4703,9 +4720,9 @@ async function boot() {
     photoCam: (...v: number[]) => { photoCam = v.length >= 6 ? v.slice(0, 6) : null; },
     /** M8: Zeichenaufrufe und Dreiecke des letzten Bilds */
     /** M8: Stil-Info (art = neu|alt, Backzeit der Texturen, Zeit für Stil + Welt bis zur Debug-API in ms) */
-    artInfo: () => ({ art: art ? 'neu' : 'alt', styleSource: artPick.source, styleFallback: settings.s.graphics.styleFallback, ...(art ? art.artInfo() : {}), worldMs: Math.round(worldMs) }),
+    artInfo: () => ({ art: art ? 'neu' : 'alt', boot: { ...bootMarks }, styleSource: artPick.source, styleFallback: settings.s.graphics.styleFallback, ...(art ? art.artInfo() : {}), worldMs: Math.round(worldMs) }),
     /** M8: Dreiecke je Material/Name der sichtbaren Meshes im Blickfeld (Schatten-Werfer extra), größte zuerst */
-    farIslands: () => sky.farIslands(),
+    farIslands: () => { sky.buildFar(); return sky.farIslands(); },
     triBreakdown: () => {
       const fr = new THREE.Frustum().setFromProjectionMatrix(new THREE.Matrix4().multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
       const out: Record<string, number> = {};
@@ -5090,6 +5107,16 @@ async function boot() {
     bombs: () => combat.bombs.filter((q) => q.alive).map((q) => ({ x: q.x, y: q.y, z: q.z, vx: q.vx, vy: q.vy, vz: q.vz })),
     /** M4: Bombe ohne Bomber (Hagelturm-Tests); y Standard: Bomber-Flughöhe über dem Herzstein */
     dropBomb: (o: { x: number; z: number; y?: number; vx?: number; vz?: number }) => combat.dropBombAt(o.x, o.y ?? combat.heartTop + TUNING.enemies.bomber.altitude, o.z, o.vx ?? 0, o.vz ?? 0, sim.mission.phase === 'attack' ? mission.wave : 0),
+    /** M8 Runde 11 (Aufnahmen): Fracht-Schirme an (x, y, z) abwerfen */
+    chuteTest: (x: number, y: number, z: number) => { carrierView.dropChutes(x, y, z, () => 0.5); return true; },
+    /** M8 Runde 12 (Aufnahmen): Wrack ('wreck') bzw. Krämerfloß ('trader') am Ankerplatz fest zeigen, '' = zurück; Rückgabe Lage */
+    eventShow: (kind: '' | 'wreck' | 'trader', seed = 4242) => {
+      eventDebug = kind;
+      eventView.hideWreck(); eventView.showRaft(false);
+      if (kind === 'wreck') { eventView.showWreck(seed); eventView.placeWreck(0, 0); const p = eventView.wreckPos; return [p.x, p.y, p.z]; }
+      if (kind === 'trader') { eventView.showRaft(true); eventView.placeRaft(0, 0, 0); const p = eventView.raftPos; return [p.x, p.y, p.z]; }
+      return null;
+    },
     hailShells: () => combat.hailShells.filter((q) => q.alive).map((q) => ({ x: q.x, y: q.y, z: q.z, fuse: q.fuse, socket: q.socket })),
     tuning: TUNING,
   };

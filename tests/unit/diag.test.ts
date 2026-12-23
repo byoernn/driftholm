@@ -184,6 +184,19 @@ describe('Diagnose: App-Weg (Kap. 7, window.TrueGames)', () => {
     expect(wait).toBe(-1);
     for (let i = 0; i < sent.length; i++) expect(sent.filter((t) => t > sent[i] - 1000 && t <= sent[i]).length).toBeLessThanOrEqual(10);
   });
+
+  it('Fenster nach Echtzeit der Übergabe: langsame Übergabe unter Last lässt die nächste Reihe nicht zu früh zu', () => {
+    const sent: number[] = [];
+    let clock = 0;
+    // unter Last stockt die erste Übergabe 600 ms (z. B. Speicherbereinigung), danach je 5 ms; der Test vermerkt den Zeitpunkt
+    // beim Eintritt wie window.TrueGames im E2E-Test D5 (mit dem Vermerk vor der Reihe kämen hier 19 Nachrichten in eine Sekunde)
+    const q = new AppQueue(() => { sent.push(clock); clock += sent.length === 1 ? 600 : 5; }, APP_MAX_PER_SEC, 1000, () => clock);
+    q.push(Array.from({ length: 40 }, (_, i) => String(i)));
+    // zusätzlich direkte pump()-Aufrufe zwischendurch (neue Einträge, „Datei speichern“) – nicht nur über den Wecker
+    for (let k = 0; k < 400 && q.pending; k++) { q.pump(clock); clock += 50; }
+    expect(sent).toHaveLength(40);
+    for (let i = 0; i < sent.length; i++) expect(sent.filter((t) => t > sent[i] - 1000 && t <= sent[i]).length).toBeLessThanOrEqual(10);
+  });
 });
 
 /** Versand an /api/v1/diag (Kap. 5.3): Sendungen, Grenzen, Wiederholen, Abbruch */

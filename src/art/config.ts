@@ -34,3 +34,16 @@ export const ART_RUNTIME = { touch: false };
 /** Dreiecke je Asset (Debug, für die Budget-Tabelle der Spezifikation) */
 export const ART_STATS: Record<string, number> = {};
 export const tris = (g: { index: { count: number } | null; getAttribute(n: 'position'): { count: number } }) => Math.round((g.index ? g.index.count : g.getAttribute('position').count) / 3);
+
+/** M8 Runde 12: Impostor-Wolken (src/art/cloudArt.ts) – Breite/Höhe je Instanzmaßstab, Licht, Silberrand, Atmen */
+export const CLOUD_ART = {
+  width: 2.7,
+  height: 3.0,
+  lit: [1.0, 0.97, 0.92] as [number, number, number],
+  shade: [0.7, 0.71, 0.82] as [number, number, number],
+  silver: 0.35,
+  backCore: 0.26,
+  opacity: 0.95,
+  breathe: 0.03,
+  breatheSpeed: 0.15,
+};

@@ -399,15 +399,18 @@ function fractureFar(top: THREE.BufferGeometry, under: THREE.BufferGeometry, see
     const out: Record<string, number[]> = {};
     for (const k of names) out[k] = [];
     const n = P.count;
-    const sdAt = (i: number) => P.getX(i) * nx + P.getZ(i) * nz - d0 - jag(P.getX(i), P.getY(i), P.getZ(i));
+    // Runde 11 (Startzeit): Schnittabstand je Ecke einmal (Rauschen war bis zu viermal je Ecke ausgewertet), Attribute einmal holen
+    const SD = new Float32Array(n);
+    for (let i = 0; i < n; i++) SD[i] = P.getX(i) * nx + P.getZ(i) * nz - d0 - jag(P.getX(i), P.getY(i), P.getZ(i));
+    const sdAt = (i: number) => SD[i];
+    const attrs = names.map((nm) => [nm, g.getAttribute(nm), out[nm]] as const);
     /** Dreieck ausgeben: mode 1 = Hauptteil (Gegenseite projiziert), −1 = Gegenstück, 0 = Bruchfläche des Gegenstücks (umgekehrt) */
     const emit = (t: number, mode: 1 | -1 | 0) => {
       const order = mode === 0 ? [0, 2, 1] : [0, 1, 2];
       for (const k of order) {
         const i = t * 3 + k;
-        for (const nm of names) {
-          const A = g.getAttribute(nm);
-          if (nm !== 'position') { for (let c = 0; c < A.itemSize; c++) out[nm].push(A.array[i * A.itemSize + c] as number); continue; }
+        for (const [nm, A, o] of attrs) {
+          if (nm !== 'position') { for (let c = 0; c < A.itemSize; c++) o.push(A.array[i * A.itemSize + c] as number); continue; }
           let x = A.getX(i), y = A.getY(i), z = A.getZ(i);
           const sd = sdAt(i);
           if ((mode === 1 && sd > 0) || (mode === -1 && sd < 0) || mode === 0) { x -= nx * sd; z -= nz * sd; }

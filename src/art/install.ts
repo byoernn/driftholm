@@ -8,6 +8,7 @@ import { artBuildingMats, artModelGeo, artScaffoldGeo, artSocketGeometry } from 
 import { heartArt, heartStoneMaterial } from './heartArt';
 import { carrierArt, enemyArt } from './enemyArt';
 import { lanternFrameArt } from './lanternArt';
+import { crateArt, traderRaftArt, wreckDecoArt } from './eventArt';
 import { playerArt } from './playerArt';
 import { benchArt, helmArt } from './helmArt';
 import { findMossRock, findRock } from './findArt';
@@ -40,6 +41,9 @@ export function installArt() {
   artHooks.enemies = enemyArt;
   artHooks.carrier = carrierArt;
   artHooks.lanternFrame = lanternFrameArt;
+  artHooks.traderRaft = traderRaftArt;
+  artHooks.wreckDeco = wreckDecoArt;
+  artHooks.crate = crateArt;
   artHooks.player = playerArt;
   artHooks.helm = helmArt;
   artHooks.bench = benchArt;
@@ -48,7 +52,16 @@ export function installArt() {
   artHooks.findMossRock = findMossRock;
   // M9 12.2: Glutriff – Basalt der Nadeln, Riffsäule (Fresnel, Schlieren), Glutgrund
   artHooks.ember = () => ({ basalt: glutRockNeedle(), column: emberColumnMaterial(TUNING.ember.view.columnOpacity * 2.2), ground: emberGroundMaterial() });
+  // Runde 11: Bauzeit je Hook messen (Startzeit-Arbeit; artInfo().hookMs) – nur beim Aufruf, nichts pro Bild
+  const h = artHooks as unknown as Record<string, unknown>;
+  for (const k of Object.keys(h)) {
+    const f = h[k];
+    if (typeof f !== 'function') continue;
+    h[k] = (...a: unknown[]) => { const t0 = performance.now(); try { return (f as (...x: unknown[]) => unknown)(...a); } finally { const kk = k === 'island' || k === 'decorate' ? `${k} ${a[1] as number >= 1000 ? 'fern' : a[1]}` : k; HOOK_MS[kk] = (HOOK_MS[kk] ?? 0) + performance.now() - t0; HOOK_N[kk] = (HOOK_N[kk] ?? 0) + 1; } };
+  }
 }
+const HOOK_MS: Record<string, number> = {};
+const HOOK_N: Record<string, number> = {};
 
 /** Licht des neuen Stils: etwas wärmere Sonne, kühlere Himmelsaufhellung, weichere Schattenkante */
 export function tuneArtScene(scene: THREE.Scene, sun: THREE.DirectionalLight) {
@@ -61,7 +74,7 @@ export function tuneArtScene(scene: THREE.Scene, sun: THREE.DirectionalLight) {
   });
 }
 
-export const artInfo = () => ({ bakeMs: Math.round(bakeMs), bakeMode, cacheHits, bakeEach: { ...bakeEach }, tris: { ...ART_STATS }, homeGap: { ...GAP_CHECK } });
+export const artInfo = () => ({ bakeMs: Math.round(bakeMs), bakeMode, cacheHits, bakeEach: { ...bakeEach }, tris: { ...ART_STATS }, homeGap: { ...GAP_CHECK }, hookMs: Object.fromEntries(Object.entries(HOOK_MS).map(([k, v]) => [k, `${Math.round(v)} ms × ${HOOK_N[k]}`])) });
 
 /** Texturen vorab in Workern backen (parallel zum Start von Physik und Renderer) */
 export const prebakeArt = () => prebakeTextures();

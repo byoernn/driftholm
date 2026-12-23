@@ -809,3 +809,49 @@ Alles nur hinter `?art=neu`. Collage: `docs/qa/grafik-shots/iteration-collage-r9
 | 4× | Neu | warm | 14 955 | 6 273 | 217 | Speicher (11 Treffer) |
 
 Befund: Der Mehraufwand von „Neu“ liegt weniger im Backen (Speicher spart ~1 s) als im Weltbau (Geometrie-Bausätze) und im ersten Zeichnen (Shader); 4× gedrosselt ≈ +10 s bis spielbereit. Die Schwelle 15 s für `worldMs` greift damit erst bei Geräten, die deutlich langsamer sind als die 4×-Schätzung. Echte Pixel-7-Werte liefert der Playtest (`artInfo()` im Debug-Fenster).
+
+## 26. Runde 11: Herzkristall neu angesetzt, flache Restobjekte, Startzeit
+
+**Herzkristall – neuer Ansatz statt Farbdrehen.** Form: unregelmäßige sechsseitige Säule mit schiefer Spitze und kurzer Gegenspitze, drei kleine Nebenkristalle; die oberen Ringe sind gleichmäßig skaliert, jede Fläche ist eben (geteilte Dreiecke haben dieselbe Normale – keine Papierfalten). Licht im Shader (ein Durchgang, Touch-tauglich): Körper in der Lebensfarbe mit Verlauf innerhalb der Facette (Höhe, Achsabstand, Blickwinkel), Glutkern mit Parallaxe (gebrochener Blickstrahl analytisch gegen ein inneres Ellipsoid – der Kern liegt im Stein und wandert beim Umschauen), Fresnel-Rand, Umgebungsglanz je Facette (Himmel oben kühl-hell, Horizont warm) als Aufhellung, Himmels-Spiegelung des Standardlichts gedämpft (sonst pastellig). Geprüft nah, aus der Spielsicht (~7 m) und in der Totale: die Lebensfarbe bleibt klar ablesbar.
+
+**Einfarbig flache Flächen im neuen Stil (Prüfung).** Gefunden: Bomben (unbeleuchtetes Ikosaeder), Explosions-Glut und Trümmer (flache Tetraeder, unbeleuchtet), Fracht-Schirme des Sturmträgers (Kegelstücke in Flachfarben), Geschosse/Leuchtspur (gewollt leuchtend, bleiben), Hagel-Granaten, Wrack und Krämerfloß der Reise-Ereignisse (alte Flachfarben-Modelle – nächster Kandidat), Markierungsringe (UI, bleiben flach). Verbessert (die drei auffälligsten):
+- Bombe aus dem Gegner-Bausatz: gerippter Eisenkörper, vier Leitflossen, türkiser Glimmring, Zündkappe – beleuchtet mit dem Feindmaterial.
+- Explosion: Glut als runde, unregelmäßige Brocken mit hellem Kern zur Kamera (statt flacher Dreiecke), Trümmer und Rauch als beleuchtete Brocken.
+- Fracht-Schirm: acht gewölbte Tuchbahnen (Sandgelb/Rostrot, Segeltuch-Textur, durchscheinend), Saum und Fangleinen aus Seil, genagelte Bretterkiste mit Eisenecken.
+
+**Startzeit.** Messung je Etappe (`artInfo().boot`, Hooks `artInfo().hookMs`) und CPU-Profil (`PROFILE=1`/`art` in m8-stil). Größte Posten mit `?art=neu`, 4× gedrosselt: erstes Bild (Shader-Aufbau und -Übersetzung, ~4 s, auch im alten Stil ~3 s), Heimatinsel (~1 s), ferne Inseln (7 × ~120 ms), Atlas-Zusammenbau (~0,5 s), Ankerinseln (7 × ~90 ms), Bewuchs (~0,4 s). Umgesetzt:
+- Atlas: Zellen gleicher Größe zeilenweise kopieren, halbe Größe 2×2 ohne innere Schleifen (0,52 → 0,07 s).
+- Ferne Inseln werden erst nach dem ersten Bild gebaut (Lage sofort, gleiche Zufallsfolge; Debug `farIslands()` baut bei Bedarf sofort).
+- Ferninsel-Bruch: Schnittabstand je Ecke einmal statt bis zu viermal (Rauschen).
+
+| CPU | Stil | Start | spielbereit r10 | spielbereit r11 | Weltbau r10 | Weltbau r11 |
+|---|---|---|---|---|---|---|
+| 1× | Neu | kalt | 6 525 | 7 595 | 1 800 | 2 001 |
+| 1× | Neu | warm | 5 140 | 5 829 | 1 250 | 1 031 |
+| 4× | Neu | kalt | 17 324 | 13 872 | 7 021 | 5 192 |
+| 4× | Neu | warm | 14 955 | 12 139 | 6 273 | 4 425 |
+| 4× | Einfach | kalt | 7 346 | 6 412 | 1 420 | 1 208 |
+
+(ms, Pixel-7-Emulation, belastete Maschine – Schwankung ±15 %; die 1×-Werte liegen im Rauschen.) Offen: Geometrie der Heimatinsel und der Bauwerke im Worker bauen bzw. in IndexedDB ablegen (die Insel liefert Funktionen wie `heightAt`, daher nicht trivial), Zahl der Shader-Programme beim ersten Bild senken.
+
+## 27. Runde 12: Kristallkern, Wolken, Reise-Ereignisse, Testhygiene
+
+**Herzkristall.** Der Glutkern ist kleiner und gedämpft und hat keine glatte Ellipse mehr. Ein 3D-Rauschen entlang des gebrochenen Blickstrahls formt ihn zu unregelmäßigen Glutsplittern. Je Facette ist er leicht versetzt, an Facettenkanten springt er also wie in echtem Schliff (Szene `herzkante`). Dazu kommen einzelne Rissflächen (Nullflächen eines Rauschens, nur stückweise sichtbar), die am Kern aufleuchten, und dunkle Einschlüsse. Facettenkanten zeigen feine Glanzlinien nur dort, wo die Sonne spiegelt. Der Glanz wandert langsam an der Kante entlang (Funkeln statt Umriss). Die Linienbreite ist in Pixeln fest (fwidth auf der Baryzentrik, Kantenmaske aus `crystalEdges`). Aus der Spielsicht (Desktop und Pixel 7) bleibt die Lebensfarbe klar ablesbar.
+
+**Wolken.** Statt Kugelhaufen gibt es Impostor-Puffs: Jede Instanz ist ein zur Kamera gedrehtes Viereck, gezeichnet mit `SpriteNodeMaterial`; Mitte und Größe liest es selbst aus der Instanzmatrix. Lage, Umlauf, Reise-Verschiebung und Ausblendung bleiben wie bisher.
+- Textur: vorgebackener 2×2-Atlas, 256², mit Mipmaps. Er enthält vier Haufenwolken aus Kugelballen mit flacher Unterseite und ausgefransten Rändern. Kanäle: Normale (RG), Dicke (B), Deckkraft (A).
+- Licht im Shader: Sonnenseite warm-hell, Unterseite kühl-lavendel; im Gegenlicht ein dunklerer Kern und ein Silberrand an dünnen Stellen. Die Puffs atmen leicht, und Varianten werden gespiegelt.
+- Werte stehen in `CLOUD_ART` in `src/art/config.ts`.
+- Kosten: 2 statt 42–80 Dreiecke je Puff (−70 k Dreiecke Desktop, −36 k Pixel 7), weiterhin ein Zeichenaufruf.
+
+**Reise-Ereignisse (eigene Entwürfe, `src/art/eventArt.ts`).** Maße und Lage sind unverändert: Deck-Oberkante, Planke, Laternenkranz und Collider passen.
+- **Krämerfloß:** Daubenrumpf mit Seil- und Eisenreif, Bohlendeck, Seilgeländer (zur Planke offen), Bretterplanke mit Leisten, Mast. Der Ballon besteht aus Bahnen mit Flicken, Netzleinen und einem Laternenkranz auf Stützen; die Laternen haben Eisenkappen. Dazu ein Marktstand mit gestreiftem Dach, Kisten, Fässern, Säcken und einer Seilrolle.
+- **Wrack:** Bohlen mit Splitterenden, Kiel und abgebrochene Spanten, gebrochener Mast mit Splitterkrone, Segel mit Löchern und Fransen, eingefallene Ballonhülle, zerbrochenes Fass, Seilrollen. Die Materialien werden geteilt und beim Abbau nicht freigegeben (`userData.artShared`).
+- **Kisten** (Wrack-Deck, Treibgut): Brettfugen, Messingbänder und Schloss.
+- Debug `eventShow('wreck'|'trader'|'')`, m8-grafik-Szene `ereignisse`.
+
+**Testhygiene.** m8-stil schreibt Aufnahmen nur mit `SHOTS=1` nach `docs/qa/grafik-shots/`, sonst nach `test-results/m8-stil/`.
+
+**Diagnose-Takt (D5).** Ursache lag im Code: Das gleitende Fenster der App-Warteschlange vermerkte jede Nachricht mit dem Zeitpunkt vor der Sendereihe. Stockte unter Last die Übergabe mitten in einer Reihe (z. B. Speicherbereinigung), ließ ein späterer direkter `pump()` die nächste Reihe zu früh zu, bis zu 19 Nachrichten in einer echten Sekunde. Jetzt vermerkt `AppQueue` jede Nachricht nach ihrer Übergabe mit der Echtzeit-Uhr (`performance.now`). Ein Unit-Test bildet die stockende Übergabe nach: alt rot, neu grün. Die Grenze von 10 je gleitender Sekunde ist unverändert.
+
+**Budget (m8-grafik `TRIS=1`, Totale):** Desktop 310,9 k Dreiecke / 382 Draw-Calls (r11: 381,1 k / 381), Pixel 7 226,4 k / 382 (r11: 262,4 k / 382).

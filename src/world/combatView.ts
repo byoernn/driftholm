@@ -1,4 +1,5 @@
 import * as THREE from 'three/webgpu';
+import { float, normalView, positionViewDirection, pow, vec3 } from 'three/tsl';
 import { TUNING } from '../config/tuning';
 import { DEG } from '../core/math';
 import type { CombatSim } from '../systems/combat';
@@ -60,6 +61,27 @@ function boltGeo() {
   p.add(new THREE.BoxGeometry(1.4, 0.05, 0.05), '#2fa89c', [-0.9, 0, 0]);
   return p.merge();
 }
+/** M8 Runde 11: unregelmäßiger Brocken (Ikosaeder mit fester Verformung je Ecke) für Trümmer und Rauch im neuen Stil */
+function chunkGeo() {
+  const g = new THREE.IcosahedronGeometry(0.3, 0);
+  const P = g.attributes.position;
+  for (let i = 0; i < P.count; i++) {
+    const h = Math.sin(Math.round(P.getX(i) * 50) * 12.9898 + Math.round(P.getY(i) * 50) * 78.233 + Math.round(P.getZ(i) * 50) * 37.719) * 43758.5453;
+    const f = 0.7 + 0.6 * (h - Math.floor(h));
+    P.setXYZ(i, P.getX(i) * f, P.getY(i) * f * 0.8, P.getZ(i) * f);
+  }
+  g.computeVertexNormals();
+  return g;
+}
+
+/** M8 Runde 11: Glut-Brocken – zur Kamera gewandte Flächen heller (Kern), Ränder dunkler: Feuerball statt flacher Dreiecke */
+function hotChunkMaterial() {
+  const m = new THREE.MeshBasicNodeMaterial({ toneMapped: false });
+  const ndv = normalView.dot(positionViewDirection).abs();
+  m.colorNode = vec3(1, 1, 1).mul(pow(ndv, float(1.4)).mul(0.75).add(0.4));
+  return m;
+}
+
 function bombGeo() {
   const p = new PartList();
   p.add(new THREE.IcosahedronGeometry(0.55, 0), '#262b36');
@@ -234,12 +256,13 @@ export class CombatView {
     this.bomberGlow = mk(art?.bomber.glow ?? bomberGlowGeo(), glow, C.maxEnemies);
     if (art) this.swarmers.castShadow = true;
     this.bolts = mk(boltGeo(), glowFlat, C.maxEnemyShots);
-    this.bombs = mk(bombGeo(), new THREE.MeshBasicMaterial({ vertexColors: true }), C.maxBombs);
+    // M8 Runde 11 (?art=neu): Bombe beleuchtet aus dem Bausatz, Trümmer/Rauch als unregelmäßige, beleuchtete Brocken
+    this.bombs = mk(art?.bomb ?? bombGeo(), art?.bomb ? art.material : new THREE.MeshBasicMaterial({ vertexColors: true }), C.maxBombs);
     this.shots = mk(new THREE.BoxGeometry(2.4, 0.12, 0.12), new THREE.MeshBasicMaterial({ color: '#ffe08a' }), C.maxPlayerShots);
     this.hail = mk(new THREE.IcosahedronGeometry(0.28, 0), new THREE.MeshBasicMaterial({ color: '#ffc861' }), C.hail.maxShells);
     const partGeo = new THREE.TetrahedronGeometry(0.35, 0);
-    this.parts = mk(partGeo, new THREE.MeshBasicMaterial({ color: '#ffffff' }), this.maxParticles);
-    this.hotParts = mk(partGeo, new THREE.MeshBasicMaterial({ color: '#ffffff', toneMapped: false }), this.maxParticles);
+    this.parts = mk(art ? chunkGeo() : partGeo, art ? new THREE.MeshStandardMaterial({ color: '#ffffff', flatShading: true, roughness: 0.9, metalness: 0 }) : new THREE.MeshBasicMaterial({ color: '#ffffff' }), this.maxParticles);
+    this.hotParts = mk(art ? chunkGeo() : partGeo, art ? hotChunkMaterial() : new THREE.MeshBasicMaterial({ color: '#ffffff', toneMapped: false }), this.maxParticles);
     // Farben je Instanz (Treffer-Aufblitzen, Bombenschacht, Partikel)
     for (const im of [this.swarmerGlow, this.bomberGlow, this.parts, this.hotParts]) {
       for (let i = 0; i < im.instanceMatrix.count; i++) im.setColorAt(i, im === this.bomberGlow ? this.cGlowB : this.cGlow);
