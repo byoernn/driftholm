@@ -650,3 +650,69 @@ nur als Verhältnis.
 
 Pixel 7 je Teil (sichtbar plus Schattenwerfer): Atlas-Bauten 49 k (Schatten), Wolken 38 k (vorher 72 k), Unterseiten 22 k,
 Grasbüschel 12 k, Gelände 16 k, Bäume 16 k.
+
+## 22. Runde 7: Bomber-Unterseite, Edelstein-Kristall, Figur im Gegenlicht, Bruchkanten der Ankerinseln, Ferninsel-Wurzeln
+
+Alles nur hinter `?art=neu`. Collider, Wege und Spielwerte sind unverändert (`src/systems`, `src/config`, `tests/sim` nicht
+angefasst).
+
+### 22.1 Umsetzung
+- **Bomber** (`enemyArt.ts`): Der Flügel ist keine Kiste mehr. Er ist ein gepfeiltes, flaches Prisma (`flatPrism`, Umriss mit
+  Einkerbung an der Hinterkante). Unten tragen vier Spanten-Rippen und zwei hängende Bauchschuppen die Form, oben liegt eine
+  Schuppenreihe, an der Spitze sitzt eine Sichel-Endflosse statt des Bretts. Der Schacht-Rahmen ist durch einen flachen Bauchkiel
+  mit drei Spanten und einer Heckschuppe ersetzt. Der türkise Schacht ist jetzt ein schmaler Leuchtschlitz im Kiel, die
+  Flügelnaht folgt der Pfeilung. Die Bomber haben eigene, hellere Töne (`BOM`). Das Feindmaterial bekommt Fülllicht
+  (`lift` 1.0), weniger Metall (`metal` 0.2) und einen breiteren kalten Randglanz (`rimPow` 4, `rimK` 0.7).
+- **Atlas-Material** (`atlas.ts`): neue Optionen `rimPow`, `rimK`, `lift` (Eigenhelligkeit aus Albedo × Vertexfarbe) und
+  `metal`. Die Standardwerte bleiben wie bisher, der Cache-Schlüssel enthält alle Optionen.
+- **Herzkristall** (`heartArt.ts`): Die Facettenhelligkeit springt hart (pow 3 statt 2, Bereich 0,03–1,1). Der Kern ist eine
+  harte Lichtsäule, die über `refract` an jeder flachen Facette versetzt erscheint und dadurch an den Kanten bricht. Dazu kommen
+  ein weicher Hof, innere Lichtsplitter (Hash des Blickstrahls), helle warmweiße Kanten und ein transluzenter Rand
+  (Fresnel pow 2, golden). Die Diffusfarbe ist dunkler, damit nichts lackiert wirkt. Die Lebensfarbe bleibt das Signal.
+  Die umgedrehte `smoothstep`-Grenze des Kernbands ist durch `1 - smoothstep` ersetzt.
+- **Figur** (`playerArt.ts`): eigenes Atlas-Material mit warmem Randlicht (`#ffd6a0`, pow 2,5, ×0,9) und Fülllicht 0,24.
+  Hemd, Hose und Leder sind eine Stufe heller.
+- **Ankerinseln und Heimat** (`islandArt.ts`, nur Darstellung):
+  - 2–3 Bruchflächen je Insel: Das Wandband unter der Erdkante wird in einem Winkelbereich auf eine senkrechte Ebene
+    zurückgesetzt (bis 9 % des Radius). Die Erdkante bleibt stehen und wird so zum Überhang.
+  - Abgeplatzte Schollen unter dem Rand: unregelmäßiges 5- bis 6-Eck oben, darunter spitz zulaufender Fels, leicht nach
+    außen gekippt.
+  - Abgerissene Wurzeln an den Bruchflächen.
+  - Alles liegt in der Unterseiten-Geometrie: kein zusätzlicher Draw-Call, kein Collider. `rockVertices` und
+    `colliderVertices` werden wie bisher aus `bodyAt` bzw. dem Gelände gebaut.
+- **Ferninseln**: Wurzeln dicker (0,45–0,75 m), heller (warmes Ocker), mit Knicken statt gerader Zapfen. Dazu kommen Moosbärte
+  und 6 weitere Stränge rundum unter dem Rand, damit sie aus jeder Richtung sichtbar sind. Auf Touch haben die Stränge
+  3 Kanten und 3 Abschnitte (Desktop 4 und 5).
+
+### 22.2 Iterationen und Selbstkritik
+1. **Iteration 1** (`r7-iteration1.jpg`):
+   - Der Bomberflügel war zwar geformt, blieb im Gegenlicht aber schwarz. Erst Fülllicht und weniger Metall machten Schuppen
+     und Rippen lesbar.
+   - Kristall: Die erste breite Kernsäule wusch den Stein weiß aus (die Brechung zieht jeden Frontpunkt zur Achse). Mit
+     schmaler Säule (exp −140 r²) ist der Kern als gebrochene Lichtsäule sichtbar.
+   - Die Figur ist im Gegenlicht deutlich heller.
+   - Die Schollen der Ankerinseln waren anfangs Quader und standen zu stark gekippt. Ihre Oberseiten erschienen in der Totalen
+     als grüne Moosflächen an der Wand.
+2. **Iteration 2**:
+   - Schollen als spitz zulaufende Vielecke, weiter in die Wand gesetzt, flacher gekippt, mit felsfarbener Oberseite.
+   - Ferninsel-Wurzeln mit Knicken: lesen sich als Wurzeln, nicht als Zapfen.
+   - Touch-Sparstufe für die Stränge.
+   - Flügel ohne `ExtrudeGeometry`: Mit ihr wuchs das Hauptpaket um 6 kB gzip.
+   - Offen: Die Bruchflächen der Ankerinseln sind auf Distanz nur schwach zu sehen, weil der begehbare Rand und die Erdkante
+     bleiben müssen. Die Schollen sind in der Totalen eher Detail als Silhouette. Am Kristall wirkt die Kernsäule aus einem
+     Blickwinkel noch etwas glatt.
+
+Collage: `docs/qa/grafik-shots/iteration-collage-r7.jpg` (r6 | r7; Bomber Seite, Herzkristall Detail, Figur im Gegenlicht,
+Totale, Unterseite Heimat, Ferninsel).
+
+### 22.3 Messung Runde 7
+SwiftShader-WebGL2 unter Last.
+
+| Wert | Runde 6 | Runde 7 |
+|---|---|---|
+| Draw-Calls Totale | 385–386 | **385–386** (≤ 520) |
+| Dreiecke Totale Desktop | 381–387 k | 385,1 k |
+| Dreiecke Totale Pixel 7 | 264,1–264,2 k | **266,3 k** (≤ 270 k) |
+| gzip Hauptpaket / Stil-Paket | 2 083,1 / 43,0 kB | 2 083,1 / 45,0 kB |
+
+Pixel 7 je Teil: Unterseiten 23,4 k (vorher 22 k), alles andere unverändert.

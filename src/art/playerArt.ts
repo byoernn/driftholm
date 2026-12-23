@@ -12,7 +12,7 @@ import { ART, ART_RUNTIME, ART_STATS, tris } from './config';
  * fünf Teile (Körper, zwei Beine, zwei Arme) für einfache Gelenkposen beim Laufen, Springen und Fliegen. Füße bei y = 0, Blick −Z.
  */
 const C = {
-  shirt: '#7c9aa6', sleeve: '#6f8e9a', trousers: '#76604a', leather: '#8a5a34', leatherDark: '#5b3a22', boot: '#4a3324',
+  shirt: '#8fb0bc', sleeve: '#82a3b0', trousers: '#8a7258', leather: '#a06a3e', leatherDark: '#6e4a2c', boot: '#5a4030',
   skin: '#d6a07c', hair: '#4a3020', scarf: '#c0503a', lens: '#20303a', brass: '#ffe2b0', iron: '#c8ccd4', wood: '#c89a6a',
 };
 const F = () => ART.figure;
@@ -140,7 +140,7 @@ function flameObj() {
 
 export function playerArt() {
   const P = F();
-  const mat = atlasMaterial();
+  const mat = atlasMaterial({ rim: '#ffd6a0', rimPow: 2.5, rimK: 0.9, lift: 0.24 });
   const root = new THREE.Group();
   const body = new THREE.Mesh(bodyGeo(), mat);
   const lg = legGeo(1), ag = armGeo(1);

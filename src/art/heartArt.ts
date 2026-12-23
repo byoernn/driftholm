@@ -4,7 +4,7 @@ import { atlasMaterial, toAtlas } from './atlas';
 import { band, fieldstone } from './buildingArt';
 import { ART_STATS, tris } from './config';
 import { TUNING } from '../config/tuning';
-import { attribute, cameraPosition, color, exp, float, floor, fract, fwidth, materialEmissive, mix, modelWorldMatrixInverse, normalize, normalLocal, normalView, positionLocal, positionViewDirection, pow, sin, smoothstep, time, vec3, vec4 } from 'three/tsl';
+import { attribute, cameraPosition, color, exp, float, floor, fract, fwidth, materialEmissive, mix, modelWorldMatrixInverse, normalize, normalLocal, normalView, positionLocal, positionViewDirection, pow, refract, sin, smoothstep, time, vec3, vec4 } from 'three/tsl';
 
 /**
  * M8 Runde 4 – Herzstein „Krone im Steinring“ (eigener Entwurf). Eigene Form, weil ein gestufter Feldstein-Sockel, aus dem vier
@@ -147,35 +147,47 @@ function crystalEdges(g: THREE.BufferGeometry) {
 export function heartStoneMaterial() {
   const m = new THREE.MeshStandardNodeMaterial({ color: '#ffd9a0', roughness: 0.12, metalness: 0, flatShading: true });
   const ndv = normalView.dot(positionViewDirection).abs();
-  const edgeF = pow(float(1).sub(ndv), float(3));
   const h = smoothstep(float(-1.0), float(1.3), positionLocal.y);
   const life = materialEmissive;
   // Facettenhelligkeit je Fläche (Hash der gerundeten Normale) und blickabhängig
   const q = floor(normalLocal.mul(6.0).add(0.5));
   const seed = fract(sin(q.dot(vec3(12.9898, 78.233, 37.719))).mul(437.5453));
-  const facet = seed.mul(seed).mul(0.85).add(0.15).mul(pow(ndv, float(1.5)).mul(0.7).add(0.3));
-  // innerer Kern: Blickstrahl um 0,55 m ins Innere verlängert, Abstand zur Achse → leuchtende Säule mit Tiefe
+  // Runde 7: harter Helligkeitssprung zwischen Facetten (einige fast dunkel, einige fast weiß) – Edelstein statt Lack
+  const facet = pow(seed, float(3.0)).mul(1.1).add(0.03).mul(pow(ndv, float(1.2)).mul(0.6).add(0.4));
+  // innerer Kern: Blickstrahl um 0,6 m ins Innere verlängert, Abstand zur Achse → leuchtende Säule mit Tiefe, dazu weicher Hof
   const camL = modelWorldMatrixInverse.mul(vec4(cameraPosition, 1)).xyz;
   const dir = normalize(positionLocal.sub(camL));
-  const inner = positionLocal.add(dir.mul(0.6));
+  // Brechung an der (flachen) Facette: jede Fläche zeigt den Kern versetzt → zerbrochenes Innenlicht statt glatter Verlauf
+  const dirR = refract(dir, normalize(normalLocal), float(0.62));
+  const inner = positionLocal.add(dirR.mul(0.6));
   const r2 = inner.x.mul(inner.x).add(inner.z.mul(inner.z));
-  const core = exp(r2.mul(-32)).mul(smoothstep(float(-0.95), float(-0.2), inner.y)).mul(smoothstep(float(1.25), float(0.35), inner.y));
+  const band = smoothstep(float(-0.95), float(-0.2), inner.y).mul(float(1).sub(smoothstep(float(0.35), float(1.25), inner.y)));
+  // harte Kernsäule (über die Brechung je Facette versetzt → gebrochene Lichtsäule wie in einem Edelstein)
+  const core = smoothstep(float(0.2), float(0.9), exp(r2.mul(-140))).mul(band);
+  const halo = exp(r2.mul(-9)).mul(band);
+  // innere Spiegelflächen: Hash des Blickstrahls in grober Rasterung → wechselnde Lichtsplitter beim Umrunden
+  const qi = floor(dir.mul(3.0).add(normalLocal.mul(2.0)));
+  const sparkle = pow(fract(sin(qi.dot(vec3(7.13, 157.1, 113.7))).mul(43758.55)), float(6.0));
   // Kantenlicht an echten Facettenkanten (Pixelbreite über fwidth)
   const bary = attribute('bary', 'vec3'), em = attribute('emask', 'vec3');
   const d = bary.add(float(1).sub(em).mul(4.0));
   const dmin = d.x.min(d.y).min(d.z);
-  const edge = float(1).sub(smoothstep(float(0), fwidth(dmin).mul(1.8), dmin));
-  const glint = smoothstep(float(0.9), float(1.0), sin(time.mul(0.8).add(seed.mul(40.0))).mul(0.5).add(0.5));
+  const edge = float(1).sub(smoothstep(float(0), fwidth(dmin).mul(1.0), dmin));
+  const glint = smoothstep(float(0.88), float(1.0), sin(time.mul(0.8).add(seed.mul(40.0))).mul(0.5).add(0.5));
   // satte Tiefe: Rot betont, Blau gedämpft (bei voller Lebensfarbe Bernstein, bei wenig Leben dunkles Rot)
-  const deep = life.mul(vec3(0.42, 0.16, 0.05));
-  const bright = life.mul(vec3(1.1, 0.85, 0.55));
-  const body = mix(deep, life.mul(vec3(0.95, 0.68, 0.32)), h).mul(facet);
-  m.colorNode = mix(color('#2a0c02'), color('#8a4a18'), h).mul(0.3);
-  m.emissiveNode = body.mul(0.5)
+  const deep = life.mul(vec3(0.36, 0.1, 0.03));
+  const bright = vec3(1.2, 1.0, 0.7).mul(life.x.min(1.2)).add(life.mul(0.3));
+  const body = mix(deep, life.mul(vec3(1.0, 0.62, 0.26)), h).mul(facet);
+  // transluzenter Rand: am Umriss schimmert der Stein hell-golden durch (Licht, das durch die dünne Kante fällt)
+  const rimT = pow(float(1).sub(ndv), float(2.0));
+  m.colorNode = mix(color('#1a0601'), color('#6a3410'), h).mul(0.25);
+  m.emissiveNode = body.mul(0.3)
     .add(bright.mul(core).mul(1.3))
-    .add(life.mul(edge).mul(0.4))
-    .add(life.mul(vec3(1, 0.6, 0.25)).mul(edgeF).mul(0.45))
-    .add(vec3(1.0, 0.92, 0.75).mul(glint).mul(0.4));
+    .add(life.mul(vec3(1.0, 0.45, 0.12)).mul(halo).mul(0.32))
+    .add(life.mul(vec3(1.0, 0.85, 0.6)).mul(sparkle).mul(0.7).mul(halo.add(0.2)))
+    .add(vec3(1.0, 0.9, 0.72).mul(life.x.min(1)).mul(edge).mul(0.45))
+    .add(life.mul(vec3(1, 0.75, 0.4)).mul(rimT).mul(0.22))
+    .add(vec3(1.0, 0.95, 0.85).mul(glint).mul(0.5));
   m.name = 'art:herzkristall';
   return m;
 }
