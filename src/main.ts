@@ -25,7 +25,7 @@ import { createLaunchPad } from './world/launchPad';
 import { GliderView } from './world/gliderView';
 import { GliderSim, forwardOf, type CastHit, type GliderInput } from './systems/glider';
 import { CombatSim, type CombatEvent } from './systems/combat';
-import { finalEnergyForecast, gateGrowth, gateNextGrowth, gateSize, isCarrierMission, isLanternMission, isMissionId, isPassageMission, Mission, missionCalm, missionName, nextMission, type MissionEvent } from './systems/mission';
+import { CARRIER_WAVE, finalEnergyForecast, gateGrowth, gateNextGrowth, gateSize, isCarrierMission, isLanternMission, isMissionId, isPassageMission, Mission, missionCalm, missionName, nextMission, type MissionEvent } from './systems/mission';
 import type { CarrierEvent } from './systems/carrier';
 import { kniffLevels } from './systems/progress';
 import { isKniffId, KNIFF_IDS, kniffCost, kniffName, kniffTime } from './systems/progress';
@@ -1660,7 +1660,7 @@ async function boot() {
   let epilogT = -1;
   const carrierPos = { x: 0, y: 0, z: 0 };
   const handleCarrierEvent = (c: CarrierEvent) => {
-    const K = mission.carrier;
+    const K = mission.carrier, CFX = TUNING.feedback.carrier.fx;
     switch (c.kind) {
       case 'carrierAppear': {
         dropCombatToasts();
@@ -1679,17 +1679,17 @@ async function boot() {
         sim.checkpoint = cp;
         if (store && saveEnabled) saveTo(store, sim, Date.now());
         queueToast('Sturmruf! Der Sturmträger sinkt tiefer – Teppiche und Blitze kommen öfter', TUNING.ui.toastTime, false, { front: true });
-        sfx.carrierCall(); sfx.hornBlast(1, false, 0.8);
-        if (!reduceMotion) shake(0.25);
+        sfx.carrierCall(); sfx.hornBlast(1, false, CFX.phaseHornPitch);
+        if (!reduceMotion) shake(CFX.phaseShake);
         break;
       }
       case 'podDown': {
         const sp = spatial(c.x, c.y, c.z);
         sfx.podDown(sp.dist, sp.pan);
         haptic('bomberKill');
-        explosionFx(c.x, c.y, c.z, FXT.flash.bomber * 1.6);
-        burstAt('debris', c.x, c.y, c.z, FXT.debris.bomber * 2, FXT.debris.speed);
-        burstAt('smoke', c.x, c.y, c.z, 12, 3);
+        explosionFx(c.x, c.y, c.z, FXT.flash.bomber * CFX.podFlash);
+        burstAt('debris', c.x, c.y, c.z, FXT.debris.bomber * CFX.podDebris, FXT.debris.speed);
+        burstAt('smoke', c.x, c.y, c.z, CFX.podSmoke[0], CFX.podSmoke[1]);
         queueToast(`Segelwerk zerstört${c.energy > 0 ? ` · +${Math.round(c.energy)} E` : ''} · Sturmträger langsamer${K.podsUp === 0 ? ' · Kiel ohne Sturmhülle!' : ''}`, TUNING.ui.toastTime, false, { front: true });
         saveDirty = true;
         break;
@@ -1716,16 +1716,16 @@ async function boot() {
         const sp = spatial(c.x, c.y, c.z);
         sfx.podDown(sp.dist, sp.pan, true);
         haptic('bomberKill');
-        for (let i = 0; i < 4; i++) {
-          const f = (i - 1.5) * 7, hx = Math.cos(K.yaw), hz = Math.sin(K.yaw);
-          explosionFx(c.x + hx * f, c.y, c.z + hz * f, FXT.flash.bomber * 1.4);
+        for (let i = 0; i < CFX.downBlasts; i++) {
+          const f = (i - (CFX.downBlasts - 1) / 2) * CFX.downSpacing, hx = Math.cos(K.yaw), hz = Math.sin(K.yaw);
+          explosionFx(c.x + hx * f, c.y, c.z + hz * f, FXT.flash.bomber * CFX.downFlash);
           burstAt('fire', c.x + hx * f, c.y, c.z + hz * f, C.burstBomber, C.fx.killFire.bomberSpeed);
         }
-        burstAt('smoke', c.x, c.y, c.z, 20, 4);
+        burstAt('smoke', c.x, c.y, c.z, CFX.downSmoke[0], CFX.downSmoke[1]);
         carrierView.dropChutes(c.x, c.y, c.z, Math.random);
         dropCombatToasts();
         hud.toast('Der Sturmträger stürzt in die Wolken!');
-        if (!reduceMotion) shake(0.4);
+        if (!reduceMotion) shake(CFX.downShake);
         break;
       }
       default: break;
@@ -1832,7 +1832,9 @@ async function boot() {
         // wartende Kampf-Hinweise (Drosselung, Zeitlupe) sind mit dem Wellenende veraltet
         const pending = toastQueue.splice(0).filter((q) => q.calm);
         if (hud.toastVisible && toastShown.at === realClock && toastShown.calm) pending.unshift({ text: toastShown.text, time: toastShown.time, calm: true });
-        hud.toast(mission.lantern?.final ? 'Schlusswelle überstanden' : `Welle ${e.wave} überstanden`);
+        // QA M7: Ende der Sturmträger-Welle = Absturz des Sturmträgers (eigener Text statt „Welle 2 überstanden“)
+        const carrierEnd = isCarrierMission(mission.id) && e.wave === CARRIER_WAVE + 1;
+        hud.toast(carrierEnd ? 'Sturmträger besiegt' : mission.lantern?.final ? 'Schlusswelle überstanden' : `Welle ${e.wave} überstanden`);
         const rt = rewardText(e.rewards);
         if (rt) toastQueue.push({ text: `Belohnung: ${rt}`, time: TUNING.ui.toastTime });
         // M4 2.3: Wellen-Kniffe sind schon gelernt – je Kniff ein Toast hinter „Welle n überstanden“

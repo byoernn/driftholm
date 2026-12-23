@@ -1917,7 +1917,13 @@ export const TUNING = {
      * carpetWarn + carpetRingExtra s, Schwachstellen-Ring = Trefferkugel × markScale + Abstand × markGrow; Kamerafahrt beim Auftauchen
      * camTime s (entfällt bei „Bewegung reduzieren“); Bedrohungs-Leiste Desktop/Touch (px)
      */
-    carrier: { chutes: 6, chuteTime: 9, chuteSink: 3.2, carpetRingExtra: 2.2, markScale: 1.25, markGrow: 0.006, camTime: 2, bar: { w: 360, h: 14, wTouch: 240, hTouch: 10 } },
+    carrier: { chutes: 6, chuteTime: 9, chuteSink: 3.2, carpetRingExtra: 2.2, markScale: 1.25, markGrow: 0.006, camTime: 2, bar: { w: 360, h: 14, wTouch: 240, hTouch: 10 },
+      /**
+       * Rückmeldung: Phase 3 – Horn (1 Stoß, Tonhöhe phaseHornPitch), Wackeln phaseShake; Segelwerk fällt – Blitz × podFlash (Bomber),
+       * Trümmer × podDebris, Rauch podSmoke [Anzahl, Tempo]; Absturz – downBlasts Explosionen im Abstand downSpacing m längs des
+       * Rumpfs, Blitz × downFlash, Rauch downSmoke, Wackeln downShake
+       */
+      fx: { phaseHornPitch: 0.8, phaseShake: 0.25, podFlash: 1.6, podDebris: 2, podSmoke: [12, 3] as readonly number[], downBlasts: 4, downSpacing: 7, downFlash: 1.4, downSmoke: [20, 4] as readonly number[], downShake: 0.4 } },
     /** Summe der Stöße je windowSec ≤ maxSum (1 = camera.shakeAngle), Überschuss verfällt; Schuss-Wackeln nach sustainAfter s Dauerfeuer × sustainMul; Zeitlupe × slowMul */
     shake: { windowSec: 0.5, maxSum: 0.6, sustainAfter: 1, sustainMul: 0.5, sustainGap: 0.3, slowMul: 0.5, ring: 64 },
     /** Bewegung reduzieren: Rückstoß-Kick, Boost-FOV, Kamerarollen im Gleiter, Windlinien (Faktoren) */
