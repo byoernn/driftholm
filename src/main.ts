@@ -4150,7 +4150,7 @@ async function boot() {
           gloom: sky.gloom,
         },
         rods: {
-          list: sim.sockets.filter((q) => q.state === 'ready' && q.type === 'lightningRod').map((q) => ({ socket: q.id, variant: q.variant, charges: q.charges, max: rodMaxCharges(q.variant!), radius: rodRadius(q.variant!), x: q.x, z: q.z })),
+          list: sim.sockets.filter((q) => q.state === 'ready' && q.type === 'lightningRod').map((q) => ({ socket: q.id, variant: q.variant, charges: q.charges, max: rodMaxCharges(q.variant!), radius: rodRadius(q.variant!), x: q.x, z: q.z, view: baseView.rodView(q.id) })),
           total: sim.rodCharges, sparkDome: sim.sparkDome, hold: sim.rodHold, bind: sim.chargeBind, hud: hud.sparkText,
         },
         cargo: cargo.active ? {

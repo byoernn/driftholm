@@ -185,6 +185,29 @@ test.describe('M7 Stufe 2 – Desktop 1280×720', () => {
     test.setTimeout(240_000);
     await cargoRun(page, '1280x720');
   });
+  test('Review 1: ?art=neu – Blitzfänger mit Glaskugel und Spitzen (kein Kraftsäulen-Modell, keine NaN-Lagen)', async ({ page }) => {
+    test.setTimeout(120_000);
+    const errors = await boot(page, '?test&webgl&art=neu');
+    for (const v of ['crystal', 'glut'] as const) {
+      const sock = v === 'crystal' ? 2 : 4;
+      expect(await call(page, 'build', sock, 'lightningRod', v, { instant: true, free: true })).toBeTruthy();
+    }
+    await adv(page, 2);
+    const s: S = await st(page);
+    expect(s.rods.list.length).toBe(2);
+    for (const r of s.rods.list) {
+      log(`Blitzfänger art=neu ${r.variant}`, r.view);
+      expect(r.view).not.toBeNull();
+      expect(r.view.ok).toBe(true);
+      expect(r.view.orbVisible).toBe(true);
+      expect(r.view.tips).toBeGreaterThan(0);
+      for (const n of [...r.view.orb, ...r.view.tip]) expect(Number.isFinite(n)).toBe(true);
+      // Kugel oben am Mast (über dem Sockel), nicht am Boden
+      expect(r.view.orb[1]).toBeGreaterThan(B.collider.height * 0.5);
+    }
+    expect(errors).toEqual([]);
+  });
+
   test('Zähler „Räuber besiegt:“ ohne Überlappung', async ({ page }) => {
     test.setTimeout(120_000);
     await scoreNoOverlap(page, '1280x720');
