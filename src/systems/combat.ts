@@ -279,9 +279,16 @@ export class CombatSim {
   /** Ziel einer Krampe: bester Rang, dann das nächste; ohne Gebäude unter überladener Kuppel; −1 = keins */
   pickClampTarget(e: { x: number; z: number }): number {
     let best = -1, bestRank = Infinity, bestD = Infinity;
+    const spread = TUNING.enemies.clamp.spread;
     for (const s of this.sim.sockets) {
-      const rank = this.clampRank(s.id);
+      let rank = this.clampRank(s.id);
       if (rank < 0 || this.repels(s.id) >= 0) continue;
+      // Stufe 4a (Lead): Krampen verteilen sich – je schon festgekrallter bzw. anfliegender Krampe rückt ein Ziel spread Ränge nach hinten
+      if (spread > 0) {
+        let n = this.latchedAt(s.id);
+        for (const q of this.enemies) if (q.alive && q.type === 'clamp' && q !== e && q.target === s.id) n++;
+        rank += n * spread;
+      }
       const d = Math.hypot(s.x - e.x, s.z - e.z);
       if (rank < bestRank || (rank === bestRank && d < bestD)) { bestRank = rank; bestD = d; best = s.id; }
     }

@@ -7,7 +7,7 @@ import { artHooks } from '../art/hooks';
 /**
  * M9 8.2/12.4: Darstellung der Krampen – fliegend (Gegner-Pool), festgekrallt (Krallungen am Dach) und fallend (gelöst). Je ein
  * InstancedMesh für Körper und Leuchtteile (Kern + Zangen-Nähte, Farbe je Instanz) und eines für die Funkenkette einer festgekrallten
- * Krampe (3 Funken je Krallung, kalt-türkis flackernd, Dach → Sockel). Einfacher Stil: PartList; neuer Stil (`?art=neu`):
+ * Krampe (3 Funken je Krallung, glutorange flackernd, Dach → Sockel). Einfacher Stil: PartList; neuer Stil (`?art=neu`):
  * Bausatz aus art/clampArt.ts mit dem Gegner-Material. Keine Allokation je Bild.
  */
 const SLATE = '#3b4a5c', SLATE_L = '#5e6f86', W = '#ffffff';
@@ -45,8 +45,9 @@ export class ClampView {
   private readonly e = new THREE.Euler();
   private readonly p = new THREE.Vector3();
   private readonly s = new THREE.Vector3();
-  private readonly cGlow = new THREE.Color('#5ff0e0');
-  private readonly cCold = new THREE.Color('#9fe8ff');
+  /** Lead 4a: schiefergrauer Körper mit Glut-/Türkis-Kern – Flug türkis, festgekrallt zwischen Türkis und Glut flackernd */
+  private readonly cGlow = new THREE.Color('#2fcfbd');
+  private readonly cCold = new THREE.Color('#ff8a3c');
   private readonly cHit = new THREE.Color('#ffffff');
   private readonly cTmp = new THREE.Color();
   /** Barrierefreiheit (Blitze dämpfen): Flackern der Krallungen gedämpft */
@@ -70,7 +71,7 @@ export class ClampView {
     this.glow = mk(art?.glow ?? clampGlowGeo(), new THREE.MeshBasicMaterial({ vertexColors: true }), n);
     for (let i = 0; i < n; i++) this.glow.setColorAt(i, this.cGlow);
     const sm = new THREE.MeshBasicMaterial({ color: '#ffffff', transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false });
-    this.sparks = mk(new THREE.OctahedronGeometry(0.12, 0), sm, TUNING.enemies.clamp.maxAttached * 3);
+    this.sparks = mk(new THREE.OctahedronGeometry(0.09, 0), sm, TUNING.enemies.clamp.maxAttached * 3);
     for (let i = 0; i < this.sparks.instanceMatrix.count; i++) this.sparks.setColorAt(i, this.cCold);
     scene.add(this.group);
   }
@@ -102,11 +103,11 @@ export class ClampView {
       const s = sockets[l.socket];
       if (!s) continue;
       const x = s.x + l.ox, z = s.z + l.oz, y = l.y + 0.55;
-      // festgekrallt: Zangen ins Dach gesenkt, nach außen gekippt; Kern flackert kalt-türkis
+      // festgekrallt: Zangen ins Dach gesenkt, nach außen gekippt; Kern flackert zwischen Türkis und Glut
       this.place(this.body, n, x, y, z, l.yaw, 0, 0.25);
       this.place(this.glow, n, x, y, z, l.yaw, 0, 0.25);
       const f = this.calmFlicker ? 0.75 + 0.1 * Math.sin(t * 2 + l.id) : 0.55 + 0.45 * Math.abs(Math.sin(t * 9.3 + l.id * 1.7) * Math.sin(t * 4.1 + l.id));
-      this.glow.setColorAt(n, this.cTmp.copy(this.cCold).multiplyScalar(f));
+      this.glow.setColorAt(n, this.cTmp.copy(this.cGlow).lerp(this.cCold, f).multiplyScalar(0.6 + 0.4 * f));
       n++; a++;
       // Funkenkette: 3 Funken wandern vom Dach den Gebäudemantel hinab zum Sockel
       const y0 = base(l.socket);

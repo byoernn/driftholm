@@ -37,13 +37,13 @@ const step = (sim: BaseSim, combat: CombatSim, mission: Mission, ev: MissionEven
 };
 
 describe('M9 Mission 8: Werte (8.3)', () => {
-  it('900 m, Tor bei 780 m, Fahrkosten wie M5, 5 Wellen an den Marken 40/200/380/560/700, Härte 2,0–2,15 (Messreihe V11)', () => {
+  it('900 m, Tor bei 780 m, Fahrkosten wie M5, 5 Wellen an den Marken 40/200/380/560/700, Härte 1,9–2,2 (Messreihe V11)', () => {
     expect(legDef('L-M').length).toBe(M8.length);
     expect(legDef('L-M').mission).toBe('m8');
     expect(passageCfg('m8')).toEqual({ gateAt: 780, passWindMul: 1, stop: false });
     expect(M8.list.map((w) => w.at)).toEqual([40, 200, 380, 560, 700]);
-    expect(M8.list.map((w) => w.hpMul)).toEqual([2.0, 2.0, 2.05, 2.1, 2.15]);
-    expect(M8.list.map((w) => w.groups.reduce((n, g) => n + (g.clusters ?? 0), 0))).toEqual([1, 2, 2, 3, 2]);
+    expect(M8.list.map((w) => w.hpMul)).toEqual([2.0, 2.0, 2.2, 1.9, 1.9]);
+    expect(M8.list.map((w) => w.groups.reduce((n, g) => n + (g.clusters ?? 0), 0))).toEqual([1, 3, 2, 3, 2]);
     expect(missionWaves('m8')).toBe(M8.list);
     expect(TUNING.missions.order).toContain('m8');
     expect(M8.victoryTitle).toBe('Aus der Asche');
@@ -66,7 +66,7 @@ describe('M9 Mission 8: Ablauf (8.3)', () => {
     const sp = mission.buildSpawns(mission.def(0)!);
     const clamps = sp.filter((p) => p.type === 'clamp');
     expect(clamps.length).toBe(TUNING.enemies.clamp.cluster);
-    expect(clamps.every((p) => p.t === 10)).toBe(true);
+    expect(clamps.every((p) => p.t === 8)).toBe(true);
     const a = tripHeading(sim.voyage) * Math.PI / 180;
     const cx = clamps.reduce((s, p) => s + p.x, 0) / clamps.length, cz = clamps.reduce((s, p) => s + p.z, 0) / clamps.length;
     expect(Math.abs(Math.atan2(cz, cx) - Math.atan2(Math.sin(a), Math.cos(a)))).toBeLessThan(0.05);

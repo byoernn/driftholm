@@ -420,7 +420,7 @@ der Wahl Takt. Der Fahrthebel bestimmt, wie lange man im Aschestrom ist.
 |---|---|---|
 | HP im Flug | 50 (× Härte), Trefferkugel 1,0 m | Pool-Platz 1 |
 | Anflug | in **Trauben zu 3** (Formation 3 m), 10 m/s, leichtes Pendeln; nicht auf den Gleiter | gut für Hagelturm und bemannten Turm |
-| Ziel | Gebäude mit höchster Erzeugung (Steigschlot, Generator, Windrad), sonst der **bemannte** Turm, sonst nächster Turm; nie Herzstein | holt den Spieler aus dem Turm |
+| Ziel | Steigschlot, dann der **bemannte** Turm, dann der **Pylon** (Kuppel fällt aus, solange sie sitzt), dann Generator, Turm, Windrad; je schon festgekrallter oder anfliegender Krampe rückt ein Ziel 1,5 Ränge nach hinten (Trauben verteilen sich); nie Herzstein (Lead-Entscheidung Stufe 4a: mehr Wirkung statt nur härterer Bomben) | holt den Spieler aus dem Turm |
 | **Festkrallen** | landet auf dem Dach (Haltepunkt je Modell). Gebäude **blockiert**: keine Erzeugung, kein Feuer, keine Kuppel, keine Ladung; 3 HP/s Schaden | Zustand im Lebensbalken: Krallen-Zeichen, Gebäude flackert kalt-türkis |
 | **Lösen** | Figur ≤ `interactRange` (2,6 m), **E halten 0,8 s** (Gamepad Y, Touch Kontextknopf „Lösen“ halten). Die Krampe springt ab, taumelt und fällt in die Wolken (kein Knall, kein Abschuss-Bonus) | auch im bemannten Turm möglich? **Nein** – aussteigen (E) |
 | Kuppel | In einer **überladenen** Kuppel (Vorrang Schild, M3.1) **gleitet sie ab** (kein Festkrallen) und sucht ein anderes Ziel außerhalb; normale Kuppel: dämpft nur ihren Schaden | Vorrang bekommt im Glutriff eine neue Bedeutung (V13) |
@@ -858,7 +858,7 @@ Typen: `BuildingType` + `'vent' | 'hangar'` (`BUILDING_NAMES` „Steigschlot“,
 | V10 | Segler-Trefferquote Automatik: Kreisen vs Sturz | Kreisen **≥ 2 ×** Sturz; im Stoß-Taumeln ≥ Kreisen |
 | V11 | **M8** `free` bei Fahrt / Treiben / Volle Fahrt | Fahrt **10/10**, Herz Ø 45–75 %; Treiben ≥ 8/10; Volle Fahrt ≥ 8/10; Blockade-Zeit `free` ≤ 40 % von `ignore` |
 | V12 | M8 `ignore` (nie lösen) | Sieg **3–7/10** (Lösen lohnt deutlich, Spiel bleibt gewinnbar) |
-| V13 | Krampen-Landungen mit Vorrang Schild (überladen) vs Abwehr, Pylon auf Sockel 3 | Landungen im Kuppelbereich **−50 … −80 %**; Abwehr-Verlust durch Schild-Vorrang sichtbar (Abschüsse −10 … −25 %) |
+| V13 | Krampen-Landungen mit Vorrang Schild (überladen) vs Abwehr, Pylon auf Sockel 3 | Landungen im Kuppelbereich **−50 … −100 %**; Abwehr-Verlust durch Schild-Vorrang sichtbar (Krampen-Abschüsse **−10 … −35 %**). Angepasst in Stufe 4a (Lead): Auf der M8-Insel liegen nur Pylon, Generator 4 und Turm 2 unter der Kuppel – eine überladene Kuppel hält sie vollständig frei (−100 %), und die Schild-Überladung kostet die Türme gemessen −32 % Krampen-Abschüsse |
 | V14 | **M9** Siegel-Bot mit Halle | Sieg **10/10**, Dauer Ø 9–12 min, Gleiter-Verluste Ø 1–3 |
 | V15 | M9 ohne Halle (Turm statt Halle) | Sieg ≥ 7/10; Herz-Differenz zu „mit Halle“ ≤ 10 Pp (Halle lohnt, dominiert nicht) |
 | V16 | **M10** `gliderPhase2`, M10-Insel + Halle + Schlot | Sieg **10/10**, Herz Ø **35–70 %**, Phase 2+3 Ø **7–10 min**, Atemfenster bis Phase 3 Ø 8–10 |

@@ -7,7 +7,7 @@ import { FOE, GlowParts, blade, finishFoe, spike } from './enemyArt';
  * (Krallen nach unten), oben eine Nietkappe. Achsen: Nase +X, oben +Y, Mitte im Kern. ≤ 300 Dreiecke, 2 Draw-Calls (Körper +
  * Leuchtteile, instanziert). Keine Kanzel, keine Piloten.
  */
-const CLA = { pincer: '#56607a', pincerDark: '#343b4e', cap: '#4a5468' };
+const CLA = { pincer: '#5d6779', pincerDark: '#363c48', cap: '#4b5363' };
 
 export function clampBody(): THREE.BufferGeometry {
   const k = new Kit(331);
@@ -27,7 +27,7 @@ export function clampBody(): THREE.BufferGeometry {
 export function clampGlow(): THREE.BufferGeometry {
   const g = new GlowParts();
   // Kernkugel (Instanzfarbe: türkis, Aufblitzen, festgekrallt flackernd)
-  g.eye([0, 0, 0], 0.36, FOE.white, [1, 1, 1]);
+  g.eye([0, 0, 0], 0.26, FOE.white, [1, 1, 1]);
   for (let i = 0; i < 3; i++) {
     const a = (i / 3) * Math.PI * 2 + Math.PI / 6, c = Math.cos(a), s = Math.sin(a);
     g.seam([c * 0.7, 0.22, s * 0.7], [c * 0.74, -0.2, s * 0.74], 0.035);

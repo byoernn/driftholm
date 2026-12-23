@@ -708,6 +708,8 @@ export async function runScenario(sc: Scenario): Promise<Result> {
     if (mission.phase === 'calm') res.calmIncome += sim.productionRate() * h;
     if (sc.m6 || sc.m7) for (const s of sim.sockets) if (s.state === 'ready' && s.type === 'vent') ventE += sim.ventOutput(s) * h;
     if (sc.gustAlways) holdGust();
+    // M9 8.2: Krampen zielen auf den bemannten Turm (wie main.ts: nur solange der Bot im Turm sitzt)
+    combat.manned = sc.manned !== undefined && !botAway ? sc.manned : -1;
     combat.step(h);
     if (sc.holdHeart && sim.heartHp < 1) sim.heartHp = 1;
     mission.step(h);

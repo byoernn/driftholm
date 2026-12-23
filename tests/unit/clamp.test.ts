@@ -29,22 +29,30 @@ describe('M9 Krampe: Werte (8.2)', () => {
     expect(K.hp).toBe(50); expect(K.speed).toBe(10); expect(K.cluster).toBe(3); expect(K.spacing).toBe(3);
     expect(K.hitRadius).toBe(1.0); expect(K.dps).toBe(3); expect(K.maxAttached).toBe(4);
     expect(K.freeHold).toBe(0.8); expect(K.freeRange).toBe(2.6);
-    expect(K.targetOrder).toEqual(['vent', 'generator', 'windmill', 'mannedTurret', 'turret']);
+    expect(K.targetOrder).toEqual(['vent', 'mannedTurret', 'pylon', 'generator', 'turret', 'windmill']);
+    expect(K.spread).toBe(1.5);
     expect(TUNING.time.reserve.killBonus.clamp).toBe(0.25);
   });
 });
 
 describe('M9 Krampe: Zielwahl (8.2)', () => {
-  it('Erzeuger vor Windrad vor bemanntem Turm vor Turm; nie Herzstein', () => {
+  it('Schlot vor bemanntem Turm vor Pylon vor Generator vor Turm vor Windrad; Trauben verteilen sich; nie Herzstein', () => {
     const { sim, combat } = setup();
     // Sockel 0/1: Türme (vorgebaut)
     expect(combat.pickClampTarget({ x: 0, z: 0 })).toBeGreaterThanOrEqual(0);
-    combat.manned = 1;
-    expect(combat.pickClampTarget({ x: 11, z: -9 })).toBe(1);
     sim.build(7, 'windmill', 'crystal', { instant: true, free: true });
-    expect(combat.pickClampTarget({ x: 0, z: 0 })).toBe(7);
+    expect([0, 1]).toContain(combat.pickClampTarget({ x: 0, z: 0 }));
     sim.build(4, 'generator', 'crystal', { instant: true, free: true });
     expect(combat.pickClampTarget({ x: 0, z: 0 })).toBe(4);
+    sim.build(3, 'pylon', 'crystal', { instant: true, free: true });
+    expect(combat.pickClampTarget({ x: 0, z: 0 })).toBe(3);
+    combat.manned = 1;
+    expect(combat.pickClampTarget({ x: 11, z: -9 })).toBe(1);
+    sim.build(6, 'vent', 'crystal', { instant: true, free: true });
+    expect(combat.pickClampTarget({ x: 0, z: 0 })).toBe(6);
+    // Verteilung: eine Krampe fliegt den Schlot an ⇒ die nächste wählt den bemannten Turm (Rang 1 < 0 + 1,5)
+    combat.spawn('clamp', 80, 20, 0, { wave: 1, target: 6 });
+    expect(combat.pickClampTarget({ x: 0, z: 0 })).toBe(1);
     // ohne Gebäude: kein Ziel (kein Herzstein) – die Krampe kreist
     const s2 = new BaseSim();
     const c2 = new CombatSim(s2, flat());
@@ -63,7 +71,7 @@ describe('M9 Krampe: Krallen und Blockade (8.2)', () => {
     const { sim, combat } = setup();
     sim.build(4, 'generator', 'crystal', { instant: true, free: true });
     const inc0 = sim.productionRate();
-    const ids = [0, 1, 2].map((i) => combat.spawn('clamp', 120, 25, (i - 1) * K.spacing, { wave: 1, lateral: (i - 1) * K.spacing }));
+    const ids = [0, 1, 2].map((i) => combat.spawn('clamp', 120, 25, (i - 1) * K.spacing, { wave: 1, lateral: (i - 1) * K.spacing, target: 4 }));
     expect(ids.every((q) => q >= 0)).toBe(true);
     const landed = run(sim, combat, 40, () => combat.latchCount() >= 1);
     expect(landed).toBe(true);
@@ -156,20 +164,23 @@ describe('M9 Krampe: Kuppel-Abgleiten (8.2, Vorrang Schild)', () => {
     sim.build(7, 'windmill', 'crystal', { instant: true, free: true });
     expect(combat.coveringPylon(sim.sockets[4].x, sim.sockets[4].z)).toBe(3);
     expect(combat.coveringPylon(sim.sockets[7].x, sim.sockets[7].z)).toBe(-1);
-    // ohne Überladung: Ziel Generator (unter der Kuppel)
-    expect(combat.pickClampTarget({ x: 0, z: 30 })).toBe(4);
+    // ohne Überladung: Ziel Pylon (Rang vor Generator, unter der Kuppel)
+    expect(combat.pickClampTarget({ x: 0, z: 30 })).toBe(3);
     sim.setPriority('shield');
     run(sim, combat, 3);
     expect(sim.boostEff).toBeGreaterThanOrEqual(K.repelBoost);
     expect(combat.repels(4)).toBe(3);
-    expect(combat.pickClampTarget({ x: 0, z: 30 })).toBe(7);
+    // außerhalb der Kuppel: die Türme 0/1 (Rang vor dem Windrad)
+    const out = combat.pickClampTarget({ x: 0, z: 30 });
+    expect([0, 1]).toContain(out);
+    expect(combat.coveringPylon(sim.sockets[out].x, sim.sockets[out].z)).toBe(-1);
     // eine Krampe, die schon auf den Generator zufliegt, gleitet ab
     const id = combat.spawn('clamp', sim.sockets[4].x, 20, sim.sockets[4].z + 40, { wave: 1, target: 4 });
     run(sim, combat, 30, () => combat.latchCount() > 0);
     expect(combat.clampStats.repelled).toBeGreaterThanOrEqual(1);
     expect(events(combat, 'clampRepelled').length).toBeGreaterThanOrEqual(1);
     expect(combat.latchedAt(4)).toBe(0);
-    expect(combat.latchedAt(7)).toBe(1);
+    expect(combat.latchedAt(0) + combat.latchedAt(1)).toBe(1);
     expect(combat.get(id)).toBeNull();
   });
 });

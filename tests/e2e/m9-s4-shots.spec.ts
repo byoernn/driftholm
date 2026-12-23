@@ -39,10 +39,15 @@ for (const [device, use] of [['desktop', {}], ['pixel7', strip(devices['Pixel 7 
         await call(page, 'giveRelic', 'generator', 'glut', 1);
         let s: S = await st(page);
         const pl = s.station.plank;
+        // Lead 4a: Floß aus größerem Abstand (Totale über die Kante: Floß, Ballon und Inselrand)
+        const rl = Math.hypot(pl.x, pl.z), rx = pl.x / rl, rz = pl.z / rl;
+        await call(page, 'photoCam', pl.x - rx * 26 - rz * 14, pl.y + 9, pl.z - rz * 26 + rx * 14, pl.x + rx * 6, pl.y + 3, pl.z + rz * 6);
+        await adv(page, 30);
+        await shot('haendler-floss');
+        await call(page, 'photoCam');
         await call(page, 'teleport', pl.x * 0.9, pl.y + 1.2, pl.z * 0.9);
         await call(page, 'setCameraYaw', Math.atan2(-pl.x, -pl.z));
         await adv(page, 60);
-        await shot('haendler-floss');
         await press(page, 'KeyE'); await adv(page, 1); await release(page, 'KeyE'); await adv(page, 10);
         await shot('haendler-tafel');
         await press(page, 'Escape'); await adv(page, 1); await release(page, 'Escape'); await adv(page, 10);
