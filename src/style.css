@@ -312,6 +312,9 @@ body.touch-mode #wave-line { margin-top: 1px; font-size: 11px; }
 body.touch-mode #threat { margin-top: 16px; width: 240px; height: 10px; gap: 3px; }
 body.touch-mode #threat .th { width: 12px; height: 6px; margin-left: -6px; margin-top: 2px; }
 #markers .mk.hatch i { left: -15px; top: -12px; width: 30px; height: 24px; background: #ffd166; animation: blink .35s infinite alternate; }
+/* M9 7.2/7.3: Segler (breiter Fächer, türkis) und Segler mit geraubtem Glutkern (warm, blinkt) */
+#markers .mk.soarer i { left: -13px; top: -11px; width: 26px; height: 22px; background: #6fd6c8; clip-path: polygon(0 0, 100% 50%, 0 100%, 40% 50%); }
+#markers .mk.core i { left: -15px; top: -13px; width: 30px; height: 26px; background: #ffb347; animation: blink .3s infinite alternate; }
 #markers .mk.carrier i { left: -20px; top: -16px; width: 40px; height: 32px; background: #8fd8ff; }
 #markers .mk { position: absolute; left: 0; top: 0; width: 0; height: 0; display: none; }
 #markers .mk i { position: absolute; left: -11px; top: -9px; width: 22px; height: 18px; background: #5ff0e0; clip-path: polygon(0 0, 100% 50%, 0 100%, 28% 50%); filter: drop-shadow(0 0 3px #000); }

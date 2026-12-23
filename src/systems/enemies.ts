@@ -7,8 +7,10 @@ import { angleDelta, clamp, DEG, type Rng } from '../core/math';
  * Die Kampf-Simulation (combat.ts) stellt Ziele, Gelände und Waffen über EnemyCtx bereit.
  */
 /** M7 8.2: 'carrier' = Trefferteil des Sturmträgers (carrierPart gesetzt; Bewegung und Regeln in carrier.ts, keine KI hier) */
-export type EnemyType = 'swarmer' | 'bomber' | 'carrier';
-export type EnemyState = 'approach' | 'circle' | 'bombRun' | 'leave';
+/** M9 7.2: 'soarer' = Aschesegler (KI in soarer.ts) */
+export type EnemyType = 'swarmer' | 'bomber' | 'carrier' | 'soarer';
+/** Segler (M9 7.2): approach = Gleitflug zur Säule, circle = Kreisen, dive = Sturz, pull = Abfangen, carry = trägt einen Kern davon */
+export type EnemyState = 'approach' | 'circle' | 'bombRun' | 'leave' | 'dive' | 'pull' | 'carry';
 /** Ziel: Herzstein, Gleiter oder Sockel-ID */
 export type TargetRef = 'heart' | 'glider' | number;
 
@@ -52,6 +54,12 @@ export interface Enemy {
   carrierPart: CarrierPart | null;
   /** M7 8.2: Schadensfaktor (Sturmhülle am Kiel: hullMul, solange ein Segelwerk steht); sonst 1 */
   dmgMul: number;
+  /**
+   * M9 7.2 Aschesegler: Säule (Index in ember.columns, −1 = keine), Kipphöhe (Welt-y), Zeit ohne erreichbare Säule (s), Taumeln (s,
+   * Sperre bis zum nächsten Stoß), Zustandszeit (s), Sturzziel (Welt), getragener Kern (Index, −1 = keiner), Säulen-Neuwahl (s)
+   */
+  col: number; tipY: number; noLift: number; tumble: number; tumbleLock: number; st: number;
+  dx: number; dy: number; dz: number; core: number; repick: number;
 }
 
 export function newEnemy(id: number): Enemy {
@@ -60,6 +68,7 @@ export function newEnemy(id: number): Enemy {
     hp: 0, maxHp: 0, state: 'approach', target: 'heart', wave: 0, countedOut: false, lateral: 0,
     orbitR: 18, orbitUp: 6, orbitDir: 1, jink: 0, jinkTimer: 0, weavePhase: 0, weaveRate: 0, threat: 0, evadeCooldown: 0, fireTimer: 0, aggroTimer: 0, groundTimer: 0, groundMin: -Infinity,
     bombsLeft: 0, passBombs: 0, bombTimer: 0, overshoot: 0, flash: 0, bayGlow: 0, age: 0, carrierPart: null, dmgMul: 1,
+    col: -1, tipY: 0, noLift: 0, tumble: 0, tumbleLock: 0, st: 0, dx: 0, dy: 0, dz: 0, core: -1, repick: 0,
   };
 }
 

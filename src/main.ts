@@ -25,7 +25,7 @@ import { createLaunchPad } from './world/launchPad';
 import { GliderView } from './world/gliderView';
 import { GliderSim, forwardOf, type CastHit, type GliderInput } from './systems/glider';
 import { CombatSim, type CombatEvent } from './systems/combat';
-import { CARRIER_WAVE, finalEnergyForecast, gateGrowth, gateNextGrowth, gateSize, isCarrierMission, isLanternMission, isMissionId, isPassageMission, isVentMission, Mission, missionCalm, missionName, missionWaves, nextMission, type MissionEvent } from './systems/mission';
+import { CARRIER_WAVE, finalEnergyForecast, gateGrowth, gateNextGrowth, gateSize, isCarrierMission, isCoreMission, isLanternMission, isMissionId, isPassageMission, isVentMission, Mission, missionCalm, missionName, missionWaves, nextMission, type MissionEvent } from './systems/mission';
 import type { CarrierEvent } from './systems/carrier';
 import { kniffLevels } from './systems/progress';
 import { isKniffId, KNIFF_IDS, kniffCost, kniffName, kniffTime } from './systems/progress';
@@ -42,7 +42,9 @@ import { AnchorPlace, PassageScenery, TravelStreaks, type StreakStorm, apparentW
 import { EventView } from './world/eventView';
 import { ambushSetup, plunderText, relicLabel, sellPay, sellPrice, traderOffer, traderRows, cheapestPart, WreckState, CargoState, cargoParts, UpdraftState, updraftPart, updraftTopTime, type TraderRow } from './systems/travelEvents';
 import { EmberView, basaltMaterial, needleGeometry } from './world/emberView';
-import { needleSpots } from './systems/ember';
+import { CORE_NODE, coreSpots, needleSpots } from './systems/ember';
+import { CoreView } from './world/coreView';
+import { soarerPhase } from './systems/soarer';
 import { SkyMap, type MapInfo, type MapModel } from './ui/skyMap';
 import { SettingsMenu, TABS, type TabId } from './ui/settingsMenu';
 import { TEXT } from './ui/texts';
@@ -222,6 +224,8 @@ async function boot() {
   const lanternFarLeg = legBetween('F', 'G');
   /** M9: Ankerplätze der Glutfels-Inseln (Säulen der Hochfund-Nadeln) – an sim.ember, sobald die Simulation steht */
   const glutDocks: { id: NodeId; x: number; z: number }[] = [];
+  /** M9 7.3: Spitzen der Glutkern-Nadeln am Basaltwald (Weltlage, wandern mit der Ankerinsel) */
+  const corePoints: { x: number; y: number; z: number }[] = [];
   for (const nd of TUNING.travel.nodes) {
     const A = nd.anchor;
     if (!A || nd.id === 'A') continue;
@@ -263,6 +267,20 @@ async function boot() {
         // Collider: Sechskant als Zylinder (Spitze begehbar, Radius needleTop); Kante zum Festhalten wie jede Kante
         const hh = (nn.height + 2) / 2, rr = TUNING.ember.view.needleTop;
         anchors.collider(an, world.createCollider(RAPIER.ColliderDesc.cylinder(hh, rr).setTranslation(nn.lx + pos.x, gy - 2 + hh + pos.y, nn.lz + pos.z)), nn.lx, gy - 2 + hh, nn.lz);
+      }
+      // M9 7.3: vier Basaltnadeln mit Glutkern (Mission 7) – Spitze begehbar, Kern sitzt obenauf
+      for (const nn of coreSpots(nd.id)) {
+        const gy = d.heightAt(nn.lx, nn.lz);
+        const nm = new THREE.Mesh(needleGeometry(nn.height), basaltMaterial());
+        nm.position.set(nn.lx, gy, nn.lz);
+        nm.castShadow = true; nm.receiveShadow = true;
+        nm.name = `ember:coreNeedle ${nn.id}`;
+        d.group.add(nm);
+        const hh = (nn.height + 2) / 2, rr = TUNING.ember.view.needleTop;
+        anchors.collider(an, world.createCollider(RAPIER.ColliderDesc.cylinder(hh, rr).setTranslation(nn.lx + pos.x, gy - 2 + hh + pos.y, nn.lz + pos.z)), nn.lx, gy - 2 + hh, nn.lz);
+        const cp = { x: nn.lx + pos.x, y: gy + nn.height + 0.95 + pos.y, z: nn.lz + pos.z };
+        corePoints.push(cp);
+        anchors.attach(an, cp);
       }
     }
     if (nd.id === TUNING.travel.visual.waterfall.node) addWaterfall(d, pos);
@@ -878,6 +896,8 @@ async function boot() {
           hud.toast(sim.glider.held ? 'Gleiter zerstört – Nachbau nach der Welle' : `Gleiter zerstört – Nachbau am Steg (${GL.rebuildCost} E)`);
           // M5 6.2: Treibgut am Haken segelt an seinen Platz zurück
           wreck.release(); cargo.release(); updraft.release();
+          // M9 7.3: Glutkerne am Haken sinken am Schirm ab
+          mission.cores.hookLost(e.x, e.y, e.z);
           saveDirty = true;
           break;
         }
@@ -1579,7 +1599,7 @@ async function boot() {
   const strikeLog: { t: number; kind: string; socket: number; from: number; damage: number; nudge: boolean }[] = [];
   const combatPlayer = { x: 0, y: 0, z: 0 };
   let strikeHintShown = false;
-  const hitStats = { auto: { swarmer: 0, bomber: 0, carrier: 0 }, manned: { swarmer: 0, bomber: 0, carrier: 0 }, glider: { swarmer: 0, bomber: 0, carrier: 0 } };
+  const hitStats = { auto: { swarmer: 0, bomber: 0, carrier: 0, soarer: 0 }, manned: { swarmer: 0, bomber: 0, carrier: 0, soarer: 0 }, glider: { swarmer: 0, bomber: 0, carrier: 0, soarer: 0 } };
   const handleCombatEvent = (e: CombatEvent) => {
     switch (e.kind) {
       case 'hailFired': burstAt('smoke', e.x, e.y + 0.3, e.z, 3, 1.5); break;
@@ -1638,6 +1658,16 @@ async function boot() {
       }
       case 'emberThrown': stormView.ember(e.x, e.y, e.z, e.tx, e.ty, e.tz, e.time); break;
       case 'emberLand': burstAt(e.hit ? 'fire' : 'warm', e.x, e.y + 0.2, e.z, e.hit ? 8 : 4, 3); break;
+      // M9 7.2: Aschesegler – Sturz (Pfeifen), Glutpfeil (Einschlag), Taumeln (Funken)
+      case 'soarerDive': { const sp = spatial(e.x, e.y, e.z); sfx.soarerDive(sp.dist, sp.pan); break; }
+      case 'dartDropped': burstAt('warm', e.x, e.y, e.z, 3, 2); break;
+      case 'dartImpact': {
+        const sp = spatial(e.x, e.y, e.z); sfx.dartImpact(sp.dist, sp.pan);
+        burstAt(e.hit ? 'fire' : 'warm', e.x, e.y + 0.2, e.z, e.hit ? 10 : 5, 4);
+        break;
+      }
+      case 'soarerTumble': burstAt('spark', e.x, e.y, e.z, 6, 4); break;
+      case 'coreGrabbed': burstAt('warm', e.x, e.y, e.z, 8, 3); break;
       case 'hailBurst': {
         burstAt('brass', e.x, e.y, e.z, C.hail.burstParticles, 6);
         const sp = spatial(e.x, e.y, e.z); sfx.hailBurst(sp.dist, sp.pan);
@@ -1920,7 +1950,7 @@ async function boot() {
         if (hud.toastVisible && toastShown.at === realClock && toastShown.calm) pending.unshift({ text: toastShown.text, time: toastShown.time, calm: true });
         // QA M7: Ende der Sturmträger-Welle = Absturz des Sturmträgers (eigener Text statt „Welle 2 überstanden“)
         const carrierEnd = isCarrierMission(mission.id) && e.wave === CARRIER_WAVE + 1;
-        hud.toast(carrierEnd ? 'Sturmträger besiegt' : mission.lantern?.final ? 'Schlusswelle überstanden' : `Welle ${e.wave} überstanden`);
+        hud.toast(carrierEnd ? 'Sturmträger besiegt' : mission.lantern?.final || (isCoreMission(mission.id) && sim.mission.cores?.final) ? 'Schlusswelle überstanden' : `Welle ${e.wave} überstanden`);
         const rt = rewardText(e.rewards);
         // QA M7: Belohnung der Sturmträger-Welle steht in der Epilog-Tafel (Toast wäre dort verdeckt bzw. gedrängt)
         if (rt && !carrierEnd) toastQueue.push({ text: `Belohnung: ${rt}`, time: TUNING.ui.toastTime });
@@ -1964,6 +1994,25 @@ async function boot() {
         queueToast('Für die Schlusswelle reicht die Energie absehbar nicht', TUNING.missions.m4.energyHint.toastTime, true, { tag: 'energyHint', when: () => mission.energyHint });
         break;
       case 'carrier': handleCarrierEvent(e.e); break;
+      case 'core': {
+        // M9 7.3: Glutkerne – geborgen (Glasglocke, +40 E, Reserve), geraubt (Marker), abgeschossen (Schirm), verloren, nachgewachsen
+        const M7 = TUNING.missions.m7, c = e.e;
+        if (c.kind === 'coreGot') {
+          sfx.coreChime(true);
+          timeCtl.configureReserve(sim.reserveMax, sim.reserveRegen);
+          queueToast(`Glutkern geborgen · Kerne ${c.got}/${M7.need} · +${M7.coreEnergy} E`, TUNING.ui.toastTime, true, { front: true });
+          const q = mission.cores.list[c.core];
+          burstAt('warm', q.x, q.y, q.z, 14, 5);
+          saveDirty = true;
+          if (store && saveEnabled) saveTo(store, sim, Date.now());
+        } else if (c.kind === 'coreHooked') { sfx.snagClack(); hud.toast(`Glutkern am Haken – landen zum Abliefern`); }
+        else if (c.kind === 'coreStolen') { sfx.coreChime(false); queueToast('Ein Segler raubt einen Glutkern!', TUNING.ui.toastTime, false, { front: true }); }
+        else if (c.kind === 'coreDropped') queueToast('Der Glutkern sinkt am Schirm – hol ihn!', TUNING.ui.toastTime, false);
+        else if (c.kind === 'coreLost') queueToast('Glutkern verloren – das Riff glüht nach', TUNING.ui.toastTime, true);
+        else if (c.kind === 'coreRegrown') queueToast('Ein Glutkern ist nachgewachsen', TUNING.ui.toastTime, true);
+        else if (c.kind === 'coresFull') queueToast('Drei Kerne! Die Räuber sammeln sich zur Schlusswelle', TUNING.ui.toastTime, true, { front: true });
+        break;
+      }
       case 'won':
         // M7 9: Sieg in Mission 5 – Absturz und Aufklaren, nach epilogDelay s die Epilog-Tafel
         if (isCarrierMission(mission.id)) { finishCampaign(); break; }
@@ -2533,6 +2582,8 @@ async function boot() {
   };
   /** Treibgut vom Haken abliefern (Landung am Steg) */
   const deliverHooked = () => {
+    // M9 7.3: Glutkerne am Haken
+    if (mission.cores.hooked > 0) mission.deliverCores();
     // M9 5.1: Steigfund-Bündel am Haken – beide Relikte wie Treibgut (Gürtel ⇒ Truhe ⇒ Steg)
     if (updraft.active && updraft.hooked.length > 0) {
       const keys = updraft.deliver(), q = updraft.pos;
@@ -2642,6 +2693,31 @@ async function boot() {
         if (id) { sfx.snagClack(); hud.toast(`Treibgut am Haken (${wreck.hooked.length}/${GL.snag.max})`); }
       }
       wreck.carry(glider.x, glider.y, glider.z);
+    }
+  };
+  /**
+   * M9 7.3: Glutkerne bergen – Figur berührt den Kern (sofort geborgen, fliegt in die Wiege), Gleiter-Fanghaken (abgeliefert bei der
+   * Landung). Kerne am Haken folgen dem Gleiter.
+   */
+  const stepCores = () => {
+    const d = mission.coreData;
+    if (!d || sim.mission.phase === 'won' || sim.mission.phase === 'lost') return;
+    const L = mission.cores.list, R = TUNING.relics;
+    if (mode === 'foot' && !player.dead) {
+      const p = player.position;
+      for (let i = 0; i < L.length; i++) {
+        if (!mission.cores.open(i)) continue;
+        const q = L[i];
+        if (Math.hypot(p.x - q.x, p.z - q.z) <= R.pickupRadius && Math.abs(p.y + 0.9 - q.y) <= R.pickupHeight + 0.9) mission.takeCore(i, 'figure');
+      }
+    }
+    if (glider.airborne) {
+      for (let i = 0; i < L.length; i++) {
+        if (!mission.cores.open(i)) continue;
+        const q = L[i], dx = glider.x - q.x, dy = glider.y - q.y, dz = glider.z - q.z;
+        if (dx * dx + dy * dy + dz * dz <= GL.snag.radius * GL.snag.radius) mission.takeCore(i, 'hook');
+      }
+      mission.cores.carryHooked(glider.x, glider.y, glider.z);
     }
   };
   /** Figur steht nicht auf der eigenen Insel (z. B. auf dem Wrack) */
@@ -2777,7 +2853,9 @@ async function boot() {
     if (!ev || ev.kind !== 'ambush' || ev.outcome) return;
     const tr = voyage.trip;
     const a = ambushSetup(ev.seed, { sockets: sim.sockets, headingDeg: tr ? tripHeading(voyage) : 0, legsDone: voyage.legsDone.length });
-    mission.startSide(a.dirOffset, a.reward, a.hpMul);
+    // M9 7.2: auf K–L ab Sieg in Mission 7 mit Aschesegler-Gruppe
+    const soar = tr && tr.leg === 'K-L' && sim.missionsWon.includes('m7') ? TUNING.travel.ambush.soarersKL : 0;
+    mission.startSide(a.dirOffset, a.reward, a.hpMul, soar || undefined);
   };
   /** Nach dem Laden: Ereignis-Zustand herstellen (Wrack anlegen, Hinterhalt ab der Vorwarnung) */
   const restoreEvent = () => {
@@ -2807,7 +2885,7 @@ async function boot() {
     }
     if (ev.kind === 'ambush' && voyage.trip!.status === 'event' && !ev.outcome) {
       const sd = sim.mission.side;
-      if (sd) mission.startSide(sd.dirOffset, sd.reward, sd.hpMul); else startAmbush();
+      if (sd) mission.startSide(sd.dirOffset, sd.reward, sd.hpMul, sd.soarers); else startAmbush();
     }
   };
   // geladener Stand: Ereignis herstellen (Wrack liegt an, Hinterhalt beginnt ab der Vorwarnung)
@@ -2898,6 +2976,8 @@ async function boot() {
             const M6 = TUNING.missions.m6;
             queueToast(has ? M6.hintVent : M6.hintNoVent, M6.hintTime, true);
           }
+          // M9 7.3: Hohe Kerne – Einmal-Hinweis zum Ziel
+          if (isCoreMission(d.mission)) queueToast(TUNING.missions.m7.hint, TUNING.missions.m7.hintTime, true);
         } else hud.toast(`${d.name} erreicht`);
       }
     }
@@ -2958,7 +3038,7 @@ async function boot() {
         // M7 8.3: Sturmträger – ein Marker am Kiel, bei offener Luke ein Richtungsmarker an der Luke
         if (e.type === 'carrier' && e.carrierPart !== 'core' && e.carrierPart !== 'hatch') continue;
         const c = markerCand[n++];
-        c.x = e.x; c.y = e.y; c.z = e.z; c.kind = e.type === 'carrier' ? (e.carrierPart === 'hatch' ? 'hatch' : 'carrier') : e.type === 'bomber' ? 'bomber' : 'swarm';
+        c.x = e.x; c.y = e.y; c.z = e.z; c.kind = e.type === 'carrier' ? (e.carrierPart === 'hatch' ? 'hatch' : 'carrier') : e.type === 'bomber' ? 'bomber' : e.type === 'soarer' ? (e.state === 'carry' ? 'core' : 'soarer') : 'swarm';
         c.d = Math.hypot(e.x - camera.position.x, e.y - camera.position.y, e.z - camera.position.z);
       }
     }
@@ -3428,12 +3508,15 @@ async function boot() {
         // M7 4.3: Blitze kennen die Figur (nie Ziel, Schubs bei Nähe)
         if (mode === 'foot' && !player.dead) { combatPlayer.x = player.position.x; combatPlayer.y = player.position.y; combatPlayer.z = player.position.z; combat.player = combatPlayer; }
         else combat.player = null;
+        // M9 7.3: Glutkern-Nadeln wandern mit der Ankerinsel
+        for (let k = 0; k < corePoints.length; k++) mission.cores.setSpot(k, corePoints[k].x, corePoints[k].y, corePoints[k].z);
         combat.step(h);
         mission.step(h);
         mission.reportThreat();
         sim.endStep(h);
         stepAnchors(h);
         stepEvents(h);
+        stepCores();
         player.beforePhysics();
         world.step();
         player.afterPhysics();
@@ -3792,6 +3875,14 @@ async function boot() {
   /** M9 12.2: Glutriff-Darstellung je Bild – Säulen, Flocken, Glutgrund, Wolken-Spar-Hebel, Fernsäule an H, Steigfund-Bündel */
   const emberView = new EmberView(input.usingTouch || touchDevice);
   scene.add(emberView.group);
+  /** M9 7.3: Glutkerne und Glutpfeile */
+  const coreView = new CoreView();
+  scene.add(coreView.group);
+  const carriedLeft = (i: number) => {
+    for (const e of combat.enemies) if (e.alive && e.type === 'soarer' && e.core === i && e.state === 'carry') return Math.max(0, 1 - e.st / TUNING.enemies.soarer.coreCarry);
+    return 1;
+  };
+  let sailT = 0;
   const hiLeg = legBetween('H', 'I');
   /** M9 4.3: Stoß-Phase je Säule im letzten Bild (Klang beim Wechsel) */
   const pulsePrev = new Uint8Array(64);
@@ -3827,6 +3918,19 @@ async function boot() {
       else if (tr.leg === hiLeg.id) beamDist = tr.to === 'I' ? tr.length - tr.dist : -1;
     }
     emberView.setBeam(beamDist >= 0, hiLeg ? hiLeg.heading : 0, beamDist, heartBase, realClock);
+    coreView.update(mission.coreData ? mission.cores : null, carriedLeft, combat.darts, realClock, camera.quaternion);
+    // M9 7.2: Segelflattern des nächsten kreisenden Seglers (höchstens alle 1,6 s)
+    sailT -= _realDt;
+    if (sailT <= 0) {
+      sailT = 1.6;
+      let best = -1, bd = Infinity;
+      for (const e of combat.enemies) {
+        if (!e.alive || e.type !== 'soarer' || e.state !== 'circle') continue;
+        const dd = Math.hypot(e.x - camera.position.x, e.y - camera.position.y, e.z - camera.position.z);
+        if (dd < bd) { bd = dd; best = e.id; }
+      }
+      if (best >= 0) { const e = combat.get(best)!; const sp = spatial(e.x, e.y, e.z); sfx.soarerSail(sp.dist, sp.pan); }
+    }
     // Steigfund-Bündel (Lage relativ zum Herzstein-Fuß)
     const show = updraft.active && (updraft.open || updraft.hooked.length > 0 || updraft.back.t >= 0);
     emberView.setBundle(show, updraft.pos.x, updraft.pos.y + heartBase, updraft.pos.z, updraft.open);
@@ -4012,6 +4116,19 @@ async function boot() {
         waveOut[1] = '';
       } else if (d.phase === 'warning') { waveOut[0] = `${L.final ? 'Schlusswelle' : 'Räuber im Anflug'} · ${mss(d.timer)} · ${lan}`; waveOut[1] = 'warn'; }
       else { const k = mission.enemiesLeft; waveOut[0] = `${L.final ? 'Schlusswelle' : `Welle ${d.wavesDone + 1}`} · ${k} Räuber · ${lan}`; waveOut[1] = ''; }
+      return waveOut;
+    }
+    const CD = mission.coreData;
+    if (CD && !d.side && (d.phase === 'calm' || d.phase === 'warning' || d.phase === 'attack')) {
+      // M9 7.3: Hohe Kerne – „Hohe Kerne · Kerne 1/3 · Welle 2 in 0:30“ (Touch: „Kerne 1/3 · W2 0:30“)
+      const kr = `Kerne ${CD.got.length}/${TUNING.missions.m7.need}`;
+      const fin = CD.final || CD.finalDue;
+      if (d.phase === 'calm') {
+        const next = fin ? 'Schlusswelle' : input.usingTouch ? `W${d.wavesDone + 1}` : `Welle ${d.wavesDone + 1}`;
+        waveOut[0] = `${named}${kr} · ${next}${input.usingTouch ? ' ' : ' in '}${mss(d.timer)}`;
+        waveOut[1] = '';
+      } else if (d.phase === 'warning') { waveOut[0] = `${CD.final ? 'Schlusswelle' : 'Räuber im Anflug'} · ${mss(d.timer)} · ${kr}`; waveOut[1] = 'warn'; }
+      else { const k = mission.enemiesLeft; waveOut[0] = `${CD.final ? 'Schlusswelle' : input.usingTouch ? `W${d.wavesDone + 1}` : `Welle ${d.wavesDone + 1}`} · ${k} Räuber · ${kr}`; waveOut[1] = ''; }
       return waveOut;
     }
     if (isCarrierMission(mission.id) && !d.side && (d.phase === 'calm' || d.phase === 'warning' || d.phase === 'attack')) {
@@ -4453,8 +4570,9 @@ async function boot() {
             // Glanz wirkt (level) und färbt nur die Gegner-Rümpfe (andere Netze mit demselben Material zählen)
             const r = combatView.stormRimInfo();
             let others = 0;
-            scene.traverse((o) => { if ((o as THREE.Mesh).isMesh && (o as THREE.Mesh).material === r.material && !r.hulls.includes(o)) others++; });
-            return { level: r.level, others, art: !!art };
+            const otherNames: string[] = [];
+            scene.traverse((o) => { if ((o as THREE.Mesh).isMesh && (o as THREE.Mesh).material === r.material && !r.hulls.includes(o)) { others++; otherNames.push(o.name || o.parent?.name || '?'); } });
+            return { level: r.level, others, otherNames, art: !!art };
           })(),
           pennant: { phase: hudCtx.gust!.phase, screenDeg: hudCtx.gust!.screenDeg },
           glider: { driftX: glider.driftX, driftZ: glider.driftZ, gustAx: glider.gustAx, gustAz: glider.gustAz },
@@ -4544,7 +4662,17 @@ async function boot() {
           side: sim.mission.side ? { ...sim.mission.side } : null,
           passage: sim.mission.passage ? { ...sim.mission.passage, skipped: [...sim.mission.passage.skipped] } : null,
           lantern: mission.lantern ? { ...mission.lantern, need: TUNING.missions.m4.lanternNeed, open: mission.lanternOpen, energyHint: mission.energyHint, forecast: finalEnergyForecast(sim) } : null,
+          // M9 7.3: Glutkerne (gespeichert + Laufzeit je Kern)
+          cores: mission.coreData ? {
+            got: [...mission.coreData.got], regrow: { ...mission.coreData.regrow }, finalDue: mission.coreData.finalDue, final: mission.coreData.final, need: TUNING.missions.m7.need,
+            list: mission.cores.list.map((q) => ({ id: q.id, st: q.st, x: q.x, y: q.y, z: q.z, by: q.by, t: q.t })), stats: { ...mission.cores.stats },
+          } : null,
         },
+        // M9 7.2: Aschesegler (Phase, Säule, Kipphöhe, Kern), Glutpfeile und Zähler
+        soarers: combat.enemies.filter((q) => q.alive && q.type === 'soarer').map((q) => ({
+          id: q.id, phase: soarerPhase(q), x: q.x, y: q.y, z: q.z, hp: q.hp, maxHp: q.maxHp, col: q.col >= 0 ? sim.ember.columns[q.col].id : null, tipY: q.tipY, core: q.core, target: q.target, tumble: q.tumble,
+        })),
+        darts: { alive: combat.darts.filter((q) => q.alive).length, ...combat.soarerStats, spawned: combat.soarerSpawned },
         // M7 16: Sturmträger, Kampagne, Epilog
         carrier: (() => {
           const K = mission.carrier;
@@ -4814,6 +4942,40 @@ async function boot() {
       const y = opts.y ?? (type === 'bomber' ? combat.heartTop + TUNING.enemies.bomber.altitude : 30);
       // im Angriff zählen Debug-Gegner zur laufenden Welle (sonst endet sie sofort)
       return combat.spawn(type, x, y, z, { target: opts.target, yaw: opts.yaw, wave: sim.mission.phase === 'attack' ? mission.wave : 0 });
+    },
+    /**
+     * M9 T6: n Aschesegler erscheinen lassen – an einer Säule (Säulen-ID; Standard: unter der Inselkante wie in den Wellen) bzw. auf
+     * Höhe y; phase 'circle' setzt sie gleich ins Kreisen (Aufnahmen), 'dive' in den Sturz auf das Ziel. Rückgabe: IDs.
+     */
+    spawnSoarers: (n: number, opts: { column?: string; y?: number; phase?: 'glide' | 'circle' | 'dive'; tipY?: number } = {}) => {
+      const out: number[] = [];
+      const em = sim.ember, ci = opts.column ? em.columns.findIndex((c, i) => i < em.count && c.id === opts.column) : -1;
+      const Q = TUNING.enemies.soarer;
+      for (let i = 0; i < n; i++) {
+        const a = (i / Math.max(1, n)) * Math.PI * 2;
+        const cx = ci >= 0 ? em.columns[ci].x : 0, cz = ci >= 0 ? em.columns[ci].z : 0;
+        const r = ci >= 0 ? Q.circleR : Q.spawnR[0] + (Q.spawnR[1] - Q.spawnR[0]) * (i / Math.max(1, n));
+        const y = opts.y ?? (ci >= 0 ? heartBase + 10 : heartBase - Q.spawnBelow[0]);
+        const id = combat.spawn('soarer', cx + Math.cos(a) * r, y, cz + Math.sin(a) * r, { yaw: a + Math.PI / 2, wave: sim.mission.phase === 'attack' ? mission.wave : 0 });
+        if (id < 0) continue;
+        const e = combat.get(id)!;
+        if (opts.tipY !== undefined) e.tipY = opts.tipY;
+        if (ci >= 0 && opts.phase === 'circle') { e.state = 'circle'; e.col = ci; }
+        if (opts.phase === 'dive') { e.y = e.tipY; e.state = 'circle'; e.col = ci >= 0 ? ci : e.col; }
+        out.push(id);
+      }
+      return out;
+    },
+    /** M9 T6: n Glutkerne als geborgen setzen (Mission 7) */
+    setCores: (n: number) => { const ok = mission.setCores(n); if (ok) timeCtl.configureReserve(sim.reserveMax, sim.reserveRegen); return ok; },
+    /** M9 T6: Kern i bergen ('figure' sofort, 'hook' bei der Landung) */
+    takeCore: (i: number, how: 'figure' | 'hook' = 'figure') => mission.takeCore(i, how),
+    /** M9 (Aufnahmen): Segler id packt Kern i (wie nach dem Sturz) */
+    stealCore: (id: number, i: number) => {
+      const e = combat.get(id);
+      if (!e || e.type !== 'soarer' || !mission.cores.grab(i, id)) return false;
+      e.state = 'carry'; e.core = i; e.st = 0;
+      return true;
     },
     killEnemy: (id: number) => combat.killEnemy(id),
     killAllEnemies: () => combat.killAll(),
@@ -5134,7 +5296,7 @@ async function boot() {
       for (const m of order.slice(0, k + 1)) if (!sim.missionsWon.includes(m)) sim.missionsWon.push(m);
       const leg = TUNING.travel.legs.find((q) => q.mission === id);
       const node = (leg ? leg.b : TUNING.travel.nodes.find((n) => n.mission === id)!.id) as NodeId;
-      const path: NodeId[] = id === 'm1' ? ['A'] : id === 'm2' ? ['A', 'B', 'D'] : id === 'm6' ? ['A', 'B', 'D', 'E', 'G', 'H', 'I', 'J'] : ['A', 'B', 'D', 'E'];
+      const path: NodeId[] = id === 'm1' ? ['A'] : id === 'm2' ? ['A', 'B', 'D'] : id === 'm6' ? ['A', 'B', 'D', 'E', 'G', 'H', 'I', 'J'] : id === 'm7' ? ['A', 'B', 'D', 'E', 'G', 'H', 'I', 'J', 'K', 'L'] : ['A', 'B', 'D', 'E'];
       // M9 2.1: Sieg in Mission 5 schaltet Kapitel 2 frei
       if (sim.missionsWon.includes('m5') && !sim.campaign.chapter2.unlocked) { sim.campaign.chapter2.unlocked = true; sim.campaign.chapter2.pulseSeen = false; }
       for (const n of path) if (!voyage.visited.includes(n)) voyage.visited.push(n);

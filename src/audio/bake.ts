@@ -467,7 +467,30 @@ export const R: Record<string, Recipe> = {
     noise(k, 0, 1.8, 'lowpass', 320, 120, 0.8, 0.45, 0.1);
     crackle(k, 0.05, 1.8, 26, 0.14);
   }),
-  /** Luke öffnet: Messing-Klack + Kettenrasseln */
+  // ---------- M9 Stufe 3: Aschesegler, Glutpfeil, Glutkern (live) ----------
+  /** Segler kippt in den Sturz: hohes Pfeifen, fällt 1,1 s (Segelhaut im Fahrtwind) + Luftrauschen */
+  soarerDive: r(2, 1.3, 0, 'fx', (k) => {
+    tone(k, 0, 'sine', 1900, 980, 1.1, 0.16, 0.05);
+    tone(k, 0.02, 'triangle', 2850, 1500, 1.0, 0.05, 0.05);
+    noise(k, 0, 1.2, 'bandpass', 2400, 900, 2.2, 0.22, 0.3);
+  }),
+  /** Segler gleitet/kreist: kurzes Segelflattern (leise, Klasse 3) */
+  soarerSail: r(2, 0.7, 0, 'amb', (k) => {
+    for (let i = 0; i < 5; i++) noise(k, i * 0.11 + k.r() * 0.03, 0.07, 'bandpass', 700 + 300 * k.r(), 450, 1.6, 0.16 * (1 - i / 6));
+  }),
+  /** Glutpfeil schlägt ein: trockener Knack + Zischen (heiß) */
+  dartImpact: r(2, 0.8, 0, 'fx', (k) => {
+    noise(k, 0, 0.05, 'highpass', 2600, 2600, 0.7, 0.55);
+    tone(k, 0, 'sine', 210, 80, 0.18, 0.35, 0.003);
+    noise(k, 0.03, 0.7, 'bandpass', 5200, 3000, 1.2, 0.2, 0.05);
+    crackle(k, 0.05, 0.6, 18, 0.1);
+  }),
+  /** Glutkern geborgen (v 1) bzw. geraubt (v 0): Glasglocke steigend bzw. fallend */
+  coreChime: r(1, 1.6, 0, 'fx', (k, v) => {
+    const b = v ? [784, 988, 1319] : [988, 784, 587];
+    b.forEach((f, i) => { tone(k, i * 0.11, 'sine', f, f, 1.2, 0.18, 0.004); tone(k, i * 0.11, 'sine', f * 2.76, f * 2.76, 0.5, 0.04, 0.003); });
+  }),
+
   hatchOpen: r(2, 0.9, 0, 'fx', (k) => {
     brass(k, 0, 1900, 0.5); brass(k, 0.05, 1400, 0.35);
     for (let i = 0; i < 9; i++) noise(k, 0.12 + i * 0.07 + k.r() * 0.02, 0.025, 'bandpass', 3800 + 400 * k.r(), 3000, 6, 0.18);

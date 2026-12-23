@@ -13,6 +13,7 @@ import { TimeControl } from '../../src/systems/time';
 import { newHailRuns, newHailShot, stepHail } from '../../src/turret/hailTower';
 import { CombatSim, leadPoint } from '../../src/systems/combat';
 import { Mission } from '../../src/systems/mission';
+import { soarerPhase } from '../../src/systems/soarer';
 import type { EnemyType } from '../../src/systems/enemies';
 import type { CarrierPart } from '../../src/config/tuning';
 import { ambushSetup } from '../../src/systems/travelEvents';
@@ -174,7 +175,25 @@ export interface Scenario {
   m6MaxTime?: number;
   /** alle Steigschlote mit geschlossener Klappe (V4-Vergleich ohne Glocke bei gleicher Insel) */
   ventClosed?: boolean;
+  // ----- M9 17.1 (Stufe 3) -----
+  /**
+   * Mission 7 „Hohe Kerne“ wie im Spiel nach der Ankunft an L (Missionen 1–6 gewonnen). Bergungs-Bot (17.1): figure = Figur mit
+   * Jetpack + Säule (ein Kern je Gang, CORE_BOT.figure s, Kern nach touchAt des Gangs geborgen; ein Gang je Ruhe, im Kampf nur bei
+   * beherrschter Welle); glider = Fanghaken (bis zu 2 Kerne je Flug, CORE_BOT.glider s, ein Flug je Ruhe, abgeliefert bei der
+   * Landung); mixed = figure und dazu abgeworfene Kerne (Schirm) sofort holen. Unterwegs ist der Turm unbemannt.
+   */
+  m7?: 'figure' | 'glider' | 'mixed';
+  /** Abbruch nach so vielen s Simulationszeit (Standard 1500) */
+  m7MaxTime?: number;
+  /** Klappen-Regel (17.1): open (Standard), closed, smart = zu, solange ≥ 2 Segler in der eigenen Säule kreisen */
+  ventRule?: 'open' | 'closed' | 'smart';
 }
+/**
+ * M9 Stufe 3: Annahmen des Bergungs-Bots (keine Spielwerte; Spec 7.3 „Figur mit Jetpack + Säule ≈ 25–40 s je Kern inklusive
+ * Rückweg; Gleiter ≈ 20 s für 2 Kerne“): Dauer je Gang (s, ± jitter), Anteil des Gangs bis zur Berührung; Kampf: Gang nur bei
+ * höchstens calmEnemies lebenden Gegnern und keinem Bomber ≤ bomberRange m; Rettung eines abgeworfenen Kerns rescue s.
+ */
+export const CORE_BOT = { figure: 34, glider: 20, jitter: 4, touchAt: 0.55, calmEnemies: 4, bomberRange: 80, rescue: 18 };
 /** M7 15.1: Schwellen der Ladungs-Regel rhythm (Anteile; keine Spielwerte) */
 export const RHYTHM_CHARGE = { stored: 0.5, heart: 0.6, bomberRange: 120 };
 
@@ -281,6 +300,19 @@ export interface Result {
   vent: { energy: number; toggles: number } | null;
   /** M9 Mission 6: Sieg, Dauer (s Missionszeit ab Ankunft), größter Zeitlupe-Anteil je Welle */
   m6: { won: boolean; time: number; slowMax: number } | null;
+  /**
+   * M9 Mission 7: Sieg, Dauer (s), Kerne geborgen/geraubt/abgeschossen-zurück/verloren, Gänge, Segler (erschienen, Abschüsse je
+   * Phase, Glutpfeile, Treffer), Automatik-Schüsse und -Treffer je Segler-Phase (V10), Klappen-Umschaltungen
+   */
+  m7: {
+    /** Segler-Sekunden im Kreisen in einer Schlotsäule bzw. in irgendeiner Säule */
+    ventCircle: number; circleT: number;
+    won: boolean; time: number; slowMax: number; got: number; stolen: number; dropped: number; lost: number; trips: number;
+    soarers: number; darts: number; dartHits: number; tumbles: number; dives: number;
+    shots: Record<'glide' | 'circle' | 'dive' | 'tumble' | 'carry' | 'leave' | 'pull', number>;
+    hits: Record<'glide' | 'circle' | 'dive' | 'tumble' | 'carry' | 'leave' | 'pull', number>;
+    kills: Record<'glide' | 'circle' | 'dive' | 'tumble' | 'carry' | 'leave' | 'pull', number>;
+  } | null;
   passage: { arriveTime: number; gateTime: number; wavesFaced: number; wavesSkipped: number; lootE: number; rewardsTaken: number; supplyCalm: number; supplyCombat: number; storedAtGate: number; heartEnd: number; heartGate: number; heartMin: number; won: boolean; /** Stufe und Räuber der Torwache (gateGrow) */ gateGrown: number; gateSize: number; /** QA-Nachbesserung: Fahrzeit bei Vorwarnung/Ende je Welle (Torwelle zuletzt) */ waveTimes: { wave: number; warn: number; end: number }[] } | null;
 }
 
@@ -381,14 +413,14 @@ export async function runScenario(sc: Scenario): Promise<Result> {
   const lead = { x: 0, y: 0, z: 0, t: 0 };
   const shotDir = { x: 0, y: 0, z: 0 };
   const res: Result = {
-    phase: '', heartDmg: 0, time: 0, kills: 0, escaped: 0, shots: { auto: 0, manned: 0, autoFree: 0 }, shotsAt: { auto: { swarmer: 0, bomber: 0, carrier: 0 }, manned: { swarmer: 0, bomber: 0, carrier: 0 } },
-    hits: { auto: { swarmer: 0, bomber: 0, carrier: 0 }, manned: { swarmer: 0, bomber: 0, carrier: 0 } }, bySt: { approach: { shots: 0, hits: 0 }, circle: { shots: 0, hits: 0 } }, turretsLost: 0, buildingDmg: 0, energyEnd: 0, minEnergy: Infinity,
+    phase: '', heartDmg: 0, time: 0, kills: 0, escaped: 0, shots: { auto: 0, manned: 0, autoFree: 0 }, shotsAt: { auto: { swarmer: 0, bomber: 0, carrier: 0, soarer: 0 }, manned: { swarmer: 0, bomber: 0, carrier: 0, soarer: 0 } },
+    hits: { auto: { swarmer: 0, bomber: 0, carrier: 0, soarer: 0 }, manned: { swarmer: 0, bomber: 0, carrier: 0, soarer: 0 } }, bySt: { approach: { shots: 0, hits: 0 }, circle: { shots: 0, hits: 0 } }, turretsLost: 0, buildingDmg: 0, energyEnd: 0, minEnergy: Infinity,
     circles: { defense: newCs(), shield: newCs(), maintenance: newCs() }, shieldSupplyAvg: 1, waves: [], heartEnd: 0, lostWave: 0,
     gliderHeldAtEnd: false, gliderRebuildStart: -1, switches: 0, shieldTime: 0, combats: 0, heartBy: { bomb: 0, bolt: 0, absorbed: 0 },
     hail: { bursts: 0, swarmerHits: 0, bomberHits: 0, bombsDowned: 0, energy: 0, byKind: {}, watchTime: 0, idleTime: 0, busyTime: 0 }, bombsDropped: 0, waveStats: [], kniffeDone: [], kniffLog: [],
     heartRepairDeferred: 0, calmIncome: 0, kniffSpent: 0, energyUsed: 0, rebuilt: 0, ambush: null, passage: null,
     storm: { gusts: 0, leeHits: 0, luvHits: 0, heartBombHits: 0, emberHits: 0, strikeHits: 0 }, lantern: null, rod: null, carrier: null,
-    ember: null, vent: null, m6: null,
+    ember: null, vent: null, m6: null, m7: null,
   };
   // M9: Fallzeit je Bombe (Abwurf bis Ende) und Schlot-Energie
   const bombBorn = new Map<number, number>();
@@ -434,11 +466,16 @@ export async function runScenario(sc: Scenario): Promise<Result> {
     if (best < 0) best = ok('core');
     return best;
   };
+  /** M9 M7: Bergungs-Bot unterwegs ⇒ bemannter Turm unbemannt (Automatik) */
+  let botAway = false;
+  type SPh = ReturnType<typeof soarerPhase>;
+  const sph = (): Record<SPh, number> => ({ glide: 0, circle: 0, dive: 0, tumble: 0, carry: 0, leave: 0, pull: 0 });
+  const soarerShots = sph(), soarerHits = sph(), soarerKills = sph();
   const stepTurret = (id: number, h: number) => {
     const t = getTurret(id);
     const run = runs[id];
     const s = sim.sockets[id];
-    if (sc.manned !== id) {
+    if (sc.manned !== id || botAway) {
       // Automatik: derselbe Schritt wie im Spiel (respektiert den Automatik-Schalter)
       const r = stepAutoTurret(run, t, s.variant!, s.auto, h, autoCtx, autoShot);
       if (r.fired) {
@@ -447,6 +484,7 @@ export async function runScenario(sc: Scenario): Promise<Result> {
         const e = r.target;
         if (e) {
           res.shotsAt.auto[e.type]++;
+          if (e.type === 'soarer') soarerShots[soarerPhase(e)]++;
           if (e.type === 'swarmer') res.bySt[e.state === 'approach' ? 'approach' : 'circle'].shots++;
         }
       }
@@ -642,7 +680,7 @@ export async function runScenario(sc: Scenario): Promise<Result> {
       }
     }
     if (mission.phase === 'calm') res.calmIncome += sim.productionRate() * h;
-    if (sc.m6) for (const s of sim.sockets) if (s.state === 'ready' && s.type === 'vent') ventE += sim.ventOutput(s) * h;
+    if (sc.m6 || sc.m7) for (const s of sim.sockets) if (s.state === 'ready' && s.type === 'vent') ventE += sim.ventOutput(s) * h;
     if (sc.gustAlways) holdGust();
     combat.step(h);
     if (sc.holdHeart && sim.heartHp < 1) sim.heartHp = 1;
@@ -685,6 +723,7 @@ export async function runScenario(sc: Scenario): Promise<Result> {
       else if (ev.kind === 'enemyHit' && (ev.source === 'auto' || ev.source === 'manned')) {
         res.hits[ev.source][ev.type]++;
         const en = combat.enemies.find((q) => q.id === ev.id);
+        if (ev.source === 'auto' && ev.type === 'soarer' && en) { soarerHits[soarerPhase(en)]++; if (ev.kill) soarerKills[soarerPhase(en)]++; }
         if (ev.source === 'auto' && ev.type === 'swarmer' && en) res.bySt[en.state === 'approach' ? 'approach' : 'circle'].hits++;
       }
       else if (ev.kind === 'damage' && ev.target.kind === 'socket') {
@@ -903,6 +942,112 @@ export async function runScenario(sc: Scenario): Promise<Result> {
     }
     if (mission.phase === 'lost') res.lostWave = sim.mission.wavesDone + 1;
     res.m6 = { won: mission.phase === 'won', time: sim.mission.stats.time, slowMax: Math.max(0, ...res.waveStats.map((w) => w.slowShare)) };
+    res.ember = { pulses: sim.ember.pulses, bombKicks: combat.bombKicks, bombFallTime: fallN ? fallSum / fallN : 0, heartFallTime: heartFallN ? heartFall / heartFallN : 0, heartBombs: heartFallN };
+    res.vent = { energy: ventE, toggles: sim.ventToggles };
+    t = sim.mission.stats.time;
+  } else if (sc.m7) {
+    // M9 7.3: Hohe Kerne am Basaltwald – wie im Spiel nach der Ankunft an L (Missionen 1–6 gewonnen)
+    sim.missionsWon = ['m1', 'm2', 'm3', 'm4', 'm5', 'm6'];
+    sim.campaign.chapter2.unlocked = true;
+    sim.voyage.node = 'L';
+    sim.voyage.visited = ['A', 'D', 'E', 'G', 'H', 'I', 'J', 'K', 'L'];
+    sim.voyage.driveUnlocked = true;
+    sim.collected.add('E1');
+    const rule = sc.ventRule ?? 'open';
+    if (rule === 'closed') for (const s of sim.sockets) if (s.type === 'vent') { sim.toggleVent(s.id, false); s.flap = 0; }
+    sim.mission.id = 'm7';
+    mission.begin('m7');
+    if (sc.energy !== undefined) sim.setEnergy(sc.energy);
+    if (tc) tc.configureReserve(sim.reserveMax, sim.reserveRegen, true);
+    const C7 = mission.cores, B = CORE_BOT, mode = sc.m7;
+    let trip = 0, tripT = 0, touch = 0, tripCores: number[] = [], tripKind: 'figure' | 'glider' = 'figure', trips = 0;
+    let smartQuiet = 0, lastCalmTrip = -1;
+    const st = C7.stats;
+    const open = () => C7.list.map((_, i) => i).filter((i) => C7.open(i));
+    const fallen = () => C7.list.map((_, i) => i).filter((i) => C7.list[i].st === 'falling' || C7.list[i].st === 'ground');
+    const ventCol = () => {
+      let n = 0;
+      for (const e of combat.enemies) {
+        if (!e.alive || e.type !== 'soarer' || e.state !== 'circle' || e.col < 0) continue;
+        if (sim.ember.columns[e.col].kind === 'vent') n++;
+      }
+      return n;
+    };
+    const fightCalm = () => {
+      let n = 0;
+      for (const e of combat.enemies) {
+        if (!e.alive) continue;
+        n++;
+        if (e.type === 'bomber' && Math.hypot(e.x, e.z) <= B.bomberRange) return false;
+      }
+      return n <= B.calmEnemies;
+    };
+    const startTrip = (kind: 'figure' | 'glider', cores: number[], dur: number) => {
+      trip = dur; tripT = 0; touch = dur * B.touchAt; tripCores = cores; tripKind = kind; trips++; botAway = true;
+    };
+    const coreBot = () => {
+      const d = sim.mission;
+      if (mission.phase === 'won' || mission.phase === 'lost' || !d.cores) return;
+      if (trip > 0) {
+        tripT += h;
+        if (tripKind === 'figure' && tripT >= touch && tripCores.length) { const k = tripCores.shift()!; mission.takeCore(k, 'figure'); }
+        if (tripKind === 'glider' && tripT >= touch) while (tripCores.length) mission.takeCore(tripCores.shift()!, 'hook');
+        if (tripT >= trip) { trip = 0; botAway = false; if (tripKind === 'glider') mission.deliverCores(); }
+        return;
+      }
+      if (d.cores.got.length >= TUNING.missions.m7.need) return;
+      const fl = fallen();
+      // abgeworfener Kern (Schirm): die Figur holt ihn (mixed, figure)
+      if (fl.length && mode === 'mixed' && (mission.phase !== 'attack' || fightCalm())) { startTrip('figure', [fl[0]], B.rescue); return; }
+      const av = open();
+      if (!av.length) return;
+      const calm = mission.phase === 'calm';
+      const jit = botRng.range(-B.jitter, B.jitter);
+      if (calm) {
+        // eine Bergung je Ruhe (Figur: 1 Kern; Gleiter: bis zu 2 Kerne), nur wenn der Gang in die Ruhe passt
+        if (lastCalmTrip === d.wavesDone) return;
+        const useGlider = mode === 'glider';
+        const dur = (useGlider ? B.glider : B.figure) + jit;
+        if (sim.mission.timer < dur) return;
+        lastCalmTrip = d.wavesDone;
+        startTrip(useGlider ? 'glider' : 'figure', useGlider ? av.slice(0, 2) : [av[0]], dur);
+      } else if (mission.phase === 'attack' && mode !== 'glider' && fightCalm()) startTrip('figure', [av[0]], B.figure + jit);
+    };
+    const ventBot = () => {
+      if (rule !== 'smart') return;
+      const n = ventCol();
+      for (const s of sim.sockets) {
+        if (s.state !== 'ready' || s.type !== 'vent') continue;
+        if (n >= 2 && s.open) { sim.toggleVent(s.id, false); smartQuiet = 0; }
+        else if (n === 0 && !s.open) { smartQuiet += h; if (smartQuiet >= 5) sim.toggleVent(s.id, true); }
+      }
+    };
+    const maxM = (sc.m7MaxTime ?? 1500) / h;
+    let ventCircle = 0, circleT = 0;
+    const one = () => {
+      coreBot(); ventBot();
+      step();
+      for (const e of combat.enemies) if (e.alive && e.type === 'soarer' && e.state === 'circle' && e.col >= 0) { circleT += h; if (sim.ember.columns[e.col].kind === 'vent') ventCircle += h; }
+      if (tc && Math.abs(tc.reserveMax - sim.reserveMax) > 1e-9) tc.configureReserve(sim.reserveMax, sim.reserveRegen);
+    };
+    for (let guard = 0; guard < maxM; guard++) {
+      if (mission.phase === 'attack') {
+        const hpW = sim.heartHp, slow0 = slowT; let tA = 0;
+        const waveNo = sim.mission.wavesDone + 1;
+        while (mission.phase === 'attack' && tA < 400) { one(); tA += h; }
+        res.waveStats.push({ wave: waveNo, throttle: { defense: 0, shield: 0, maintenance: 0 }, slowShare: tA > 0 ? (slowT - slow0) / tA : 0, buildingDmg: 0, heartDmg: hpW - sim.heartHp, bombs: 0, downed: 0, energyEnd: sim.stored, used: 0, time: tA, minEnergy: 0, income: 0 });
+      } else one();
+      if (mission.phase === 'won' || mission.phase === 'lost') break;
+    }
+    const soarers = combat.soarerSpawned;
+    if (mission.phase === 'lost') res.lostWave = sim.mission.wavesDone + 1;
+    res.m7 = {
+      ventCircle, circleT,
+      won: mission.phase === 'won', time: sim.mission.stats.time, slowMax: Math.max(0, ...res.waveStats.map((w) => w.slowShare)),
+      got: sim.mission.cores?.got.length ?? 0, stolen: st.stolen, dropped: st.dropped, lost: st.lost, trips,
+      soarers, darts: combat.soarerStats.darts, dartHits: combat.soarerStats.dartHits, tumbles: combat.soarerStats.tumbles, dives: combat.soarerStats.dives,
+      shots: soarerShots, hits: soarerHits, kills: soarerKills,
+    };
     res.ember = { pulses: sim.ember.pulses, bombKicks: combat.bombKicks, bombFallTime: fallN ? fallSum / fallN : 0, heartFallTime: heartFallN ? heartFall / heartFallN : 0, heartBombs: heartFallN };
     res.vent = { energy: ventE, toggles: sim.ventToggles };
     t = sim.mission.stats.time;

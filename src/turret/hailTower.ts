@@ -131,11 +131,11 @@ function pickTarget(run: HailRun, combat: CombatSim, delay: number) {
   // 3. Schwärmer-Gruppe (meiste Nachbarn im Splitterradius; Gleichstand: der nächste)
   let bestE: Enemy | null = null, bestN = 0, bestD = Infinity;
   for (const e of combat.enemies) {
-    if (!e.alive || e.type !== 'swarmer' || e.countedOut) continue;
+    if (!e.alive || (e.type !== 'swarmer' && e.type !== 'soarer') || e.countedOut) continue;
     if (!interceptEnemy(e, delay, lp)) continue;
     let n = 0;
     for (const o of combat.enemies) {
-      if (!o.alive || o.type !== 'swarmer' || o.countedOut) continue;
+      if (!o.alive || (o.type !== 'swarmer' && o.type !== 'soarer') || o.countedOut) continue;
       if (Math.hypot(o.x - e.x, o.y - e.y, o.z - e.z) <= H.burstRadius) n++;
     }
     const d = Math.hypot(e.x - piv.x, e.y - piv.y, e.z - piv.z);

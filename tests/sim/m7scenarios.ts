@@ -46,3 +46,13 @@ export const M6 = (seed: number, builds: B = M6_VENT, extra: Partial<Scenario> =
   wave: 1, seed, m6: true, builds, manned: 0, aimGust: true, priorityRule: 'active', rebuildInCalm: true,
   repairHeartInCalm: true, kniffPolicy: 'afterHeart', kniffe: { ...M3_KNIFFE }, energy: 1e6, calmRules: true, reserveModel: true, slowGreedy: true, ...extra,
 });
+
+/**
+ * M9 17.1 (Stufe 3): „M7-Insel“ = M6-Insel + Schlot + Belohnungen M6 (Glut-Schlot und Glut-Kuppel bleiben im Gürtel: alle Sockel
+ * belegt, die Kuppel auf 3 ist seit M5 schon Glut) = M6_VENT.
+ */
+export const M7_ISLAND: B = M6_VENT;
+export const M7 = (seed: number, bot: NonNullable<Scenario['m7']> = 'mixed', extra: Partial<Scenario> = {}): Scenario => ({
+  wave: 1, seed, m7: bot, builds: M7_ISLAND, manned: 0, aimGust: true, priorityRule: 'active', rebuildInCalm: true,
+  repairHeartInCalm: true, kniffPolicy: 'afterHeart', kniffe: { ...M3_KNIFFE }, energy: 1e6, calmRules: true, reserveModel: true, slowGreedy: true, ...extra,
+});

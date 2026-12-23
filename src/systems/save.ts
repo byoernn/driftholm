@@ -1,6 +1,7 @@
 import { TUNING, type KniffId } from '../config/tuning';
 import { BaseSim, freshChapter2, freshMission, type Chapter2Data, type CrystalReturn, type LanternData, type MissionData, type SideWave, type SocketSim } from './base';
-import { CARRIER_WAVE, freshLantern, isCarrierMission, isLanternMission, isMissionId, isPassageMission, missionCalm, missionWarning, missionWaves } from './mission';
+import { CARRIER_WAVE, freshLantern, isCarrierMission, isCoreMission, isLanternMission, isMissionId, isPassageMission, missionCalm, missionWarning, missionWaves } from './mission';
+import { freshCores, type CoreData } from './cores';
 import { CARRIER_PARTS, freshCarrierData, partMax, type CarrierData } from './carrier';
 import { buildingStats, isBuildingType, isVariant, parseRelicKey, rodMaxCharges, type RelicKey } from './types';
 import { emberPlan, migrateVoyage, stormPlan, type VoyageSave } from './voyage';
@@ -37,7 +38,7 @@ export interface SaveData {
   crystalReturns: CrystalReturn[];
   sockets: SaveSocket[];
   /** M3: Missionsstand (gespeichert nur in calm/won; im Checkpoint warning) */
-  mission?: { id: string; wavesDone: number; phase: string; calmLeft: number; heartHp: number; heartRepairing?: boolean; stats: MissionData['stats']; side?: SideWave; passage?: NonNullable<MissionData['passage']>; lantern?: LanternData; carrier?: CarrierData };
+  mission?: { id: string; wavesDone: number; phase: string; calmLeft: number; heartHp: number; heartRepairing?: boolean; stats: MissionData['stats']; side?: SideWave; passage?: NonNullable<MissionData['passage']>; lantern?: LanternData; carrier?: CarrierData; cores?: CoreData };
   /** M3: Turm-Automatik je Sockel */
   turretAuto?: Record<string, boolean>;
   /** M3: Gleiter (steht nach dem Laden am Steg oder wird nachgebaut) */
@@ -76,7 +77,7 @@ export function snapshot(sim: BaseSim, savedAt: number): SaveData {
   for (const s of sim.sockets) if (s.type === 'turret' || s.type === 'hailTower') turretAuto[String(s.id)] = s.auto;
   return {
     ...serializeBase(sim, savedAt),
-    mission: { id: m.id, wavesDone: m.wavesDone, phase: m.phase, calmLeft: m.timer, heartHp: sim.heartHp, heartRepairing: sim.heartRepairing, stats: { ...m.stats }, ...(m.side ? { side: { ...m.side } } : {}), ...(m.passage ? { passage: { time: m.passage.time, lastEnd: m.passage.lastEnd, skipped: [...m.passage.skipped], ...(m.passage.gateT !== undefined ? { gateT: m.passage.gateT } : {}) } } : {}), ...(m.lantern ? { lantern: { ...m.lantern } } : {}), ...(m.carrier ? { carrier: { phase: m.carrier.phase, hp: { ...m.carrier.hp }, hatchDown: m.carrier.hatchDown } } : {}) },
+    mission: { id: m.id, wavesDone: m.wavesDone, phase: m.phase, calmLeft: m.timer, heartHp: sim.heartHp, heartRepairing: sim.heartRepairing, stats: { ...m.stats }, ...(m.side ? { side: { ...m.side } } : {}), ...(m.passage ? { passage: { time: m.passage.time, lastEnd: m.passage.lastEnd, skipped: [...m.passage.skipped], ...(m.passage.gateT !== undefined ? { gateT: m.passage.gateT } : {}) } } : {}), ...(m.lantern ? { lantern: { ...m.lantern } } : {}), ...(m.carrier ? { carrier: { phase: m.carrier.phase, hp: { ...m.carrier.hp }, hatchDown: m.carrier.hatchDown } } : {}), ...(m.cores ? { cores: { got: [...m.cores.got], regrow: { ...m.cores.regrow }, finalDue: m.cores.finalDue, final: m.cores.final } } : {}) },
     turretAuto,
     glider: { state: sim.glider.state, hp: sim.glider.hp, rebuildLeft: sim.glider.rebuildLeft, held: !!sim.glider.held },
     priority: sim.priority,
@@ -358,6 +359,23 @@ function parseCarrier(raw: unknown): CarrierData | null {
   return d;
 }
 
+/**
+ * M9 15.1: Glutkerne (Mission 7) geprüft – got ⊆ Kern-IDs, ohne Doppel, höchstens need; regrow nur für nicht geborgene Kerne, in
+ * [0, regrow]; finalDue bei need Kernen; final (Schlusswelle läuft) nur im Checkpoint einer Vorwarnung mit need Kernen.
+ */
+function parseCores(raw: unknown, warning: boolean): CoreData {
+  const d = freshCores(), M = TUNING.missions.m7, ids = M.cores.map((c) => c.id);
+  if (!raw || typeof raw !== 'object') return d;
+  const r = raw as Record<string, unknown>;
+  if (Array.isArray(r.got)) for (const g of r.got) if (typeof g === 'string' && ids.includes(g) && !d.got.includes(g) && d.got.length < M.need) d.got.push(g);
+  const rg = (r.regrow && typeof r.regrow === 'object' ? r.regrow : {}) as Record<string, unknown>;
+  for (const id of ids) { const v = rg[id]; if (num(v) && !d.got.includes(id)) d.regrow[id] = Math.max(0, Math.min(M.regrow, v)); }
+  const full = d.got.length >= M.need;
+  d.final = warning && r.final === true && full;
+  d.finalDue = !d.final && full;
+  return d;
+}
+
 /** Missionsdaten prüfen (Härtung M3 10). allowWarning: nur im Checkpoint ist die Phase `warning` erlaubt. */
 function parseMission(raw: unknown, allowWarning: boolean, id: string = TUNING.mission.id): { mission: MissionData; heartHp: number; heartRepairing: boolean } | null {
   const fresh = freshMission();
@@ -378,6 +396,8 @@ function parseMission(raw: unknown, allowWarning: boolean, id: string = TUNING.m
     const prev = sd.prev === 'calm' ? 'calm' : 'won';
     const hpMax = A.hpMul + A.hpPerLeg * A.hpLegs;
     const hpMul = num(sd.hpMul) ? Math.max(A.hpMul, Math.min(hpMax, sd.hpMul)) : undefined;
+    // M9: Segler im Hinterhalt nur als ganze Zahl bis soarersKL
+    const soarers = num(sd.soarers) ? Math.max(0, Math.min(A.soarersKL, Math.floor(sd.soarers))) : 0;
     if (prev === 'won') waves = total;
     let hp = num(m.heartHp) ? Math.min(H.hp, m.heartHp) : H.hp;
     if (hp < 1) hp = H.hp;
@@ -385,7 +405,7 @@ function parseMission(raw: unknown, allowWarning: boolean, id: string = TUNING.m
     const c0 = (v: unknown) => (num(v) ? Math.max(0, Math.min(TUNING.save.maxStat, Math.floor(v))) : 0);
     return {
       mission: {
-        id, wavesDone: waves, phase: 'warning', timer: A.warningTime, side: { kind: 'ambush', dirOffset, reward, prev, ...(hpMul !== undefined ? { hpMul } : {}) },
+        id, wavesDone: waves, phase: 'warning', timer: A.warningTime, side: { kind: 'ambush', dirOffset, reward, prev, ...(hpMul !== undefined ? { hpMul } : {}), ...(soarers ? { soarers } : {}) },
         stats: { kills: c0(st0.kills), escaped: c0(st0.escaped), lost: c0(st0.lost), time: num(st0.time) ? Math.max(0, st0.time) : 0 },
       },
       heartHp: hp, heartRepairing: false,
@@ -412,6 +432,7 @@ function parseMission(raw: unknown, allowWarning: boolean, id: string = TUNING.m
     stats: { kills: cnt(st.kills), escaped: cnt(st.escaped), lost: cnt(st.lost), time: num(st.time) ? Math.max(0, st.time) : 0 },
     ...(pass && phase !== 'won' ? { passage: pass } : {}),
     ...(isLanternMission(id) ? { lantern: parseLantern(m.lantern, phase === 'warning') } : {}),
+    ...(isCoreMission(id) && phase !== 'won' ? { cores: parseCores(m.cores, phase === 'warning') } : {}),
   };
   if (isCarrierMission(id) && waves === CARRIER_WAVE && phase !== 'won') { const c = parseCarrier(m.carrier); if (c) mission.carrier = c; }
   return { mission, heartHp, heartRepairing: !!m.heartRepairing && heartHp < H.hp };

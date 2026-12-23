@@ -917,7 +917,7 @@ export const TUNING = {
       maxCap: 30,
       regenCap: 2,
       /** M3: Abschuss-Bonus auf die Reserve (s), gedeckelt durch die Kapazität */
-      killBonus: { swarmer: 0.25, bomber: 1.0, /** M7 8.3: Abschuss eines Sturmträger-Teils */ carrier: 2 },
+      killBonus: { swarmer: 0.25, bomber: 1.0, /** M7 8.3: Abschuss eines Sturmträger-Teils */ carrier: 2, /** M9 7.2 */ soarer: 0.5 },
     },
     /** M3: Hinweis „Im Kampf kein Schnellvorlauf“ höchstens so oft (s, Echtzeit) */
     fastDeniedHintCooldown: 3,
@@ -1020,7 +1020,7 @@ export const TUNING = {
       { id: 'I', name: 'Aschhafen', kind: 'rest', sheet: 'ember', glut: true, map: { x: 24, y: 16 }, anchor: { seed: 109, radius: 9, plateau: 0.9, depth: 14, edgeGap: 12, yOffset: -3 } },
       { id: 'J', name: 'Kesselgrund', kind: 'mission', mission: 'm6', sheet: 'ember', glut: true, map: { x: 26, y: 44 }, anchor: { seed: 113, radius: 10, plateau: 1.0, depth: 20, edgeGap: 14, yOffset: -2 } },
       { id: 'K', name: 'Glimmhang', kind: 'rest', sheet: 'ember', glut: true, map: { x: 46, y: 30 }, anchor: { seed: 127, radius: 8, plateau: 0.7, depth: 12, edgeGap: 12, yOffset: -5 } },
-      { id: 'L', name: 'Basaltwald', kind: 'rest', sheet: 'ember', glut: true, teaser: 'Mission 7 „Hohe Kerne“ – folgt', map: { x: 64, y: 14 }, anchor: { seed: 131, radius: 11, plateau: 1.1, depth: 24, edgeGap: 14, yOffset: -1 } },
+      { id: 'L', name: 'Basaltwald', kind: 'mission', mission: 'm7', sheet: 'ember', glut: true, map: { x: 64, y: 14 }, anchor: { seed: 131, radius: 11, plateau: 1.1, depth: 24, edgeGap: 14, yOffset: -1 } },
       { id: 'M', name: 'Siegelriff', kind: 'rest', sheet: 'ember', glut: true, teaser: 'Mission 9 „Kalte Siegel“ – folgt', map: { x: 76, y: 44 }, anchor: { seed: 137, radius: 9, plateau: 0.9, depth: 18, edgeGap: 14, yOffset: -3 } },
       { id: 'N', name: 'Essengrund', kind: 'rest', sheet: 'ember', glut: true, teaser: 'Mission 10 „Die kalte Esse“ – folgt', map: { x: 92, y: 26 }, anchor: { seed: 139, radius: 6, plateau: 0.5, depth: 8, edgeGap: 18, yOffset: -6 } },
     ] as readonly TravelNodeDef[],
@@ -1171,6 +1171,8 @@ export const TUNING = {
       // 40° daneben; Härte 1,2 (+0,05 je befahrenem Teilstück, höchstens 3) – vorher 6 S / 4 S + 1 B, Härte 1, Drehung per Los
       groups: [{ t: 0, dir: 0, swarmers: 8, bombers: 4 }, { t: 15, dir: 40, swarmers: 6, bombers: 3 }] as readonly WaveGroupDef[],
       dirOffsets: [0, 45, 90, 135, 180, 225, 270, 315] as readonly number[], hpMul: 1.2,
+      /** M9 7.2: Hinterhalt auf K–L ab Sieg in Mission 7 – dazu soarersKL Aschesegler, soarerAt s nach Angriffsbeginn von unten */
+      soarersKL: 4, soarerAt: 6,
       /**
        * Etappe 3 (Leitentscheidung V4/V5): Anflug aus der am schwächsten verteidigten Richtung (Abwehr-Gewicht je Bauart, cos-gewichtet;
        * mainDir = Gruppen-Richtung, die dorthin zeigt), Gleichstand ± tie → näher am Heck. Härte steigt je befahrenem Teilstück.
@@ -1457,6 +1459,31 @@ export const TUNING = {
       length: 7,
     },
     /**
+     * M9 7.2: Aschesegler – antriebsloser Gleiter, reitet die Thermik. Gleitflug glide m/s mit Sinken sink m/s außerhalb von Säulen; in
+     * einer Säule Kreisen (Radius circleR m, circleSpeed m/s waagrecht, Steigen = lift(r) wie der Gleiter, × Stufe und Stoß); Säulenwahl:
+     * kürzeste Zeit bis zur Kipphöhe (Herzstein-Oberkante + tipAbove ± tipJitter m) unter den Säulen ≤ seekRange m. Sturz dive m/s auf das
+     * Ziel (targetOrder, sonst nächstes Gebäude; nie Herzstein/Figur/Gleiter), Glutpfeil dropAt m über dem Ziel (dartDamage × Gegner-
+     * Schaden, Splitter dartSplash m, Flugzeit dartTime s), dann Abfangen (pullUp m/s Steigen, pullTime s) und Gleiten zur nächsten Säule.
+     * Steigstoß im Kern: Taumeln ember.pulse.soarerTumble s (kein Steigen, Rollen, Trefferkugel × tumbleHitMul). giveUp s ohne
+     * erreichbare Säule ⇒ Abflug (entkommen). Erscheinen von unten: spawnBelow m unter der Inselkante in spawnR m Abstand. M7: Kernraub
+     * (coreCarry s mit coreCarrySink m/s Sinken, Abflug mit carryAway m/s). hitRadius: Trefferkugel der offenen Schwinge.
+     */
+    soarer: {
+      hp: 45, glide: 13, sink: 2.5, circleR: 10, circleSpeed: 7, tipAbove: 40, tipJitter: 6, dive: 32, dropAt: 10, dartDamage: 40, dartSplash: 2.5,
+      dartTime: 0.45, pullUp: 8, pullTime: 1.6, seekRange: 150, giveUp: 25, hitRadius: 2.2, spawnBelow: [60, 90] as readonly number[], spawnR: [30, 46] as readonly number[],
+      poolSlots: 1, killBonus: 0.5, guardShare: 0.4, coreCarry: 12, coreCarrySink: 1, carryAway: 11, coreGrab: 2.5,
+      /** Einfang in die Säule (m um den Kreisradius) und Kurvenrate beim Gleiten (°/s) */
+      captureBand: 4, turnDeg: 70, escapeRange: 260,
+      /**
+       * Stufe 3 (V10): Sturz in Pfeilform – Trefferkugel × diveHitMul (angelegte Schwinge) und Schraube um die Sturzlinie (Radius
+       * diveSpiral m, diveSpin °/s): eine gerade Sturzlinie auf den Schlot neben den Türmen wäre für die Vorhalte-Automatik der
+       * leichteste Schuss. hitRadius gilt für die offene Schwinge (Spannweite 7 m, 12.4).
+       */
+      diveHitMul: 0.45, diveSpiral: 2.5, diveSpin: 360,
+      targetOrder: ['vent', 'generator', 'windmill'] as readonly string[],
+      loot: 4, length: 3.2,
+    },
+    /**
      * M7 8.2: Sturmträger – Endgegner aus vier Trefferteilen (je ein Platz im Gegner-Pool, poolSlots). Kreisbahn um den Herzstein
      * (radius m, Höhe altitude über der Herzstein-Oberkante; Phase 3 altitudeP3, Sinkrate sinkRate m/s), speed m/s, Kurvenrate
      * turnDeg °/s; Anflug aus appearDist m (Richtung appearDir °) mit approachSpeed m/s. Teile: hp (× missions.m5.hpMul),
@@ -1572,7 +1599,7 @@ export const TUNING = {
    * M4 8 – Missionsfolge. m1 nutzt `waves` (Ruhezeiten, Liste); m2 „Sturmkante“ eigene Liste, Vorwarnung/Timeout wie `waves`.
    */
   missions: {
-    order: ['m1', 'm2', 'm3', 'm4', 'm5', 'm6'] as readonly MissionId[],
+    order: ['m1', 'm2', 'm3', 'm4', 'm5', 'm6', 'm7'] as readonly MissionId[],
     m1: { name: 'Erste Wacht', victoryTitle: 'Die Insel hält stand' },
     m2: {
       name: 'Sturmkante',
@@ -1753,6 +1780,35 @@ export const TUNING = {
           rewards: [{ kind: 'relic', key: 'pylon:glut' }], hpMul: 2.45,
         },
       ] as readonly WaveDef[],
+    },
+    /**
+     * M9 7.3 – Mission 7 „Hohe Kerne“ am Basaltwald (L). Vier Basaltnadeln (cores: Winkel deg, Abstand r m von der Ankerinsel-Mitte,
+     * Höhe h m über dem Plateau) mit je einem Glutkern und einer eigenen Säule (Kern/Rand column m). Ziel: need Kerne bergen (Figur:
+     * sofort; Fanghaken: bei der Landung). Geraubter Kern: coreCarry s am Segler; abgeschossen ⇒ am Schirm fallend (fall m/s, bis
+     * fallBottom m unter dem Herzstein-Fuß bergbar); sonst wächst er nach regrow s nach. Je Kern coreEnergy E und + coreReserveCap s
+     * Zeitreserve-Kapazität (nur in M7). Wellen W1–W3, danach Wiederholungen von W3 (Härte + repeatHpStep), bis need Kerne geborgen
+     * sind; dann finalDelay s Ruhe und die Schlusswelle (Glutstufe 3). maxWaves: Länge der Wellenliste (Sicherheitsnetz).
+     * Ruhe: calmFirst, dazwischen calmBetween; in der Ruhe geborgene Kerne holen die Segler der nächsten Welle mit der Vorwarnung an
+     * die Nadeln (earlySoarers).
+     */
+    m7: {
+      name: 'Hohe Kerne',
+      victoryTitle: 'Die Kerne glühen in Driftholm',
+      calmFirst: 90,
+      calmBetween: 25,
+      need: 3,
+      cores: [{ id: 'c1', h: 20, deg: 20, r: 6 }, { id: 'c2', h: 26, deg: 110, r: 6.5 }, { id: 'c3', h: 32, deg: 200, r: 6 }, { id: 'c4', h: 38, deg: 290, r: 6.5 }] as readonly { id: string; h: number; deg: number; r: number }[],
+      column: { core: 10, outer: 20 },
+      regrow: 90, fall: 1.5, fallBottom: -140, coreEnergy: 40, coreReserveCap: 1, finalDelay: 12, repeatHpStep: 0.05, maxWaves: 16,
+      earlySoarers: true,
+      hint: 'Hohe Kerne – berge 3 Glutkerne von den Basaltnadeln',
+      hintTime: 5,
+      list: [
+        { groups: [{ t: 0, dir: 300, swarmers: 0, bombers: 0, soarers: 4 }, { t: 10, dir: 220, swarmers: 8, bombers: 0 }], rewards: [{ kind: 'energy', amount: 30 }], hpMul: 2.3 },
+        { groups: [{ t: 0, dir: 60, swarmers: 0, bombers: 0, soarers: 6 }, { t: 15, dir: 40, swarmers: 8, bombers: 4 }], rewards: [{ kind: 'energy', amount: 30 }], hpMul: 2.4 },
+        { groups: [{ t: 0, dir: 120, swarmers: 8, bombers: 4 }, { t: 10, dir: 180, swarmers: 0, bombers: 0, soarers: 6 }, { t: 25, dir: 300, swarmers: 6, bombers: 2 }], rewards: [{ kind: 'energy', amount: 30 }], hpMul: 2.45 },
+      ] as readonly WaveDef[],
+      final: { groups: [{ t: 0, dir: 0, swarmers: 0, bombers: 0, soarers: 8 }, { t: 10, dir: 180, swarmers: 8, bombers: 6 }, { t: 20, dir: 90, swarmers: 0, bombers: 0, soarers: 4 }], rewards: [{ kind: 'energy', amount: 40 }], hpMul: 2.55 } as WaveDef,
     },
   },
   /** Kampf: Grenzen, Automatik-Türme, Rückmeldung (Spezifikation 5, 8, 12) */
@@ -2176,6 +2232,8 @@ export const TUNING = {
     },
   },
   render: {
+    /** M9 12.5: Pools der Glut-Effekte (Glutpfeile) */
+    ember: { dartPool: 8 },
     maxPixelRatio: 2,
     /** Smartphones: niedrigere Auflösung und Schattenkarte für flüssige Bildrate */
     maxPixelRatioTouch: 1.5,
@@ -2219,10 +2277,10 @@ export type AutoLevel = 'normal' | 'strong' | 'off';
 
 /** Welle der Mission (Spezifikation M3 4.2): Gruppen mit Zeitversatz (s nach Angriffsbeginn), Richtung (Grad) und Inhalt. */
 /** dist (M5 25): Anflug-Entfernung dieser Gruppe (m; Standard waves.spawnDistance) – die Torwache lauert näher an den Torfelsen */
-export interface WaveGroupDef { t: number; dir: number; swarmers: number; bombers: number; dist?: number }
+export interface WaveGroupDef { t: number; dir: number; swarmers: number; bombers: number; dist?: number; /** M9 7.3: Aschesegler der Gruppe (erscheinen von unten) */ soarers?: number }
 /** M4: Kniff-IDs (Spezifikation M4 2.2) */
 export type KniffId = 'beltSlot' | 'stack' | 'reserve' | 'regen' | 'windmill' | 'generator' | 'sail';
-export type MissionId = 'm1' | 'm2' | 'm3' | 'm4' | 'm5' | 'm6';
+export type MissionId = 'm1' | 'm2' | 'm3' | 'm4' | 'm5' | 'm6' | 'm7';
 /** M7 8.2: Trefferteile des Sturmträgers (Stufe 4); Stufe 3 bereitet den Kettenblitz-Bonus vor */
 export type CarrierPart = 'podL' | 'podR' | 'hatch' | 'core';
 /** M5: Wegpunkte, Teilstücke, Fahrtstufen, Ereignisarten */

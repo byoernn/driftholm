@@ -31,6 +31,11 @@ export interface EmberColumn {
   kick: boolean;
   /** Stärke 0..1 (Schlotsäule: Klappe baut die Säule in toggleTime s auf bzw. ab; sonst 1) */
   str: number;
+  /**
+   * M9 7.2: Insel unter der Säule (Nadelsäulen auf einer Ankerinsel): Versatz der Inselmitte zur Säulenmitte (m), Radius (0 = keine) und
+   * Oberkante (relativ zum Herzstein-Fuß). Segler unterhalb der Oberkante kreisen um die Insel statt durch den Fels.
+   */
+  iox: number; ioz: number; ir: number; itop: number;
 }
 
 /** M9 6.2: Steigschlot für die Glut (vom Spiel/Harness je Schritt gesetzt): Lage, Radien, Glocke, Stärke (Klappe) */
@@ -77,6 +82,13 @@ export function nodeColumns(id: NodeId): { x: number; z: number }[] {
 export function needleSpots(id: NodeId): { id: string; lx: number; lz: number; height: number }[] {
   return TUNING.relics.spawns.filter((q) => q.island === id && (q.height ?? 0) > 0)
     .map((q) => ({ id: q.id, lx: Math.cos(q.angleDeg * DEG) * q.r, lz: Math.sin(q.angleDeg * DEG) * q.r, height: q.height! }));
+}
+
+/** M9 7.3: Glutkern-Nadeln eines Wegpunkts (Mission 7 am Basaltwald) – lokal zur Ankerinsel-Mitte, Höhe über dem Plateau */
+export const CORE_NODE: NodeId = 'L';
+export function coreSpots(id: NodeId): { id: string; lx: number; lz: number; height: number }[] {
+  if (id !== CORE_NODE) return [];
+  return TUNING.missions.m7.cores.map((c) => ({ id: c.id, lx: Math.cos(c.deg * DEG) * c.r, lz: Math.sin(c.deg * DEG) * c.r, height: c.h }));
 }
 
 /** Säulen eines Teilstücks (weltfest): Strecke s ab Fahrtbeginn und seitlicher Abstand (abwechselnde Seite aus dem Seed) */
@@ -161,7 +173,7 @@ export class Ember {
 
   constructor() {
     for (let i = 0; i < POOL; i++) {
-      this.columns.push({ id: '', kind: 'riff', x: 0, z: 0, core: 0, outer: 0, bottom: 0, top: 0, on: false, pulse: 'idle', next: 0, pt: 0, pmul: 1, kick: false, str: 1 });
+      this.columns.push({ id: '', kind: 'riff', x: 0, z: 0, core: 0, outer: 0, bottom: 0, top: 0, on: false, pulse: 'idle', next: 0, pt: 0, pmul: 1, kick: false, str: 1, iox: 0, ioz: 0, ir: 0, itop: 0 });
       this.src.push({ node: null, bx: 0, bz: 0, s: 0, lat: 0 });
     }
   }
@@ -183,7 +195,7 @@ export class Ember {
     const i = this.count++;
     const R = TUNING.ember.thermal.riff, c = this.columns[i], q = this.src[i];
     c.id = id; c.kind = kind; c.core = R.core; c.outer = R.outer; c.bottom = R.bottom; c.top = R.top; c.on = false; c.pulse = 'idle'; c.next = 0;
-    c.pt = 0; c.pmul = 1; c.kick = false; c.str = 1;
+    c.pt = 0; c.pmul = 1; c.kick = false; c.str = 1; c.iox = 0; c.ioz = 0; c.ir = 0; c.itop = 0;
     q.node = node; q.bx = bx; q.bz = bz; q.s = s; q.lat = lat;
     return i;
   }
@@ -193,7 +205,16 @@ export class Ember {
     const cols = nodeColumns(id);
     for (let k = 0; k < cols.length; k++) this.add(`${id}${k + 1}`, 'riff', id, cols[k].x, cols[k].z);
     const d = this.dockOf(id);
-    for (const n of needleSpots(id)) this.add(`${id}:${n.id}`, 'needle', id, d.x + n.lx, d.z + n.lz);
+    const A = nodeDef(id).anchor!;
+    const isl = (i: number, lx: number, lz: number) => { if (i < 0) return; const c = this.columns[i]; c.iox = -lx; c.ioz = -lz; c.ir = A.radius; c.itop = A.yOffset + 2; };
+    for (const n of needleSpots(id)) isl(this.add(`${id}:${n.id}`, 'needle', id, d.x + n.lx, d.z + n.lz), n.lx, n.lz);
+    // M9 7.3: Basaltnadeln mit Glutkern – je eine eigene Säule (Kern/Rand missions.m7.column)
+    const MC = TUNING.missions.m7.column;
+    for (const n of coreSpots(id)) {
+      const i = this.add(`${id}:${n.id}`, 'needle', id, d.x + n.lx, d.z + n.lz);
+      isl(i, n.lx, n.lz);
+      if (i >= 0) { this.columns[i].core = MC.core; this.columns[i].outer = MC.outer; }
+    }
   }
 
   /** Belegung neu (Ort gewechselt): Säulen des Wegpunkts bzw. beider Wegpunkte und des Teilstücks, dazu der Steigfund-Platz */

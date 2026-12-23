@@ -151,7 +151,7 @@ export interface WorldLabel {
 }
 
 /** Richtungsmarker am Bildrand für Gegner außerhalb des Sichtfelds (Spezifikation 9). */
-export interface EdgeMarker { visible: boolean; x: number; y: number; angle: number; kind: 'swarm' | 'bomber' | 'group' | 'hatch' | 'carrier' }
+export interface EdgeMarker { visible: boolean; x: number; y: number; angle: number; kind: 'swarm' | 'bomber' | 'group' | 'hatch' | 'carrier' | 'soarer' | 'core' }
 /** Lebensleiste über einem Bomber in Bildschirmkoordinaten. */
 export interface EnemyBar { visible: boolean; x: number; y: number; ratio: number }
 

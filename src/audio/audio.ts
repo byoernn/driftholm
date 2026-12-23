@@ -570,6 +570,14 @@ export class Sfx {
   ventFlap(open: boolean, dist: number, pan: number) { const a = this.att(dist, TUNING.audio.hammerRange * 2); if (a >= 0) this.play('ventFlap', a, pan, 0, 1, -1, open ? 1 : 0); }
   /** M9 4.3: Steigstoß – Vorwarnung (Fauchen) bzw. Stoß (Wummern) an der nächsten Säule */
   emberPulse(blow: boolean, dist: number, pan: number) { this.at(blow ? 'pulseBlow' : 'pulseWarn', dist, pan, TUNING.audio.pulseRange); }
+  /** M9 7.2: Aschesegler kippt in den Sturz (Pfeifen) */
+  soarerDive(dist: number, pan: number) { if (this.gate('soarerDive')) this.at('soarerDive', dist, pan, TUNING.audio.bomberRange); }
+  /** M9 7.2: Segelflattern eines kreisenden Seglers in der Nähe */
+  soarerSail(dist: number, pan: number) { if (this.gate('soarerSail')) this.at('soarerSail', dist, pan, TUNING.audio.boltRange); }
+  /** M9 7.2: Glutpfeil schlägt ein */
+  dartImpact(dist: number, pan: number) { if (this.gate('dart')) this.at('dartImpact', dist, pan, TUNING.audio.explosionRange); }
+  /** M9 7.3: Glutkern geborgen (true) bzw. geraubt (false) */
+  coreChime(got: boolean) { this.play('coreChime', 1, 0, 0, 1, -1, got ? 1 : 0); }
 
   // ---------- M1/M2 ----------
 

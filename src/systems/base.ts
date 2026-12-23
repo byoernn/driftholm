@@ -8,6 +8,7 @@ import { Vault } from './vault';
 import { Voyage, legDef, voyageRegion } from './voyage';
 import { Storm, stormWind, type StormContext } from './storm';
 import { Ember, emberWind, isVentMission, m6WindMean, newVentSlots, VENT_SLOTS, type EmberContext } from './ember';
+import type { CoreData } from './cores';
 import { allowedOnSocket, atMaxCount, buildingStats, relicKey, rodMaxCharges, typeCount, ventFullOutput, type BuildingType, type RelicKey, type Variant } from './types';
 
 /**
@@ -88,10 +89,12 @@ export interface MissionData {
   lantern?: LanternData | null;
   /** M7 8.3: Sturmträger-Stand ab Phase 3 (Checkpoint „Stand beim Unterschreiten“); fehlt = frisch beim Angriff der Welle 2 */
   carrier?: CarrierData | null;
+  /** M9 7.3: Glutkerne der Mission 7 (geborgen, Nachwachsen, Schlusswelle) */
+  cores?: CoreData | null;
 }
 export interface LanternData { sparks: number; auto: number; finalDue: boolean; final: boolean }
 
-export interface SideWave { kind: 'ambush'; dirOffset: number; reward: string; prev: MissionPhase; /** Etappe 3: Härte nach Streckenfortschritt (fehlt = travel.ambush.hpMul) */ hpMul?: number }
+export interface SideWave { kind: 'ambush'; dirOffset: number; reward: string; prev: MissionPhase; /** Etappe 3: Härte nach Streckenfortschritt (fehlt = travel.ambush.hpMul) */ hpMul?: number; /** M9 7.2: Aschesegler-Gruppe (Hinterhalt K–L ab Sieg in Mission 7) */ soarers?: number }
 
 /** Gleiter-Zustand im Speicherstand (M3 6/10) – die Flug-Logik liefert ein eigenes Arbeitspaket. */
 export interface GliderData {
@@ -296,7 +299,12 @@ export class BaseSim {
   /** Debug setReserve({ max, regenPerSec }): überschreibt die abgeleiteten Werte (nicht gespeichert) */
   reserveOverride: { max: number | null; regen: number | null } = { max: null, regen: null };
   /** Zeitreserve (M4 6): Kapazität (s) und Aufladerate (s/s) – abgeleitet aus den Kniffen */
-  get reserveMax(): number { return this.reserveOverride.max ?? this.progress.reserveMax; }
+  /** M9 7.3: Zeitreserve-Kapazität + coreReserveCap s je geborgenem Kern, nur solange Mission 7 läuft (nicht dauerhaft) */
+  get reserveMax(): number {
+    const m = this.mission, c = m.cores;
+    const bonus = m.id === 'm7' && c && m.phase !== 'won' ? c.got.length * TUNING.missions.m7.coreReserveCap : 0;
+    return (this.reserveOverride.max ?? this.progress.reserveMax) + bonus;
+  }
   set reserveMax(v: number) { this.reserveOverride.max = v; }
   get reserveRegen(): number { return this.reserveOverride.regen ?? this.progress.reserveRegen; }
   set reserveRegen(v: number) { this.reserveOverride.regen = v; }
@@ -989,7 +997,7 @@ export class BaseSim {
     c.fighting = m.phase === 'warning' || m.phase === 'attack';
     // M9 6.4: Schlotfeuer – Flaute je Welle, Schlusswelle Glutstufe 3 (nicht im Hinterhalt)
     const m6 = isVentMission(m.id) && !m.side && m.phase !== 'won';
-    c.final = m6 && c.fighting && m.wavesDone >= TUNING.missions.m6.finalWave;
+    c.final = (m6 && c.fighting && m.wavesDone >= TUNING.missions.m6.finalWave) || (m.id === 'm7' && !m.side && c.fighting && !!m.cores?.final);
     c.windMean = m6 ? m6WindMean(m.wavesDone) : undefined;
     c.seed = this.voyage.seed;
     c.wave = m.side ? TUNING.travel.ambush.wave : m.wavesDone;

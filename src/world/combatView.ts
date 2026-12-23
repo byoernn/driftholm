@@ -55,6 +55,27 @@ function bomberGlowGeo() {
   p.add(new THREE.OctahedronGeometry(0.3, 0), W, [3.55, 0.1, 0]);
   return p.merge();
 }
+/** M9 12.4 Aschesegler (Einfach-Fassung): breite Fächerschwinge (7 m) aus türkiser Segelhaut, kurzer Kielrumpf, Fächerschwanz */
+const SKIN = '#3f8f92', SKIN_D = '#2b5f68';
+function soarerGeo() {
+  const p = new PartList();
+  p.add(new THREE.OctahedronGeometry(1, 0), SLATE, [0, 0, 0], [0, 0, 0], [1.6, 0.28, 0.32]);
+  for (const s of [-1, 1]) {
+    p.add(new THREE.OctahedronGeometry(1, 0), SKIN, [-0.4, 0.25, s * 1.8], [0, s * 0.3, s * 0.12], [1.1, 0.05, 1.8]);
+    p.rod([0.3, 0.1, s * 0.2], [-0.75, 0.55, s * 3.5], 0.06, SLATE_L, 4);
+    p.rod([-0.3, 0.05, s * 0.2], [-1.25, 0.32, s * 2.3], 0.05, SLATE_L, 4);
+  }
+  p.add(new THREE.OctahedronGeometry(1, 0), SKIN_D, [-1.9, 0.08, 0], [0, 0, 0], [0.7, 0.04, 0.6]);
+  p.add(new THREE.OctahedronGeometry(1, 0), SLATE, [-0.1, -0.33, 0], [0, 0, 0], [0.55, 0.12, 0.12]);
+  return p.merge();
+}
+function soarerGlowGeo() {
+  const p = new PartList();
+  p.add(new THREE.OctahedronGeometry(0.17, 0), W, [1.58, 0.02, 0]);
+  for (const s of [-1, 1]) p.rod([0.35, 0.14, s * 0.3], [-0.72, 0.6, s * 3.4], 0.045, W, 3);
+  p.add(new THREE.OctahedronGeometry(0.12, 0), '#ffb35c', [-0.6, -0.42, 0]);
+  return p.merge();
+}
 function boltGeo() {
   const p = new PartList();
   p.add(new THREE.OctahedronGeometry(1, 0), GLOW, [0, 0, 0], [0, 0, 0], [0.45, 0.14, 0.14]);
@@ -110,6 +131,9 @@ export class CombatView {
   private swarmerGlow: THREE.InstancedMesh;
   private bombers: THREE.InstancedMesh;
   private bomberGlow: THREE.InstancedMesh;
+  /** M9 7.2: Aschesegler (Körper + Leuchtteile) */
+  private soarers: THREE.InstancedMesh;
+  private soarerGlow: THREE.InstancedMesh;
   private bolts: THREE.InstancedMesh;
   private bombs: THREE.InstancedMesh;
   private shots: THREE.InstancedMesh;
@@ -207,7 +231,7 @@ export class CombatView {
   /** Debug/Tests: wirksamer Sturm-Glanz der Gegner-Rümpfe (Summe RGB × Stärke) und das Material, das die Rümpfe zeichnet */
   stormRimInfo() {
     const e = this.enemyMat.emissive;
-    return { level: this.artRimLevel ? this.artRimLevel() : (e.r + e.g + e.b) * this.enemyMat.emissiveIntensity, material: this.swarmers.material as THREE.Material, hulls: [this.swarmers, this.bombers] as THREE.Object3D[] };
+    return { level: this.artRimLevel ? this.artRimLevel() : (e.r + e.g + e.b) * this.enemyMat.emissiveIntensity, material: this.swarmers.material as THREE.Material, hulls: [this.swarmers, this.bombers, this.soarers] as THREE.Object3D[] };
   }
   /**
    * M7 4.4: Lesbarkeit im Sturm – Feind-Rümpfe bekommen ab Stufe 1 einen kalt-türkisen Glanz (storm.enemyRim), damit sie sich
@@ -255,16 +279,19 @@ export class CombatView {
     this.bombers = mk(art?.bomber.body ?? bomberGeo(), art?.material ?? std, C.maxEnemies);
     this.bomberGlow = mk(art?.bomber.glow ?? bomberGlowGeo(), glow, C.maxEnemies);
     if (art) this.swarmers.castShadow = true;
+    this.soarers = mk(art?.soarer?.body ?? soarerGeo(), art?.material ?? std, C.maxEnemies);
+    this.soarerGlow = mk(art?.soarer?.glow ?? soarerGlowGeo(), glow, C.maxEnemies);
+    this.soarers.castShadow = true;
     this.bolts = mk(boltGeo(), glowFlat, C.maxEnemyShots);
     // M8 Runde 11 (?art=neu): Bombe beleuchtet aus dem Bausatz, Trümmer/Rauch als unregelmäßige, beleuchtete Brocken
-    this.bombs = mk(art?.bomb ?? bombGeo(), art?.bomb ? art.material : new THREE.MeshBasicMaterial({ vertexColors: true }), C.maxBombs);
+    this.bombs = mk(art?.bomb ?? bombGeo(), art?.bomb ? art.bombMaterial ?? art.material : new THREE.MeshBasicMaterial({ vertexColors: true }), C.maxBombs);
     this.shots = mk(new THREE.BoxGeometry(2.4, 0.12, 0.12), new THREE.MeshBasicMaterial({ color: '#ffe08a' }), C.maxPlayerShots);
     this.hail = mk(new THREE.IcosahedronGeometry(0.28, 0), new THREE.MeshBasicMaterial({ color: '#ffc861' }), C.hail.maxShells);
     const partGeo = new THREE.TetrahedronGeometry(0.35, 0);
     this.parts = mk(art ? chunkGeo() : partGeo, art ? new THREE.MeshStandardMaterial({ color: '#ffffff', flatShading: true, roughness: 0.9, metalness: 0 }) : new THREE.MeshBasicMaterial({ color: '#ffffff' }), this.maxParticles);
     this.hotParts = mk(art ? chunkGeo() : partGeo, art ? hotChunkMaterial() : new THREE.MeshBasicMaterial({ color: '#ffffff', toneMapped: false }), this.maxParticles);
     // Farben je Instanz (Treffer-Aufblitzen, Bombenschacht, Partikel)
-    for (const im of [this.swarmerGlow, this.bomberGlow, this.parts, this.hotParts]) {
+    for (const im of [this.swarmerGlow, this.bomberGlow, this.soarerGlow, this.parts, this.hotParts]) {
       for (let i = 0; i < im.instanceMatrix.count; i++) im.setColorAt(i, im === this.bomberGlow ? this.cGlowB : this.cGlow);
     }
     this.bombers.castShadow = true;
@@ -331,7 +358,7 @@ export class CombatView {
       for (let i = 0; i < n; i++) { im.setColorAt(i, this.cWhite); pool.push(newFx()); }
     }
     for (let i = 0; i < C.maxBombs * 2; i++) this.warns.setColorAt(i, this.cWarn);
-    this.all = [this.swarmers, this.swarmerGlow, this.bombers, this.bomberGlow, this.bolts, this.bombs, this.shots, this.hail, this.parts, this.hotParts, this.streaks, this.rings,
+    this.all = [this.swarmers, this.swarmerGlow, this.bombers, this.bomberGlow, this.soarers, this.soarerGlow, this.bolts, this.bombs, this.shots, this.hail, this.parts, this.hotParts, this.streaks, this.rings,
       this.flashes, this.flashCores, this.hexes, this.shards, this.warns, this.chalk];
     scene.add(this.group);
   }
@@ -448,6 +475,14 @@ export class CombatView {
     im.setMatrixAt(i, this.m);
   }
 
+  /** wie place, mit Querskala (z) – Segler legen im Sturz die Schwinge an */
+  private placeS(im: THREE.InstancedMesh, i: number, x: number, y: number, z: number, yaw: number, pitch: number, roll: number, sz: number) {
+    this.e.set(roll, -yaw, pitch, 'YZX');
+    this.q.setFromEuler(this.e);
+    this.m.compose(this.p.set(x, y, z), this.q, this.s.set(1, 1, sz));
+    im.setMatrixAt(i, this.m);
+  }
+
   /** Richtung (vx, vy, vz) → Ausrichtung der +X-Achse */
   private placeDir(im: THREE.InstancedMesh, i: number, x: number, y: number, z: number, vx: number, vy: number, vz: number, sx = 1) {
     this.dir.set(vx, vy, vz);
@@ -465,11 +500,19 @@ export class CombatView {
     this.camQ.copy(cam.quaternion);
     // M6 12.3: nur die ersten FX.hitFlash s eines Treffers leuchten türkis-weiß
     const hitOn = TUNING.enemies.hitFlash - FX.hitFlash;
-    let ns = 0, nb = 0;
+    let ns = 0, nb = 0, ng = 0;
     for (const e of c.enemies) {
       // M7 8: Teile des Sturmträgers zeichnet carrierView
       if (!e.alive || e.type === 'carrier') continue;
-      if (e.type === 'swarmer') {
+      if (e.type === 'soarer') {
+        // M9 7.2: Kreisen = Schräglage zur Kreismitte; Sturz = Schwinge angelegt (Pfeilform, quer × 0,3); Taumeln = Rollen
+        const dive = e.state === 'dive';
+        const bank = e.tumble > 0 ? e.age * 9 : e.state === 'circle' ? -0.45 * e.orbitDir : Math.sin(e.age * 1.3 + e.id) * 0.12;
+        this.placeS(this.soarers, ng, e.x, e.y, e.z, e.yaw, e.facingPitch, bank, dive ? 0.3 : 1);
+        this.placeS(this.soarerGlow, ng, e.x, e.y, e.z, e.yaw, e.facingPitch, bank, dive ? 0.3 : 1);
+        this.soarerGlow.setColorAt(ng, e.flash > hitOn ? this.cHit : this.cGlow);
+        ng++;
+      } else if (e.type === 'swarmer') {
         const bank = Math.sin(e.age * 3 + e.id) * 0.25;
         this.place(this.swarmers, ns, e.x, e.y, e.z, e.facingYaw, e.facingPitch, bank);
         this.place(this.swarmerGlow, ns, e.x, e.y, e.z, e.facingYaw, e.facingPitch, bank);
@@ -486,6 +529,7 @@ export class CombatView {
     }
     this.swarmers.count = this.swarmerGlow.count = ns;
     this.bombers.count = this.bomberGlow.count = nb;
+    this.soarers.count = this.soarerGlow.count = ng;
     let n = 0;
     for (const b of c.bolts) if (b.alive) this.placeDir(this.bolts, n++, b.x, b.y, b.z, b.vx, b.vy, b.vz);
     this.bolts.count = n;
