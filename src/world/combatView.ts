@@ -113,6 +113,9 @@ export class CombatView {
   private shards: THREE.InstancedMesh;
   private shardPool: Fx[] = [];
   private warns: THREE.InstancedMesh;
+  /** M9 4.4: heller Kreiderand um den Bombenkreis im Glutriff (Signalrot geht auf glutbeleuchtetem Boden sonst unter) */
+  private chalk: THREE.InstancedMesh;
+  private chalkOn = false;
   private cWarn = new THREE.Color(FX.bombWarn.color);
   private cWarnHi = new THREE.Color(FX.bombWarn.bright);
   private cHex = new THREE.Color(FX.shieldHex.color);
@@ -188,6 +191,9 @@ export class CombatView {
    * M7 4.4: Lesbarkeit im Sturm – Feind-Rümpfe bekommen ab Stufe 1 einen kalt-türkisen Glanz (storm.enemyRim), damit sie sich
    * gegen den Schiefer-Nebel abheben. Nur Materialparameter (keine Allokation, kein zusätzlicher Draw Call).
    */
+  /** M9 4.4: Kreiderand am Bombenkreis (Glutriff) */
+  setChalk(on: boolean) { this.chalkOn = on; }
+  get chalkShown(): number { return this.chalk.count; }
   setStormRim(on: boolean) {
     const v = on ? 1 : 0;
     if (v === this.rimOn) return;
@@ -293,12 +299,17 @@ export class CombatView {
     // ohne Nebel: das Signalrot bleibt auch in der Ferne rot
     this.warns = mk(wg, new THREE.MeshBasicMaterial({ color: '#ffffff', transparent: true, opacity: FX.bombWarn.opacity, depthWrite: false, side: THREE.DoubleSide, fog: false }), C.maxBombs * 2);
     this.warns.renderOrder = 2;
+    const cg = new THREE.RingGeometry(0.955, 1, 40);
+    cg.rotateX(-Math.PI / 2);
+    this.chalk = mk(cg, new THREE.MeshBasicMaterial({ color: '#f4ecd8', transparent: true, opacity: 0.95, depthWrite: false, side: THREE.DoubleSide, fog: false }), C.maxBombs);
+    this.chalk.renderOrder = 2;
+    this.chalk.name = 'combat:chalk';
     for (const [im, pool, n] of [[this.flashes, this.flashPool, FX.flash.pool], [this.hexes, this.hexPool, FX.shieldHex.pool], [this.shards, this.shardPool, FX.shards.pool]] as const) {
       for (let i = 0; i < n; i++) { im.setColorAt(i, this.cWhite); pool.push(newFx()); }
     }
     for (let i = 0; i < C.maxBombs * 2; i++) this.warns.setColorAt(i, this.cWarn);
     this.all = [this.swarmers, this.swarmerGlow, this.bombers, this.bomberGlow, this.bolts, this.bombs, this.shots, this.hail, this.parts, this.hotParts, this.streaks, this.rings,
-      this.flashes, this.flashCores, this.hexes, this.shards, this.warns];
+      this.flashes, this.flashCores, this.hexes, this.shards, this.warns, this.chalk];
     scene.add(this.group);
   }
 
@@ -581,9 +592,13 @@ export class CombatView {
     this.shards.count = n;
     // Bomben-Bodenkreis: Einschlagpunkt aus Fallparabel und Gelände, ab lead s vorher, pulsierend; innerer Kreis zieht sich zusammen
     n = 0;
-    const W = FX.bombWarn, G = TUNING.enemies.bomb.gravity, R = TUNING.enemies.bomb.falloffRadius;
+    const W = FX.bombWarn, G0 = TUNING.enemies.bomb.gravity, R = TUNING.enemies.bomb.falloffRadius;
+    const em = c.sim.ember;
+    let nc = 0;
     for (const b of c.bombs) {
       if (!b.alive) continue;
+      // M9 4.2: über warmer Luft fällt die Bombe langsamer – der Kreis erscheint später und bleibt länger
+      const G = em.level > 0 ? G0 * em.bombGravMul(b.x, b.y - c.world.heartBase, b.z) : G0;
       let gx = b.x, gz = b.z, t = -1;
       for (let it = 0; it < 2; it++) {
         const gr = this.impactY(c, gx, gz);
@@ -601,12 +616,15 @@ export class CombatView {
       this.m.compose(this.p.set(gx, gy + W.lift, gz), this.q.identity(), this.s.set(R, 1, R));
       this.warns.setMatrixAt(n, this.m);
       this.warns.setColorAt(n++, this.c);
+      if (this.chalkOn) { this.m.compose(this.p, this.q, this.s.set(R * 1.08, 1, R * 1.08)); this.chalk.setMatrixAt(nc++, this.m); }
       const ri = R * Math.max(0.15, t / W.lead);
       this.m.compose(this.p, this.q, this.s.set(ri, 1, ri));
       this.warns.setMatrixAt(n, this.m);
       this.warns.setColorAt(n++, this.cWarnHi);
     }
     this.warns.count = n;
+    this.chalk.count = nc;
+    if (nc) this.chalk.instanceMatrix.needsUpdate = true;
     this.warnCount = n / 2;
   }
 

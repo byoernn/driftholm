@@ -280,6 +280,8 @@ async function boot() {
     return { id: r.id, x, y: ground + TUNING.relics.floatHeight, z, type: r.building as BuildingType, variant: r.variant as Variant };
   });
   TUNING.relics.spawns.forEach((r, i) => { if (r.island !== 'home') anchors.attach(anchorOf(r.island), spawnPoints[i]); });
+  /** M9 5.2: Hochfunde (Fundorte mit Höhe über dem Plateau) – Fanghaken */
+  const highSpawns = spawnPoints.filter((_, i) => ((TUNING.relics.spawns[i] as { height?: number }).height ?? 0) > 0);
 
   // M4 2.5: Kniff-Funde – K1 auf einer Felsnase unter dem Inselrand, K2 im Schatten eines Moosfelsens auf Mooszahn
   const PF = TUNING.progress;
@@ -2589,6 +2591,15 @@ async function boot() {
         if (glider.airborne) updraft.carry(glider.x, glider.y - heartBase, glider.z, wreck.hooked.length + cargo.hooked.length);
       }
     }
+    // M9 5.2: Hochfunde auf Nadelspitzen auch mit dem Fanghaken (Radius wie Treibgut) – direkt in Gürtel/Truhe
+    if (glider.airborne && sim.ember.level > 0) {
+      for (const sp of highSpawns) {
+        if (sp.hidden || sim.collected.has(sp.id)) continue;
+        const dx = glider.x - sp.x, dy = glider.y - sp.y, dz = glider.z - sp.z;
+        if (dx * dx + dy * dy + dz * dz > GL.snag.radius * GL.snag.radius) continue;
+        if (sim.collect(sp.id, sp.type, sp.variant) === 'ok') { sfx.snagClack(); saveDirty = true; }
+      }
+    }
     if (!wreck.active) return;
     wreck.step(h);
     const live = !!activeEvent('wreck');
@@ -3825,6 +3836,7 @@ async function boot() {
     sky.setStorm(st.level, simDt, sim.ember.level);
     // M9 4.4: Gegner behalten im Glutriff den kalten Randglanz (Lesbarkeit)
     combatView.setStormRim(st.level > 0 || sim.ember.level > 0);
+    combatView.setChalk(sim.ember.level > 0);
     emberVisuals(simDt, realDt);
     const R = TUNING.storm.rain;
     streakStorm.rain = (input.usingTouch ? R.countTouch : R.count)[st.level];
@@ -4368,7 +4380,7 @@ async function boot() {
             glider: { lift: glider.liftV, target: glider.liftTarget, inColumn: gl > 0, frac: gl },
             figure: { lift: player.state.lift, frac: player.liftFrac },
             bell: { active: false, radius: 0 },
-            view: { ...emberView.shown, beam: emberView.beam.visible, bundle: emberView.bundle.visible, clouds: sky.cloudCount },
+            view: { ...emberView.shown, beam: emberView.beam.visible, bundle: emberView.bundle.visible, clouds: sky.cloudCount, chalk: combatView.chalkShown },
             updraft: updraft.active ? { keys: updraft.part!.keys, x: updraft.pos.x, y: updraft.pos.y + heartBase, z: updraft.pos.z, col: { ...updraft.col }, open: updraft.open, hooked: updraft.hooked.length > 0, gone: updraft.gone.length > 0, taken: updraft.taken.length > 0 } : null,
             chapter: { open: chapterT >= 0, left: chapterT },
             campaign: { ...sim.campaign.chapter2, stats: { ...sim.campaign.chapter2.stats } },
@@ -4557,6 +4569,8 @@ async function boot() {
     press: (code: string) => input.simulate(code, true),
     release: (code: string) => input.simulate(code, false),
     look: (dx: number, dy: number) => input.simulateLook(dx, dy),
+    /** M9 Tests: Blickrichtung (rad) setzen – vorwärts = (−sin, −cos) */
+    setYaw: (y: number) => { rig.yaw = y; return rig.yaw; },
     /** Simuliert n Frames mit festem Echtzeit-dt; rendert nur den letzten. */
     advance: (frames: number, dt = 1 / 60) => { for (let i = 0; i < frames; i++) tick(dt, i === frames - 1); },
     /** wie advance, aber ohne Zeichnen (schnelle Mess-Schleifen in Tests) */
@@ -4637,6 +4651,8 @@ async function boot() {
     homeEdge: (a: number) => island.edge(a),
     /** M8: Bodenhöhe der Heimatinsel (lokal = Welt) */
     homeGround: (x: number, z: number) => island.heightAt(x, z),
+    /** M9: Bodenhöhe Heimat- oder Ankerinsel (null = Leere) */
+    groundAt: (x: number, z: number) => insideEdge(x, z, island.edge) ? island.heightAt(x, z) : anchors.groundAt(x, z),
     build: (socket: number, type: string, variant = 'crystal', opts: { instant?: boolean; free?: boolean } = {}) => {
       if (!isBuildingType(type) || !isVariant(variant)) return false;
       const p = player.position;
