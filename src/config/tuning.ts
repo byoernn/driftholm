@@ -1340,8 +1340,15 @@ export const TUNING = {
     /**
      * 12.2/12.6 Darstellung: Glutgrund (groundDepth m unter der Insel), untere Wolkenbänke im Glutriff × cloudsBelowMul (Spar-Hebel),
      * Basaltnadel (Sechskant-Stapel, Spitze r needleTop m, Fuß needleBase m), Säulen-Zylinder (Deckkraft), Flocken je Säule.
+     * Befund Stufe 1: Glut-Leuchten der Adern und Risse je Glutstufe 0..3 (Stufe 3 pulsiert ± glowPulse mit glowPulseHz) – Stufe 1 dunkler,
+     * damit die Risse durch den Nebel nicht sandfarben lesen; Wolken im Glutriff warm getönt (cloudTint, Anteil cloudTintMix; Fassung
+     * „Einfach“) und um Säulen ausgedünnt: Puffs innerhalb cloudClear[0] × Rand verschwinden, bis cloudClear[1] × Rand laufen sie auf.
      */
-    view: { groundDepth: 300, groundSize: 7000, cloudsBelowMul: 0.6, needleTop: 2.5, needleBase: 3.6, columnOpacity: 0.16, flakesPerColumn: 40, flakesTouch: 16 },
+    view: {
+      groundDepth: 300, groundSize: 7000, cloudsBelowMul: 0.6, needleTop: 2.5, needleBase: 3.6, columnOpacity: 0.16, flakesPerColumn: 40, flakesTouch: 16,
+      glow: [0, 0.3, 0.55, 0.8] as readonly number[], glowPulse: 0.12, glowPulseHz: 0.5,
+      cloudTint: '#ffb48a', cloudTintMix: 0.45, cloudClear: [1.1, 1.9] as readonly number[],
+    },
   },
   save: {
     /**

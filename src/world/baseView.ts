@@ -410,7 +410,7 @@ export class BaseView {
       }
     }
     // M9 6.3: Klappe schwingt mit der Stellung (Simulation: flap 0..1 über toggleTime), Glutfenster glüht nach Erzeugung
-    if (b.flap) b.flap.rotation.x = -(TUNING.build.buildings.vent.flapOpenDeg * Math.PI / 180) * (working ? s.flap : 0);
+    if (b.flap) b.flap.rotation.x = (TUNING.build.buildings.vent.flapOpenDeg * Math.PI / 180) * (working ? s.flap : 0);
     if (b.ventMat) {
       const full = ventFullOutput(b.variant);
       const k = working ? sim.ventOutput(s) / full : 0;

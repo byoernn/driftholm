@@ -84,11 +84,14 @@ export class EmberView {
   /** M9 4.3: je Säule aufgelaufene Flocken-Zeit (Steigstoß: schnellerer Wirbel ohne Sprung), letzte Echtzeit */
   private colT = new Float32Array(64);
   private lastT = -1;
+  /** Glut-Leuchten der Adern/Risse (neuer Stil; uniform) */
+  private glow: { value: number } | null = null;
   /** Debug: sichtbare Säulen und Flocken */
   shown = { columns: 0, flakes: 0 };
 
   constructor(touch: boolean) {
     const art = artHooks.ember?.();
+    this.glow = art?.glow ?? null;
     // Säule: offener 16-Seiten-Zylinder, Fuß bei y = 0, Höhe 1; Alpha läuft oben und unten aus (Fassung „Einfach“)
     const cg = new THREE.CylinderGeometry(1, 1, 1, 16, 4, true);
     cg.translate(0, 0.5, 0);
@@ -170,6 +173,10 @@ export class EmberView {
       return;
     }
     this.ground.position.set(camX, y0 - V().groundDepth, camZ);
+    if (this.glow) {
+      const G = V().glow, lv = Math.min(3, ember.level);
+      this.glow.value = G[lv] + (lv === 3 ? V().glowPulse * Math.sin(t * Math.PI * 2 * V().glowPulseHz) : 0);
+    }
     const dt = this.lastT < 0 ? 0 : Math.min(0.1, Math.max(0, t - this.lastT));
     this.lastT = t;
     const P = TUNING.ember.pulse;
@@ -182,7 +189,7 @@ export class EmberView {
       // M9 4.3: Vorwarnung – Säule wird heller und flackert; Stoß – heller und etwas breiter; Schlotsäule wächst mit der Klappe (str)
       const warn = c.pulse === 'warn' ? Math.min(1, c.pt / P.warn) : 0, blow = c.pulse === 'blow' ? (c.pmul - 1) / (P.mul - 1) : 0;
       const boost = (1 + 0.9 * warn * (0.75 + 0.25 * Math.sin(t * 18 + i)) + 0.7 * blow) * c.str;
-      const r = (c.core + c.outer) * 0.5 * (0.6 + 0.4 * c.str) * (1 + 0.08 * blow);
+      const r = (c.core + c.outer) * 0.5 * (0.6 + 0.4 * c.str) * (1 + 0.08 * blow + 0.04 * warn * Math.sin(t * 14 + i));
       if (i < this.colT.length) this.colT[i] += dt * (1 + 1.5 * warn + 2.5 * blow);
       this.v.set(c.x, y0 + c.bottom, c.z);
       this.q.identity();
@@ -207,14 +214,16 @@ export class EmberView {
         const ci = this.visIdx[k], c = ember.columns[ci];
         const cr = c.core * 1.1 * (0.6 + 0.4 * c.str);
         const ct = ci < this.colT.length ? this.colT[ci] : t;
+        const cw = c.pulse === 'warn' ? Math.min(1, c.pt / P.warn) : 0, cb = c.pulse === 'blow' ? (c.pmul - 1) / (P.mul - 1) : 0;
         for (let j = 0; j < per; j++, f++) {
           const ph = (this.fp[f] + ct * rise / 90) % 1;
           const a = this.fa[f] + ct * 0.6 * (1 - ph);
-          const rr = this.fr[f] * cr;
+          const rr = this.fr[f] * cr * (1 - 0.35 * cw);
           this.v.set(c.x + Math.cos(a) * rr, y0 - 30 + ph * 90, c.z + Math.sin(a) * rr);
           this.e.set(t * 2 + f, t * 1.3 + f * 0.7, 0);
           this.q.setFromEuler(this.e);
-          const sc = 0.6 + 0.8 * Math.sin(ph * Math.PI);
+          // Vorwarnung: Funken werden größer und dichter zur Mitte gezogen; Stoß: groß und schnell
+          const sc = (0.6 + 0.8 * Math.sin(ph * Math.PI)) * (1 + 1.2 * cw + 0.8 * cb);
           this.s.set(sc, sc, sc);
           this.m.compose(this.v, this.q, this.s);
           this.flakes.setMatrixAt(f, this.m);

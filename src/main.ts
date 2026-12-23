@@ -3795,6 +3795,7 @@ async function boot() {
   const hiLeg = legBetween('H', 'I');
   /** M9 4.3: Stoß-Phase je Säule im letzten Bild (Klang beim Wechsel) */
   const pulsePrev = new Uint8Array(64);
+  const clearX = new Float32Array(16), clearZ = new Float32Array(16), clearR = new Float32Array(16);
   const emberVisuals = (_simDt: number, _realDt: number) => {
     const em = sim.ember;
     // Steigstoß: Vorwarnung (Fauchen) und Stoß (Wummern) hörbar an der Säule; im Gleiter weiche Vibration (Gamepad)
@@ -3809,6 +3810,14 @@ async function boot() {
     }
     emberView.update(em, camera.position.x, camera.position.z, heartBase, realClock, true);
     sky.setCloudsThin(em.level > 0);
+    // Befund Stufe 1: nahe Wolken in/an Säulen verdeckten das halbe Bild – Lichtungen um die Säulen
+    let cn = 0;
+    for (let i = 0; i < em.count && cn < clearX.length; i++) {
+      const c = em.columns[i];
+      if (!c.on) continue;
+      clearX[cn] = c.x; clearZ[cn] = c.z; clearR[cn] = c.outer; cn++;
+    }
+    sky.setClearings(clearX, clearZ, clearR, em.level > 0 ? cn : 0);
     // Fernsäule an H in Kursrichtung H → I (nach der Freischaltung, bis I besucht ist)
     const c2 = sim.campaign.chapter2;
     let beamDist = -1;

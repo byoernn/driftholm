@@ -785,6 +785,8 @@ body.left-handed.touch-mode #gust-touch { right: auto; left: calc(18px + env(saf
 #chapter .ch-title { font-size: 26px; font-weight: bold; letter-spacing: .02em; text-shadow: 0 2px 4px #000a; color: #ffd9a8; }
 #chapter .ch-line { margin-top: 8px; font-size: 15px; font-style: italic; line-height: 1.45; opacity: .95; }
 @media (max-height: 430px) { #chapter { top: 34%; padding: 10px 16px; } #chapter .ch-title { font-size: 21px; } #chapter .ch-line { font-size: 13px; } }
+/* Befund Stufe 1 (Pixel 7 quer): der Gürtel steht auf Touch oben (ab 50 px, zweireihig bis ≈ 140 px) – Tafel darunter, über den Daumenknöpfen */
+body.touch-mode #chapter { top: 57%; }
 /* M9 2.2: letzte Epilog-Zeile glimmt (Tinte → Glut in glowTime s), darunter „Neu auf der Himmelskarte“ */
 #panel.epilog .ep-glow { animation: ep-glow 2s ease-in forwards; }
 @keyframes ep-glow { from { color: inherit; } to { color: #ff8a3c; text-shadow: 0 0 8px #ff8a3c88; } }

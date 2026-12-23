@@ -144,6 +144,26 @@ export function createSky(scene: THREE.Scene, shadowMapSize = 2048) {
   const fade = (x: number, z: number) => Math.max(0, Math.min(1, (V.cloudWrap / 2 - Math.max(Math.abs(x), Math.abs(z))) / V.wrapFade));
   let ox = 0, oz = 0, lastX = 0, lastZ = 0;
   const eu = new THREE.Euler();
+  // Befund Stufe 1: Lichtungen um Säulen (Weltlage x, z, Rand r; höchstens 16) – Puffs darin verschwinden, am Rand laufen sie auf
+  const CL = 16, clX = new Float32Array(CL), clZ = new Float32Array(CL), clR = new Float32Array(CL);
+  let clN = 0, clDirty = false, clAge = 0;
+  const clearF = (wx: number, wz: number, rot: number) => {
+    if (clN === 0) return 1;
+    // Puff-Lage (Wolkenschicht dreht um y) in Weltlage
+    const c = Math.cos(rot), sn = Math.sin(rot), x = c * wx + sn * wz, z = -sn * wx + c * wz;
+    const [a, b] = TUNING.ember.view.cloudClear;
+    let f = 1;
+    for (let i = 0; i < clN; i++) {
+      const d = Math.hypot(x - clX[i], z - clZ[i]) / clR[i];
+      if (d < b) f = Math.min(f, Math.max(0, (d - a) / (b - a)));
+    }
+    return f;
+  };
+  // warme Tönung der einfachen Wolken im Glutriff (das neue Wolken-Material bekommt seinen Parameter von der Grafik)
+  const puffStd = puffMat instanceof THREE.MeshStandardMaterial ? puffMat : null;
+  const puffCol0 = puffStd ? puffStd.color.clone() : null, puffEm0 = puffStd ? puffStd.emissive.clone() : null;
+  const tintC = new THREE.Color(TUNING.ember.view.cloudTint);
+  let tintW = -1;
 
   // M7 4.4: Sicht je Sturmstufe – Überblendung über storm.blendTime (Nebel, Farbe, Sonne, Himmelskuppel abgedunkelt)
   const skyMat = sky.material as THREE.MeshBasicMaterial;
@@ -216,6 +236,11 @@ export function createSky(scene: THREE.Scene, shadowMapSize = 2048) {
       hemi.intensity = hemi0 * (0.55 + 0.45 * cur.sun);
       hemi.color.copy(hemiSky0).lerp(coolTint, cur.cool);
       hemi.groundColor.copy(hemiGround0).lerp(hemiGroundStorm, d * 0.7);
+      if (puffStd && Math.abs(cur.em - tintW) > 1e-3) {
+        tintW = cur.em;
+        const w = cur.em * TUNING.ember.view.cloudTintMix;
+        puffStd.color.copy(puffCol0!).lerp(tintC, w); puffStd.emissive.copy(puffEm0!).lerp(tintC, w);
+      }
       if (cur.em > 0) {
         // Glutriff: Kuppel getönt (oben Dämmerviolett), Sonne wärmer, Halbkugel-Boden glüht (Licht von unten)
         skyMat.color.setRGB(cur.sr, cur.sg, cur.sb);
@@ -258,6 +283,18 @@ export function createSky(scene: THREE.Scene, shadowMapSize = 2048) {
     setUnderPulse(u: number) { underPulse = u; },
     /** M9 12.6: untere Wolkenbänke im Glutriff ausdünnen (Spar-Hebel) */
     setCloudsThin(on: boolean) { clouds.count = on ? keepN : cloudsAll; },
+    /**
+     * Befund Stufe 1: Lichtungen um Säulen (Weltlage, Rand) – n = 0 ⇒ keine. Nur bei Änderung neu schreiben (und alle 2 s, weil die
+     * Wolkenschicht langsam dreht); keine Allokation.
+     */
+    setClearings(xs: ArrayLike<number>, zs: ArrayLike<number>, rs: ArrayLike<number>, n: number) {
+      n = Math.min(CL, n);
+      let same = n === clN;
+      for (let i = 0; i < n && same; i++) same = Math.abs(clX[i] - xs[i]) < 0.5 && Math.abs(clZ[i] - zs[i]) < 0.5 && Math.abs(clR[i] - rs[i]) < 0.5;
+      if (same) return;
+      for (let i = 0; i < n; i++) { clX[i] = xs[i]; clZ[i] = zs[i]; clR[i] = rs[i]; }
+      clN = n; clDirty = true;
+    },
     get cloudCount() { return clouds.count; },
     get gloom() { return gloom; },
     get flash() { return flash; },
@@ -271,7 +308,9 @@ export function createSky(scene: THREE.Scene, shadowMapSize = 2048) {
       const rot = t * 0.002;
       const moved = ox !== 0 || oz !== 0;
       // nur umschreiben, wenn sich die Verschiebung geändert hat (in Ruhe und an einem Wegpunkt: nichts zu tun)
-      const changed = ox !== lastX || oz !== lastZ;
+      clAge += 1 / 60;
+      const changed = ox !== lastX || oz !== lastZ || clDirty || (clN > 0 && clAge > 2);
+      if (changed) { clDirty = false; clAge = 0; }
       lastX = ox; lastZ = oz;
       for (let i = 0; i < far.length; i++) {
         const g = far[i];
@@ -292,8 +331,8 @@ export function createSky(scene: THREE.Scene, shadowMapSize = 2048) {
         for (let i = 0; i < k; i++) {
           const ccx = pc[i * 2], ccz = pc[i * 2 + 1];
           const wx = moved ? wrap(ccx + lx) : ccx, wz = moved ? wrap(ccz + lz) : ccz;
-          const f = moved ? fade(wx, wz) : 1;
           v.set(pp[i * 3] - ccx + wx, pp[i * 3 + 1], pp[i * 3 + 2] - ccz + wz);
+          const f = (moved ? fade(wx, wz) : 1) * clearF(v.x, v.z, rot);
           const sz = ps[i] * Math.max(1e-3, f);
           s.set(sz, sz * 0.62, sz);
           q.setFromEuler(eu.set(0, pr[i], 0));
