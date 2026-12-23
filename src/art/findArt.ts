@@ -8,7 +8,7 @@ import { makeNoise2D } from '../core/math';
  * bleiben), aber Fels aus dem Atlas mit Moos auf allen nach oben zeigenden Flächen; der Moosfels wird zum zerklüfteten Block mit
  * Moospolster und Steinen am Fuß. Ein Material (Atlas).
  */
-const TINT = { rock: '#c9b8a2', wall: '#bba78f', moss: '#8fae5a' };
+const TINT = { rock: '#c9b8a2', wall: '#bba78f', moss: '#a3ad78' };
 const noise = makeNoise2D(4711);
 
 /** vorhandene Geometrie in Atlas-Fels übersetzen (Form unverändert) */

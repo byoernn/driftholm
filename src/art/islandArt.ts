@@ -340,8 +340,8 @@ function fractureFar(top: THREE.BufferGeometry, under: THREE.BufferGeometry, see
   const piece = ((seed - 1000) / 17) % 2 === 0 && !ART_RUNTIME.touch;
   // mit Gegenstück: Schnitt nah der Mitte (großes Stück), sonst weiter außen (abgebrochene Kante)
   const d0 = radius * (piece ? 0.02 + r() * 0.2 : 0.2 + r() * 0.3);
-  const gap = radius * (0.22 + r() * 0.14), drop = -radius * (0.1 + r() * 0.15);
-  const rot = new THREE.Matrix4().makeRotationAxis(new THREE.Vector3(-nz, 0, nx), (r() - 0.5) * 0.5)
+  const gap = radius * (0.42 + r() * 0.2), drop = -radius * (0.18 + r() * 0.2);
+  const rot = new THREE.Matrix4().makeRotationAxis(new THREE.Vector3(-nz, 0, nx), 0.18 + r() * 0.25)
     .premultiply(new THREE.Matrix4().makeRotationY((r() - 0.5) * 0.4));
   const pivot = new THREE.Vector3(nx * d0, -radius * 0.3, nz * d0);
   const v = new THREE.Vector3();
@@ -389,12 +389,12 @@ function fractureFar(top: THREE.BufferGeometry, under: THREE.BufferGeometry, see
   const roots = (pos: number[], col: number[], uv: number[]) => {
     // abgerissene Wurzeln aus der Bruchwand des Hauptteils (3-kantig, nach unten durchhängend)
     const tx = -nz, tz = nx;
-    const nR = 6;
+    const nR = 8;
     for (let i = 0; i < nR; i++) {
       const along = (r() - 0.5) * radius * 1.2;
       const bx = nx * (d0 + 0.15) + tx * along, bz = nz * (d0 + 0.15) + tz * along;
       const by = rimY(Math.atan2(bz, bx)) - 0.6 - r() * 2.5 * size;
-      const len = (3 + r() * 6) * Math.max(0.5, size), rad0 = 0.08 + r() * 0.12;
+      const len = (4 + r() * 8) * Math.max(0.6, size), rad0 = (0.18 + r() * 0.2) * Math.max(0.7, size);
       const segs = 4, sides = 3;
       const ring = (u: number) => {
         const px = bx + nx * (0.5 + u * 1.2) * len * 0.15, pz = bz + nz * (0.5 + u * 1.2) * len * 0.15, py = by - u * len;

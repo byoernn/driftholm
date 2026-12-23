@@ -92,10 +92,12 @@ async function shoot(page: Page, backend: string, device: string) {
     // die drei nächsten Ferninseln je aus 2,4 × Radius Abstand (Bruchkanten, Gegenstücke, Wurzeln)
     const fi = (await call(page, 'farIslands')).map((q: any, i: number) => ({ ...q, i, d: Math.hypot(q.x, q.z) })).sort((a: any, b: any) => a.d - b.d).slice(0, 3);
     for (const [k, q] of fi.entries()) {
-      const ux = -q.x / q.d, uz = -q.z / q.d, D = q.r * 2.6;
-      await call(page, 'photoCam', q.x + ux * D - uz * D * 0.5, q.y + q.r * 0.5, q.z + uz * D + ux * D * 0.5, q.x, q.y - q.r * 0.35, q.z);
-      await adv(page, 3);
-      await page.locator('canvas').first().screenshot({ path: `${DIR}/${ART}-${backend}-${device}-fern${k + 1}.jpg`, quality: 82, type: 'jpeg' });
+      for (const [suf, side] of [['', 0.5], ['b', -1.6]] as const) {
+        const ux = -q.x / q.d, uz = -q.z / q.d, D = q.r * 2.6;
+        await call(page, 'photoCam', q.x + ux * D - uz * D * side, q.y + q.r * 0.5, q.z + uz * D + ux * D * side, q.x, q.y - q.r * 0.35, q.z);
+        await adv(page, 3);
+        await page.locator('canvas').first().screenshot({ path: `${DIR}/${ART}-${backend}-${device}-fern${k + 1}${suf}.jpg`, quality: 82, type: 'jpeg' });
+      }
     }
   }
   if (!ONLY || ONLY.includes('fundort')) {
