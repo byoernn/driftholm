@@ -15,6 +15,8 @@ const G = TUNING.graphics;
 
 export type QualityLevel = 'auto' | 'low' | 'mid' | 'high' | 'custom';
 export type PresetLevel = 'low' | 'mid' | 'high';
+export type ArtStyle = 'neu' | 'einfach';
+export type ArtStyleSetting = 'auto' | ArtStyle;
 
 export interface Settings {
   v: number;
@@ -28,7 +30,13 @@ export interface Settings {
     padGlyphs: 'auto' | 'xbox' | 'ps' | 'neutral';
   };
   camera: { sensMouse: number; sensPad: number; sensTouch: number; turretAim: number; invertMouse: boolean; invertTouch: boolean; fovFoot: number };
-  graphics: { quality: QualityLevel; scale: number; shadow: number; fx: number; fpsCap: number };
+  graphics: {
+    quality: QualityLevel; scale: number; shadow: number; fx: number; fpsCap: number;
+    /** M8 Runde 10: Grafikstil ('auto' = Standard aus TUNING.art.defaultStyle, ausdrücklich 'neu'/'einfach'); wirkt nach Neuladen */
+    style: ArtStyleSetting;
+    /** gesetzt, wenn der neue Stil auf diesem Gerät zu langsam startete (nur für 'auto' wirksam) */
+    styleFallback: boolean;
+  };
   comfort: { shake: number; reduceMotion: boolean; dimFlashes: boolean; hitStop: boolean; showFps: boolean };
   touch: { scale: number; opacity: number; leftHanded: boolean; stickZone: number; vibrate: 'off' | 'light' | 'strong' };
 }
@@ -61,7 +69,7 @@ export const FIELDS: Readonly<Record<string, Field>> = {
   'graphics.quality': en('auto', 'low', 'mid', 'high', 'custom'),
   'graphics.scale': { kind: 'int', min: G.scaleRange[0], max: G.scaleRange[1], step: 10 },
   'graphics.shadow': en(0, G.presets.mid.shadow, G.presets.high.shadow), 'graphics.fx': en(G.presets.low.fx, G.presets.mid.fx, G.presets.high.fx),
-  'graphics.fpsCap': en(0, 60, 30),
+  'graphics.fpsCap': en(0, 60, 30), 'graphics.style': en('auto', 'neu', 'einfach'), 'graphics.styleFallback': bool,
   'comfort.shake': pct(10), 'comfort.reduceMotion': bool, 'comfort.dimFlashes': bool, 'comfort.hitStop': bool, 'comfort.showFps': bool,
   'touch.scale': pct(10, 80, 130), 'touch.opacity': pct(5, 40, 100), 'touch.leftHanded': bool, 'touch.stickZone': pct(5, 35, 55),
   'touch.vibrate': en('off', 'light', 'strong'),
@@ -86,7 +94,7 @@ export function defaultSettings(env: SettingsEnv): Settings {
       swapSticks: D.swapSticks, invertPad: D.invertPad, padDeadInner: D.padDeadInner, padCurve: D.padCurve, padVibrate: D.padVibrate, padGlyphs: D.padGlyphs,
     },
     camera: { sensMouse: D.sensMouse, sensPad: D.sensPad, sensTouch: D.sensTouch, turretAim: D.turretAim, invertMouse: D.invertMouse, invertTouch: D.invertTouch, fovFoot: TUNING.camera.fovFoot },
-    graphics: { quality: D.quality, scale: Math.round(p.scale * 100), shadow: p.shadow, fx: p.fx, fpsCap: env.touch ? G.fpsCapTouch : 0 },
+    graphics: { quality: D.quality, scale: Math.round(p.scale * 100), shadow: p.shadow, fx: p.fx, fpsCap: env.touch ? G.fpsCapTouch : 0, style: 'auto', styleFallback: false },
     comfort: { shake: env.reducedMotion ? 0 : D.shake, reduceMotion: env.reducedMotion || D.reduceMotion, dimFlashes: D.dimFlashes, hitStop: D.hitStop, showFps: D.showFps },
     touch: { scale: D.touchScale, opacity: D.touchOpacity, leftHanded: D.leftHanded, stickZone: D.stickZone, vibrate: D.touchVibrate },
   };
@@ -160,6 +168,33 @@ export function hardenSettings(raw: unknown, env: SettingsEnv): Settings {
 function applyPreset(s: Settings, pre: PresetLevel) {
   const p = G.presets[pre];
   s.graphics.scale = Math.round(p.scale * 100); s.graphics.shadow = p.shadow; s.graphics.fx = p.fx;
+}
+
+// ---------- M8 Runde 10: Grafikstil ----------
+/** Wirksamer Stil aus der Einstellung (ohne URL): ausdrücklich gewählt, sonst Standard – nach einem Rückfall „Einfach“ */
+export function artStyleOf(g: Pick<Settings['graphics'], 'style' | 'styleFallback'>): ArtStyle {
+  return g.style !== 'auto' ? g.style : g.styleFallback ? 'einfach' : TUNING.art.defaultStyle;
+}
+/** URL-Vorrang für Tests: ?art=neu / ?art=alt; sonst null */
+export function artStyleFromUrl(search: string): ArtStyle | null {
+  const a = new URLSearchParams(search).get('art');
+  return a === 'neu' ? 'neu' : a === 'alt' || a === 'einfach' ? 'einfach' : null;
+}
+/**
+ * Stil schon vor dem Laden der Einstellungen bestimmen (das Stil-Paket wird parallel zum Renderer-Start geladen).
+ * Vorrang: ?art=neu/alt → ausdrücklich gewählte Einstellung → Standard. Im Testmodus (?test) ist der Standard immer „Einfach“,
+ * damit Tests ohne Parameter unabhängig von TUNING.art.defaultStyle den alten Stil bekommen.
+ */
+export function peekArtStyle(store: KeyValueStore | null, search: string, testMode = false): { style: ArtStyle; source: 'url' | 'setting' | 'default' } {
+  const u = artStyleFromUrl(search);
+  if (u) return { style: u, source: 'url' };
+  let g: Settings['graphics'] = defaultSettings({ touch: false, webgpu: false, reducedMotion: false }).graphics;
+  try {
+    const text = store?.getItem(S.key);
+    if (text) g = hardenSettings(JSON.parse(text), { touch: false, webgpu: false, reducedMotion: false }).graphics;
+  } catch { /* unlesbar → Standard */ }
+  if (g.style === 'auto') return { style: testMode ? 'einfach' : artStyleOf(g), source: 'default' };
+  return { style: g.style, source: 'setting' };
 }
 
 /** Gruppen je Menü-Reiter (Reiter zurücksetzen) */
@@ -247,6 +282,8 @@ export class SettingsStore {
   }
 
   step(path: string, dir: number): boolean {
+    // Grafikstil: die Zeile zeigt nur „Neu“/„Einfach“ – jeder Schritt wählt ausdrücklich den anderen wirksamen Stil
+    if (path === 'graphics.style') return this.set(path, artStyleOf(this.s.graphics) === 'neu' ? 'einfach' : 'neu');
     const f = FIELDS[path];
     return !!f && this.set(path, stepValue(f, getPath(this.s, path), dir));
   }
@@ -256,7 +293,10 @@ export class SettingsStore {
     const d = defaultSettings(this.env);
     const groups = tab ? TAB_GROUPS[tab] ?? [] : SETTINGS_GROUPS;
     const t = this.s as unknown as Record<string, unknown>, src = d as unknown as Record<string, unknown>;
+    const fallback = this.s.graphics.styleFallback;
     for (const g of groups) t[g] = src[g];
+    // Rückfall ist eine Gerätemessung, keine Wahl – Zurücksetzen behält ihn
+    this.s.graphics.styleFallback = fallback;
     this.touched();
     this.onChange('*');
   }

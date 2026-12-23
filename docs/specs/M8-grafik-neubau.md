@@ -787,3 +787,25 @@ Alles nur hinter `?art=neu`. Collage: `docs/qa/grafik-shots/iteration-collage-r9
 | Sturmträger Dreiecke Rumpf/Gondel/Luke (Desktop) | – | 1 241 / 306 / 220 | – |
 | gzip Hauptpaket | 2 083,1 kB | 2 120,3 kB (inkl. M7 von main) | – |
 | gzip Stil-Paket | 44,8 kB | 48,3 kB | – |
+
+## 25. Runde 10: Einstellung „Grafikstil“, Rückfall, Startzeiten, Herzkristall
+
+- **Einstellung** Einstellungen › Grafik › „Grafikstil“: „Neu“ / „Einfach“ (Einfach = bisheriger Stil). Gespeichert als `graphics.style` (`auto` = Standard, sonst ausdrückliche Wahl) im bestehenden Einstellungsformat (kein Versionssprung: fehlende Felder werden gehärtet). Anzeige bei `auto`: „Einfach (Standard)“. Tastatur/Gamepad (links/rechts, Bestätigen) und Touch (Tippen) wie die anderen Zeilen; jeder Schritt wählt den anderen wirksamen Stil ausdrücklich. Weicht die Wahl vom laufenden Stil ab, folgen ein Hinweis und der Knopf „Jetzt neu laden“ (sichert Einstellungen und Spielstand, entfernt `?art=…` aus der Adresse, lädt neu). Ist die Sitzung per Adresse festgelegt, sagt eine Hinweiszeile das.
+- **Vorrang:** `?art=neu` / `?art=alt` → ausdrückliche Einstellung → Standard `TUNING.art.defaultStyle` (derzeit `'einfach'`). Im Testmodus (`?test`) ist der Standard immer „Einfach“, damit Tests ohne Parameter auch nach dem Umstellen des Standards den alten Stil bekommen. Grafik-E2E laufen ausdrücklich mit `?art=neu` (m8-grafik `ART=alt` jetzt mit `?art=alt`).
+- **Rückfall:** Startet der Standard-Stil „Neu“ (nicht ausdrücklich gewählt, nicht per Adresse) langsamer als `TUNING.art.fallbackMs` (15 s, gemessen als `artInfo().worldMs`: Paket laden, Texturen backen, Welt bauen), wird `graphics.styleFallback` gesetzt: ab dem nächsten Start „Einfach“, einmal Hinweis-Toast. „Reiter zurücksetzen“ behält die Messung; ausdrückliches „Neu“ gilt trotzdem.
+- **Herzkristall:** Facetten zweigeteilt (etwa 45 % dunkle Innenflächen, der Rest hell), feinere Facettenunterscheidung, lichterer Fresnel-Rand, Glanzpunkte an Facettenecken nur dort, wo die Facette das Oberlicht zur Kamera spiegelt (Schwerpunktkoordinaten `bary`, keine Linien).
+
+**Startzeit, Pixel-7-Emulation (863×360, WebGL2/SwiftShader, CI-Maschine unter Last)** – `readyMs` = Navigation bis Debug-API, `worldMs` = Start bis Welt gebaut. CDP-Drosselung wirkt nur auf den Hauptfaden, nicht auf die Back-Worker.
+
+| CPU | Stil | Start | readyMs | worldMs | bakeMs | Backen |
+|---|---|---|---|---|---|---|
+| 1× | Einfach | kalt | 3 556 | 359 | – | – |
+| 1× | Einfach | warm | 2 690 | 327 | – | – |
+| 1× | Neu | kalt | 6 525 | 1 800 | 634 | Worker |
+| 1× | Neu | warm | 5 140 | 1 250 | 66 | Speicher (11 Treffer) |
+| 4× | Einfach | kalt | 7 346 | 1 420 | – | – |
+| 4× | Einfach | warm | 6 810 | 1 352 | – | – |
+| 4× | Neu | kalt | 17 324 | 7 021 | 1 239 | Worker |
+| 4× | Neu | warm | 14 955 | 6 273 | 217 | Speicher (11 Treffer) |
+
+Befund: Der Mehraufwand von „Neu“ liegt weniger im Backen (Speicher spart ~1 s) als im Weltbau (Geometrie-Bausätze) und im ersten Zeichnen (Shader); 4× gedrosselt ≈ +10 s bis spielbereit. Die Schwelle 15 s für `worldMs` greift damit erst bei Geräten, die deutlich langsamer sind als die 4×-Schätzung. Echte Pixel-7-Werte liefert der Playtest (`artInfo()` im Debug-Fenster).

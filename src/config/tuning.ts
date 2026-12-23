@@ -1899,6 +1899,13 @@ export const TUNING = {
     trigger: 0.3, triggerRelease: 0.2, triggerButtons: [6, 7] as readonly number[],
   },
   /** M6 10.4: Grafikstufen. scale = Anteil von maxPixelRatio(Touch), shadow = Kantenlänge der Schattenkarte (0 = aus), fx = Effektdichte */
+  /** M8 Runde 10 – Grafikstil: Standard (bis der Product Owner umstellt „einfach“) und Rückfall bei zu langsamem Start */
+  art: {
+    /** Standard für Einstellung „Grafikstil = Standard“ (nicht ausdrücklich gewählt): 'neu' oder 'einfach' */
+    defaultStyle: 'einfach' as 'neu' | 'einfach',
+    /** Rückfall auf „Einfach“, wenn der Start mit neuem Stil (Paket laden, Texturen backen, Welt bauen; artInfo().worldMs) länger dauert (ms) */
+    fallbackMs: 15000,
+  },
   graphics: {
     presets: { low: { scale: 0.6, shadow: 0, fx: 0.5 }, mid: { scale: 0.8, shadow: 1024, fx: 0.75 }, high: { scale: 1, shadow: 2048, fx: 1 } },
     autoStart: { touch: 'mid', webgpu: 'high', webgl: 'mid' } as const,

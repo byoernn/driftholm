@@ -44,13 +44,13 @@ import { ambushSetup, plunderText, relicLabel, sellPay, sellPrice, traderOffer, 
 import { SkyMap, type MapInfo, type MapModel } from './ui/skyMap';
 import { SettingsMenu, TABS, type TabId } from './ui/settingsMenu';
 import { TEXT } from './ui/texts';
-import { SettingsStore, resolvePreset, type SettingsEnv } from './systems/settings';
+import { SettingsStore, peekArtStyle, resolvePreset, type SettingsEnv } from './systems/settings';
 import { Haptics, ShakeLimiter, type HapticEvent } from './systems/feedback';
 import { KeyLabels } from './ui/keyLabels';
 import { padFamilyFromId, setKeyboardLayout, setKeyboardLocale } from './input/glyphs';
 import { BIND_GROUPS, bindGroupsFor, mapSheetStep, type Device } from './input/bindings';
 import { AutoScaler, FrameCap } from './systems/graphics';
-import { artHooks, artNeuRequested } from './art/hooks';
+import { artHooks } from './art/hooks';
 import { TimeControl, fixedSteps, type TimeStep } from './systems/time';
 import {
   BuildViewState, clockwiseOrder, cursorPick, fitView, fitViewPx, initialSelection, markReason, marksSignature, nearestPoint,
@@ -87,7 +87,9 @@ async function boot() {
   // M8 Grafik-Neubau: ?art=neu lädt den neuen Stil nach (eigenes Paket) und backt seine Texturen in Workern, während Physik
   // und Renderer starten; eingehängt wird er vor dem Bau der Welt
   const artT0 = performance.now();
-  const artLoad = artNeuRequested(location.search) ? import('./art/install').then(async (m) => { await m.prebakeArt(); return m; }) : null;
+  // M8 Runde 10: Stil aus ?art=…, sonst aus der Einstellung „Grafikstil“ (vor dem Laden der Einstellungen gelesen)
+  const artPick = peekArtStyle((() => { try { return window.localStorage; } catch { return null; } })(), location.search, testMode);
+  const artLoad = artPick.style === 'neu' ? import('./art/install').then(async (m) => { await m.prebakeArt(); return m; }) : null;
   await RAPIER.init();
 
   const renderer = new THREE.WebGPURenderer({ antialias: true, forceWebGL: params.has('webgl') });
@@ -431,7 +433,8 @@ async function boot() {
   // M6 9: Einstellungen-Tafel (Hooks greifen auf Funktionen weiter unten zu – erst nach dem Start aufgerufen)
   const settingsMenu = new SettingsMenu(settings, {
     onClose: (resumeGame) => onSettingsClosed(resumeGame),
-    onAction: (id) => { if (id === 'hintsReset') resetHints(); else if (id === 'touchPreview') openTouchPreview(); },
+    onAction: (id) => { if (id === 'hintsReset') resetHints(); else if (id === 'touchPreview') openTouchPreview(); else if (id === 'styleReload') reloadForStyle(); },
+    artStyle: () => ({ running: art ? 'neu' : 'einfach', url: artPick.source === 'url' }),
     onSound: (path) => {
       if (path.startsWith('audio.') && path !== 'audio.bgAudio') sfx.probe(path.slice(6) as 'master' | 'fx' | 'music' | 'ambience');
       else sfx.click();
@@ -4087,6 +4090,20 @@ async function boot() {
   });
   const firstTurret = () => (activeTurret >= 0 && isReadyTurret(activeTurret) ? activeTurret : readyTurrets()[0] ?? -1);
   const worldMs = performance.now() - artT0;
+  // M8 Runde 10: Rückfall – Standard-Stil „Neu“ startete zu langsam → künftig „Einfach“ (wirkt beim nächsten Start), einmal Hinweis
+  if (art && artPick.source === 'default' && worldMs > TUNING.art.fallbackMs && !settings.s.graphics.styleFallback) {
+    settings.set('graphics.styleFallback', true);
+    settings.flush();
+    hud.toast(TEXT.settings.styleFallbackToast);
+  }
+  /** Grafikstil wechseln: Einstellungen und Spielstand sichern, Adress-Vorrang (?art=…) entfernen, neu laden */
+  function reloadForStyle() {
+    settings.flush();
+    doSave();
+    const u = new URL(location.href);
+    u.searchParams.delete('art');
+    location.replace(u.toString());
+  }
   (window as unknown as { __driftholm: unknown }).__driftholm = {
     backend: backendName,
     state: () => {
@@ -4454,7 +4471,7 @@ async function boot() {
     photoCam: (...v: number[]) => { photoCam = v.length >= 6 ? v.slice(0, 6) : null; },
     /** M8: Zeichenaufrufe und Dreiecke des letzten Bilds */
     /** M8: Stil-Info (art = neu|alt, Backzeit der Texturen, Zeit für Stil + Welt bis zur Debug-API in ms) */
-    artInfo: () => ({ art: art ? 'neu' : 'alt', ...(art ? art.artInfo() : {}), worldMs: Math.round(worldMs) }),
+    artInfo: () => ({ art: art ? 'neu' : 'alt', styleSource: artPick.source, styleFallback: settings.s.graphics.styleFallback, ...(art ? art.artInfo() : {}), worldMs: Math.round(worldMs) }),
     /** M8: Dreiecke je Material/Name der sichtbaren Meshes im Blickfeld (Schatten-Werfer extra), größte zuerst */
     farIslands: () => sky.farIslands(),
     triBreakdown: () => {

@@ -3,7 +3,7 @@ import type { Input } from '../input/input';
 import type { Action } from '../input/actions';
 import { bindGroupsFor, defaultExtras, effective, isReservedCode, slotsOf, SLOTS, type Conflict, type Device } from '../input/bindings';
 import { codeLabel } from '../input/glyphs';
-import { FIELDS, resolvePreset, type QualityLevel, type SettingsStore } from '../systems/settings';
+import { FIELDS, artStyleOf, resolvePreset, type ArtStyle, type QualityLevel, type SettingsStore } from '../systems/settings';
 import type { KeyLabels } from './keyLabels';
 import { TEXT } from './texts';
 
@@ -36,6 +36,8 @@ export interface SettingsMenuHooks {
   devices(): { keyboard: boolean; pad: boolean; touch: boolean; vibrate: boolean };
   labels: KeyLabels;
   input: Input;
+  /** M8 Runde 10: Stil der laufenden Sitzung und ob er per Adresse (?art=…) festgelegt ist */
+  artStyle?: () => { running: ArtStyle; url: boolean };
 }
 
 /** Belegen: wartet auf eine Taste für Feld slot der Zeile row */
@@ -72,6 +74,18 @@ function controlRows(d: ReturnType<SettingsMenuHooks['devices']>): RowDef[] {
     out.push({ id: 'touchPreview', kind: 'button', text: T.touchPreview });
   }
   out.push(head('glider', T.heads.glider), choice('controls.gliderInvert'), choice('controls.autoLevel'));
+  return out;
+}
+
+/** M8 Runde 10: Grafikstil-Zeile; weicht der gewählte vom laufenden Stil ab, folgen Hinweis und „Jetzt neu laden“ */
+function styleRows(store: SettingsStore, hooks: SettingsMenuHooks): RowDef[] {
+  const out: RowDef[] = [choice('graphics.style')];
+  const a = hooks.artStyle?.();
+  if (!a) return out;
+  if (a.url) out.push({ id: 'styleUrl', kind: 'text', text: T.styleUrlNote(T.values.style[a.running]), cls: 'st-note' });
+  if (artStyleOf(store.s.graphics) !== a.running) {
+    out.push({ id: 'styleNote', kind: 'text', text: T.styleReloadNote, cls: 'st-note' }, { id: 'styleReload', kind: 'button', text: T.styleReload });
+  }
   return out;
 }
 
@@ -213,6 +227,7 @@ export class SettingsMenu {
     const d = this.hooks.devices();
     this.devSig = this.devKey(d);
     this.rows = rowsFor(this.tab, d);
+    if (this.tab === 'graphics') this.rows.push(...styleRows(this.store, this.hooks));
     this.rowsEl.textContent = '';
     this.rowEls = []; this.valueEls = []; this.focusables = []; this.focusRow = [];
     this.keyEls = []; this.msgEls = []; this.swapEls = []; this.abortEls = [];
@@ -408,6 +423,10 @@ export class SettingsMenu {
     if (path === 'graphics.shadow') return T.values.shadow[String(v)];
     if (path === 'graphics.fx') return T.values.fx[String(v)];
     if (path === 'graphics.fpsCap') return v === 0 ? T.off : String(v);
+    if (path === 'graphics.style') {
+      const eff = T.values.style[artStyleOf(this.store.s.graphics)];
+      return v === 'auto' ? `${eff} (${T.styleDefault})` : eff;
+    }
     if (path === 'controls.padCurve') return T.values.padCurve[String(v)];
     if (path === 'controls.padGlyphs') return T.values.padGlyphs[String(v)];
     if (path === 'touch.vibrate') return T.values.touchVibrate[String(v)];
@@ -420,7 +439,10 @@ export class SettingsMenu {
   private change(row: number, dir: number) {
     const r = this.rows[row];
     if (!r?.path) return;
-    if (this.store.step(r.path, dir)) this.hooks.onSound(r.path);
+    if (!this.store.step(r.path, dir)) return;
+    this.hooks.onSound(r.path);
+    // Grafikstil: Hinweis/Neuladen-Knopf ein- oder ausblenden (Fokus bleibt auf der Zeile)
+    if (r.path === 'graphics.style') { const f = this.focus; this.build(); this.focus = Math.min(f, this.focusables.length - 1); this.applyFocus(false); }
   }
 
   private activate(row: number) {
