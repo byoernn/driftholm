@@ -46,7 +46,7 @@ export function createDiagRuntime(o: DiagOptions): DiagRuntime {
   const core = new DiagCore({ version: o.version, storage: o.storage, lang: document.documentElement.lang || undefined });
   const listeners = new Set<(active: boolean) => void>();
   const undo: (() => void)[] = [];
-  const queue = new AppQueue((m) => appObj()?.postMessage(m));
+  const queue = new AppQueue((m) => appObj()?.postMessage(m), undefined, undefined, () => performance.now());
   // Versand an den eigenen Worker; fetch aus dem Original (nicht über Hüllen anderer Skripte), Cookies werden nicht gebraucht
   const doFetch = window.fetch.bind(window);
   const sender = new DiagSender(core, async (body, keepalive) => (await doFetch(SEND_PATH, {

@@ -3,6 +3,7 @@ import type RAPIER_NS from '@dimforge/rapier3d-compat';
 import { TUNING } from '../config/tuning';
 import { createIsland, type IslandData } from './island';
 import { COLORS } from './buildingModels';
+import { artHooks } from '../art/hooks';
 import { neighborPlacement } from '../systems/geometry';
 import type { CargoState, WreckState } from '../systems/travelEvents';
 
@@ -23,7 +24,7 @@ export class EventView {
   readonly wreckDock = new THREE.Vector3();
   readonly wreckPos = new THREE.Vector3();
   wreckGap = 0;
-  private crates: THREE.Group[] = [];
+  private crates: THREE.Object3D[] = [];
   private bundles: THREE.Group[] = [];
   private ropes: THREE.Line[] = [];
   private beamMat: THREE.MeshBasicMaterial;
@@ -139,6 +140,9 @@ export class EventView {
 
   private buildRaft(r: number, plank: number, a: number) {
     const R = this.raft;
+    // M8 ?art=neu: Floß aus dem Bausatz (gleiche Maße, Laternen pulsieren wie bisher)
+    const art = artHooks.traderRaft?.(r, plank, a);
+    if (art) { R.add(art.root); this.lanterns.push(...(art.lanterns as THREE.Mesh[])); return; }
     const wood = new THREE.MeshStandardMaterial({ color: COLORS.wood, flatShading: true, roughness: 0.9 });
     const dark = new THREE.MeshStandardMaterial({ color: COLORS.woodDark, flatShading: true });
     const deck = new THREE.Mesh(new THREE.CylinderGeometry(r, r * 0.9, 0.5, 9), wood);
@@ -206,41 +210,46 @@ export class EventView {
     // Deko: zersplitterte Planken, Rippen, zerrissenes Ballonsegel, Mastrest
     const g = this.wreckDeco;
     g.clear();
-    // Review R6: Deko-Materialien einmal anlegen und wiederverwenden (hideWreck gibt nur die Insel-Materialien frei)
-    const M = (this.wreckMats ??= {
-      wood: new THREE.MeshStandardMaterial({ color: COLORS.woodDark, flatShading: true, roughness: 0.95 }),
-      light: new THREE.MeshStandardMaterial({ color: COLORS.woodLight, flatShading: true, roughness: 0.95 }),
-      canvas: new THREE.MeshStandardMaterial({ color: COLORS.canvas, side: THREE.DoubleSide, flatShading: true, roughness: 1 }),
-    });
-    const wood = M.wood, light = M.light;
-    let s = seed >>> 0;
-    const r = () => { s = (Math.imul(s, 1664525) + 1013904223) >>> 0; return s / 4294967296; };
-    for (let i = 0; i < 9; i++) {
-      const a = r() * Math.PI * 2, rr = r() * W.radius * 0.6;
-      const lx = Math.cos(a) * rr, lz = Math.sin(a) * rr;
-      const p = new THREE.Mesh(new THREE.BoxGeometry(1.6 + r() * 1.4, 0.1, 0.32), i % 3 ? wood : light);
-      p.position.set(lx, d.heightAt(lx, lz) + 0.08, lz);
-      p.rotation.set((r() - 0.5) * 0.3, r() * Math.PI, (r() - 0.5) * 0.3);
-      g.add(p);
+    // M8 ?art=neu: Trümmer aus dem Bausatz (Materialien geteilt, userData.artShared – werden beim Abbau nicht freigegeben)
+    const art = artHooks.wreckDeco?.(seed, d.heightAt, W.radius);
+    if (art) g.add(art);
+    else {
+      // Review R6: Deko-Materialien einmal anlegen und wiederverwenden (hideWreck gibt nur die Insel-Materialien frei)
+      const M = (this.wreckMats ??= {
+        wood: new THREE.MeshStandardMaterial({ color: COLORS.woodDark, flatShading: true, roughness: 0.95 }),
+        light: new THREE.MeshStandardMaterial({ color: COLORS.woodLight, flatShading: true, roughness: 0.95 }),
+        canvas: new THREE.MeshStandardMaterial({ color: COLORS.canvas, side: THREE.DoubleSide, flatShading: true, roughness: 1 }),
+      });
+      const wood = M.wood, light = M.light;
+      let s = seed >>> 0;
+      const r = () => { s = (Math.imul(s, 1664525) + 1013904223) >>> 0; return s / 4294967296; };
+      for (let i = 0; i < 9; i++) {
+        const a = r() * Math.PI * 2, rr = r() * W.radius * 0.6;
+        const lx = Math.cos(a) * rr, lz = Math.sin(a) * rr;
+        const p = new THREE.Mesh(new THREE.BoxGeometry(1.6 + r() * 1.4, 0.1, 0.32), i % 3 ? wood : light);
+        p.position.set(lx, d.heightAt(lx, lz) + 0.08, lz);
+        p.rotation.set((r() - 0.5) * 0.3, r() * Math.PI, (r() - 0.5) * 0.3);
+        g.add(p);
+      }
+      for (let i = 0; i < 4; i++) {
+        const lx = -1.5 + i * 1.0, lz = 1.2;
+        const rib = new THREE.Mesh(new THREE.TorusGeometry(1.1, 0.09, 4, 8, Math.PI * 0.8), wood);
+        rib.position.set(lx, d.heightAt(lx, lz) + 0.1, lz);
+        rib.rotation.set(0, Math.PI / 2, 0.15 * (i - 1.5));
+        g.add(rib);
+      }
+      const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.16, 3.2, 6), wood);
+      mast.position.set(-0.8, d.heightAt(-0.8, -1.4) + 1.4, -1.4);
+      mast.rotation.z = 0.5;
+      g.add(mast);
+      const sail = new THREE.Mesh(new THREE.PlaneGeometry(2.6, 2.0, 4, 3), M.canvas);
+      const sp = sail.geometry.attributes.position;
+      for (let i = 0; i < sp.count; i++) sp.setZ(i, (r() - 0.5) * 0.5);
+      sail.geometry.computeVertexNormals();
+      sail.position.set(-1.6, d.heightAt(-0.8, -1.4) + 2.2, -1.2);
+      sail.rotation.set(0.3, 0.8, 0.4);
+      g.add(sail);
     }
-    for (let i = 0; i < 4; i++) {
-      const lx = -1.5 + i * 1.0, lz = 1.2;
-      const rib = new THREE.Mesh(new THREE.TorusGeometry(1.1, 0.09, 4, 8, Math.PI * 0.8), wood);
-      rib.position.set(lx, d.heightAt(lx, lz) + 0.1, lz);
-      rib.rotation.set(0, Math.PI / 2, 0.15 * (i - 1.5));
-      g.add(rib);
-    }
-    const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.16, 3.2, 6), wood);
-    mast.position.set(-0.8, d.heightAt(-0.8, -1.4) + 1.4, -1.4);
-    mast.rotation.z = 0.5;
-    g.add(mast);
-    const sail = new THREE.Mesh(new THREE.PlaneGeometry(2.6, 2.0, 4, 3), M.canvas);
-    const sp = sail.geometry.attributes.position;
-    for (let i = 0; i < sp.count; i++) sp.setZ(i, (r() - 0.5) * 0.5);
-    sail.geometry.computeVertexNormals();
-    sail.position.set(-1.6, d.heightAt(-0.8, -1.4) + 2.2, -1.2);
-    sail.rotation.set(0.3, 0.8, 0.4);
-    g.add(sail);
     d.group.add(g);
     const R = this.RAPIER;
     const p = this.wreckPos;
@@ -260,6 +269,7 @@ export class EventView {
         if (m.geometry) m.geometry.dispose();
         // Review R6: Materialien der Wrack-Insel freigeben (Deko-Materialien bleiben für das nächste Wrack)
         const mats = Array.isArray(m.material) ? m.material : m.material ? [m.material] : [];
+        if (m.userData?.artShared) return;
         for (const q of mats) if (!keep || (q !== keep.wood && q !== keep.light && q !== keep.canvas)) q.dispose();
       });
       this.wreck = null;
@@ -383,7 +393,9 @@ export class EventView {
 }
 
 /** Kiste mit Messingbeschlägen (eigene Form) */
-function crate(size: number): THREE.Group {
+function crate(size: number): THREE.Object3D {
+  const art = artHooks.crate?.(size) as THREE.Object3D | undefined;
+  if (art) return art;
   const g = new THREE.Group();
   const box = new THREE.Mesh(new THREE.BoxGeometry(size, size * 0.8, size), new THREE.MeshStandardMaterial({ color: COLORS.woodLight, flatShading: true, roughness: 0.85 }));
   g.add(box);

@@ -46,6 +46,8 @@ const SCENES: Record<string, number[]> = {
   kampf: [2, 6, -6, -24, 15, -46],
   gegnernah: [7.2, 10.2, -24.8, 13, 10.4, -34],
   herzstein: [-1.5, 2.9, -2.3, 0, 2.3, 0],
+  // Runde 12: Herzkristall schräg auf eine Facettenkante (Kern bricht an der Kante)
+  herzkante: [-2.6, 2.6, -0.6, 0, 2.3, 0],
   pult: [-3.4, 2.3, -1.9, -1.5, 1.2, 0.8],
 };
 
@@ -192,6 +194,22 @@ async function shoot(page: Page, backend: string, device: string) {
     await call(page, 'photoCam', -36 + 9, 44, 40 + 10, -38, 44, 40);
     await adv(page, 1);
     await shot('schirme');
+  }
+  if (ONLY && ONLY.includes('ereignisse')) {
+    // Runde 12: Reise-Ereignisse am Ankerplatz – Wrack und Krämerfloß (vorher|nachher mit ART=alt|neu)
+    const shotAt = async (nm: string, p: number[], dist: number, side: number, up: number) => {
+      const l = Math.hypot(p[0], p[2]) || 1, ux = p[0] / l, uz = p[2] / l;
+      await call(page, 'photoCam', p[0] + ux * dist - uz * side, p[1] + up, p[2] + uz * dist + ux * side, p[0], p[1] + 1.2, p[2]);
+      await adv(page, 3);
+      await page.locator('canvas').first().screenshot({ path: `${DIR}/${ART}-${backend}-${device}-${nm}.jpg`, quality: 82, type: 'jpeg' });
+    };
+    const w = await call(page, 'eventShow', 'wreck');
+    await adv(page, 2);
+    await shotAt('wrack', w, 3, -8, 6.5);
+    const f = await call(page, 'eventShow', 'trader');
+    await adv(page, 2);
+    await shotAt('floss', f, 9, 6, 3.5);
+    await call(page, 'eventShow', '');
   }
   if (ONLY && ONLY.includes('blitz')) {
     // Runde 9: Blitzfänger (Kristall auf Sockel 2, Glut auf Sockel 6) nah, Kugel und Zinken

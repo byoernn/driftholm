@@ -8,6 +8,7 @@ import { artBuildingMats, artModelGeo, artScaffoldGeo, artSocketGeometry } from 
 import { heartArt, heartStoneMaterial } from './heartArt';
 import { carrierArt, enemyArt } from './enemyArt';
 import { lanternFrameArt } from './lanternArt';
+import { crateArt, traderRaftArt, wreckDecoArt } from './eventArt';
 import { playerArt } from './playerArt';
 import { benchArt, helmArt } from './helmArt';
 import { findMossRock, findRock } from './findArt';
@@ -38,6 +39,9 @@ export function installArt() {
   artHooks.enemies = enemyArt;
   artHooks.carrier = carrierArt;
   artHooks.lanternFrame = lanternFrameArt;
+  artHooks.traderRaft = traderRaftArt;
+  artHooks.wreckDeco = wreckDecoArt;
+  artHooks.crate = crateArt;
   artHooks.player = playerArt;
   artHooks.helm = helmArt;
   artHooks.bench = benchArt;
