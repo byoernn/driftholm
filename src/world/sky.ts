@@ -57,7 +57,7 @@ export function createSky(scene: THREE.Scene, shadowMapSize = 2048) {
   // Wolken: Instanzen kleiner Puffs, zu Wolkenbänken gruppiert
   const r = rng(42);
   // M8 ?art=neu: weiche Wolken (gleiche Instanzen und Bewegung, nur Form und Material)
-  const artClouds = artHooks.clouds?.();
+  const artClouds = artHooks.clouds?.(sunDir);
   const puffGeo: THREE.BufferGeometry = artClouds?.geometry ?? new THREE.IcosahedronGeometry(1, 1);
   const puffMat: THREE.Material = artClouds?.material ?? new THREE.MeshStandardMaterial({ color: '#fff7ee', flatShading: true, roughness: 1, emissive: '#f3dcc4', emissiveIntensity: 0.35 });
   const N = 900;

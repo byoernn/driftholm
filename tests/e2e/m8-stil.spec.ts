@@ -1,14 +1,15 @@
 /**
  * M8 Runde 10 – Einstellung „Grafikstil“ (Neu/Einfach): Standard „Einfach“ (TUNING.art.defaultStyle), Wechsel mit Tastatur,
  * Hinweis + „Jetzt neu laden“, Neuladen startet im gewählten Stil; ?art=… hat Vorrang; Testmodus ohne Parameter = alter Stil.
- * Touch (Pixel 7 quer): Zeile und Knopf im Bild, Tippen schaltet. Screenshots `docs/qa/grafik-shots/r10-stil-*.jpg`.
+ * Touch (Pixel 7 quer): Zeile und Knopf im Bild, Tippen schaltet. Screenshots nach `docs/qa/grafik-shots/r10-stil-*.jpg` nur mit SHOTS=1, sonst nach test-results/.
  */
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { test, expect, devices, type Page } from '@playwright/test';
 import { TUNING } from '../../src/config/tuning';
 import { boot, st, adv, call, press, release, log } from './m3-qa-helpers';
 
-const DIR = 'docs/qa/grafik-shots';
+// Aufnahmen nach docs/ nur auf Wunsch (SHOTS=1); ein normaler Lauf darf eingecheckte Bilder nicht überschreiben
+const DIR = process.env.SHOTS && !process.env.CI ? 'docs/qa/grafik-shots' : 'test-results/m8-stil';
 const strip = <T extends object>(d: T) => { const { defaultBrowserType: _d, ...rest } = d as T & { defaultBrowserType?: string }; void _d; return rest; };
 const tapKey = async (page: Page, code: string) => { await press(page, code); await adv(page, 1); await release(page, code); await adv(page, 1); };
 const rowSel = '#settings .st-row[data-id="graphics.style"]';

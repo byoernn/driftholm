@@ -2507,7 +2507,10 @@ async function boot() {
     if (ids.length) { hud.toast(ids.length === 1 ? 'Treibgut abgeliefert' : `${ids.length} Treibgut abgeliefert`); doSave(); }
   };
   /** Fester Schritt: Besucher-Lage, Wrack-Teile, Deck-Kisten, Fanghaken (nach stepAnchors) */
+  /** Debug/Aufnahmen (eventShow): Besucher fest zeigen, Ereignis-Schritt ruht */
+  let eventDebug = '';
   const stepEvents = (h: number) => {
+    if (eventDebug) return;
     computeVisitor();
     const ev = tripEvent();
     const wreckOn = !!ev && ev.kind === 'wreck' && visitor.off >= 0;
@@ -4895,6 +4898,14 @@ async function boot() {
     dropBomb: (o: { x: number; z: number; y?: number; vx?: number; vz?: number }) => combat.dropBombAt(o.x, o.y ?? combat.heartTop + TUNING.enemies.bomber.altitude, o.z, o.vx ?? 0, o.vz ?? 0, sim.mission.phase === 'attack' ? mission.wave : 0),
     /** M8 Runde 11 (Aufnahmen): Fracht-Schirme an (x, y, z) abwerfen */
     chuteTest: (x: number, y: number, z: number) => { carrierView.dropChutes(x, y, z, () => 0.5); return true; },
+    /** M8 Runde 12 (Aufnahmen): Wrack ('wreck') bzw. Krämerfloß ('trader') am Ankerplatz fest zeigen, '' = zurück; Rückgabe Lage */
+    eventShow: (kind: '' | 'wreck' | 'trader', seed = 4242) => {
+      eventDebug = kind;
+      eventView.hideWreck(); eventView.showRaft(false);
+      if (kind === 'wreck') { eventView.showWreck(seed); eventView.placeWreck(0, 0); const p = eventView.wreckPos; return [p.x, p.y, p.z]; }
+      if (kind === 'trader') { eventView.showRaft(true); eventView.placeRaft(0, 0, 0); const p = eventView.raftPos; return [p.x, p.y, p.z]; }
+      return null;
+    },
     hailShells: () => combat.hailShells.filter((q) => q.alive).map((q) => ({ x: q.x, y: q.y, z: q.z, fuse: q.fuse, socket: q.socket })),
     tuning: TUNING,
   };

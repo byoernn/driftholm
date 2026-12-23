@@ -4,7 +4,7 @@ import { atlasMaterial, toAtlas } from './atlas';
 import { band, fieldstone } from './buildingArt';
 import { ART_STATS, tris } from './config';
 import { TUNING } from '../config/tuning';
-import { attribute, cameraPosition, float, floor, fract, materialEmissive, mix, modelWorldMatrixInverse, normalize, normalLocal, positionLocal, pow, reflect, refract, sin, smoothstep, time, vec3, vec4 } from 'three/tsl';
+import { attribute, cameraPosition, float, floor, fract, fwidth, materialEmissive, mix, mx_noise_float, modelWorldMatrixInverse, normalize, normalLocal, positionLocal, pow, reflect, refract, sin, smoothstep, time, vec3, vec4 } from 'three/tsl';
 
 /**
  * M8 Runde 4 – Herzstein „Krone im Steinring“ (eigener Entwurf). Eigene Form, weil ein gestufter Feldstein-Sockel, aus dem vier
@@ -142,13 +142,16 @@ function crystalEdges(g: THREE.BufferGeometry) {
  * (materialEmissive) und färbt Kern, Kanten und Körper – sie bleibt das Signal.
  */
 export function heartStoneMaterial() {
-  // Runde 11: geschliffener Edelstein (Citrin/Topas) statt Facetten-Farbspiel. Licht entsteht im Shader:
-  //  1. Körper: Lebensfarbe, gedämpft, mit sanftem Verlauf innerhalb jeder Facette (Höhe und Abstand zur Achse) und leichter
-  //     Helligkeitsstreuung je Facette – keine Zweiteilung;
-  //  2. Glutkern mit Parallaxe: der an der Facette gebrochene Blickstrahl wird analytisch mit einem inneren Ellipsoid geschnitten
-  //     (nächster Abstand) – der Kern liegt sichtbar „im“ Stein und verschiebt sich beim Umschauen;
-  //  3. Fresnel-Rand und Umgebungsglanz (Himmel oben kühl, Horizont warm) an schrägen Flächen; Sonnenglanz kommt vom Licht (roughness).
-  // Kosten: wenige Rechenschritte je Pixel, kein Zusatz-Durchgang (Touch-tauglich). Lebensfarbe = materialEmissive (HeartView).
+  // Runde 11: geschliffener Edelstein (Citrin/Topas) statt Facetten-Farbspiel. Runde 12: Kern kleiner und gedämpft, an den
+  // Facetten gebrochen (springt an den Kanten), mit Rissflächen und Einschlüssen; Facettenkanten als feine Glanzlinien nur dort,
+  // wo die Sonne spiegelt. Licht entsteht im Shader:
+  //  1. Körper: Lebensfarbe, gedämpft, sanfter Verlauf innerhalb jeder Facette (Höhe, Achsabstand) und Helligkeit je Facette;
+  //  2. Glutkern mit Parallaxe: der an der Facette gebrochene Blickstrahl wird mit einem inneren Ellipsoid geschnitten (nächster
+  //     Abstand), dazu ein kleiner Versatz je Facette – der Kern zerfällt an den Kanten in versetzte Stücke wie in echtem Schliff;
+  //  3. Risse und Einschlüsse: Nullflächen eines 3D-Rauschens entlang des gebrochenen Strahls (hell, wo sie den Kern schneiden),
+  //     dunkle Punkte als Einschlüsse;
+  //  4. Fresnel-Rand, Umgebungsglanz je Facette, Kanten-Glanzlinien (Baryzentrik + Kantenmaske aus crystalEdges, Breite in Pixeln).
+  // Kosten: vier Rauschabfragen je Pixel auf einer kleinen Fläche, kein Zusatz-Durchgang (Touch-tauglich).
   const m = new THREE.MeshStandardNodeMaterial({ color: '#1a0802', roughness: 0.12, metalness: 0, flatShading: true });
   // Himmels-Spiegelung des Standardlichts gedämpft: sonst wirken schräge Facetten pastellig statt farbig
   m.envMapIntensity = 0.25;
@@ -156,6 +159,7 @@ export function heartStoneMaterial() {
   const nL = normalize(normalLocal);
   const q = floor(nL.mul(5.0).add(0.5));
   const seed = fract(sin(q.dot(vec3(12.9898, 78.233, 37.719))).mul(437.5453));
+  const seed2 = fract(seed.mul(17.31));
   const camL = modelWorldMatrixInverse.mul(vec4(cameraPosition, 1)).xyz;
   const dir = normalize(positionLocal.sub(camL));
   const ndv = nL.dot(dir.negate()).max(0);
@@ -163,25 +167,45 @@ export function heartStoneMaterial() {
   const y01 = smoothstep(float(-1.0), float(1.3), positionLocal.y);
   const rad = positionLocal.x.mul(positionLocal.x).add(positionLocal.z.mul(positionLocal.z)).sqrt();
   const grad = y01.mul(0.5).add(rad.mul(0.45)).add(seed.mul(0.35)).sub(ndv.mul(0.3));
-  const body = mix(life.mul(vec3(0.3, 0.08, 0.012)), life.mul(vec3(1.0, 0.62, 0.22)), grad.clamp(0, 1)).mul(0.5);
-  // 2. Glutkern (Parallaxe): Ellipsoid a = 0,26 (quer), b = 0,7 (hoch) um y = 0,15
-  const dirR = refract(dir, nL, float(0.64));
-  const P = vec3(positionLocal.x.div(0.26), positionLocal.y.sub(0.15).div(0.7), positionLocal.z.div(0.26));
-  const D = vec3(dirR.x.div(0.26), dirR.y.div(0.7), dirR.z.div(0.26));
+  const body0 = mix(life.mul(vec3(0.3, 0.08, 0.012)), life.mul(vec3(1.0, 0.62, 0.22)), grad.clamp(0, 1)).mul(0.5);
+  // 2. Glutkern (Parallaxe): Ellipsoid a = 0,17 (quer), b = 0,48 (hoch) um y = 0,12, je Facette versetzt
+  const dirR = refract(dir, nL, float(0.6));
+  const off = vec3(seed.sub(0.5).mul(0.5), seed2.sub(0.5).mul(0.35), seed2.sub(seed).mul(0.4));
+  const P = vec3(positionLocal.x.div(0.17), positionLocal.y.sub(0.12).div(0.48), positionLocal.z.div(0.17)).add(off);
+  const D = vec3(dirR.x.div(0.17), dirR.y.div(0.48), dirR.z.div(0.17));
   const tc = P.dot(D).negate().div(D.dot(D)).max(0);
   const c = P.add(D.mul(tc));
   const m2 = c.dot(c);
-  const core = float(1).sub(smoothstep(float(0.04), float(0.8), m2));
-  const coreCol = mix(life.mul(vec3(1.0, 0.48, 0.08)), vec3(1.0, 0.72, 0.3).mul(life.x), core.mul(core)).mul(core).mul(0.8);
-  // 3. Fresnel-Rand und Umgebungsglanz
+  // Rauschen entlang des gebrochenen Strahls: formt den Kern unregelmäßig (Glutsplitter statt Lichtfleck) und liefert die Risse
+  const Q = positionLocal.add(dirR.mul(0.3));
+  const nz = mx_noise_float(Q.mul(2.6));
+  const nz2 = mx_noise_float(Q.mul(4.3).add(1.3));
+  const mm = m2.add(nz2.mul(0.35));
+  const core = float(1).sub(smoothstep(float(-0.1), float(0.9), mm));
+  const halo = float(1).sub(smoothstep(float(0.0), float(3.0), m2)).mul(0.12);
+  const coreCol = mix(life.mul(vec3(1.0, 0.4, 0.05)), life.mul(vec3(1.0, 0.66, 0.25)), core.mul(core)).mul(core.mul(core).mul(0.42).add(halo));
+  // 3. Risse: Nullflächen des Rauschens, nur in Bruchstücken (drittes Rauschen blendet Teile aus) – einzelne Risse statt Marmor;
+  //    Einschlüsse als dunkle Punkte
+  const speck = smoothstep(float(0.5), float(0.62), mx_noise_float(Q.mul(8.5).add(3.7)));
+  const crack = float(1).sub(smoothstep(float(0.0), float(0.035), nz.abs())).mul(smoothstep(float(0.1), float(0.4), mx_noise_float(Q.mul(2.3).add(9.1))));
+  const crackCol = life.mul(vec3(1.0, 0.72, 0.38)).mul(crack).mul(core.mul(0.8).add(halo.mul(4)).add(0.12));
+  const body = body0.mul(float(1).sub(speck.mul(0.4)));
+  // 4. Fresnel-Rand, Umgebungsglanz, Kanten-Glanzlinien
   const fres = pow(float(1).sub(ndv), float(3.0));
   const refl = reflect(dir, nL);
   const env = mix(vec3(1.0, 0.82, 0.58), vec3(0.8, 0.86, 1.0), smoothstep(float(-0.1), float(0.8), refl.y));
-  // Schliff: jede Facette spiegelt einen anderen Himmelsteil – hellt den Körper je Facette auf oder ab (farbig, nicht pastell);
-  // nur am Rand mischt sich die Himmelsfarbe selbst dazu
   const sky = smoothstep(float(-0.3), float(0.9), refl.y);
-  const rim = life.mul(vec3(1.0, 0.75, 0.4)).mul(fres).mul(0.32).add(env.mul(fres).mul(0.12));
-  m.emissiveNode = body.mul(sky.mul(0.8).add(0.55)).add(coreCol).add(rim);
+  const rim = life.mul(vec3(1.0, 0.75, 0.4)).mul(fres).mul(0.3).add(env.mul(fres).mul(0.1));
+  const be = attribute('bary', 'vec3').add(float(1).sub(attribute('emask', 'vec3')));
+  const ed = be.x.min(be.y).min(be.z);
+  const line = float(1).sub(smoothstep(float(0.0), fwidth(ed).mul(0.9), ed));
+  const sunL = normalize(modelWorldMatrixInverse.mul(vec4(-0.55, 0.42, -0.72, 0)).xyz);
+  const hv = normalize(sunL.sub(dir));
+  // Kante fängt das Licht nur stückweise: Glanz wandert langsam an der Kante entlang (Funkeln statt Umriss)
+  const travel = smoothstep(float(0.55), float(0.95), sin(positionLocal.dot(vec3(6.1, 9.3, 4.7)).add(time.mul(0.7))));
+  const glint = pow(nL.dot(hv).max(0), float(48)).mul(travel);
+  const edgeCol = vec3(1.0, 0.94, 0.82).mul(line.mul(glint).mul(1.4));
+  m.emissiveNode = body.mul(sky.mul(0.8).add(0.55)).add(coreCol).add(crackCol).add(rim).add(edgeCol);
   m.name = 'art:herzkristall';
   return m;
 }
