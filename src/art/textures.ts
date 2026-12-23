@@ -84,10 +84,14 @@ const pending = new Set<TexKey>();
 function fill(set: TexSet, r: RawTex) {
   for (const [t, d] of [[set.map, r.alb], [set.normal, r.nrm], [set.orm, r.orm]] as const) { t.image.data = d; t.needsUpdate = true; }
 }
+/** Runde 15: Abnehmer, die Texturdaten kopieren (Atlas), erfahren vom Eintreffen (Vorschau und volle Auflösung) */
+const landListeners: ((key: TexKey) => void)[] = [];
+export const onTexLand = (f: (key: TexKey) => void) => { landListeners.push(f); };
 function land(r: RawTex) {
   pending.delete(r.key);
   const have = cache[r.key];
   if (have) fill(have, r); else cache[r.key] = wrap(r);
+  for (const f of landListeners) f(r.key);
 }
 
 /** Textur holen (fehlt sie, wird sie jetzt im Hauptthread gebacken; backt sie noch im Worker: Platzhalter, später gefüllt). */

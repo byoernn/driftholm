@@ -4982,6 +4982,8 @@ async function boot() {
     setCameraPitch: (pitch: number) => { rig.pitch = pitch; },
     /** M8: feste Fotokamera (Position, Ziel); ohne Werte wieder Spielkamera */
     photoCam: (...v: number[]) => { photoCam = v.length >= 6 ? v.slice(0, 6) : null; },
+    /** M8 Runde 15: Weltlagen der Szenenobjekte, deren Name mit `prefix` beginnt (Aufnahmen) */
+    objPos: (prefix: string) => { const out: { name: string; x: number; y: number; z: number }[] = []; const v = new THREE.Vector3(); scene.traverse((o) => { if (o.name.startsWith(prefix)) { o.getWorldPosition(v); out.push({ name: o.name, x: v.x, y: v.y, z: v.z }); } }); return out; },
     /** M8: Zeichenaufrufe und Dreiecke des letzten Bilds */
     /** M8: Stil-Info (art = neu|alt, Backzeit der Texturen, Zeit für Stil + Welt bis zur Debug-API in ms) */
     artInfo: () => ({ art: art ? 'neu' : 'alt', boot: { ...bootMarks }, styleSource: artPick.source, styleFallback: settings.s.graphics.styleFallback, ...(art ? art.artInfo() : {}), worldMs: Math.round(worldMs) }),

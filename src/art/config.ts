@@ -39,7 +39,7 @@ export const tris = (g: { index: { count: number } | null; getAttribute(n: 'posi
 
 /** M8 Runde 12: Impostor-Wolken (src/art/cloudArt.ts) – Breite/Höhe je Instanzmaßstab, Licht, Silberrand, Atmen */
 /** M8 Runde 14 (Startzeit): Einblenden nach dem ersten Bild – Gras wächst je Büschel (s, gestaffelt über s), Trümmer steigen auf (m, s) */
-export const REVEAL_ART = { grassGrow: 0.35, grassStagger: 0.35, debrisDrop: 6, debrisRise: 0.9 };
+export const REVEAL_ART = { grassGrow: 0.35, grassStagger: 0.35, debrisDrop: 6, debrisRise: 0.9, treeGrow: 0.7, treeStagger: 0.5 };
 
 export const CLOUD_ART = {
   width: 2.7,

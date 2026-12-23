@@ -245,7 +245,8 @@ function bomberGlow() {
 // gebogenen Schieferspanten, kurzer Kielrumpf mit Pfeilspitze, Fächerschwanz. Unter dem Kiel der Glutpfeil-Köcher (warm).
 // Im Sturz legt er die Schwinge an (Instanz-Skala quer, combatView) – Silhouette Pfeil statt Fächer.
 // ---------------------------------------------------------------------------------------------------------------
-const SOA = { skin: '#3f8f92', skinDark: '#2b5f68', spar: '#4a5468' };
+// Runde 15: Segelhaut aschegrau mit kaltem Schimmer (vorher hell-türkis); Leuchtnähte bleiben Feindfarbe
+const SOA = { skin: '#5d6366', skinDark: '#3a3d42', spar: '#2f3138' };
 function soarerBody() {
   const k = new Kit(77);
   // Q7 Lesbarkeit: dickerer Kielrumpf (von der Seite kein Strich) und Rückenfinne aus dunkler Segelhaut als Seitenprofil
@@ -305,7 +306,8 @@ export function enemyArt() {
     swarmer: { body: swarmerBody(), glow: swarmerGlow() } as FoeSet,
     bomber: { body: bomberBody(), glow: bomberGlow() } as FoeSet,
     /** M9 Stufe 3: Aschesegler */
-    soarer: { body: soarerBody(), glow: soarerGlow() } as FoeSet,
+    // Runde 15: eigener Atlas-Parametersatz (gleicher Shader): warmer, schwacher Randglanz statt türkisem Leuchten der dünnen Segelhaut
+    soarer: { body: soarerBody(), glow: soarerGlow(), material: atlasMaterial({ rim: '#e0a080', rimPow: 3, rimK: 0.2, lift: 0.35, metal: 0.2, own: 'segler' }) } as FoeSet & { material: THREE.Material },
     /** Runde 11: Bombe aus dem Bausatz (beleuchtet statt einfarbig flach) */
     bomb: bombArt(),
     /** Bombe: Grund-Material ohne Sturm-Glanz (der Glanz färbt nur die Rümpfe, Review 2 M7) */

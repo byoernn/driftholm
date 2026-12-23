@@ -242,7 +242,54 @@ const leaves: Gen = (u, v, p) => {
   p.rough = 0.7;
 };
 
-export type TexKey = 'grass' | 'rock' | 'soil' | 'wood' | 'stone' | 'brass' | 'iron' | 'canvas' | 'rope' | 'bark' | 'leaves';
+/**
+ * Runde 15 – Basalt (Glutriff): feinkörnig dunkel, Blasenporen, ein Netz feiner Abkühlungsrisse (Zellkanten), schwache plattige
+ * Lagen; in den Rissen dunkel (dort glimmt im Shader die Glut). Neutral grau – der Ton kommt aus den Vertex-Farben.
+ */
+const basalt: Gen = (u, v, p) => {
+  const m = fbm(u, v, 5, 4, 91);
+  const g = 0.5 + (m - 0.5) * 0.35;
+  p.r = g; p.g = g; p.b = g * 1.03;
+  const grain = vnoise(u * 180, v * 180, 180, 7, 180);
+  mul(p, 0.9 + grain * 0.2);
+  // plattige Absonderung: flache, unregelmäßige Lagen (v = senkrecht)
+  const plate = vnoise(u * 3, v * 9 + fbm(u, v, 3, 2, 92) * 1.5, 3, 93, 9);
+  mul(p, 0.94 + smooth(0.45, 0.7, plate) * 0.1);
+  // Abkühlungsrisse: Kanten eines verzerrten Zellmusters, dazu feine Haarrisse
+  const wu = u + (fbm(u, v, 4, 2, 94) - 0.5) * 0.08, wv = v + (fbm(u, v, 4, 2, 95) - 0.5) * 0.08;
+  const c = worley(wu, wv, 9, 9, 96);
+  const edge = smooth(0.05, 0.0, c.f2 - c.f1) * (0.55 + 0.45 * vnoise(u * 6, v * 6, 6, 100));
+  const hair = smooth(0.02, 0.0, Math.abs(vnoise(u * 14, v * 14, 14, 97, 14) - 0.5)) * 0.6;
+  const crack = Math.max(edge, hair * smooth(0.5, 0.7, vnoise(u * 4, v * 4, 4, 98)));
+  mixTo(p, [0.1, 0.095, 0.1], crack * 0.5);
+  // Blasenporen
+  const ves = worley(u, v, 40, 40, 99);
+  const pore = ves.id < 0.25 ? smooth(0.2, 0.06, ves.f1) * smooth(0.4, 0.65, fbm(u, v, 3, 2, 104)) : 0;
+  mixTo(p, [0.2, 0.19, 0.19], pore * 0.6);
+  p.h = 0.5 + (m - 0.5) * 0.3 + grain * 0.08 - crack * 0.45 - pore * 0.3 + (c.id - 0.5) * 0.12;
+  p.ao = 0.55 + 0.45 * sat(1 - crack * 0.8 - pore * 0.6);
+  p.rough = 0.82 + grain * 0.1;
+};
+
+/** Runde 15 – Asche (Glutfels-Oberseite): feines graues Korn, Windrippeln, verstreute dunkle Schlackebrocken, kaum Kontrast. */
+const ash: Gen = (u, v, p) => {
+  const m = fbm(u, v, 4, 3, 101);
+  const g = 0.55 + (m - 0.5) * 0.18;
+  p.r = g * 1.02; p.g = g; p.b = g * 0.95;
+  const grain = vnoise(u * 200, v * 200, 200, 8, 200);
+  mul(p, 0.93 + grain * 0.14);
+  const rip = Math.sin((u * 2 + v * 11 + fbm(u, v, 3, 2, 102) * 1.4) * Math.PI * 2) * 0.5 + 0.5;
+  mul(p, 0.97 + rip * 0.06);
+  // Schlacke: unregelmäßige dunkle Flecken (kein Punktraster), dazu feiner dunkler Grus
+  const lump = smooth(0.6, 0.78, fbm(u + fbm(u, v, 4, 2, 105) * 0.15, v, 9, 3, 103)) * 0.6;
+  const grit = smooth(0.78, 0.9, vnoise(u * 90, v * 90, 90, 106, 90)) * 0.35;
+  mixTo(p, [0.26, 0.22, 0.21], Math.max(lump, grit));
+  p.h = 0.45 + rip * 0.12 + grain * 0.1 + lump * 0.4;
+  p.ao = 0.7 + 0.3 * sat(p.h);
+  p.rough = 0.97;
+};
+
+export type TexKey = 'grass' | 'rock' | 'soil' | 'wood' | 'stone' | 'brass' | 'iron' | 'canvas' | 'rope' | 'bark' | 'leaves' | 'basalt' | 'ash';
 
 const GENS: Record<TexKey, { gen: Gen; bump: number; big: boolean }> = {
   grass: { gen: grass, bump: 1.6, big: true },
@@ -256,6 +303,8 @@ const GENS: Record<TexKey, { gen: Gen; bump: number; big: boolean }> = {
   rope: { gen: rope, bump: 4, big: false },
   bark: { gen: bark, bump: 6, big: false },
   leaves: { gen: leaves, bump: 4, big: false },
+  basalt: { gen: basalt, bump: 4, big: false },
+  ash: { gen: ash, bump: 3, big: false },
 };
 
 /** Rohdaten einer gebackenen Textur (RGBA8): Albedo (sRGB), Normalen, ORM */

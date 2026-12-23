@@ -131,27 +131,26 @@ const emberCache = new Map<string, THREE.Material>();
 /** Glut-Leuchten der Adern (0..1, vom Spiel je Bild aus der Glutstufe gesetzt; Stufe 3 pulsiert) */
 export const emberGlow = uniform(0.6);
 
-/** Aderung im Fels: schmale, unregelmäßige Fugen (aus der Weltlage), leuchten in Glutfarbe */
-function veins(scale: number) {
-  const p = positionWorld.mul(scale);
-  const w = sin(p.x.add(sin(p.z.mul(1.7)).mul(1.3))).mul(sin(p.z.mul(0.8).add(p.y.mul(1.9)))).add(sin(p.y.mul(2.3).add(p.x.mul(0.6))).mul(0.35));
-  return smoothstep(float(0.08), float(0.0), abs(w));
-}
 
 /** Oberseite der Glutfels-Inseln: Asche (grau-ocker, feine Rippen) statt Gras, an steilen Stellen Basalt */
 export function glutTerrainMaterial(): THREE.Material {
   let m = emberCache.get('terrain');
   if (m) return m;
-  const s = tex('soil'), r = tex('rock');
+  const s = tex('ash'), r = tex('basalt');
   const n = new THREE.MeshStandardNodeMaterial({ vertexColors: true, roughness: 1, metalness: 0 });
   const steep = float(1).sub(smoothstep(float(0.8), float(0.93), normalWorld.y)).max(attribute('rocky', 'float'));
   const p = positionLocal;
-  const ash = texture(s.map, uv()).rgb.dot(vec3(0.33, 0.33, 0.33)).mul(vec3(1.12, 1.04, 0.92)).add(vec3(0.08, 0.06, 0.04));
+  // Runde 15: Asche ruhiger (Kieselmuster der Erdtextur nur schwach), großflächig dunklere Schlacke-Flecken
+  const sl = texture(s.map, uv()).rgb.dot(vec3(0.33, 0.33, 0.33));
+  const patch = sin(p.x.mul(0.21).add(sin(p.z.mul(0.17)).mul(2.2))).mul(sin(p.z.mul(0.19).add(p.x.mul(0.07)))).mul(0.5).add(0.5);
+  const ash = mix(vec3(0.86, 0.82, 0.76), vec3(0.6, 0.55, 0.52), smoothstep(float(0.55), float(0.85), patch)).mul(sl);
   // feine Rippen (vom Wind gezogene Asche)
-  const rib = sin(p.x.mul(2.1).add(p.z.mul(0.7)).add(sin(p.z.mul(0.5)).mul(2))).mul(0.06).add(1);
-  const basalt = texture(r.map, vec2(p.x.add(p.z).mul(1 / ART.tile.rock), p.y.mul(1 / ART.tile.rock))).rgb.dot(vec3(0.3, 0.33, 0.37)).mul(vec3(0.62, 0.58, 0.6));
+  const rib = sin(p.x.mul(2.1).add(p.z.mul(0.7)).add(sin(p.z.mul(0.5)).mul(2))).mul(0.05).add(1);
+  const bl = texture(r.map, vec2(p.x.add(p.z).mul(1 / ART.tile.rock), p.y.mul(1 / ART.tile.rock))).rgb.dot(vec3(0.3, 0.33, 0.37));
+  const basalt = vec3(bl, bl, bl).mul(vec3(0.82, 0.8, 0.84));
   n.colorNode = mix(ash.mul(rib), basalt, steep);
-  n.emissiveNode = vec3(1.0, 0.42, 0.16).mul(veins(0.9).mul(steep).mul(emberGlow));
+  // Glut in den dunklen Rissen des Felses (aus der Textur), nur an Felsstellen
+  n.emissiveNode = vec3(1.0, 0.36, 0.1).mul(smoothstep(float(0.16), float(0.08), bl).mul(steep).mul(emberGlow).mul(0.9));
   n.normalMap = s.normal;
   n.roughnessMap = s.orm;
   n.aoMap = s.orm;
@@ -164,13 +163,16 @@ export function glutTerrainMaterial(): THREE.Material {
 export function glutRockMaterial(): THREE.Material {
   let m = emberCache.get('rock');
   if (m) return m;
-  const r = tex('rock');
+  const r = tex('basalt');
   const n = new THREE.MeshStandardNodeMaterial({ vertexColors: true, roughness: 0.95, metalness: 0 });
   const c = texture(r.map, uv()).rgb;
   const g = c.dot(vec3(0.3, 0.33, 0.37));
-  n.colorNode = vec3(g, g, g).mul(vec3(0.52, 0.5, 0.54));
+  // Runde 15: Ton aus der vulkanischen Lagenfolge (Vertex-Farben), Textur als Struktur
+  n.colorNode = vec3(g, g, g).mul(1.5);
   const under = smoothstep(float(0.1), float(-0.7), normalWorld.y);
-  n.emissiveNode = vec3(1.0, 0.42, 0.16).mul(veins(0.7).mul(emberGlow).add(under.mul(0.05)));
+  // Glut in Rissen/Lagerfugen der Geometrie (Attribut `glow`), in den dunklen Stellen der Textur stärker; dazu warmes Licht von unten
+  const crack = smoothstep(float(0.2), float(0.09), g);
+  n.emissiveNode = vec3(1.0, 0.36, 0.1).mul(attribute('glow', 'float').mul(crack.mul(1.1).add(0.12)).mul(emberGlow).add(under.mul(0.05)));
   n.normalMap = r.normal;
   n.roughnessMap = r.orm;
   n.aoMap = r.orm;
@@ -179,16 +181,24 @@ export function glutRockMaterial(): THREE.Material {
   return n;
 }
 
-/** Basaltnadeln: Glutfels mit Vertex-Farben ohne UV – Weltlage als Kachel */
+/**
+ * Basaltnadeln (Runde 15): Säulenbündel mit UV je Säulenfläche – Felstextur mit Normalen, Farbe aus den Vertex-Farben (Säulenton,
+ * Aschekopf, dunkle Fugen). Glut nur in den Fugen (Attribut `glow`), in den dunklen Rissen der Textur stärker – keine Konturlinien.
+ */
 export function glutRockNeedle(): THREE.Material {
   let m = emberCache.get('needle');
   if (m) return m;
-  const r = tex('rock');
-  const n = new THREE.MeshStandardNodeMaterial({ vertexColors: true, roughness: 0.95, metalness: 0, flatShading: true });
-  const p = positionWorld;
-  const g = texture(r.map, vec2(p.x.add(p.z).mul(0.35), p.y.mul(0.35))).rgb.dot(vec3(0.3, 0.33, 0.37));
-  n.colorNode = vec3(g, g, g).mul(vec3(0.95, 0.9, 0.95));
-  n.emissiveNode = vec3(1.0, 0.42, 0.16).mul(veins(0.8).mul(emberGlow).mul(0.8));
+  const r = tex('basalt');
+  const n = new THREE.MeshStandardNodeMaterial({ vertexColors: true, roughness: 0.92, metalness: 0 });
+  const c = texture(r.map, uv()).rgb;
+  const l = c.dot(vec3(0.3, 0.33, 0.37));
+  // Textur nur als Struktur (Helligkeit, leicht kontrastverstärkt), Ton aus den Vertex-Farben
+  n.colorNode = vec3(l, l, l).mul(1.45).mul(vec3(0.9, 0.94, 1.0));
+  const crack = smoothstep(float(0.2), float(0.09), l);
+  n.emissiveNode = vec3(1.0, 0.36, 0.1).mul(attribute('glow', 'float').mul(crack.mul(0.8).add(0.35)).mul(emberGlow).mul(1.6));
+  n.normalMap = r.normal;
+  n.roughnessMap = r.orm;
+  n.aoMap = r.orm;
   n.name = 'art:glutNeedle';
   emberCache.set('needle', n);
   return n;
