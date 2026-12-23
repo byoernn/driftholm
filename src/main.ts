@@ -119,7 +119,7 @@ async function boot() {
   const camera = new THREE.PerspectiveCamera(settings.s.camera.fovFoot, innerWidth / innerHeight, 0.1, 4000);
   const sky = createSky(scene, shadowApplied || (touchDevice ? TUNING.render.shadowMapSizeTouch : TUNING.render.shadowMapSize));
   sky.sun.castShadow = shadowApplied > 0;
-  if (art) art.tuneArtScene(scene, sky.sun);
+  if (art) { art.tuneArtScene(scene, sky.sun); sky.rebase(); }
 
   // Physik
   const world = new RAPIER.World({ x: 0, y: TUNING.physics.gravity, z: 0 });

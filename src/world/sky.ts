@@ -116,9 +116,11 @@ export function createSky(scene: THREE.Scene, shadowMapSize = 2048) {
   // M7 4.4: Sicht je Sturmstufe – Überblendung über storm.blendTime (Nebel, Farbe, Sonne, Himmelskuppel abgedunkelt)
   const skyMat = sky.material as THREE.MeshBasicMaterial;
   type Look = { near: number; far: number; r: number; g: number; b: number; sun: number; cool: number };
-  const fog0 = fog.color.clone(), sunColor0 = sun.color.clone(), sun0 = sun.intensity;
+  const fog0 = fog.color.clone(), sunColor0 = sun.color.clone();
+  let sun0 = sun.intensity;
   const coolTint = new THREE.Color('#bcd2ff'), skyStorm = new THREE.Color('#77839a');
-  const hemi0 = hemi.intensity, hemiSky0 = hemi.color.clone(), hemiGround0 = hemi.groundColor.clone(), hemiGroundStorm = new THREE.Color('#7f8a8e');
+  let hemi0 = hemi.intensity;
+  const hemiSky0 = hemi.color.clone(), hemiGround0 = hemi.groundColor.clone(), hemiGroundStorm = new THREE.Color('#7f8a8e');
   const lookOf = (lv: number, out: Look): Look => {
     if (lv <= 0) { out.near = 180; out.far = 1300; out.r = fog0.r; out.g = fog0.g; out.b = fog0.b; out.sun = 1; out.cool = 0; return out; }
     const F = TUNING.storm.fog[Math.min(3, lv) as 1 | 2 | 3];
@@ -178,6 +180,16 @@ export function createSky(scene: THREE.Scene, shadowMapSize = 2048) {
         skyMat.color.lerp(white, Math.min(1, flash * 1.6));
         fog.color.lerp(white, Math.min(1, flash * 0.8));
       }
+    },
+    /**
+     * Grundwerte (Sonne, Himmelslicht, Nebelfarbe) neu erfassen – nach tuneArtScene (?art=neu), sonst stellte der erste
+     * Sturm/Blitz die Lichtwerte des alten Stils dauerhaft wieder her. Nur in Ruhe (Stufe 0, ohne Aufhellung) aufrufen.
+     */
+    rebase() {
+      sun0 = sun.intensity; sunColor0.copy(sun.color);
+      hemi0 = hemi.intensity; hemiSky0.copy(hemi.color); hemiGround0.copy(hemi.groundColor);
+      fog0.copy(fog.color);
+      lookOf(0, from); lookOf(0, to); lookOf(0, cur);
     },
     /** M7 4.5: Aufhellung 0..1 (bereits durch „Blitze dämpfen“ und den Begrenzer gegangen) */
     setFlash(f: number) { flash = Math.max(0, f); },
