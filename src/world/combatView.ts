@@ -76,8 +76,8 @@ function soarerGlowGeo() {
   p.add(new THREE.OctahedronGeometry(0.2, 0), W, [1.58, 0.02, 0]);
   for (const s of [-1, 1]) {
     p.rod([0.35, 0.14, s * 0.3], [-0.72, 0.6, s * 3.4], 0.075, W, 3);
-    // Q7: Glutfleck an der Rumpfflanke
-    p.add(new THREE.OctahedronGeometry(0.2, 0), '#ffb35c', [0.05, 0.05, s * 0.4], [0, 0, 0], [1.6, 1, 0.6]);
+    // Q7: Leuchtnaht an der Rumpfflanke (Instanzfarbe)
+    p.rod([0.95, 0.08, s * 0.3], [-0.9, 0.1, s * 0.36], 0.06, W, 3);
   }
   p.rod([0.4, 0.45, 0], [-0.5, 1.07, 0], 0.05, W, 3);
   p.rod([-0.5, 1.07, 0], [-1.35, 0.5, 0], 0.045, W, 3);

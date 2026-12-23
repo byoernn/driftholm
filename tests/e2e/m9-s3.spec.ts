@@ -162,6 +162,7 @@ test.describe('M9 Stufe 3 – Desktop 1280×720', () => {
     ms = await call(page, 'mapState');
     expect(ms.info.canGo).toBe(false);
     expect(ms.info.blocked).toBe('Mission 8 – folgt');
+    expect(ms.info.lines).toContain('Mission 8 – folgt');
     expect((await st(page)).voyage.trip).toBeFalsy();
     expect(errors).toEqual([]);
   });

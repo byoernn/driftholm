@@ -2269,13 +2269,19 @@ async function boot() {
    * Passage noch zu (Nachlauf M5): Ein Teilstück mit Mission öffnet erst, wenn die Mission davor gewonnen ist – vorher zeigt die Karte
    * es gesperrt mit Grund (z. B. an der Sturmkante während Mission 2). '' = offen.
    */
+  /** Q2: Mission außerhalb von missions.order ⇒ „Mission N – folgt“, sonst '' */
+  const missionLater = (m: string): string => {
+    if ((TUNING.missions.order as readonly string[]).includes(m)) return '';
+    const n = /^m(\d+)$/.exec(m);
+    return n ? `Mission ${n[1]} – folgt` : '';
+  };
   const passageGate = (to: NodeId): string => {
     const l = legBetween(voyage.node, to);
     const m = l?.mission;
     if (!m || missionWon(m) || passageMission(to)) return '';
     const i = TUNING.missions.order.indexOf(m as MissionId);
     // Q2: Mission noch nicht gebaut (nicht in missions.order) ⇒ „Mission 8 – folgt“
-    if (i < 0) { const n = /^m(\d+)$/.exec(m); return n ? `Mission ${n[1]} – folgt` : 'Passage noch gesperrt'; }
+    if (i < 0) return missionLater(m) || 'Passage noch gesperrt';
     return i > 0 ? `Öffnet nach dem Sieg in Mission ${i}` : 'Passage noch gesperrt';
   };
   /** Erreichbare Nachbarn für Karte und Auswahl: offene Teilstücke ohne gesperrte Passage */
@@ -2339,7 +2345,11 @@ async function boot() {
     }
     // QA F9: nach dem Sieg ist die Passage eine gewöhnliche Fahrt („Passage: befahren · ruhige Fahrt“, ohne „Mission 3“)
     const reg = TUNING.travel.regions[l.mission && missionWon(l.mission) && TUNING.travel.regions[`${l.region}Done`] ? `${l.region}Done` : l.region];
-    if (!legOpen(l)) return { title, sub, lines: [`${reg?.label ?? ''}: ${reg?.hint ?? ''}`, 'Passage folgt'], warn: '', button: '', blocked: '', canGo: false };
+    if (!legOpen(l)) {
+      // Q2: Passage einer noch nicht gebauten Mission (z. B. L–M, Mission 8) ⇒ „Mission 8 – folgt“
+      const later = l.mission ? missionLater(l.mission) : '';
+      return { title, sub, lines: [`${reg?.label ?? ''}: ${reg?.hint ?? ''}`, later || 'Passage folgt'], warn: '', button: '', blocked: later, canGo: false };
+    }
     const gate = passageGate(sel);
     if (gate) return { title, sub, lines: [`${l.length} m`, `${reg?.label ?? ''}: ${reg?.hint ?? ''}`], warn: '', button: 'Ablegen', blocked: gate.endsWith('folgt') ? gate : `Gesperrt – ${gate}`, canGo: false };
     const pm = passageMission(sel);

@@ -276,8 +276,8 @@ function soarerGlow() {
     g.seam([0.4, 0.1, s * 0.3], [0.25, 0.3, s * 1.4], 0.08);
     g.seam([0.25, 0.3, s * 1.4], [-0.15, 0.47, s * 2.6], 0.07);
     g.seam([-0.15, 0.47, s * 2.6], [-0.75, 0.6, s * 3.45], 0.055);
-    // Q7: Glutfleck an der Rumpfflanke (warm, feste Farbe) – von der Seite lesbar
-    g.eye([0.05, 0.05, s * 0.4], 0.2, '#ffb35c', [1.6, 1, 0.6]);
+    // Q7: Leuchtnaht an der Rumpfflanke – von der Seite lesbar (Instanzfarbe wie die Kanten)
+    g.seam([0.95, 0.08, s * 0.3], [-0.9, 0.1, s * 0.36], 0.06);
   }
   // Q7: helle Kante der Rückenfinne
   g.seam([0.3, 0.32, 0], [-0.3, 1.08, 0], 0.06);
