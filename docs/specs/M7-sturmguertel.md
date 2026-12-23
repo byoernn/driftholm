@@ -1041,3 +1041,101 @@ Volllauf `npm run test:e2e`: **330 bestanden, 5 übersprungen** (CI-Schalter), 0
    (Stufe 2, dunkler) wirkt sie stärker; Playtest A32/A33 (Fairness, Lichtempfindlichkeit, Pixel 7) steht aus.
 4. Leistung V18 (Sturmträger + 20 Gegner) erst mit Stufe 3 messbar.
 
+
+## 26. Umsetzungsnachweis Stufe 3 (Gewitterwacht, Funkenflug, Fang bis zur Kante, Lesbarkeit der Blitze)
+
+**Aufträge des Leads aus Stufe 2:** (1) Mission 4 „Gewitterwacht“ vollständig, (2) Balance M4 (V6–V9, V12), (3) V3 Lee/Luv ≥ 1,5,
+(4) V5 robust für sinnvolle Zwei-Mast-Aufstellungen, (5) Kettenblitz-Bonus gegen den Sturmträger vorbereiten, (6) Lesbarkeit der
+Blitze (Kontrastkante, kurz dunklerer Himmel, Leuchtring) unter V17; Blitzfänger an der Form erkennbar.
+
+**Umgesetzt**
+| Bereich | Wo | Stand |
+|---|---|---|
+| Mission 4 (7): Laterne 6 Funken; Ladung bei Vorrang Wartung ⇒ Funke (auch in der Ruhe, solange die Laterne Funken nimmt), sonst Vorrang wie bisher; Selbst-Funke am Ende jeder Welle (nicht der Schlusswelle); voll ⇒ laufende Welle zu Ende, `finalDelay` 20 s Ruhe, Schlusswelle (Stufe 3, 24 Räuber, 135° aus 160 m); voll in der Ruhe ⇒ Schlusswelle nach dieser Ruhe; W6+ = W5 mit Härte + `repeatHpStep`; Sieg „Das Licht hält“, G–H frei | `src/systems/mission.ts` (`lanternWaves`, `addSpark`, `sparkSink`), `src/systems/combat.ts` (`stepRods`), `src/systems/base.ts` (Stufe 3 in der Schlusswelle) | ✓ |
+| Speicher 13.4: `mission.lantern {sparks, auto, finalDue, final}` rund; Härtung: Funken ganzzahlig 0…6, Selbst-Funken ≤ Funken, `final` nur im Checkpoint einer Vorwarnung, `finalDue` nur bei voller Laterne; Mission 4 ohne gewonnene Mission 3 ⇒ Rückfall „Mission 3 gewonnen“; Checkpoint (Welle wiederholen) mit Funkenstand; Speichern bei jedem Funken | `src/systems/save.ts`, `src/main.ts` | ✓ |
+| HUD/Texte: Wellenzeile „Gewitterwacht · Laterne 3/6 · Welle 3 in 0:40“ (Touch „Laterne 3/6 · W3 0:40“), „Schlusswelle“ statt Wellenzahl (kein „/7“); Hinweis-Toast beim Beginn (5 s); „Das Gewitter streift die Laterne“; „Die Laterne brennt – die Räuber kommen, um sie zu löschen!“; „Schlusswelle überstanden“; Weichen-Zeile „Ladung → Laterne“; Karte G: „Gewitterwacht · Laterne braucht 6 Funken · Ankunft beginnt die Ruhe (2:30)“ | `src/main.ts` | ✓ |
+| Sturmlaterne (7.2/7.5): sechseckiger Turm aus 6 Glaskammern in Holzgerüst mit Kupferhaube, 7 m, am Rand der Ankerinsel G zur Heimatinsel (`edgeInset` 2,5 m, Bäume halten Abstand); Kammern leuchten nacheinander (kurzes Aufglühen), Hof bei voller Laterne; Lichtbogen Mast → Laterne 0,4 s; Glockenton n von 6 aus dem Heimkehr-Motiv; nach dem Sieg Lichtsäule 160 m (nebelfrei) | `src/world/lanternView.ts`, `src/world/stormView.ts` (`chain(…, time)`), `src/audio/audio.ts` (`lanternBell`) | ✓ |
+| V3 Ursache und Mechanik „Funkenflug“ (Kap. 15.2 V3): siehe Abweichungen | `src/systems/combat.ts` (`throwEmbers`, `stepEmbers`, `DamageSource`), `tests/sim/harness.ts` | ✓ |
+| V5 Fang bis zur Gebäudekante (`storm.strike.rodEdge`), Radius 18 → **19 m** | `src/systems/storm.ts` (`redirectToRod(…, reach)`), `src/systems/combat.ts`, `src/config/tuning.ts` | ✓ |
+| Kettenblitz-Bonus vorbereitet: `Enemy.carrierPart` (`podL`/`podR`/`hatch`/`core`, sonst `null`), `chainHitDamage` = Kettenblitz-Schaden × `chain.carrierMul` 2 auf Teile des Sturmträgers; Kettenblitz nutzt ihn schon (heute immer × 1) – Stufe 4 setzt nur noch `carrierPart` an den Teilen | `src/systems/enemies.ts`, `src/systems/storm.ts`, `src/systems/combat.ts` | ✓ |
+| Wellen: `WaveDef.strikeMul` – Blitzschaden der Welle getrennt von der Gegner-Härte (fehlt = `hpMul`; Missionen 1–3 unverändert) | `src/config/tuning.ts`, `src/systems/mission.ts` | ✓ |
+| Lesbarkeit der Blitze: dunkle Kontrastkante (eigenes InstancedMesh, Breite × 2,6, Deckkraft 0,55) hinter Strahl, Kettenblitz und Lichtbogen; dunkle Unterlage unter dem Blitzmal und dunkler Schaft um das Vorleuchten; Himmel dunkelt 0,6 s vor dem Einschlag um bis zu 28 % ab (keine Aufhellung ⇒ V17 unberührt; „Blitze dämpfen“ halbiert); Leuchtring am Einschlagort (4,5 m, 0,6 s; gedämpft halb so hell) | `src/world/stormView.ts`, `src/world/sky.ts` (`setGloom`), `storm.strike.read` | ✓ |
+| Blitzfänger an der Form: Zickzack-Fahne aus Kupferblech (Akzentfarbe der Variante) seitlich am oberen Mast, Mast kräftiger (r 0,1) – Umriss eindeutig, auch von fern; kein Detailmodell (M8) | `src/world/buildingModels.ts` | ✓ |
+| Funkenflug-Darstellung: Glutstücke (Pool 36) fliegen auf flachem Bogen nach Lee, Funken bei der Landung | `src/world/stormView.ts` (`ember`), `src/main.ts` | ✓ |
+| Debug: `state().mission.lantern {sparks, auto, finalDue, final, need, open}`, `state().lantern {x, y, z, visible}`, `state().storm.gloom`; `setLantern(n)` | `src/main.ts` | ✓ |
+| Harness 15.1: `Scenario.lantern` (`lanternFirst`/`defense`/`rhythm` wie 15.1; `RHYTHM_CHARGE` 50 %/60 %), Ergebnis `lantern {sparks, auto, rodSparks, wavesBeforeFinal, time, won, finalReached}`, `rod {strikes, caught, chains, chainKills, domes, energy, buildingDmg, destroyed}`; Schadensquelle je Treffer (`bomb`/`bolt`/`strike`/`ember`) – Lee/Luv zählt nur Bomben und Funkenflug | `tests/sim/harness.ts`, `tests/sim/m7scenarios.ts`, `tests/sim/m7m4.test.ts` | ✓ |
+
+**Tests:** Unit `tests/unit/lantern.test.ts` (9: Beginn/Wellenliste, Selbst-Funken bis zur Schlusswelle mit Stufe 3 und Sieg,
+Funke aus Ladung bei Wartung, volle Laterne, voll in der Ruhe, Speicher/Härtung/Checkpoint, 13.4-Rückfall, Funkenflug,
+Kettenblitz-Bonus), `tests/unit/m7balance.test.ts` (V7-Auszug, Seeds 1–3), `rod.test.ts` um die Kantenregel erweitert.
+`npm test`: **41 Dateien, 510 Tests** grün. Balance: `tests/sim/m7.test.ts` (V3 neu gemessen, V5 mit Robustheitstabelle),
+`tests/sim/m7m4.test.ts` (V6–V9, V12; `DIAG=rule[,none|two]` druckt Wellen je Seed). E2E `tests/e2e/m7-s3.spec.ts` (4 Tests: T5
+Desktop 1280 × 720; TT2 Pixel 7 quer, 640 × 360, Pixel 7 hoch – Funke aus Ladung, Wellenzeile ohne Überlappung, volle Laterne,
+Schlusswelle Stufe 3, Abdunkeln vor dem Einschlag, Niederlage ⇒ Welle wiederholen mit Funken, Sieg, Lichtsäule). Volllauf
+`npm run test:e2e`: **334 bestanden, 5 übersprungen** (CI-Schalter), 0 fehlgeschlagen (m31 E15/E17 lief im Volllauf wegen eines
+parallel gestarteten `npm test` in die Zeitgrenze und bestand einzeln wiederholt). `npm run balance`: 6 Dateien, 20 Tests grün
+(1 Diagnose übersprungen). Screenshots
+`tests/e2e/screenshots/m7-s3-{funke,ruhe,blitzmal,einschlag,niederlage,sieg,lichtsaeule}-{1280x720,pixel7-quer,640x360,pixel7-hoch}.png`.
+
+**Messwerte** (Seeds 1–10)
+| # | Ergebnis |
+|---|---|
+| V1 | m31/m4/m5-Messungen (`tests/sim/m31.test.ts`, `m4.test.ts`, `m5.test.ts`) Stand Stufe 2 (c1a4e35) gegen Stufe 3: Ausgabe zeilengleich (108 Zeilen) – **bitgleich** ✓ |
+| V3 | Knappe Insel W5: Herz-Treffer je Bombe 1,000 ohne Böe, 0,963 in Dauerböe 2 (**96,3 %** ✓); Streutreffer an Gebäuden (Bombe + Funkenflug) **Lee 35 / Luv 0** in Dauerböe 2 ✓, Böen-Zeitplan Stufe 2 Lee 3 / Luv 0 ✓, ohne Böe 0 / 0 |
+| V4 | unverändert Ø **132 HP**, 0 zerstört ✓ (Gewitterzellen nutzen `cellEvery`, nicht `strikeEvery`) |
+| V5 | Festung, 1000 Gebäude-Blitze: M4-Insel (Kristall Sockel 2) **56,5 %** ✓; Zwei Masten (2 Glut + 5 Kristall) 100 % ✓; Kristall 4 + 7 **100 %** (vorher 83,7 %) ✓; **alle 10 Paare ≥ 130°: ≥ 85 %, schwächstes 4 + 6 (135°) 91,8 %** ✓. Einzelmast je Sockel 0–7: 55,5 / 75,4 / 56,5 / 64,3 / 59,2 / 72,1 / 58,6 / 61,7 % |
+| V6 | Zwei Masten (Glut-Mast statt Kristall-Generator) gegen M4-Insel, `rhythm`: Siege 9 vs 10 (−1), Herz 12,8 % vs 75,8 % ✓ (nicht dominant – der fehlende Generator kostet mehr, als der zweite Mast bringt) |
+| V7 | `rhythm`: Sieg **10/10** ✓, Herz am Ende Ø **75,8 %** (Ziel 45–75 %, ✗ um 0,8 Pp), Wellen bis Schluss **3** ✓, Dauer Ø **10,7 min** (Ziel 7–10, ✗) |
+| V8 | `defense`: Sieg 10/10 ✓, Wellen 6 ✓, Herz 80,8 % (nicht ≤ rhythm − 10 Pp, ✗); ohne Mast: Sieg **4/10** (Ziel ≥ 6, ✗) |
+| V9 | `lanternFirst`: Sieg 10/10 (Ziel 5–8, ✗), Wellen 2, Dauer Ø 8,2 min (Ziel ≤ 6,5, ✗) |
+| V12 | `rhythm` mit Zeitlupen-Bot: Anteil je Welle Ø 11,5 %, max **14,6 %** ✓ |
+| V17 | unverändert ≤ 3 Aufhellungen je 1-s-Fenster ✓, „Blitze dämpfen“ +12 % / +5 % ✓ (das Abdunkeln ist keine Aufhellung) |
+
+**Gewählte Werte (Kap. 14, nach Messung):** `lightningRod.radius` 19 (Kante); `storm.levels[2].strikeEvery` 12–18 s (Stellschraube
+14.1 ± 2 s); M4 W1–W5 `hpMul` 1,43 / 1,43 / 1,49 / 1,54 / 1,6 (Spec × 1,1), `strikeMul` = Spec-Härte 1,3 … 1,45; W6+ 1,65 /
+Blitz 1,5; Schlusswelle `hpMul` **3,2**, `strikeMul` **0,6**; `storm.gust.embers` { count 3, spreadDeg 30, dist 6–13 m, flight
+0,9 s, radius 2 m, damage 14, minEnv 0,3 }.
+
+**Abweichungen und Gegenvorschläge (Lead entscheidet)**
+1. **V3 – Ursache:** Die Stufe-2-Messung „× 0,31“ zählte Blitzeinschläge (60 × Härte > Bolzen-Schwelle) als Bombentreffer. Echte
+   Bomben trafen nie ein Gebäude: Sockel liegen 14 m vom Herz, Bomber zielen im `dropWindow` 3 m aufs Herz, Böen-Drift ≤ 4 m,
+   Splitter ≤ 4 m. Nach der Korrektur stand 0 / 0 – keine Parameter-Schraube (Drift, Splitter) erreicht die Sockel, ohne V3-Herz
+   (≥ 60 %) zu brechen. **Neue Mechanik „Funkenflug“:** Platzt eine Bombe am Boden, während eine Böe weht (Hüllkurve ≥ 0,3), trägt
+   der Sturm 3 Glutstücke fächerförmig (± 30°) 6–13 m × Hüllkurve nach Lee; jedes trifft Gebäude im Umkreis von 2 m um die
+   Collider-Kante mit 14 × Gegner-Schaden (Kuppeln dämpfen). Deterministisch aus der Bomben-Nummer (kein Zufallszug ⇒ V1
+   bitgleich). Lehre: Lee-Seite schützen bzw. Lee-Gebäude in Böen reparieren.
+2. **V5:** Mittelpunkt-Regel mit 18 m: Paare 1 + 2 und 2 + 5 fielen auf 75–83 %. Kantenregel + 19 m macht alle Paare ≥ 130°
+   robust (≥ 91,8 %). Folge: Einzelmast auf Sockel 1 (75 %) und 5 (72 %) liegt über 65 % – der Spec-Fall (Sockel 2) bleibt 56,5 %.
+   Vorschlag: Ziel „1 Mast 45–65 %“ auf „45–75 % je Sockel“ anpassen oder den Radius je Sockel nicht weiter stellen.
+3. **M4-Insel (15.1):** „Sockel 2 statt Kristall-Windrad“ ist in der M3-Insel (STANDARD) widersprüchlich – dort steht das
+   Kristall-Windrad auf Sockel 6, Sockel 2 trägt den Turm. Umgesetzt: Kristall-Mast **auf Sockel 6** (statt Windrad); Zwei Masten:
+   zusätzlich Glut-Mast **auf Sockel 4** (statt Kristall-Generator). V5 misst weiter auf der Festung mit Sockel 2 (wie Stufe 2).
+4. **V7–V9 – strukturelle Grenze der M4-Insel:** Die M3-Insel mit allen M3-Kniffen und vollem Speicher verliert in W1–W5 ≤ 10 %
+   Herz je Welle und repariert in der Ruhe vollständig; damit entscheidet **nur die Schlusswelle** über „Herz am Ende“, und die
+   Ladungs-Regeln unterscheiden sich kaum (die Laterne ist in 2–3 Wellen voll, `rhythm` lädt fast so oft wie `lanternFirst`, weil
+   die Bedingungen „Speicher > 50 %, Herz > 60 %, keine Bombe“ in W1–W3 fast immer gelten). Ein Ladungs-Verzicht im Kampf kostet nur
+   die Kettenblitze/Funkenkuppel weniger Sekunden (Vorrang wechselt nach 0,5 s zurück). Gemessen (Auszug aus 60 Läufen je Regel):
+   Gegner-Härte × 1,0 … 1,5 und Schlusswelle 1,4 … 3,4 bewegen alle Regeln gemeinsam; „ohne Mast“ verliert vor allem an Blitzen der
+   Schlusswelle (daher `strikeMul`) und an 6 Wellen Blitzschaden ohne Fänger (Ø 1230 HP, 9 zerstört). **Dauer:** Ruhe 150 s +
+   75 s je Welle + 20 s vor dem Schluss = 5,3 min Ruhe bei 3 Wellen – „≤ 6,5 min“ (V9) und „7–10 min“ (V7) sind mit den
+   Ruhezeiten aus 7.3 nicht erreichbar (Spec-Rechnung 7.4 ließ die Ruhe weg).
+   **Gegenvorschläge:** (a) Funke kostet Abwehr spürbar: Wartung im Kampf hält den Vorrang `funkenHold` s (z. B. 6 s) fest, bevor
+   er zurückgestellt werden kann – dann wird `lanternFirst` ein Wagnis; (b) die Schlusswelle wächst mit der Zahl der überstandenen
+   Wellen (wer lange wartet, trifft auf mehr Bomber) – dann zahlt `defense` mit Herz; (c) Ruhe in M4 `calmBetween` 45 s und
+   `calmFirst` 90 s, oder V7/V9-Dauer auf 9–12 bzw. ≤ 8,5 min; (d) „ohne Mast“ zählt als Sackgassen-Schutz schon mit 4/10, oder
+   der Blitzschaden in M4 ohne Mast sinkt (`cellDamageMul`-ähnlich für Missionen). Stand jetzt: (V7) Sieg 10/10, 3 Wellen, Herz
+   75,8 %; Regression `m7balance` sichert Sieg, 3–5 Wellen und Herz 60–90 %.
+5. **Wellen-Feld `strikeMul`** neu (14): Blitze nicht mit der Gegner-Härte der Schlusswelle (3,2) skalieren, sonst zerstören sie
+   eine Insel ohne Mast in Sekunden.
+
+**Abgleich mit dem Original (Ergänzung zu 17)**
+| Mechanik (allgemein) | Vorbild / Genre | Driftholm übernimmt | Driftholm ändert – warum |
+|---|---|---|---|
+| Glut/Brand breitet sich mit dem Wind aus | Genre-üblich (Brand mit Windrichtung in Aufbau-/Strategiespielen); beim Vorbild **unbekannt** | Wind trägt Schaden auf die windabgewandte Seite | eigene Form: nur in Böen, kurzer Flug weniger Glutstücke, kein dauerhafter Brand – lesbar, kein Flächenschaden; Lehre „Lee schützen“ passt zu den Böen aus Stufe 1 |
+| Fangbereich eines Blitzableiters | Genre-üblich (Schutzradius); Vorbild **unbekannt** | Radius um den Mast | gemessen bis zur Gebäudekante statt zur Mitte – große Gebäude knapp außerhalb gelten als geschützt, wie Spieler es erwarten |
+| Leuchtfeuer/Signal füllen und verteidigen | allgemeines Muster (Ziel aufladen, Schlusswelle); Vorbild **unbekannt** | Fortschritt durch Füllen, dann letzte Welle | Füllen über dieselbe Ressource wie Schutz (Ladung ↔ Vorrang), siehe 7.1 |
+| Blitz-Ankündigung | Genre-üblich (Bodenmarker vor dem Einschlag) | Marker am Ziel vor dem Einschlag | eigene Lesbarkeit: dunkle Kontrastkanten, kurzes Abdunkeln statt zusätzlicher Aufhellung (Lichtsicherheit V17) |
+
+**Offene Punkte:** V7 (Herz +0,8 Pp, Dauer), V8 (Herzabstand defense, ohne Mast 4/10), V9 – Entscheidung zu Gegenvorschlag 4;
+V5-Einzelmast-Grenze (Abweichung 2); Lantern-Modell und Lichtsäule sind Blockformen (Detailmodelle M8); Playtest Pixel 7 für die
+Lesbarkeit (Abdunkeln 28 % – ggf. stärker/schwächer).
