@@ -90,7 +90,7 @@ export const TEXT = {
     savedApart: 'Einstellungen sind getrennt vom Spielstand gespeichert – „Spiel neu“ ändert sie nicht.',
     version: 'Version',
   },
-  /** Diagnosemodus (docs/specs/diagnose.md, TrueGames-Standard docs/diagnose.md Kap. 5.2, 10 – ohne Versand) */
+  /** Diagnosemodus (docs/specs/diagnose.md, TrueGames-Standard docs/diagnose.md Kap. 5.2, 10) */
   diag: {
     row: 'Diagnose',
     sub: 'technische Einträge für die Fehlersuche',
@@ -101,13 +101,17 @@ export const TEXT = {
     bandStop: 'Beenden',
     saved: { download: 'Datei gespeichert', saved: 'Datei gespeichert', app: 'An die App übergeben', sent: 'An die App übergeben',
       cancelled: 'Abgebrochen', too_large: 'Zu groß für die App', busy: 'App beschäftigt', error: 'Speichern fehlgeschlagen' } as Record<string, string>,
-    /** Datenschutztext nach Kap. 10, angepasst: Driftholm sendet nichts an einen Server (Entscheidung des Product Owners) */
+    /**
+     * Datenschutztext nach Kap. 10 (Versand an den Diagnosedienst bei Cloudflare, höchstens 7 Tage). Angepasst nur: „keine
+     * Spielstände“ statt „keine Partie-Codes“ (Driftholm hat keine), dazu Datei/App und Auto-Aus nach 24 h.
+     */
     privacy: 'Diagnose (freiwillig, standardmäßig aus): Wenn du sie einschaltest, speichert das Spiel technische Einträge in diesem '
-      + 'Browser, zum Beispiel Fehlermeldungen, Ladezeiten und die Bildrate. Driftholm sendet diese Einträge an keinen Server. Mit '
-      + '„Datei speichern“ sicherst du sie als Datei und gibst sie selbst weiter; in der TrueGames-App gehen sie an das '
-      + 'Diagnoseprotokoll der App. Gespeichert sind nur eine zufällige Lauf-ID, die Version, der Browsertyp und die technischen '
-      + 'Einträge. Keine IP-Adresse, keine Namen, keine Spielstände, keine Eingaben. Nach 24 Stunden schaltet sich die Diagnose '
-      + 'selbst aus. „Beenden“ schaltet die Diagnose aus und löscht die Einträge in diesem Browser.',
+      + 'Browser, zum Beispiel Fehlermeldungen und Ladezeiten. Solange sie läuft, sendet es diese Einträge an den Diagnosedienst '
+      + 'von TrueGames bei Cloudflare. Gespeichert sind nur eine zufällige Lauf-ID, die Version, der Browsertyp und die technischen '
+      + 'Einträge. Keine IP-Adresse, keine Namen, keine Spielstände, keine Eingaben. Cloudflare löscht die Einträge nach höchstens '
+      + '7 Tagen. Mit „Datei speichern“ sicherst du sie zusätzlich als Datei; in der TrueGames-App gehen sie an das '
+      + 'Diagnoseprotokoll der App. Nach 24 Stunden schaltet sich die Diagnose selbst aus. „Beenden“ schaltet die Diagnose aus '
+      + 'und löscht die Einträge in diesem Browser.',
   },
   pause: { settings: 'Einstellungen' },
   /** M6 14.3: Inhaltshinweis (Startbildschirm kurz, Info-Reiter ausführlich) */
@@ -115,7 +119,7 @@ export const TEXT = {
     short: 'Fantasy-Kämpfe gegen Flugmaschinen · kein Blut · Altersempfehlung ab 6 Jahren',
     long: 'Driftholm enthält Kämpfe in einer Fantasy-Welt: Du verteidigst deine Insel gegen Flugmaschinen, die explodieren, wenn sie '
       + 'getroffen werden. Es gibt kein Blut und keine Verletzungen. Die Spielfigur kann nur von der Insel fallen und kehrt sofort '
-      + 'zurück. Keine Käufe, kein Chat, keine Datenübertragung – Spielstand und Einstellungen bleiben auf diesem Gerät.',
+      + 'zurück. Keine Käufe, kein Chat, keine Datenübertragung – Spielstand und Einstellungen bleiben auf diesem Gerät (Ausnahme: die freiwillige Diagnose, siehe unten).',
     flashNote: 'Hinweis: Explosionen erzeugen kurze Lichtblitze; unter Komfort → „Blitze dämpfen“ lassen sie sich abschwächen.',
   },
 } as const;

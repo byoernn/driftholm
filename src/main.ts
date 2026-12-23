@@ -4406,7 +4406,7 @@ async function boot() {
     // ---- M6 17 (Stufe 1): Einstellungen ----
     setSetting: (path: string, value: unknown) => settings.set(path, value),
     resetSettings: (tab?: string) => settings.reset(tab),
-    diag: () => ({ loaded: diagRt !== null, active: diag !== null, run: diagRt?.run ?? null }),
+    diag: () => ({ loaded: diagRt !== null, active: diag !== null, run: diagRt?.run ?? null, remote: diagRt?.remote ?? null }),
     settingsOpen: (tab?: TabId) => { openSettings(tab && TABS.includes(tab) ? tab : undefined); return settingsMenu.isOpen; },
     settingsClose: () => { settingsMenu.close(false); return settingsMenu.isOpen; },
     settingsRects: () => settingsMenu.rects(),

@@ -1,6 +1,6 @@
 /**
  * Typen für die genutzten Teile von truegames-core (JavaScript ohne eigene Typen), Stand v0.8.1.
- * Quelle: github.com/byoernn/truegames-core – src/shared/diag.js (Export ./diag), src/client/files.js (Export ./files) und CORE_VERSION aus src/shared/engine.js (Export ./shared).
+ * Quelle: github.com/byoernn/truegames-core – src/shared/diag.js (Export ./diag), src/client/files.js (Export ./files), CORE_VERSION aus src/shared/engine.js (Export ./shared) und handleDiag aus src/server/worker.js (Export ./server).
  */
 declare module 'truegames-core/diag' {
   export type DiagAttrValue = { stringValue: string } | { intValue: string } | { doubleValue: number } | { boolValue: boolean };
@@ -43,4 +43,18 @@ declare module 'truegames-core/files' {
   export function appBridge(win?: unknown): TrueGamesBridge | null;
   export function safeName(name: string): string;
   export function saveFile(file: { name: string; mime?: string; data: string | Uint8Array | ArrayBuffer }, opts?: { win?: unknown; timers?: unknown }): Promise<SaveResult>;
+}
+
+/** Server-Teil (src/server/index.js), nur handleDiag für worker/index.ts (truegames-core docs/diagnose.md Kap. 6.1) */
+declare module 'truegames-core/server' {
+  /** RPC des Service Bindings DIAG (truegames-diag, Entrypoint DiagService) */
+  export interface DiagBinding {
+    ingest(payload: unknown, opts: { service: string; ipKey?: string }): Promise<{ status: number; body: unknown }>;
+  }
+  /**
+   * POST /api/v1/diag: nur application/json ≤ 64 KB, erzwingt service.name, leitet an env.DIAG weiter.
+   * Ohne env.DIAG: 404 { error: 'diag_disabled' }; 405 method, 415 unsupported, 413 too_large, 400 invalid; sonst Antwort des Collectors.
+   * Fehler des Bindings fängt handleDiag nicht ab (der Aufrufer muss es tun).
+   */
+  export function handleDiag(request: Request, env: { DIAG?: DiagBinding; TG_SALT?: string }, opts: { service: string; salt?: string }): Promise<Response>;
 }

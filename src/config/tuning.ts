@@ -2017,13 +2017,18 @@ export const TUNING = {
   },
   /**
    * Diagnosemodus (docs/specs/diagnose.md). Feste Grenzen des TrueGames-Standards (24 h, 400 KB, 64 KB/200 Einträge,
-   * 10 Nachrichten/s an die App) stehen in src/systems/diag.ts, nicht hier.
+   * 10 Nachrichten/s an die App, 50 Sendungen/h an den Server) stehen in src/systems/diag.ts, nicht hier.
    */
   diag: {
     /** Messfenster der FPS-Metrik (s): ein Eintrag perf.fps je Fenster */
     fpsWindow: 60,
-    /** so oft gehen neue Einträge an die TrueGames-App und wird der Ablauf (24 h) geprüft (s) */
+    /** so oft gehen neue Einträge an die TrueGames-App und an /api/v1/diag und wird der Ablauf (24 h) geprüft (s) */
     flushInterval: 10,
+    /** Versand: erste Wartezeit nach Netz-/Serverfehler (s), verdoppelt sich bis sendRetryMax */
+    sendRetryBase: 10,
+    sendRetryMax: 300,
+    /** Versand: Wartezeit nach 429 (Begrenzung des Collectors) (s) */
+    sendLimitWait: 600,
     /** Speichern in localStorage gebündelt nach dieser Zeit (s); Fehler (ERROR/FATAL) sofort */
     saveDelay: 2,
     /** Rückmeldung im Band nach „Datei speichern“ (s) */

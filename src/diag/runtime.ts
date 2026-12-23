@@ -1,13 +1,15 @@
 /**
  * Diagnose – nachgeladenes Modul (docs/specs/diagnose.md). Wird nur geladen, wenn die Diagnose läuft oder eingeschaltet wird.
  * Erfasst: window.onerror, unhandledrejection, console.error/warn, Ladezeiten, Renderer, FPS je Minute, Missionsereignisse
- * (nur Kennungen). Keine Eingaben, kein Versand an einen Server. Band „Diagnose aktiv · <Lauf-ID>“ mit „Datei speichern“/„Beenden“.
+ * (nur Kennungen). Keine Eingaben. Band „Diagnose aktiv · <Lauf-ID>“ mit „Datei speichern“/„Beenden“.
+ * Versand: neue Einträge alle 10 s, beim Einschalten, bei „online“ und beim Verlassen (fetch mit keepalive) an /api/v1/diag
+ * (eigene Origin, Worker → truegames-diag); ≤ 64 KB, ≤ 200 Einträge je Sendung (DiagSender in src/systems/diag.ts).
  * App-Weg (TrueGames-App, window.TrueGames): neue Einträge als { type: 'diag', records } – ≤ 64 KB, ≤ 200 Einträge, ≤ 10 Nachrichten/s.
  */
 import { appBridge, saveFile } from 'truegames-core/files';
 import { TUNING } from '../config/tuning';
 import { TEXT } from '../ui/texts';
-import { AppQueue, DiagCore, type DiagAttrs, type DiagLevel } from '../systems/diag';
+import { AppQueue, DiagCore, DiagSender, SEND_PATH, type DiagAttrs, type DiagLevel } from '../systems/diag';
 import type { DiagBootInfo, DiagOptions, DiagRuntime } from './gate';
 
 const D = TUNING.diag;
@@ -45,6 +47,11 @@ export function createDiagRuntime(o: DiagOptions): DiagRuntime {
   const listeners = new Set<(active: boolean) => void>();
   const undo: (() => void)[] = [];
   const queue = new AppQueue((m) => appObj()?.postMessage(m));
+  // Versand an den eigenen Worker; fetch aus dem Original (nicht über Hüllen anderer Skripte), Cookies werden nicht gebraucht
+  const doFetch = window.fetch.bind(window);
+  const sender = new DiagSender(core, async (body, keepalive) => (await doFetch(SEND_PATH, {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body, keepalive, credentials: 'omit', cache: 'no-store',
+  })).status, { retryBase: D.sendRetryBase * 1000, retryMax: D.sendRetryMax * 1000, limitWait: D.sendLimitWait * 1000 });
   let bootInfo: DiagBootInfo | null = null;
   let saveTimer = 0, pumpTimer = 0, noteTimer = 0;
   let busy = false;
@@ -66,6 +73,11 @@ export function createDiagRuntime(o: DiagOptions): DiagRuntime {
   function pump() {
     const wait = queue.pump(performance.now());
     if (wait >= 0 && !pumpTimer) pumpTimer = window.setTimeout(() => { pumpTimer = 0; pump(); }, wait);
+  }
+  /** neue Einträge an den Server (nur online); danach Stand speichern */
+  function send() {
+    if (!core.active || navigator.onLine === false) return;
+    void sender.flush().then((n) => { if (n && core.active && core.dirty) core.persist(); });
   }
   /** neue (all: alle) Einträge an die App; false = keine App */
   function toApp(all = false): boolean {
@@ -107,7 +119,8 @@ export function createDiagRuntime(o: DiagOptions): DiagRuntime {
       const r = e.reason as Error | undefined;
       log('ERROR', 'js.rejection', r?.message ?? textOf(r), { 'exception.type': r?.name, 'exception.stacktrace': r?.stack });
     });
-    on('pagehide', () => { toApp(); core.persist(); });
+    on('pagehide', () => { toApp(); if (navigator.onLine !== false) sender.leave(); core.persist(); });
+    on('online', () => send());
     const onVis = () => { fpsT0 = -1; };
     document.addEventListener('visibilitychange', onVis);
     undo.push(() => document.removeEventListener('visibilitychange', onVis));
@@ -122,6 +135,7 @@ export function createDiagRuntime(o: DiagOptions): DiagRuntime {
     const iv = window.setInterval(() => {
       if (core.expired()) { stop(); return; }
       toApp();
+      send();
       if (core.dirty) core.persist();
     }, D.flushInterval * 1000);
     undo.push(() => window.clearInterval(iv));
@@ -183,15 +197,18 @@ export function createDiagRuntime(o: DiagOptions): DiagRuntime {
   const api: DiagRuntime = {
     get active() { return core.active; },
     get run() { return core.run; },
+    get remote() { return sender.state; },
     start() {
       if (core.active) return;
       core.start(navigator.userAgent);
+      sender.reset();
       install();
       bootRecords();
       core.persist();
       showBand();
       emit();
       toApp();
+      send();
     },
     stop,
     async save() {
@@ -231,6 +248,7 @@ export function createDiagRuntime(o: DiagOptions): DiagRuntime {
     install();
     log('INFO', 'diag.resume', '', { 'url.path': location.pathname });
     showBand();
+    send();
   }
   return api;
 }

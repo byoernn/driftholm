@@ -3,8 +3,8 @@ import { DIAG_LIMITS, isRun, makeRecord, makeRequest, newRun, type ExportLogsSer
 /**
  * Diagnosemodus, DOM-frei (docs/specs/diagnose.md; Standard: truegames-core docs/diagnose.md, Kern v0.8.1).
  * Format, Schwärzung und erlaubte Attribute kommen unverändert aus truegames-core/diag (makeRecord/makeRequest/redact).
- * Hier nur: Lauf-Zustand, Ringpuffer in localStorage, Auto-Aus nach 24 h, Teilen für die App und Takt (≤ 10 Nachrichten/s).
- * Kein Versand an einen Server (Entscheidung des Product Owners).
+ * Hier nur: Lauf-Zustand, Ringpuffer in localStorage, Auto-Aus nach 24 h, Teilen für die App und Takt (≤ 10 Nachrichten/s),
+ * Versand an /api/v1/diag (Teilen in Sendungen, Wiederholen, Abbruch; DiagSender).
  */
 
 import { CORE_VERSION } from 'truegames-core/shared';
@@ -19,6 +19,12 @@ export const APP_MAX_BYTES = DIAG_LIMITS.bytes;
 export const APP_MAX_RECORDS = DIAG_LIMITS.records;
 export const APP_MAX_PER_SEC = 10;
 export const DIAG_SERVICE = 'driftholm';
+/** Versand (Kap. 5.3, 6.1): eigene Origin; je Sendung ≤ 64 KB (UTF-8, ganze Anfrage) und ≤ 200 Einträge */
+export const SEND_PATH = '/api/v1/diag';
+export const SEND_MAX_BYTES = DIAG_LIMITS.bytes;
+export const SEND_MAX_RECORDS = DIAG_LIMITS.records;
+/** Höchstens so viele Sendungen je Stunde und Seite: Der Collector nimmt 60 Anfragen je Stunde und IP-Hash an (Kap. 6.2) */
+export const SEND_PER_HOUR = 50;
 
 export type DiagLevel = 'DEBUG' | 'INFO' | 'WARN' | 'ERROR' | 'FATAL';
 export type DiagAttrs = Record<string, string | number | boolean | undefined | null>;
@@ -97,6 +103,8 @@ export class DiagCore {
   private now: () => number;
   /** ungespeicherte Änderungen */
   dirty = false;
+  /** Zahl der vom Ringpuffer verworfenen Einträge seit dem Laden (für Sendungen, die währenddessen unterwegs sind) */
+  dropped = 0;
 
   constructor(private o: DiagCoreOpts) {
     this.service = o.service ?? DIAG_SERVICE;
@@ -137,6 +145,7 @@ export class DiagCore {
       const drop = Math.max(1, Math.floor(st.records.length / 10));
       st.records.splice(0, drop);
       st.sent = Math.max(0, st.sent - drop); st.app = Math.max(0, st.app - drop);
+      this.dropped += drop;
       text = JSON.stringify(st);
     }
     try { s?.setItem(DIAG_KEY, text); } catch { /* voll: Puffer bleibt im Speicher */ }
@@ -181,6 +190,39 @@ export class DiagCore {
   exportRequest(): ExportLogsServiceRequest | null {
     return this.st ? makeRequest(this.resource(), this.st.records.slice()) : null;
   }
+  /** noch nicht an den Server gesendete Einträge */
+  get unsent() { return this.st ? this.st.records.length - this.st.sent : 0; }
+
+  /**
+   * Nächste Sendung ab dem ersten ungesendeten Eintrag: ExportLogsServiceRequest mit höchstens 200 Einträgen und höchstens
+   * 64 KB (UTF-8, ganze Anfrage samt Resource). null = nichts zu senden.
+   */
+  nextBatch(): { body: string; count: number } | null {
+    const st = this.st;
+    if (!st || st.sent >= st.records.length) return null;
+    const res = this.resource();
+    let size = utf8Len(JSON.stringify(makeRequest(res, [])));
+    const take: LogRecord[] = [];
+    for (let i = st.sent; i < st.records.length && take.length < SEND_MAX_RECORDS; i++) {
+      const len = utf8Len(JSON.stringify(st.records[i])) + (take.length ? 1 : 0);
+      if (size + len > SEND_MAX_BYTES) break;
+      size += len;
+      take.push(st.records[i]);
+    }
+    if (!take.length) { st.sent++; this.dirty = true; return this.nextBatch(); } // kann nach der Schwärzung nicht vorkommen
+    return { body: JSON.stringify(makeRequest(res, take)), count: take.length };
+  }
+  /** Index des ersten ungesendeten Eintrags */
+  get sent() { return this.st?.sent ?? 0; }
+  /** Einträge bis (ohne) Index n gelten als gesendet */
+  setSent(n: number) {
+    if (!this.st) return;
+    this.st.sent = Math.max(this.st.sent, Math.min(this.st.records.length, n));
+    this.dirty = true;
+  }
+  /** count weitere Einträge gelten als gesendet */
+  ackSent(count: number) { this.setSent(this.sent + count); }
+
   fileName() { return `truegames-diag-${this.service}-${this.st?.run ?? 'aus'}.json`; }
 
   /** Nachrichten an die App: neue Einträge seit dem letzten Mal (all = alle des Laufs, für „Datei speichern“ in App v1) */
@@ -192,5 +234,100 @@ export class DiagCore {
     st.app = st.records.length;
     this.dirty = true;
     return appMessages(st.records.slice(from));
+  }
+}
+
+/** Sendet eine Anfrage an SEND_PATH; Rückgabe: HTTP-Status. Wirft bei Netzfehlern. */
+export type DiagPost = (body: string, keepalive: boolean) => Promise<number>;
+
+export interface DiagSenderOpts {
+  /** erste Wartezeit nach Netz- oder Serverfehler (ms), verdoppelt sich bis retryMax */
+  retryBase: number;
+  retryMax: number;
+  /** Wartezeit nach 429 (Begrenzung des Collectors) (ms) */
+  limitWait: number;
+  perHour?: number;
+}
+
+/**
+ * Versand an den eigenen Worker (Kap. 5.3): Sendungen nacheinander, nur neue Einträge; der Puffer bleibt für die Datei erhalten.
+ * - 2xx: Einträge gelten als gesendet.
+ * - 0 (Netzfehler), 5xx: später erneut (Wartezeit verdoppelt sich), Einträge bleiben ungesendet.
+ * - 429: nach limitWait erneut.
+ * - andere 4xx (404 diag_disabled, 400 bad_service/invalid, 405, 413, 415): Versand für diese Seite aus (state 'off');
+ *   Datei und App gehen weiter.
+ * - höchstens perHour Sendungen je Stunde (gleitendes Fenster).
+ */
+export class DiagSender {
+  state: 'on' | 'off' = 'on';
+  /** letzter HTTP-Status (0 = Netzfehler, -1 = noch keiner) */
+  lastStatus = -1;
+  private busy = false;
+  private until = 0;
+  private fails = 0;
+  private sentAt: number[] = [];
+
+  constructor(private core: DiagCore, private post: DiagPost, private o: DiagSenderOpts, private now: () => number = () => Date.now()) {}
+
+  get sending() { return this.busy; }
+  /** neuer Lauf: Versand wieder an */
+  reset() { this.state = 'on'; this.until = 0; this.fails = 0; this.lastStatus = -1; }
+
+  private ready(now: number): boolean {
+    if (this.state !== 'on' || !this.core.active || now < this.until) return false;
+    const hour = 3600_000;
+    while (this.sentAt.length && now - this.sentAt[0] >= hour) this.sentAt.shift();
+    return this.sentAt.length < (this.o.perHour ?? SEND_PER_HOUR);
+  }
+
+  /** Alle ungesendeten Einträge senden, soweit erlaubt. Rückgabe: Zahl der angenommenen Einträge. */
+  async flush(): Promise<number> {
+    if (this.busy) return 0;
+    this.busy = true;
+    let n = 0;
+    try {
+      while (this.ready(this.now())) {
+        const b = this.core.nextBatch();
+        if (!b) break;
+        const run = this.core.run;
+        const start = this.core.sent, dropped = this.core.dropped;
+        this.sentAt.push(this.now());
+        let status: number;
+        try { status = await this.post(b.body, false); } catch { status = 0; }
+        if (this.core.run !== run) break; // während der Sendung beendet oder neu gestartet
+        if (!this.result(status)) break;
+        // Hat der Ringpuffer währenddessen Einträge vorn verworfen, haben sich die Indizes um diese verschoben
+        this.core.setSent(start + b.count - (this.core.dropped - dropped));
+        n += b.count;
+      }
+    } finally { this.busy = false; }
+    return n;
+  }
+
+  /**
+   * Beim Verlassen der Seite (pagehide): eine Sendung mit keepalive, ohne auf die Antwort zu warten. Die Einträge gelten sofort
+   * als gesendet (sonst kämen sie beim nächsten Aufruf doppelt). Läuft gerade eine Sendung, bleibt es bei ihr.
+   */
+  leave(): number {
+    if (this.busy || !this.ready(this.now())) return 0;
+    const b = this.core.nextBatch();
+    if (!b) return 0;
+    this.sentAt.push(this.now());
+    try { void this.post(b.body, true).catch(() => { /* Seite ist weg */ }); } catch { return 0; }
+    this.core.ackSent(b.count);
+    return b.count;
+  }
+
+  /** true = angenommen */
+  private result(status: number): boolean {
+    this.lastStatus = status;
+    if (status >= 200 && status < 300) { this.fails = 0; this.until = 0; return true; }
+    const now = this.now();
+    if (status === 429) this.until = now + this.o.limitWait;
+    else if (status === 0 || status >= 500) {
+      this.fails++;
+      this.until = now + Math.min(this.o.retryMax, this.o.retryBase * 2 ** (this.fails - 1));
+    } else this.state = 'off';
+    return false;
   }
 }

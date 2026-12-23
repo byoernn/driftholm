@@ -1,11 +1,22 @@
 {
-  // Statisches Hosting als Cloudflare Worker mit Static Assets.
-  // Workers Builds: Build command "npm run build", Deploy command "npx wrangler deploy".
+  // Cloudflare Worker mit Static Assets. Workers Builds: Build command "npm run build", Deploy command "npx wrangler deploy".
+  // Der Worker (worker/index.ts) bedient nur /api/* (Diagnose-Versand, docs/specs/diagnose.md); alles andere liefern die
+  // Static Assets direkt, wie bisher mit SPA-Verhalten.
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "driftholm",
+  "main": "worker/index.ts",
   "compatibility_date": "2026-12-01",
   "assets": {
     "directory": "./dist",
-    "not_found_handling": "single-page-application"
-  }
+    "binding": "ASSETS",
+    "not_found_handling": "single-page-application",
+    "run_worker_first": ["/api/*"]
+  },
+  // Diagnose-Collector der TrueGames (truegames-core docs/diagnose.md Kap. 6.4). Der Dienst muss im selben Konto existieren,
+  // sonst scheitert der Deploy. Secret TG_SALT setzt der Product Owner im Dashboard; es steht nie hier.
+  "services": [
+    { "binding": "DIAG", "service": "truegames-diag", "entrypoint": "DiagService" }
+  ],
+  // Keine Workers Logs für diesen Worker: keine Request-Metadaten (IP-Adresse) der Diagnose-Anfragen speichern (Datenschutztext)
+  "observability": { "enabled": false }
 }
