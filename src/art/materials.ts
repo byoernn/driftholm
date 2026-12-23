@@ -25,10 +25,11 @@ function standard(key: TexKey, o: { metal?: boolean; side?: THREE.Side; normalSc
 }
 
 /** Fels der Inselunterseite: Schichtfels, auf Absätzen (Normale nach oben) Moos/Gras. */
-function rockMaterial() {
+function rockMaterial(debris = false) {
   const r = tex('rock'), g = tex('grass');
   const m = new THREE.MeshStandardNodeMaterial({ vertexColors: true, roughness: 1, metalness: 0 });
-  const moss = smoothstep(float(0.5), float(0.82), normalWorld.y);
+  // Trümmer/Felsblöcke: `rocky` (0..1) dämpft das Moos (Blöcke sollen als Stein lesbar bleiben)
+  const moss = smoothstep(float(0.5), float(0.82), normalWorld.y).mul(debris ? float(1).sub(attribute('rocky', 'float')) : float(1));
   const rockC = texture(r.map, uv());
   const grassC = texture(g.map, positionLocal.xz.mul(1 / 3.2)).rgb.mul(vec3(0.85, 0.95, 0.8));
   m.colorNode = mix(rockC.rgb, grassC, moss);
@@ -79,7 +80,7 @@ export function artMaterial(key: MatKey, variant: 'crystal' | 'glut' = 'crystal'
   let m = cache.get(id);
   if (m) return m;
   if (bob) {
-    m = bobbing((key === 'rock' ? rockMaterial() : terrainMaterial()) as THREE.NodeMaterial);
+    m = bobbing((key === 'rock' ? rockMaterial(true) : terrainMaterial()) as THREE.NodeMaterial);
     cache.set(id, m);
     return m;
   }

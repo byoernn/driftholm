@@ -436,20 +436,32 @@ function addDebris(data: IslandData, seed: number, facing: number[], rimY: (a: n
       }
     }
   });
-  if (!chunks.length) return;
+  // Felsblöcke der Oberseite (stehen still: Hub 0), eigene Normalen bleiben erhalten
+  const BG = BOULDER_GEO.get(data);
+  const bStart = rp.length / 3;
+  if (BG) {
+    for (let k = 0; k < BG.pos.length / 3; k++) { rb.push(0, 0, 0, 0); ri.push(bStart + k); }
+    rp.push(...BG.pos); ruv.push(...BG.uv); rc.push(...BG.col);
+  }
+  if (!rp.length) return;
   const build = (P: number[], U: number[], C: number[], Bb: number[], I: number[]) => {
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.Float32BufferAttribute(P, 3));
     g.setAttribute('uv', new THREE.Float32BufferAttribute(U, 2));
     g.setAttribute('color', new THREE.Float32BufferAttribute(C, 3));
     g.setAttribute('bob', new THREE.Float32BufferAttribute(Bb, 4));
-    g.setAttribute('rocky', new THREE.Float32BufferAttribute(new Float32Array(P.length / 3), 1));
+    const rk = new Float32Array(P.length / 3);
+    if (P === rp && BG) rk.fill(0.75, bStart);
+    g.setAttribute('rocky', new THREE.Float32BufferAttribute(rk, 1));
     g.setIndex(I);
     g.computeVertexNormals();
     return g;
   };
   const host = data.group.children[0];
-  const rockM = new THREE.Mesh(build(rp, ruv, rc, rb, ri), artMaterial('rock', 'crystal', true));
+  const rockG = build(rp, ruv, rc, rb, ri);
+  if (BG) (rockG.attributes.normal.array as Float32Array).set(BG.nrm, bStart * 3);
+  const rockM = new THREE.Mesh(rockG, artMaterial('rock', 'crystal', true));
+  rockM.receiveShadow = true;
   rockM.name = 'art:debris';
   host.add(rockM);
   let t = tris(rockM.geometry);
@@ -493,6 +505,7 @@ function addStream(data: IslandData, T: ReturnType<typeof buildTerrain>, spec: R
 }
 
 const BOULDERS = new WeakMap<IslandData, { x: number; z: number; r: number }[]>();
+const BOULDER_GEO = new WeakMap<IslandData, { pos: number[]; nrm: number[]; uv: number[]; col: number[] }>();
 function addBoulders(data: IslandData, seed: number, T: ReturnType<typeof buildTerrain>) {
   const r = rng(seed + 4711);
   const prot = terrainSpec(seed, data.radius).protect;
@@ -512,14 +525,22 @@ function addBoulders(data: IslandData, seed: number, T: ReturnType<typeof buildT
   if (!spots.length) return;
   const D = getShared();
   const rk = D.rocks[seed % 3];
-  const im = new THREE.InstancedMesh(rk.geometry, artMaterials(rk.keys), spots.length);
+  // eingebacken in die Fels-Zeichnung der Trümmer (Hub 0 = steht still): keine eigene Zeichnung
+  const G = rk.geometry, GP = G.attributes.position, GN = G.attributes.normal, GU = G.attributes.uv, GC = G.attributes.color;
+  const bake = { pos: [] as number[], nrm: [] as number[], uv: [] as number[], col: [] as number[] };
+  const v = new THREE.Vector3(), nm = new THREE.Matrix3();
   const m = new THREE.Matrix4(), q = new THREE.Quaternion(), sc = new THREE.Vector3(), p = new THREE.Vector3(), e = new THREE.Euler();
   const cv = Array.from(data.colliderVertices), ci = Array.from(data.colliderIndices);
   const avoid: { x: number; z: number; r: number }[] = [];
   spots.forEach((b, i) => {
     const sy = b.s * (0.7 + r() * 0.5), yaw = r() * 6;
     m.compose(p.set(b.x, b.y - 0.12 * b.s, b.z), q.setFromEuler(e.set((r() - 0.5) * 0.3, yaw, (r() - 0.5) * 0.3)), sc.set(b.s * (1 + r() * 0.4), sy, b.s));
-    im.setMatrixAt(i, m);
+    nm.getNormalMatrix(m);
+    for (let k = 0; k < GP.count; k++) {
+      v.set(GP.getX(k), GP.getY(k), GP.getZ(k)).applyMatrix4(m); bake.pos.push(v.x, v.y, v.z);
+      v.set(GN.getX(k), GN.getY(k), GN.getZ(k)).applyMatrix3(nm).normalize(); bake.nrm.push(v.x, v.y, v.z);
+      bake.uv.push(GU.getX(k) + i * 0.37, GU.getY(k)); bake.col.push(GC.getX(k), GC.getY(k), GC.getZ(k));
+    }
     // Hülle: Achteck-Doppelpyramide, etwas kleiner als die Darstellung (Fels-Kit ~0,6 m Radius, 0,5 m hoch)
     const base = cv.length / 3, rad = 0.55 * b.s, top = b.y + 0.42 * sy;
     for (let k = 0; k < 8; k++) { const a = yaw + (k / 8) * TAU; cv.push(b.x + Math.cos(a) * rad, b.y + 0.12 * sy, b.z + Math.sin(a) * rad); }
@@ -529,10 +550,8 @@ function addBoulders(data: IslandData, seed: number, T: ReturnType<typeof buildT
   });
   data.colliderVertices = new Float32Array(cv);
   data.colliderIndices = new Uint32Array(ci);
-  im.castShadow = true; im.receiveShadow = true;
-  im.name = 'art:boulders';
-  data.group.children[0].add(im);
   BOULDERS.set(data, avoid);
+  BOULDER_GEO.set(data, bake);
   ART_STATS[`insel ${seed} blöcke`] = spots.length;
 }
 
