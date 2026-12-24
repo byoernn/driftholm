@@ -78,7 +78,9 @@ export function createLaunchPad(scene: THREE.Scene, RAPIER: typeof RAPIER_T, wor
   const group = new THREE.Group();
   group.add(mesh);
   // Signallaterne (leuchtet warm, blinkt im Startlauf)
-  const lamp = new THREE.Mesh(new THREE.OctahedronGeometry(0.13, 0), new THREE.MeshBasicMaterial({ color: '#ffc46a' }));
+  // Runde 18 (?art=neu): kleine Laterne (Kolben, Kappe, Fuß) statt Oktaeder
+  const fxa = artHooks.fx?.();
+  const lamp = new THREE.Mesh(fxa ? fxa.lampGeometry(0.12) : new THREE.OctahedronGeometry(0.13, 0), new THREE.MeshBasicMaterial({ color: '#ffc46a', vertexColors: !!fxa }));
   lamp.position.set(mastX + 0.45, 0.2 + mastH - 0.25, mastZ);
   group.add(lamp);
   // Windsack: Segeltuch-Kegel mit rotbraunen Ringen, dreht sich um den Mast

@@ -79,13 +79,15 @@ export class BaseView {
   readonly hailWatch: boolean[] = TUNING.build.sockets.map(() => false);
   /** M5 4.3: Windräder drehen sich in den scheinbaren Wind (nur Darstellung; vom Spiel gesetzt, Grad, AUS dieser Richtung) */
   windFromDeg: number = TUNING.wind.fromDeg;
-  private glimmerCrystal = new THREE.MeshBasicMaterial({ color: '#9fdcff' });
-  private glimmerGlut = new THREE.MeshBasicMaterial({ color: '#ffa860' });
-  private glimmerGeo = new THREE.OctahedronGeometry(0.07, 0);
+  // Runde 18 (?art=neu): Glimmer im Truhenhaus als winzige geschliffene Steine mit Kristallglanz statt Oktaeder
+  private fxa = artHooks.fx?.();
+  private glimmerCrystal: THREE.Material = this.fxa ? this.fxa.crystalMaterial('#4a9cf0', 1.2) : new THREE.MeshBasicMaterial({ color: '#9fdcff' });
+  private glimmerGlut: THREE.Material = this.fxa ? this.fxa.crystalMaterial('#ff7a2e', 1.2) : new THREE.MeshBasicMaterial({ color: '#ffa860' });
+  private glimmerGeo: THREE.BufferGeometry = this.fxa ? this.fxa.gemGeometry(0.2, 0.075, 6) : new THREE.OctahedronGeometry(0.07, 0);
   private hailGlow = new THREE.MeshBasicMaterial({ color: '#ffd27a', transparent: true, opacity: 0.0, depthWrite: false, blending: THREE.AdditiveBlending });
   private hailGlowGeo = new THREE.SphereGeometry(0.32, 8, 6);
   /** M7: Ladungszeichen über dem Blitzfänger (kleine Raute), Kuppel-Farbe normal/Funkenkuppel */
-  private rodMarkGeo = new THREE.OctahedronGeometry(0.22, 0);
+  private rodMarkGeo: THREE.BufferGeometry = this.fxa ? this.fxa.shadedGem(0.55, 0.19, 6) : new THREE.OctahedronGeometry(0.22, 0);
   private domeBase = new THREE.Color('#fff3dc');
   private domeSpark = new THREE.Color('#d8f4ff');
 
@@ -544,7 +546,7 @@ export class BaseView {
         const orb = new THREE.Mesh(g.orb!, mat);
         orb.position.y = g.orbY!;
         groups[3].add(orb);
-        const mark = new THREE.Mesh(this.rodMarkGeo, new THREE.MeshBasicMaterial({ color: '#ffffff', fog: false, toneMapped: false }));
+        const mark = new THREE.Mesh(this.rodMarkGeo, new THREE.MeshBasicMaterial({ color: '#ffffff', fog: false, toneMapped: false, vertexColors: !!this.fxa }));
         mark.position.y = g.orbY! + TUNING.build.buildings.lightningRod.markLift;
         mark.visible = false;
         groups[3].add(mark);

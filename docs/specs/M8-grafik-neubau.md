@@ -1148,3 +1148,60 @@ Nicht geändert (geprüft):
 Die Effektmessung schwankt zwischen Läufen um etwa ±3 ms. Der Unterschied liegt im Rauschen.
 
 Collage: `docs/qa/grafik-shots/iteration-collage-r17.jpg` (r16 | r17 je Effekt: Sockel-Marker, Kristallsplitter, Rauch, Rauchfahne, Explosion früh und spät, Glut, Funken, Kaltfunken, Messingfunken, Holz/Trümmer, Baustaub, Kuppelscherben, Relikt). Die Leuchtspur ist in Standbildern aus Spielentfernung kaum zu sehen; sie ist im Spiel in Bewegung zu prüfen.
+
+## 33. Runde 18: Glutesse im neuen Stil, offene Reste aus Runde 17
+
+**Auftrag:** Die Glutesse (M9 Stufe 5) soll auf „echtes Material, kein Vektor“ gehoben werden: Gusseisen mit Schlackekruste, Glut in Rissen, Hitzeflimmern am Herd. Die Esse bleibt bei ≤ 6 Draw-Calls. Dazu kommen die offenen Reste aus Runde 17. Geändert ist nur `?art=neu`, ohne Spielwerte und Collider.
+
+**Glutesse vorher (r17) → nachher (r18):**
+
+| Teil | r17 | r18 |
+|---|---|---|
+| Rumpf | Atlas-Eisen, wirkte wie glattes braunes Leder; Randwulst mit Würfel-UV (Streifen-Moiré) | eigenes Rumpf-Material auf dem Atlas-Graphen, Details siehe unten |
+| Leuchtteile | harte Leuchtstäbe längs der Rippen, Dreiecksquerschnitt-Ringe am Rand und an den Schloten | weiches, additives Licht, Details siehe unten |
+| Kaltherd | flacher, einfarbiger Ikosaeder | Kristallgruppe aus spitzen Sechskant-Prismen; Facetten verschieden hell, Kern unten heller, Fresnel-Rand. Farbe und Deckkraft setzt weiter die Ansicht (Signal) |
+| Balg-Membran | flache, einfarbige Scheibe | gewölbte Haut mit Falten und Adern, Mitte durchscheinend. Signalfarbe (glutrot/türkis) bleibt, das Muster liegt nur in der Helligkeit |
+| Schlackenbrocken im Flug | die Bombe der Gegner | glühender Schlackebrocken in der Brocken-Zeichnung (Glut in Rissen, wandert nicht mit) mit Glut- und Rauchspur |
+| Schlackenmal | glatter Ring | ausgefranster Spritzring; Radien im Mittel gleich, Signalfarbe untexturiert |
+| Erkalten | Leuchtteile werden grau | auch die Rissglut erlischt mit; die Glocke steht dunkel und kalt |
+
+Rumpf im Einzelnen:
+- Gussnähte alle ~4,5 m, Ruß- und Rostläufer.
+- Schlackekruste in Flecken (unten mehr), dazu herabgelaufene Schlackezungen unter dem Rand (Geometrie).
+- Gezackte Glutrisse in Feldern: Mitte in der Leuchtfarbe, Rand dunkles Glutrot, unten breiter und heißer. Die Glockenspitze glimmt durch.
+- Die Risse nehmen dasselbe Farbobjekt wie die Leuchtteile. So wirken Glühen, Atem, Phase 3 und Erkalten automatisch mit.
+- Die Bälge im selben Material bleiben ohne Risse.
+
+Leuchtteile im Einzelnen:
+- Glutsaum innen am Rand, nach unten auslaufend, mit gleicher Teilung wie der Rumpf (kein Zickzack-Schnitt).
+- Glühender Schalengrund.
+- Glutscheiben in den Schlotmündungen.
+- Hitzeflimmern: flimmernde Säulen über Schloten und Herd mit steigendem Rauschen. Sie hängen in derselben Zeichnung.
+
+**Draw-Calls der Esse:** weiterhin 4–5: Rumpf, Leuchtteile mit Flimmern, Bälge, Membranen, Herd. Dazu kommen wie bisher Schwachstellen-Ringe, Male und Schirme nach Bedarf.
+- Gesamt in Phase 3 +1 (199 → 200 auf Pixel 7). Grund: Während Schlacke fliegt, zeichnen Brocken und Spur in den bestehenden Effekt-Pools (zwei Zeichnungen statt einer Bombe).
+- Dreiecke +1,3 k.
+- Bildzeit gleich (SwiftShader, Pixel 7 quer, Phase 3: ≈ 3,85 ms in beiden Ständen, Blick über die Esse).
+- Aus der Aufnahme-Spec: Desktop 200 → 201 Calls, Pixel 7 108 → 109.
+
+**Offen aus Runde 17:**
+
+| Teil | r17 | r18 |
+|---|---|---|
+| Übungsziele | facettierter Ikosaeder-Ballon, Tetraeder-Funken | glatte Tropfenform mit Bahnen, Treffer-Funken als Lichtsterne |
+| Glimmer im Truhenhaus | Oktaeder 0,07 | winzige geschliffene Steine mit Kristallglanz |
+| Stabmarke (Blitzableiter) | Oktaeder | Edelstein mit Facetten-Helligkeit; Signalfarbe bleibt |
+| Lampen (Startsteg, Händlerfloß) | Oktaeder | kleine Laterne: Kolben (Mitte hell), Kappe, Fuß |
+| Laternen-Kern | Oktaeder | geschliffener Leuchtkern |
+| Wasserfall-Gischt | drei halbdurchsichtige Kugeln | drei weiche Dunst-Bildtafeln (Rauch-Zelle des Effekt-Atlas, drehen langsam) |
+
+Nicht geändert:
+- Die Fracht-Kiste (Bausatz-Kiste) und der Beuteschirm sind schon im neuen Stil.
+- Epilog-2-Tafel und Kapitel-Tafeln sind HTML-Oberfläche und für beide Stile gleich (Holztafel mit Messingrand wie die übrigen Tafeln). Eine Änderung gehört nicht zu `?art=neu`. Geprüft, kein Bruch: Die Tafel steht frei über der Insel.
+
+Collage: `docs/qa/grafik-shots/iteration-collage-r18.jpg` zeigt r17 | r18 für folgende Ansichten:
+- Glühen (Totale), Aufstieg, Blick in die Schale, Herd offen;
+- Bauch nah, Rand nah, Balg nah, Schlacke im Flug, Herd nah, Erkalten;
+- Übungsziel, Wasserfall-Gischt.
+
+Lampen, Glimmer und Stabmarke sind nicht in der Collage. Sie sind klein und brauchen eigene Spielstände.

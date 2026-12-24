@@ -1,6 +1,7 @@
 import * as THREE from 'three/webgpu';
 import { TUNING } from '../config/tuning';
 import { rng } from '../core/math';
+import { artHooks } from '../art/hooks';
 
 interface Target { mesh: THREE.Group; alive: boolean; respawn: number; radius: number; speed: number; phase: number; height: number; }
 
@@ -10,8 +11,10 @@ export class Targets {
   private list: Target[] = [];
   private r = rng(7);
   private particles: { m: THREE.Mesh; v: THREE.Vector3; life: number }[] = [];
-  private partGeo = new THREE.TetrahedronGeometry(0.35, 0);
-  private partMat = new THREE.MeshStandardMaterial({ color: '#ffcf70', emissive: '#ff8a3c', emissiveIntensity: 1.2, flatShading: true });
+  // Runde 18 (?art=neu): Treffer-Funken als Lichtsterne statt Tetraeder, Ballon als glatte Tropfenform mit Bahnen
+  private fxa = artHooks.fx?.();
+  private partGeo: THREE.BufferGeometry = this.fxa ? this.fxa.sparkStar(0.9) : new THREE.TetrahedronGeometry(0.35, 0);
+  private partMat: THREE.Material = this.fxa ? this.fxa.tracerMaterial('#ffcf70') : new THREE.MeshStandardMaterial({ color: '#ffcf70', emissive: '#ff8a3c', emissiveIntensity: 1.2, flatShading: true });
   score = 0;
   /** M3 4.1: in Vorwarnung/Angriff ausgeblendet und nicht treffbar (keine Verwechslung mit Gegnern) */
   enabled = true;
@@ -21,11 +24,12 @@ export class Targets {
   private hitPos = new THREE.Vector3();
 
   constructor(scene: THREE.Scene) {
-    const flat = (c: string, e = 0) => new THREE.MeshStandardMaterial({ color: c, flatShading: true, roughness: 0.7, emissive: c, emissiveIntensity: e });
+    const art = !!this.fxa;
+    const flat = (c: string, e = 0) => new THREE.MeshStandardMaterial({ color: c, flatShading: !art, roughness: art ? 0.55 : 0.7, emissive: c, emissiveIntensity: e, vertexColors: art });
     for (let i = 0; i < TUNING.targets.count; i++) {
       const g = new THREE.Group();
-      const balloon = new THREE.Mesh(new THREE.IcosahedronGeometry(TUNING.targets.radius, 1), flat(i % 2 ? '#d9573b' : '#e7b13c', 0.15));
-      balloon.scale.set(1, 1.15, 1);
+      const balloon = new THREE.Mesh(art ? this.fxa.balloonGeometry(TUNING.targets.radius) : new THREE.IcosahedronGeometry(TUNING.targets.radius, 1), flat(i % 2 ? '#d9573b' : '#e7b13c', art ? 0.05 : 0.15));
+      if (!art) balloon.scale.set(1, 1.15, 1);
       const basket = new THREE.Mesh(new THREE.BoxGeometry(0.6, 0.4, 0.6), flat('#6b4a30'));
       basket.position.y = -1.7;
       const rope = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, 0.9, 4), flat('#3a2a20'));

@@ -33,7 +33,9 @@ export const ART = {
    * additiv) und -Helligkeit, Funkenstrich (Länge = Größe × (a + b × Tempo), Breite × Größe, Helligkeit), Kristallsplitter-Skala,
    * Nah-Ausblenden (m über nearCull hinaus)
    */
-  fx: { smokeScale: 1.7, smokeAlpha: 0.9, fireScale: 1.0, fireAdd: 0.5, fireGain: 1.15, sparkLen: [1.2, 0.18] as readonly number[], sparkWidth: 0.45, sparkGain: 1.25, crystalScale: 0.65, nearFade: 1.6 },
+  fx: { smokeScale: 1.7, smokeAlpha: 0.9, fireScale: 1.0, fireAdd: 0.5, fireGain: 1.15, sparkLen: [1.2, 0.18] as readonly number[], sparkWidth: 0.45, sparkGain: 1.25, crystalScale: 0.65, nearFade: 1.6,
+    /** Runde 18: Schlackenbrocken – Größe (× Brocken), Glut-/Rauchpartikel je s der Flugspur */
+    slagScale: 4.2, slagFire: 14, slagSmoke: 5 },
   /** helle, abgegriffene Kanten (Anteil Aufhellung) */
   edgeWear: 0.28,
 } as const;

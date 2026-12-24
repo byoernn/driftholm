@@ -620,7 +620,16 @@ export class CombatView {
     for (const b of c.bolts) if (b.alive) this.placeDir(this.bolts, n++, b.x, b.y, b.z, b.vx, b.vy, b.vz);
     this.bolts.count = n;
     n = 0;
-    for (const b of c.bombs) if (b.alive) this.place(this.bombs, n++, b.x, b.y, b.z, b.age * 2, 0, b.age * 3);
+    for (const b of c.bombs) {
+      if (!b.alive) continue;
+      // Runde 18 (?art=neu): Schlackenbrocken als glühender Brocken (Brocken-Zeichnung, unten) mit Glut- und Rauchspur
+      if (this.fxa && b.slag) {
+        if (Math.random() < simDt * this.fxa.cfg.slagFire) this.burst('fire', b.x, b.y, b.z, 1, 1.2);
+        if (Math.random() < simDt * this.fxa.cfg.slagSmoke) this.burst('smoke', b.x, b.y, b.z, 1, 0.8);
+        continue;
+      }
+      this.place(this.bombs, n++, b.x, b.y, b.z, b.age * 2, 0, b.age * 3);
+    }
     this.bombs.count = n;
     n = 0;
     for (const s of c.shots) if (s.alive) this.placeDir(this.shots, n++, s.x, s.y, s.z, s.vx, s.vy, s.vz);
@@ -647,6 +656,12 @@ export class CombatView {
       const im = p.hot ? this.hotParts : this.parts, j = p.hot ? nh++ : n++;
       this.place(im, j, p.x, p.y, p.z, p.spin * k * 4, p.spin * k * 3, 0, Math.max(0.05, sc));
       im.setColorAt(j, this.c.setRGB(p.r, p.gr, p.b));
+    }
+    if (this.fxa) for (const b of c.bombs) {
+      if (!b.alive || !b.slag || nh >= this.maxParticles) continue;
+      this.place(this.hotParts, nh, b.x, b.y, b.z, b.age * 1.3, b.age * 0.9, b.age * 0.6, this.fxa.cfg.slagScale);
+      this.hotParts.setColorAt(nh, this.c.setRGB(0.16, 0.13, 0.12));
+      this.ck!.setX(nh++, 2);
     }
     this.parts.count = n;
     this.hotParts.count = nh;
