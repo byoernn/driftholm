@@ -19,6 +19,8 @@ export const ICONS: Record<BuildingType, string> = {
   lightningRod: '<svg viewBox="0 0 24 24"><g stroke="currentColor" stroke-width="2" stroke-linecap="round" fill="none"><path d="M12 9v12M12 13l-5 8M12 13l5 8"/><path d="M8 6l2-3M16 6l-2-3"/></g><circle cx="12" cy="6.5" r="2.6" fill="currentColor"/><path d="M19.5 8.5l-2 3h2.4l-2 3.5" stroke="currentColor" stroke-width="1.5" fill="none" stroke-linejoin="round"/></svg>',
   // M9: Steigschlot – verjüngter Schlot mit Klappe, darüber Aufwind-Bögen
   vent: '<svg viewBox="0 0 24 24"><path d="M6 21l2.5-11h7L18 21z" fill="currentColor"/><path d="M8 9l8-3" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path d="M7 5c0-2 3-2 3 0M14 4c0-2 3-2 3 0" stroke="currentColor" stroke-width="1.6" fill="none" stroke-linecap="round"/></svg>',
+  // M9 9.1: Schwingenhalle – umgedrehter Rumpf mit Spanten, darunter Gleitschiene
+  hangar: '<svg viewBox="0 0 24 24"><path d="M3 17a9 8 0 0 1 18 0z" fill="currentColor"/><g stroke="#2a1d14" stroke-width="1.4"><path d="M8 17V10.5M12 17V9M16 17v-6.5"/></g><path d="M2 20h20" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg>',
 };
 export const LOCK_ICON = '<svg viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="10" rx="2" fill="currentColor"/><path d="M8 11V8a4 4 0 0 1 8 0v3" fill="none" stroke="currentColor" stroke-width="2.4"/></svg>';
 /** M4: kleiner Messing-Hammer (eigenes Symbol) */
@@ -151,7 +153,7 @@ export interface WorldLabel {
 }
 
 /** Richtungsmarker am Bildrand für Gegner außerhalb des Sichtfelds (Spezifikation 9). */
-export interface EdgeMarker { visible: boolean; x: number; y: number; angle: number; kind: 'swarm' | 'bomber' | 'group' | 'hatch' | 'carrier' | 'soarer' | 'core' }
+export interface EdgeMarker { visible: boolean; x: number; y: number; angle: number; kind: 'swarm' | 'bomber' | 'group' | 'hatch' | 'carrier' | 'soarer' | 'core' | 'seal' | 'seal up' | 'seal down' }
 /** Lebensleiste über einem Bomber in Bildschirmkoordinaten. */
 export interface EnemyBar { visible: boolean; x: number; y: number; ratio: number }
 
@@ -684,9 +686,9 @@ export class Hud {
       if (vis !== el.shown) { el.shown = vis; el.el.style.display = vis ? 'block' : 'none'; }
       if (!vis) continue;
       n++;
-      if (m.kind !== el.kind) { el.kind = m.kind; el.el.className = 'mk ' + m.kind; }
+      if (m.kind !== el.kind) { el.kind = m.kind; el.el.className = 'mk ' + m.kind; el.sig = ''; }
       const sig = `${Math.round(m.x)},${Math.round(m.y)},${Math.round(m.angle * 50)}`;
-      if (sig !== el.sig) { el.sig = sig; el.el.style.transform = `translate(${Math.round(m.x)}px, ${Math.round(m.y)}px) rotate(${m.angle.toFixed(2)}rad)`; }
+      if (sig !== el.sig) { el.sig = sig; el.el.style.transform = m.kind.startsWith('seal') ? `translate(${Math.round(m.x)}px, ${Math.round(m.y)}px)` : `translate(${Math.round(m.x)}px, ${Math.round(m.y)}px) rotate(${m.angle.toFixed(2)}rad)`; }
     }
     return n;
   }

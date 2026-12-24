@@ -491,6 +491,23 @@ export const R: Record<string, Recipe> = {
     b.forEach((f, i) => { tone(k, i * 0.11, 'sine', f, f, 1.2, 0.18, 0.004); tone(k, i * 0.11, 'sine', f * 2.76, f * 2.76, 0.5, 0.04, 0.003); });
   }),
 
+  // ---------- M9 Stufe 4a: Krampe (live, kein Back-Budget) ----------
+  /** Krampe krallt sich fest: drei Schieferzangen schlagen zu (Stein-Klack) + kaltes Glas-Sirren des Kerns; v = Variante (Tonhöhe) */
+  clampLand: r(2, 0.8, 0, 'fx', (k, v) => {
+    for (let i = 0; i < 3; i++) noise(k, i * 0.045 + k.r() * 0.01, 0.03, 'bandpass', 1300 + 260 * i + 120 * v, 900, 3, 0.4);
+    tone(k, 0.02, 'sine', 140, 95, 0.25, 0.3, 0.002);
+    tone(k, 0.06, 'sine', 1560 + 180 * v, 1500 + 160 * v, 0.6, 0.06, 0.01);
+    tone(k, 0.06, 'sine', 2310 + 240 * v, 2260 + 220 * v, 0.45, 0.03, 0.01);
+  }),
+  /** Krampe löst sich: Zangen springen auf (Ratsche), fallender Ton (in die Wolken) */
+  clampFree: r(2, 0.8, 0, 'fx', (k, v) => {
+    for (let i = 0; i < 4; i++) noise(k, i * 0.035 + k.r() * 0.008, 0.02, 'bandpass', 2600 - 220 * i + 200 * v, 2000, 5, 0.22);
+    tone(k, 0.12, 'triangle', 880 + 90 * v, 260, 0.6, 0.12, 0.01);
+  }),
+  /** blockiertes Gebäude: stotterndes Brummen (kurz, wiederholt) */
+  clampStutter: r(3, 0.6, 0, 'amb', (k) => {
+    for (let i = 0; i < 3; i++) tone(k, i * 0.16, 'sawtooth', 62, 55, 0.1, 0.07, 0.005);
+  }),
   hatchOpen: r(2, 0.9, 0, 'fx', (k) => {
     brass(k, 0, 1900, 0.5); brass(k, 0.05, 1400, 0.35);
     for (let i = 0; i < 9; i++) noise(k, 0.12 + i * 0.07 + k.r() * 0.02, 0.025, 'bandpass', 3800 + 400 * k.r(), 3000, 6, 0.18);

@@ -2,6 +2,7 @@ import { TUNING, type KniffId, type MissionId } from '../config/tuning';
 import { BaseSim, freshChapter2, freshMission, type Chapter2Data, type CrystalReturn, type LanternData, type MissionData, type SideWave, type SocketSim } from './base';
 import { CARRIER_WAVE, freshLantern, isCarrierMission, isCoreMission, isLanternMission, isMissionId, isPassageMission, missionCalm, missionWarning, missionWaves } from './mission';
 import { freshCores, type CoreData } from './cores';
+import { freshSeals, isSealMission, SEAL_IDS, SEAL_NODE, sealsClosed, type SealData } from './seals';
 import { CARRIER_PARTS, freshCarrierData, partMax, type CarrierData } from './carrier';
 import { buildingStats, isBuildingType, isVariant, parseRelicKey, rodMaxCharges, type RelicKey } from './types';
 import { emberPlan, migrateVoyage, stormPlan, type VoyageSave } from './voyage';
@@ -12,6 +13,8 @@ export interface SaveSocket {
   state: SocketSim['state'];
   type?: string; variant?: string;
   progress?: number; drawn?: number; hp?: number; on?: boolean; free?: boolean; repairing?: boolean;
+  /** Korrekturrunde 4c: festgekrallte Krampen (nur fertige Gebäude, ganzzahlig, zusammen höchstens enemies.clamp.maxAttached) */
+  clamps?: number;
   /** M3: Schaden an einer Baustelle */
   siteDamage?: number;
   /** M3.1: Reparatur ist ein automatischer Auftrag */
@@ -38,7 +41,7 @@ export interface SaveData {
   crystalReturns: CrystalReturn[];
   sockets: SaveSocket[];
   /** M3: Missionsstand (gespeichert nur in calm/won; im Checkpoint warning) */
-  mission?: { id: string; wavesDone: number; phase: string; calmLeft: number; heartHp: number; heartRepairing?: boolean; stats: MissionData['stats']; side?: SideWave; passage?: NonNullable<MissionData['passage']>; lantern?: LanternData; carrier?: CarrierData; cores?: CoreData };
+  mission?: { id: string; wavesDone: number; phase: string; calmLeft: number; heartHp: number; heartRepairing?: boolean; stats: MissionData['stats']; side?: SideWave; passage?: NonNullable<MissionData['passage']>; lantern?: LanternData; carrier?: CarrierData; cores?: CoreData; seals?: SealData };
   /** M3: Turm-Automatik je Sockel */
   turretAuto?: Record<string, boolean>;
   /** M3: Gleiter (steht nach dem Laden am Steg oder wird nachgebaut) */
@@ -77,7 +80,7 @@ export function snapshot(sim: BaseSim, savedAt: number): SaveData {
   for (const s of sim.sockets) if (s.type === 'turret' || s.type === 'hailTower') turretAuto[String(s.id)] = s.auto;
   return {
     ...serializeBase(sim, savedAt),
-    mission: { id: m.id, wavesDone: m.wavesDone, phase: m.phase, calmLeft: m.timer, heartHp: sim.heartHp, heartRepairing: sim.heartRepairing, stats: { ...m.stats }, ...(m.side ? { side: { ...m.side } } : {}), ...(m.passage ? { passage: { time: m.passage.time, lastEnd: m.passage.lastEnd, skipped: [...m.passage.skipped], ...(m.passage.gateT !== undefined ? { gateT: m.passage.gateT } : {}) } } : {}), ...(m.lantern ? { lantern: { ...m.lantern } } : {}), ...(m.carrier ? { carrier: { phase: m.carrier.phase, hp: { ...m.carrier.hp }, hatchDown: m.carrier.hatchDown } } : {}), ...(m.cores ? { cores: { got: [...m.cores.got], regrow: { ...m.cores.regrow }, finalDue: m.cores.finalDue, final: m.cores.final } } : {}) },
+    mission: { id: m.id, wavesDone: m.wavesDone, phase: m.phase, calmLeft: m.timer, heartHp: sim.heartHp, heartRepairing: sim.heartRepairing, stats: { ...m.stats }, ...(m.side ? { side: { ...m.side } } : {}), ...(m.passage ? { passage: { time: m.passage.time, lastEnd: m.passage.lastEnd, skipped: [...m.passage.skipped], ...(m.passage.gateT !== undefined ? { gateT: m.passage.gateT } : {}) } } : {}), ...(m.lantern ? { lantern: { ...m.lantern } } : {}), ...(m.carrier ? { carrier: { phase: m.carrier.phase, hp: { ...m.carrier.hp }, hatchDown: m.carrier.hatchDown } } : {}), ...(m.cores ? { cores: { got: [...m.cores.got], regrow: { ...m.cores.regrow }, finalDue: m.cores.finalDue, final: m.cores.final } } : {}), ...(m.seals ? { seals: { ...m.seals } } : {}) },
     turretAuto,
     glider: { state: sim.glider.state, hp: sim.glider.hp, rebuildLeft: sim.glider.rebuildLeft, held: !!sim.glider.held },
     priority: sim.priority,
@@ -118,6 +121,8 @@ function serializeBase(sim: BaseSim, savedAt: number): SaveData {
       if (s.free) o.free = true;
       if (s.type === 'lightningRod' && s.state === 'ready' && s.charges > 0) o.charges = s.charges;
       if (s.type === 'vent' && s.state === 'ready') o.open = s.open;
+      // Korrekturrunde 4c (Review 3): festgekrallte Krampen je Gebäude (Anzahl; Haltepunkte werden beim Laden neu verteilt)
+      if (s.state === 'ready' && s.clamps > 0) o.clamps = s.clamps;
       return o;
     }),
     progress: (() => { const p = sim.progress.snapshot(); return { learned: p.learned, done: p.done, job: p.job, found: p.found }; })(),
@@ -312,9 +317,10 @@ export function parseCampaign(raw: unknown, won: readonly string[]): CampaignSav
 }
 
 /** M5 9.5: Passagen-Zustand prüfen (Fahrzeit ≥ 0, entfallene Wellen nur gültige Nummern ohne Doppelte); fehlt er: frisch */
-function parsePassage(raw: unknown): NonNullable<MissionData['passage']> {
+function parsePassage(raw: unknown, id = 'm3'): NonNullable<MissionData['passage']> {
   const p = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
-  const n = missionWaves('m3').length;
+  // M9 8.3: Aschestrom – alle Wellen können entfallen (kein Torwellen-Rest)
+  const n = missionWaves(id).length + (id === 'm8' ? 1 : 0);
   const time = num(p.time) ? Math.max(0, Math.min(TUNING.save.maxStat, p.time)) : 0;
   const lastEnd = num(p.lastEnd) && p.lastEnd >= 0 ? Math.min(time, p.lastEnd) : -1;
   const skipped = Array.isArray(p.skipped) ? [...new Set(p.skipped.filter((x): x is number => num(x) && Number.isInteger(x) && x >= 1 && x < n))] : [];
@@ -381,8 +387,24 @@ function parseCores(raw: unknown, warning: boolean): CoreData {
   return d;
 }
 
+/**
+ * M9 15.1/15.4: Siegel (Mission 9) geprüft – nur bekannte Schlüssel (boolesch), Wiederholungen ganzzahlig in [0, 99]; finalDue bei drei
+ * geschlossenen Siegeln; final (Schlusswelle läuft) nur im Checkpoint einer Vorwarnung mit drei Siegeln.
+ */
+function parseSeals(raw: unknown, warning: boolean): SealData {
+  const d = freshSeals();
+  if (!raw || typeof raw !== 'object') return d;
+  const r = raw as Record<string, unknown>;
+  for (const id of SEAL_IDS) d[id] = r[id] === true;
+  d.repeats = num(r.repeats) ? Math.max(0, Math.min(99, Math.floor(r.repeats))) : 0;
+  const all = sealsClosed(d) >= SEAL_IDS.length;
+  d.final = warning && r.final === true && all;
+  d.finalDue = !d.final && all;
+  return d;
+}
+
 /** Missionsdaten prüfen (Härtung M3 10). allowWarning: nur im Checkpoint ist die Phase `warning` erlaubt. */
-function parseMission(raw: unknown, allowWarning: boolean, id: string = TUNING.mission.id): { mission: MissionData; heartHp: number; heartRepairing: boolean } | null {
+function parseMission(raw: unknown, allowWarning: boolean, id: string = TUNING.mission.id, won: readonly unknown[] = []): { mission: MissionData; heartHp: number; heartRepairing: boolean } | null {
   const fresh = freshMission();
   fresh.id = id;
   fresh.timer = missionCalm(id, 0);
@@ -420,8 +442,10 @@ function parseMission(raw: unknown, allowWarning: boolean, id: string = TUNING.m
   if (allowWarning && phase !== 'warning') return null;
   if (phase === 'won') waves = total;
   // M5 9.2: Passage nach der Torwelle (letzte Meter bis E) bleibt Ruhe – der Sieg kommt mit der Ankunft
-  const pass = isPassageMission(id) ? parsePassage(m.passage) : null;
+  const pass = isPassageMission(id) ? parsePassage(m.passage, id) : null;
   if (waves >= total && !(pass && phase === 'calm')) phase = 'won';
+  // Korrekturrunde 4c (QA L2): Mission 9 gilt nur mit m9 in missionsWon als gewonnen – sonst Ruhe vor der letzten Welle (Siegel bleiben)
+  if (isSealMission(id) && phase === 'won' && !won.includes(id)) { phase = 'calm'; waves = Math.min(waves, total - 1); }
   if (phase === 'warning' && waves >= total) return null;
   const calmMax = missionCalm(id, 0);
   let timer = num(m.calmLeft) ? Math.max(0, Math.min(calmMax, m.calmLeft)) : missionCalm(id, waves);
@@ -438,6 +462,7 @@ function parseMission(raw: unknown, allowWarning: boolean, id: string = TUNING.m
     ...(pass && phase !== 'won' ? { passage: pass } : {}),
     ...(isLanternMission(id) ? { lantern: parseLantern(m.lantern, phase === 'warning') } : {}),
     ...(isCoreMission(id) && phase !== 'won' ? { cores: parseCores(m.cores, phase === 'warning') } : {}),
+    ...(isSealMission(id) && phase !== 'won' ? { seals: parseSeals(m.seals, phase === 'warning') } : {}),
   };
   if (isCarrierMission(id) && waves === CARRIER_WAVE && phase !== 'won') { const c = parseCarrier(m.carrier); if (c) mission.carrier = c; }
   return { mission, heartHp, heartRepairing: !!m.heartRepairing && heartHp < H.hp };
@@ -476,7 +501,7 @@ export function applySave(sim: BaseSim, raw: unknown, inCheckpoint = false, inSt
     }
   }
   const missionId = isMissionId(d.missionId) ? d.missionId : TUNING.mission.id;
-  const ms = parseMission(d.mission, inCheckpoint, missionId);
+  const ms = parseMission(d.mission, inCheckpoint, missionId, Array.isArray(d.missionsWon) ? d.missionsWon : []);
   if (!ms) return false;
   if (!num(d.time) || !num(d.energy) || !Array.isArray(d.belt) || !Array.isArray(d.collected) || !Array.isArray(d.sockets)) return false;
   const fresh = new BaseSim();
@@ -484,7 +509,7 @@ export function applySave(sim: BaseSim, raw: unknown, inCheckpoint = false, inSt
   // Sockel
   // M9 15.4: höchstens maxCount Steigschlote – Überzählige werden zu Relikten (Truhe bzw. abgelegt)
   const excess: RelicKey[] = [];
-  let vents = 0;
+  let vents = 0, hangars = 0, clampTotal = 0;
   for (const so of d.sockets) {
     if (!so || !num(so.id)) return false;
     const s = fresh.sockets[so.id];
@@ -493,7 +518,14 @@ export function applySave(sim: BaseSim, raw: unknown, inCheckpoint = false, inSt
       excess.push(`vent:${so.variant}`);
       continue;
     }
+    // M9 15.4: höchstens eine Schwingenhalle
+    if (so.type === 'hangar' && so.state !== 'empty' && isVariant(so.variant) && ++hangars > TUNING.build.buildings.hangar.maxCount) {
+      excess.push(`hangar:${so.variant}`);
+      continue;
+    }
     if (so.state === 'empty') { Object.assign(s, { state: 'empty', type: null, variant: null, progress: 0, drawn: 0, hp: 0, repairing: false, on: false, powered: false, free: false }); continue; }
+    // Korrekturrunde 4c (QA L3): Schlot/Halle mit unbekannter Variante ⇒ Kristall (Standard) statt den ganzen Stand zu verwerfen
+    if ((so.type === 'vent' || so.type === 'hangar') && !isVariant(so.variant)) so.variant = 'crystal';
     if (!['building', 'ready', 'demolishing'].includes(so.state) || !isBuildingType(so.type) || !isVariant(so.variant)) return false;
     const st = buildingStats(so.type, so.variant);
     s.state = so.state; s.type = so.type; s.variant = so.variant;
@@ -510,6 +542,10 @@ export function applySave(sim: BaseSim, raw: unknown, inCheckpoint = false, inSt
     s.open = so.type === 'vent' && so.state === 'ready' ? (so as { open?: unknown }).open !== false : false;
     s.flap = s.open ? 1 : 0;
     s.powered = s.on;
+    // Korrekturrunde 4c (Review 3): Krampen nur auf fertigen Gebäuden, ganzzahlig; zusammen höchstens maxAttached (CombatSim verteilt neu)
+    const cl = so.state === 'ready' && num(so.clamps) ? Math.max(0, Math.floor(so.clamps)) : 0;
+    s.clamps = Math.min(cl, Math.max(0, TUNING.enemies.clamp.maxAttached - clampTotal));
+    clampTotal += s.clamps;
     s.waiting = false;
     // Baustellen-Schaden (M3 3.4): auf [0, max HP] geklemmt
     s.siteDamage = so.state === 'building' && num(so.siteDamage) ? Math.max(0, Math.min(st.hp, so.siteDamage)) : 0;
@@ -568,12 +604,25 @@ export function applySave(sim: BaseSim, raw: unknown, inCheckpoint = false, inSt
   // M7 13.4 / M9 15.4 (R2): Mission mN nur nach dem Sieg im Vorgänger laut missions.order – sonst Rückfall auf den
   // Vorgänger „gewonnen“ (Ruhe, kein Kampf – wie bisher m4 → m3 und m6 → m5); im Checkpoint ist der Stand ungültig
   const order = TUNING.missions.order;
+  // Korrekturrunde 4c (Review 5): gewonnene Missionen nur als lückenlose Folge laut missions.order (nach einer Lücke verworfen)
+  let prefix = 0;
+  while (prefix < order.length && fresh.missionsWon.includes(order[prefix])) prefix++;
+  fresh.missionsWon = fresh.missionsWon.filter((m) => { const i = order.indexOf(m as MissionId); return i < 0 || i < prefix; });
   const k = order.indexOf(fresh.mission.id as MissionId);
-  if (k > 0 && !fresh.missionsWon.includes(order[k - 1])) {
+  // QA L4: Mission 9 nur am Siegelriff (Wegpunkt M) – sonst wie eine Mission ohne Vorgänger-Sieg
+  const wrongNode = isSealMission(fresh.mission.id) && fresh.mission.phase !== 'won' && (d.voyage as { node?: unknown } | undefined)?.node !== SEAL_NODE;
+  if ((k > prefix || wrongNode) && k > 0) {
     if (inCheckpoint) return false;
-    const fm = freshMission(), id = order[k - 1];
-    fm.id = id; fm.phase = 'won'; fm.wavesDone = missionWaves(id).length; fm.timer = 0;
-    fresh.mission = fm;
+    const id = order[Math.min(k - 1, prefix)];
+    if (id) {
+      const fm = freshMission();
+      fm.id = id; fm.phase = 'won'; fm.wavesDone = missionWaves(id).length; fm.timer = 0;
+      fresh.mission = fm;
+    } else {
+      const fm = freshMission();
+      fm.id = order[0]; fm.timer = missionCalm(order[0], 0);
+      fresh.mission = fm;
+    }
   }
   fresh.heartHp = ms.heartHp;
   fresh.heartRepairing = ms.heartRepairing;
@@ -581,9 +630,11 @@ export function applySave(sim: BaseSim, raw: unknown, inCheckpoint = false, inSt
   if (gl && typeof gl === 'object') {
     const G = TUNING.glider;
     const rebuilding = gl.state === 'rebuilding' || gl.state === 'destroyed';
+    // M9 9.1: Glut-Halle hebt die Höchst-HP (Sockel sind schon geladen)
+    const maxHp = fresh.gliderShop().maxHp;
     fresh.glider = {
       state: rebuilding ? 'rebuilding' : 'docked',
-      hp: num(gl.hp) ? Math.max(1, Math.min(G.hp, gl.hp)) : G.hp,
+      hp: num(gl.hp) ? Math.max(1, Math.min(maxHp, gl.hp)) : maxHp,
       rebuildLeft: rebuilding && num(gl.rebuildLeft) ? Math.max(0, Math.min(G.rebuildTime, gl.rebuildLeft)) : 0,
       // M3.1 7: Laden in Ruhe hebt das Warten auf (Auto-Wartung läuft); im Checkpoint (Vorwarnung) bleibt es
       held: gl.held === true && (fresh.mission.phase === 'warning' || fresh.mission.phase === 'attack'),

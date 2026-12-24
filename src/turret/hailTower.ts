@@ -131,11 +131,11 @@ function pickTarget(run: HailRun, combat: CombatSim, delay: number) {
   // 3. Schwärmer-Gruppe (meiste Nachbarn im Splitterradius; Gleichstand: der nächste)
   let bestE: Enemy | null = null, bestN = 0, bestD = Infinity;
   for (const e of combat.enemies) {
-    if (!e.alive || (e.type !== 'swarmer' && e.type !== 'soarer') || e.countedOut) continue;
+    if (!e.alive || (e.type !== 'swarmer' && e.type !== 'soarer' && e.type !== 'clamp') || e.countedOut) continue;
     if (!interceptEnemy(e, delay, lp)) continue;
     let n = 0;
     for (const o of combat.enemies) {
-      if (!o.alive || (o.type !== 'swarmer' && o.type !== 'soarer') || o.countedOut) continue;
+      if (!o.alive || (o.type !== 'swarmer' && o.type !== 'soarer' && o.type !== 'clamp') || o.countedOut) continue;
       if (Math.hypot(o.x - e.x, o.y - e.y, o.z - e.z) <= H.burstRadius) n++;
     }
     const d = Math.hypot(e.x - piv.x, e.y - piv.y, e.z - piv.z);
@@ -192,7 +192,7 @@ export function stepHail(run: HailRun, s: SocketSim, h: number, combat: CombatSi
   hailPivot(combat, s.id, piv);
   const interval = hailReload(s);
   run.reload = Math.max(0, run.reload - h);
-  if (!s.auto) { run.kind = null; run.targetId = -1; run.watch = false; run.aim = -1; run.arrive = Infinity; run.starved = false; return out; }
+  if (!s.auto || s.clamps > 0) { run.kind = null; run.targetId = -1; run.watch = false; run.aim = -1; run.arrive = Infinity; run.starved = false; return out; }
   run.timer -= h;
   if (run.timer <= 0) {
     run.timer += 1 / H.retargetHz;

@@ -260,6 +260,8 @@ dich“. Gleiter-Fanghaken reichen auch (Relikt hängt am Haken und wird bei der
   und 8 Truhenfächern. Die Auswahl wird enger und spannender. Messziel V20: Bis zur Ankunft an N werden ≥ 14 Arten angeboten.
 - Händler im Glutriff (`buyPoolEmber`): `['vent:glut', 'hangar:glut', 'turret:glut', 'pylon:glut']`. Er kauft zusätzlich
   Sturm-Relikte (`lightningRod:*`) für 35 E an. Der Blitzfänger ist hier nutzlos (keine Blitze), und das Lager wird frei.
+  **Korrekturrunde 4c (QA L8):** gilt für **beide** Varianten (`trader.sellExtraPrice` 35 E, auch `lightningRod:crystal`, vorher
+  20 E) bei jedem Händler im Glutriff.
 - **Fester Händler an K (Q4, Lead-Entscheidung):** Im Teilkapitel I–L bleibt es bei den Händlern auf den Teilstücken (H-I, J-K, K-M).
   Der feste Händler am Glimmhang kommt mit dem Teilkapitel L–M (Mission 8).
 
@@ -420,11 +422,11 @@ der Wahl Takt. Der Fahrthebel bestimmt, wie lange man im Aschestrom ist.
 |---|---|---|
 | HP im Flug | 50 (× Härte), Trefferkugel 1,0 m | Pool-Platz 1 |
 | Anflug | in **Trauben zu 3** (Formation 3 m), 10 m/s, leichtes Pendeln; nicht auf den Gleiter | gut für Hagelturm und bemannten Turm |
-| Ziel | Gebäude mit höchster Erzeugung (Steigschlot, Generator, Windrad), sonst der **bemannte** Turm, sonst nächster Turm; nie Herzstein | holt den Spieler aus dem Turm |
+| Ziel | Steigschlot, dann der **bemannte** Turm, dann der **Pylon** (Kuppel fällt aus, solange sie sitzt), dann Generator, Turm, Windrad; je schon festgekrallter oder anfliegender Krampe rückt ein Ziel 1,5 Ränge nach hinten (Trauben verteilen sich); nie Herzstein (Lead-Entscheidung Stufe 4a: mehr Wirkung statt nur härterer Bomben) | holt den Spieler aus dem Turm |
 | **Festkrallen** | landet auf dem Dach (Haltepunkt je Modell). Gebäude **blockiert**: keine Erzeugung, kein Feuer, keine Kuppel, keine Ladung; 3 HP/s Schaden | Zustand im Lebensbalken: Krallen-Zeichen, Gebäude flackert kalt-türkis |
 | **Lösen** | Figur ≤ `interactRange` (2,6 m), **E halten 0,8 s** (Gamepad Y, Touch Kontextknopf „Lösen“ halten). Die Krampe springt ab, taumelt und fällt in die Wolken (kein Knall, kein Abschuss-Bonus) | auch im bemannten Turm möglich? **Nein** – aussteigen (E) |
 | Kuppel | In einer **überladenen** Kuppel (Vorrang Schild, M3.1) **gleitet sie ab** (kein Festkrallen) und sucht ein anderes Ziel außerhalb; normale Kuppel: dämpft nur ihren Schaden | Vorrang bekommt im Glutriff eine neue Bedeutung (V13) |
-| Gleichzeitig | höchstens 4 festgekrallt; weitere kreisen über dem Ziel | Lesbarkeit |
+| Gleichzeitig | höchstens ~~4~~ **8** festgekrallt (Korrekturrunde 4c, 8.4); weitere kreisen über dem Ziel | Lesbarkeit |
 | Abschuss im Flug | normaler Abschuss, +0,25 s Zeitreserve | |
 
 ### 8.3 Ablauf (Teilstück L–M, 900 m)
@@ -444,10 +446,39 @@ der Wahl Takt. Der Fahrthebel bestimmt, wie lange man im Aschestrom ist.
 
 (K = Krampe.) Belohnungen: W2 `turret:glut`, W4 `generator:glut`, Sieg +60 E und Relikt `vent:crystal`, falls kein Schlot im Besitz.
 
-- **Kein Scheitern durch Blockade allein:** Blockierte Gebäude erholen sich sofort nach dem Lösen. Ein festgekralltes Gebäude
-  verliert ≤ 3 HP/s (Turm 300 HP ⇒ 100 s). Das Risiko ist der **Ausfall** (keine Abwehr, keine Energie), nicht die Zerstörung.
+- ~~**Kein Scheitern durch Blockade allein:** … Das Risiko ist der Ausfall, nicht die Zerstörung.~~ **Ersetzt durch 8.4
+  (Lead-Entscheidung Korrekturrunde 4c):** Blockierte Gebäude erholen sich sofort nach dem Lösen; eine **sitzen gelassene** Krampe
+  zerstört ihr Gebäude aber (Schaden steigt mit der Haltedauer) und springt dann zum nächsten.
 - **Rechnung:** Je Traube Ø 1,5 Landungen ohne Kuppel; bei Fahrt ≈ 8 Trauben ⇒ ≈ 12 Landungen. Lösen kostet einschließlich Laufweg
   ≈ 4–7 s je Krampe. Messziele V11–V13.
+
+### 8.4 Korrekturrunde 4c – Lösen muss sich lohnen (Lead-Entscheidung nach QA/Review, `enemies.clamp`)
+**Befund (Messung Stufe 4a/4b):** `ignore` (nie lösen) gewann bei Fahrt 10/10 (V12-Ziel 3–7/10), die Blockade-Zeit `free`/`ignore`
+lag bei 62 % (Ziel ≤ 40 %), und Vorrang Schild brachte +35 Pp Herz gegenüber Abwehr (V13). Ursachen: (1) 3 HP/s zerstören in
+einer Welle kaum ein Gebäude; (2) mit höchstens 4 Krallungen war der Pool mit `ignore` schnell voll – weitere Krampen kreisten
+harmlos, der Pylon blieb frei; (3) die ermüdete Überladung (`boostEff` 0,5) lag genau auf `repelBoost` 0,5 – die Kuppel stieß
+Krampen dauerhaft ab, Schild war ohne Gegenleistung besser.
+
+**Regeln (neu):**
+| Regel | Wert (`tuning.ts`) | Warum |
+|---|---|---|
+| Schaden steigt mit der Haltedauer | ab `rampDelay` 25 s je s um `rampPerSec` 0,6 × Grundschaden, höchstens `rampMax` 8× | wer bald löst, verliert wenig; eine sitzen gelassene Krampe zerstört ein unbeschädigtes Gebäude (250–300 HP) in ≈ 35–45 s. Früher Anstieg (10 s) ließ Treiben auf 0/10 fallen (Energie-Kollaps) – 25 s gibt Zeit für den Laufweg |
+| Stapeln | je weitere Krampe am selben Gebäude +`stackMul` 25 % | mehrere Krampen auf einem Gebäude sind dringender |
+| Sprung | zerstört eine Krampe ihr Gebäude, löst sie sich und fliegt (gleiche Welle, zählt nicht neu) das nächste Ziel an – höchstens `hopMax` 1-mal, danach fällt sie ab; Abriss, Bombe, Missionsende: fällt ab wie bisher | ohne Sprung „befreite“ die Zerstörung die Krampe – ignorieren wäre wieder billig (ohne Sprung gemessen: V12 7/10, Schild − Abwehr +30 Pp); ein Sprung genügt, Ketten über die ganze Insel braucht es nicht |
+| Höchstzahl | `maxAttached` 8 (vorher 4) | mit 4 war der Pool bei `ignore` gesättigt, weitere Krampen schadeten nicht |
+| Abgleiten | `repelBoost` 0,6 (vorher 0,5) | nur die **frische** Überladung (`boostEff` 1) stößt ab; die ermüdete (0,5) dämpft nur noch. Schild bleibt eine Antwort auf eine Traube, keine Dauerlösung |
+| Lösen | die am längsten sitzende Krampe zuerst; Halten in **Spielzeit** (Zeitlupe/Schnell wirken wie auf die Krampe); Reichweite im **Raum** zum Gebäude-Zylinder (auch vom Dach, aus der Luft per Jetpack, am Schlot) | Review 2, QA L1 |
+| Schlot mit Krampe | Säule und warme Glocke aus, solange eine Krampe sitzt | QA L1: Blockade gilt vollständig |
+| Halle mit Krampe | Nachbau und Flicken mit Grundwerten; die Gleiter-HP (Glut-Halle 150) werden **nicht** gekürzt | Review 1: kein dauerhafter Verlust durch eine kurze Blockade |
+| Statistik | Krampen zählen nie als „entkommen“ (gelöst, abgefallen, abgedreht) | QA L6 |
+
+**Herz-Differenz Schild vs. Abwehr (V13, Lead: ≤ 15 Pp):** Mit `repelBoost` 0,6 kostet Vorrang Schild Abwehr (Türme schwächer),
+hält Krampen aber nur in der frischen Überladung fern. Gemessen 4c siehe 17.2.
+
+**Ausnahme Mission 9 (Abweichung, Lead entscheidet; `missions.m9.clampRamp` false):** In „Kalte Siegel“ ist die Figur bauartbedingt
+30–60 s je Siegel im Gleiter unterwegs. Mit Anstieg und Sprung zerstörten die Krampen einer Traube in dieser Zeit Schlot, Generatoren
+und Pylon; V14 fiel von 10/10 auf 5–6/10 (Messung 4c, immer in der Schlusswelle, Energie 0). Da die M9-Härte bis zum Playtest bleibt,
+gilt in M9 der feste Grundschaden von Stufe 4b (kein Anstieg, kein Sprung, Stapeln ohne Wirkung); Blockade und Lösen wie überall.
 
 ---
 
@@ -491,19 +522,41 @@ durchfliegt, getragen vom Aufwind. Ein waagrechter Durchflug zählt nicht (Ring 
 - **Segler jagen den Weg:** In M9 sind 40 % der Segler „Wächter“: Sie kreisen in den Siegelsäulen und stoßen nicht auf die Insel,
   sondern **sperren** den Ring. Ein Wächter im Ring lässt den Durchflug nicht zählen. Sie sind leichte Ziele für das Gleiter-MG
   (kreisend). Die Insel ist derweil unbewacht, was die Automatik gut übernimmt.
-- **HUD:** Wellenzeile „Kalte Siegel · Siegel 1/3 · Welle 2 in 0:25“. Siegel-Marker am Rand (wie Kern-Marker) mit Höhenpfeil
-  (▲ über / ▼ unter der Insel).
+- **HUD:** Wellenzeile „Kalte Siegel · Siegel 1/3 · Welle 2 in 0:25“ (Touch: „Siegel 1/3 · W2 · 0:25“, QA L7). Siegel-Marker am Rand
+  (wie Kern-Marker) mit Höhenpfeil ▲/▼ (Korrekturrunde 4c, QA M3: bezogen auf die Kamera, ab `ui.sealArrowDy` 4 m; der Ring-Marker
+  dreht sich nicht mit).
+- **Korrekturrunde 4c:** Durchflug zählt nur im Steigflug mit Steigwinkel ≥ `missions.m9.minClimbDeg` 15° (Review 6; flach ⇒ „Steil
+  von unten, mit der Glut“); der Kreuzungspunkt wird auf der Ringebene interpoliert (auch große Schritte). Der Ring liegt waagrecht
+  in genau dieser Ebene (Bild = Logik). Die Schlusswelle von M9 läuft auf **Glutstufe 3** (QA M5). Nach dem Sieg bleiben alle Ringe
+  kalt. Aussehen: alte Steinruine – behauene Segmente mit Fugen, eins abgesackt, eins angeschlagen, Moos/Asche, Glut nur in den
+  Fugen, Siegelfelsen mit einem ganzen und einem abgebrochenen Pfeiler (beide Stile; neu mit Atlas-Texturen). Aufleuchten bei „Blitze
+  dämpfen“ gekappt und ohne Weiß (QA L5).
 
 | Welle | Inhalt (Richtungen aus dem Los) | Härte | Belohnung |
 |---|---|---|---|
-| 1 | 10 S + 2 B; 4 G (2 Wächter) | 1,65 | +40 E |
-| 2 | 12 S + 3 B; 1 Traube K; 4 G (2 W) | 1,7 | Relikt `hangar:crystal` (falls keiner im Besitz, sonst `vent:glut`) |
-| 3 | 12 S + 4 B; 2 Trauben K; 6 G (2 W) | 1,75 | +40 E |
-| 4 (+) | 14 S + 4 B; 2 Trauben; 6 G (3 W) | 1,8 (+0,05) | +20 E |
-| **Schluss** | 10 S + 6 B; 2 Trauben; 6 G | 1,8 | Relikt `generator:glut` + **Sieg** |
+| 1 | 10 S + 2 B; 4 G (2 Wächter) | 1,6 | +40 E |
+| 2 | 12 S + 2 B; 1 Traube K; 4 G (2 W) | 1,65 | Relikt `hangar:crystal` (falls keiner im Besitz, sonst `vent:glut`) |
+| 3 | 12 S + 2 B; 2 Trauben K; 6 G (2 W) | 1,7 | +40 E |
+| 4 (+) | 12 S + 2 B; 2 Trauben; 6 G (3 W) | 1,75 (+0,05) | +20 E |
+| **Schluss** | 10 S + 2 B; 1 Traube; 6 G | 1,75 | Relikt `generator:glut` + **Sieg** |
 
 - **Rechnung:** Ost ≈ 30 s, Süd ≈ 45 s (unten, Rückweg in der Säule), Nord ≈ 40–60 s (Stoß abwarten). Mit 1–2 Gleiter-Verlusten
   und Nachbau ⇒ ≈ 3–4 min Flugzeit, verteilt auf 2–3 Wellen ⇒ Mission ≈ 9–12 min (V14).
+- **Umsetzung Stufe 4b (Abweichung nach Messung V14/V15, `tests/sim/m9m9.test.ts`):** Härte je Welle −0,05 gegenüber dem Entwurf,
+  Bomber in W2–W4 und Schluss auf 2 (Entwurf 3/4/4/6), Schlusswelle mit 1 Traube. Grund: Die Insel steht in M9 ohne Figur
+  (Gleiter unterwegs), mit dem Entwurf verlor der Siegel-Bot 4–7 von 10 Läufen, fast immer in der Schlusswelle durch Bomben.
+  Wächter entstehen mit dem Wellenbeginn unter dem Ring (`enemies.soarer.guard`: Ring r 3,5 m, Auf/Ab 1,2 m, steigen 4 m/s, höchstens
+  `guardMax` 2 je Ring), zählen zu keiner Welle (die Welle endet ohne sie) und drehen ab, sobald ihr Siegel zu ist oder die Mission
+  endet. Der Siegel-Bot fliegt einmal je Wellenzyklus (Ruhe bzw. Welle ohne Bomber in 80 m und ≤ 4 Gegnern), schießt die Wächter
+  am Ring ab und holt das letzte Siegel (es ruft die Schlusswelle) erst ab 60 % Herz; Verlustwahrscheinlichkeit 10 % je Flug + 30 %
+  je Wächter.
+- **Messung (Seeds 1–10):** V14 mit Halle: Sieg 10/10, Dauer Ø 7,5 min, Herz Ende Ø 94 % (Minimum Ø 82 %), Gleiter-Verluste Ø 1,2
+  (Nachbau Ø 5 s). V15 Turm statt Halle: Sieg 10/10, Ø 8,1 min, Herz Ø 94 % (Differenz 0,1 Pp), Verluste Ø 1,2 (Nachbau Ø 16 s,
+  Wiederholwellen Ø 0,3). „Nie fliegen“: 0/10, im Schnitt 2,5 Wiederholwellen bis zum Verlust (keine Sackgasse, Druck steigt).
+  **Abweichung V14:** Dauer unter 9–12 min – die Dauer ergibt sich aus Ruhe 90 s + 4 Wellen; der Bot schließt Ost schon in der ersten
+  Ruhe. Längere Ruhen (`calmBetween` 40) verkürzten die Dauer nicht (der Bot fliegt früher). Ein menschlicher Spieler braucht für die
+  Flüge (Rückweg Süd, Stoß Nord) deutlich länger als der Bot; Abgleich im Playtest. Die Halle lohnt sich messbar nur über die Nachbauzeit
+  (5 s statt 16 s), nicht über Sieg oder Herz – im Sinne von V15 „nicht dominant“.
 
 ---
 
@@ -629,13 +682,13 @@ eigenen Aufzug direkt neben dem Steg. Belohnt wird, wer den Schlot aus M6 behalt
 | Asset | Neudesign | Budget | eigene Form, weil … |
 |---|---|---|---|
 | **Steigschlot** | gedrungener, nach oben verjüngter Feldsteinschlot auf breitem Fundament, umlaufend drei Eisenbänder, oben eine schräg aufklappende **Messingklappe** an Scharnieren mit Gegengewicht (Stein an Kette), seitlich ein kleines Glutfenster aus Glas (Variantenfarbe), Holzleiter, Ascheschütte am Fuß | ≤ 5 k / 4 Stufen | … er als einziges Bauwerk „nach oben atmet“: breite Kehle + Klappe ergeben eine Silhouette, die sich klar vom Glutkessel (waagrecht, Schlot dünn) unterscheidet; offen/zu ist an der Klappe von weitem lesbar |
-| **Schwingenhalle** | lange, niedrige Halle aus gebogenen Holzspanten (wie ein umgedrehter Bootsrumpf), mit Segeltuch bespannt und geflickt, offene Stirnseite mit Gleitschiene aus Messing, Flaschenzug mit Tau, Werkbank mit Ersatzflügel | ≤ 6 k / 4 | … der umgedrehte Rumpf das Motiv „hier wohnen Schwingen“ ohne Symbol erzählt und flach genug ist, um Turm-Schussfelder nicht zu verdecken |
+| **Schwingenhalle** | lange, niedrige Halle aus gebogenen Holzspanten (wie ein umgedrehter Bootsrumpf), mit Segeltuch **in Bahnen** (4 Bahnen mit Fugen und Saumleisten, Korrekturrunde 4c) bespannt und geflickt, offene Stirnseite mit Gleitschiene aus Messing, Flaschenzug mit Tau, Werkbank mit Ersatzflügel | ≤ 6 k / 4 | … der umgedrehte Rumpf das Motiv „hier wohnen Schwingen“ ohne Symbol erzählt und flach genug ist, um Turm-Schussfelder nicht zu verdecken |
 
 ### 12.4 Gegner
 | Asset | Neudesign | Budget | eigene Form, weil … |
 |---|---|---|---|
 | **Aschesegler** | sehr breite, dünne Schwinge (Spannweite 7 m) aus Schieferrippen mit **türkiser Segelhaut**, kein Rumpf, nur ein schmaler Kiel mit Auge vorn; Flügelspitzen nach unten gebogen; im Sturz klappt die Schwinge halb an (Pfeilform) | ≤ 500 / 2 (instanziert) | … die flache, breite Fläche „gleitet ohne Motor“ zeigt und sich von Schwärmer (Sichel, klein) und Bomber (Buckel) im Umriss klar unterscheidet; Kreisen = offene Schwinge, Sturz = Pfeil |
-| **Krampe** | kleine, kantige Klammer aus drei gebogenen Schieferzangen um eine türkise Kernkugel, drei Haltebeine; festgekrallt greifen die Zangen um die Dachkante | ≤ 300 / 2 (instanziert) | … eine Zange die Wirkung „hält fest“ erklärt; klein genug für 4 auf einem Gebäude ohne Formverlust |
+| **Krampe** | kleine, kantige Klammer aus drei gebogenen Schieferzangen um eine türkise Kernkugel, drei Haltebeine; festgekrallt greifen die Zangen um die Dachkante. **Korrekturrunde 4c:** festgekrallt steht sie aufrecht auf vier Gelenkbeinen (Knie hoch, Krallen im Dach, `render.ember.clampLegs`) statt flach aufzuliegen (+1 instanzierter Draw-Call) | ≤ 300 / 2 (instanziert) | … eine Zange die Wirkung „hält fest“ erklärt; klein genug für 4 auf einem Gebäude ohne Formverlust |
 | **Glutesse** | 12.2 / 10.2: gestufte umgedrehte Glocke mit Gussrippen, drei schräge Schlote mit Zackenkragen, vier Faltenbälge (Schuppenblech, türkise Membran), Kaltherd als facettierter Kristall unten (kalt, nicht Bernstein), Gürtel aus Krallen am Rand; keine Öffnungen mit Gestalten | **≤ 14 k Desktop / 9 k Touch**, ≤ 8 DC (Körper, Bälge, Schlote, Herd, Leuchtteile, Ringe, Marker) | … eine **stehende**, von unten kommende Form das Gegenteil des langen, kreisenden Sturmträgers ist; die Glocke liest als „Schmiede“, die Bälge als „atmet“ |
 
 ### 12.5 Effekte
@@ -726,7 +779,7 @@ Die Information liegt in der Welt (Spirale, Flimmern).
 | **Invertierte Nickachse** (Gleiter, Standard „Flugzeug“, M3.1 8) | Thermik braucht kein Nicken (Kreisen = Rollen/Gieren). Alle Hinweistexte sagen „Nase runter/hoch“, nie „Stick runter“. Der Sturz zur Esse ist der erste Pflicht-Sturzflug: Beim ersten Start in M10 erscheint der bestehende Nick-Hinweis (M3.1) erneut einmal, falls der Spieler die Achse nie geändert hat. |
 | **Gleiter-Flugraum** | `boundsMinY` −60 m, im Glutriff an N und für die Siegelsäule Süd (M) **−150 m** (`ember.boundsMinY`); Warnwind wie bisher. |
 | **Touch** | Klappe/Lösen über den vorhandenen Kontextknopf (≥ 48 px). Neue HUD-Zeilen (Kerne, Siegel, Esse-Leiste, Atem-Bogen) ohne Überlappung mit Gürtel (ein-/aufgeklappt, kompakt), Weiche, Zeitschalter, Hebel, Pause, Medaillon; Pixel 7 quer und hoch, 640 × 360, 844 × 390, 915 × 412 (A29). Hitzeflimmern auf Touch nur als Flocken (Leistung). |
-| **Gamepad** | Zielhilfe des Gleiter-MG (neu, nur Gamepad/Touch, wie Turm M3): 2° Kegel auf Bälge, Segler, Krampen – Bälge sind große, langsame Ziele, die Hilfe macht Phase 2 für Pad/Touch fair. |
+| **Gamepad** | Zielhilfe des Gleiter-MG (neu, nur Gamepad/Touch, wie Turm M3): 2° Kegel auf Bälge, Segler, Krampen – Bälge sind große, langsame Ziele, die Hilfe macht Phase 2 für Pad/Touch fair. **Umsetzung 4b:** Die Zielhilfe des Gleiter-MG gab es schon (M3, `glider.gun.aimAssistDeg` 4° Pad/Touch, `aimAssistDegMouse` 1,5° Maus) für alle Gegner einschließlich Segler und Krampen; die Werte bleiben (2° wäre eine Verschlechterung gegenüber M3–M8). Test: `tests/unit/m9seals.test.ts`. |
 
 ---
 
@@ -753,8 +806,17 @@ Die Information liegt in der Welt (Spirale, Flimmern).
 - `open` nur bei `vent` (fehlt ⇒ `true`). `mission.cores` nur bei `m7` (`regrow`: Restzeit bis Nachwachsen in s), `seals` nur bei
   `m9`, `forge` nur bei `m10` (im Haupt- **und** Checkpoint-Stand wie `mission.carrier`; `breaths` = abgelaufene Atemfenster für die
   Ermüdung, `rise` = bereits gestiegene Meter).
-- **Nicht gespeichert:** Krampen auf Gebäuden (beim Laden lösen sie sich; der Checkpoint liegt am Wellenbeginn, wo keine sitzen),
-  Segler, geraubte Kerne im Flug (Kern gilt als „wächst nach“ mit voller Zeit), Glutstufe, Säulen-Takte, Steigstöße (aus `emberRng`).
+- **Krampen (Korrekturrunde 4c, Review 3):** je fertigem Gebäude die **Zahl** der festgekrallten Krampen (`sockets[i].clamps`, nur
+  `ready`, ganzzahlig, Summe ≤ `maxAttached`). Beim Laden werden die Haltepunkte neu verteilt, die Haltedauer beginnt bei 0 (der
+  Schadensanstieg startet neu). Die frühere Begründung „der Checkpoint liegt am Wellenbeginn, wo keine sitzen“ trug nicht: Krampen
+  sitzen auch in der Ruhe weiter, und Ruhe-Autosave + Neuladen hätte sie entfernt (Exploit). Fliegende Krampen werden weiter
+  verworfen (der Checkpoint liegt am Wellenbeginn).
+- **Siegel im Checkpoint (QA M4, Review 4):** Ein geschlossenes Siegel bleibt immer erhalten. Wird es im Kampf geschlossen, wird es
+  sofort in den Checkpoint nachgetragen (`saveCheckpoint`); Laden und „Welle wiederholen“ behalten es (Schlusswelle fällig, wenn alle
+  drei zu sind).
+- **Fester Händler (QA L4):** Verkaufszähler, Kauf und Fertigteil des Besuchs am selben Wegpunkt (`voyage.station`); Neuladen setzt sie
+  nicht zurück, Ablegen schon.
+- **Nicht gespeichert:** fliegende Krampen, Segler, geraubte Kerne im Flug (Kern gilt als „wächst nach“ mit voller Zeit), Glutstufe, Säulen-Takte, Steigstöße (aus `emberRng`).
 
 ### 15.2 Wann gespeichert wird (zusätzlich zu M7 13.2)
 Jeder geborgene Kern, jedes geschlossene Siegel, jeder zerstörte Balg, Phasenwechsel M10, geborgener Steigfund, Klappe umgeschaltet
@@ -777,6 +839,11 @@ auf den letzten gültigen Wegpunkt; `cores.got` ⊆ {c1…c4}, höchstens 3, `re
 [0, 30]; `chapter2.unlocked` nur mit `m5`, `chapter2.done` nur mit `m10` in `missionsWon`; Glut-Plan muss 3.3 erfüllen, sonst neu aus
 dem Seed.
 
+**Korrekturrunde 4c:** `missionsWon` nur als **lückenlose Folge** laut `missions.order` (nach einer Lücke verworfen; Review 5).
+Mission 9 im Zustand „gewonnen“ nur mit `m9` in `missionsWon`, sonst Ruhe vor der letzten Welle, Siegel bleiben (QA L2). Unbekannte
+Variante bei `vent`/`hangar` ⇒ `crystal` statt Stand verwerfen (QA L3). Mission 9 nur am Siegelriff `M` – an einem anderen Wegpunkt
+Rückfall auf „Mission 8 gewonnen“, im Checkpoint ungültig (QA L4).
+
 ---
 
 ## 16. Werte für `tuning.ts`
@@ -792,7 +859,7 @@ dem Seed.
 | `enemies.soarer` | `{ hp: 45, glide: 13, sink: 2.5, circleR: 10, circleSpeed: 7, tipAbove: 40, tipJitter: 6, dive: 32, dropAt: 10, dartDamage: 40, dartSplash: 2.5, seekRange: 150, giveUp: 25, hitRadius: 1.6, spawnBelow: [60, 90], poolSlots: 1, killBonus: 0.5, guardShare: 0.4, coreCarry: 12, coreCarrySink: 1, targetOrder: ['vent', 'generator', 'windmill'] }` | 7.2, 9.2 |
 | `enemies.clamp` | `{ hp: 50, speed: 10, cluster: 3, spacing: 3, hitRadius: 1.0, dps: 3, maxAttached: 4, freeHold: 0.8, freeRange: 2.6, boostDomeRepels: true, targetOrder: ['vent', 'generator', 'windmill', 'mannedTurret', 'turret'], killBonus: 0.25 }` | 8.2 |
 | `enemies.forge` | `{ poolSlots: 6, dist: 70, top: -75, riseDist: 80, riseTop: 5, riseTime: 12, cycleBars: 16, glowBars: 11, warnBars: 2, parts: { bellows: { hp: 700, r: 3.5 }, core: { hp: 3200, r: 5 } }, bellowsGlowCut: 3, bellowsReward: 30, bellowsReserve: 2, slag: { every: 9, everyP3: 7, count: 3, warn: 3, flight: 4, damage: 45, splash: 3, hitRadius: 1.2, groundShare: 0.25 }, soarersPerGlow: 2, soarersP3: [3, 20], clampEveryOther: true, clampEveryP3: 30, suck: { radius: 30, accel: 2 }, tireFrom: 6, tireRise: 6, tireMax: -45, crashTime: 6, coolTime: 3 }` | 10 |
-| `glider.aimAssistDeg` | 2 (nur Gamepad/Touch) | 14.2 |
+| `glider.aimAssistDeg` | 2 (nur Gamepad/Touch) – umgesetzt: bestehende `glider.gun.aimAssistDeg` 4 / Maus 1,5 (14) | 14.2 |
 | `travel.sheets` | + `{ id: 'ember', label: 'Glutriff', nodes: ['I','J','K','L','M','N'], edge: [{ node: 'H', x: 6, y: 30 }], unlock: 'm5' }`; Blatt `storm` edge + `{ node: 'I', x: 97, y: 6 }` | 3.1 |
 | `travel.nodes`, `relics.spawns` | I–N laut 3.2; I1, I2, K1 (Hochfunde mit `height` über Plateau) | 3.2 |
 | `travel.legs`, `travel.regions` | laut 3.3; Regionen `glowfringe`, `ashbank`, `ventlane`, `sparkfield`, `risewall`, `ashstream`(+`Done`), `ashstreamEdge`, `maw`, `emberLocked` | 3.3 |
@@ -856,11 +923,11 @@ Typen: `BuildingType` + `'vent' | 'hangar'` (`BUILDING_NAMES` „Steigschlot“,
 | V8 | **M7** `mixed`, M7-Insel | Sieg **10/10**, Herz Ø **45–70 %**, Dauer Ø **7–10 min** (Lead-Entscheidung, vorher 8–12; siehe 7.3 „Warum (V8)“), geraubte Kerne Ø 0,5–2 |
 | V9 | M7 `ventOpen` vs `ventClosed` vs `ventSmart` | Siege je ≥ 8/10; Herz-Spanne ≤ 12 Pp (keine Stellung dominiert) |
 | V10 | Segler-Trefferquote Automatik: Kreisen vs Sturz | Kreisen **≥ 2 ×** Sturz; im Stoß-Taumeln ≥ Kreisen |
-| V11 | **M8** `free` bei Fahrt / Treiben / Volle Fahrt | Fahrt **10/10**, Herz Ø 45–75 %; Treiben ≥ 8/10; Volle Fahrt ≥ 8/10; Blockade-Zeit `free` ≤ 40 % von `ignore` |
-| V12 | M8 `ignore` (nie lösen) | Sieg **3–7/10** (Lösen lohnt deutlich, Spiel bleibt gewinnbar) |
-| V13 | Krampen-Landungen mit Vorrang Schild (überladen) vs Abwehr, Pylon auf Sockel 3 | Landungen im Kuppelbereich **−50 … −80 %**; Abwehr-Verlust durch Schild-Vorrang sichtbar (Abschüsse −10 … −25 %) |
-| V14 | **M9** Siegel-Bot mit Halle | Sieg **10/10**, Dauer Ø 9–12 min, Gleiter-Verluste Ø 1–3 |
-| V15 | M9 ohne Halle (Turm statt Halle) | Sieg ≥ 7/10; Herz-Differenz zu „mit Halle“ ≤ 10 Pp (Halle lohnt, dominiert nicht) |
+| V11 | **M8** `free` bei Fahrt / Treiben / Volle Fahrt | Fahrt **10/10**, Herz Ø 45–75 %; Treiben ≥ 8/10; Volle Fahrt ≥ 8/10; Blockade-Zeit `free` ≤ 40 % von `ignore`. **Gemessen 4c:** Fahrt 10/10, Herz Ø 52 %; Treiben **7/10** (Abweichung, W5; vorher 10/10 – der Anstieg kostet bei 236 s Fahrt und 20 Landungen); Volle Fahrt 10/10, 84 %; Blockade+Ausfall (Gebäude-s blockiert + zerstört bis Wiederaufbau) `free`/`ignore` Fahrt **36 %**, Treiben **29 %** (vorher 62 %/46 %) |
+| V12 | M8 `ignore` (nie lösen) | Sieg **3–7/10** (Lösen lohnt deutlich, Spiel bleibt gewinnbar). **Gemessen 4c:** Fahrt **3/10** (vorher 10/10), Herz Ø 9 %, Ø 5,9 Gebäude durch Krampen zerstört; Treiben 0/10; Rhythmus 8/10 |
+| V13 | Krampen-Landungen mit Vorrang Schild (überladen) vs Abwehr, Pylon auf Sockel 3 | Landungen im Kuppelbereich **−50 … −100 %**; Abwehr-Verlust durch Schild-Vorrang sichtbar (Krampen-Abschüsse **−10 … −35 %**). Angepasst in Stufe 4a (Lead): Auf der M8-Insel liegen nur Pylon, Generator 4 und Turm 2 unter der Kuppel – eine überladene Kuppel hält sie vollständig frei (−100 %), und die Schild-Überladung kostet die Türme gemessen −32 % Krampen-Abschüsse. **Korrekturrunde 4c (Lead: Herz-Differenz Schild − Abwehr ≤ 15 Pp):** gemessen `ignore` **+10,1 Pp** (vorher +35), `free` **+1,9 Pp**; Landungen im Kuppelbereich jetzt +35 % statt −100 % (Abweichung, gewollt: nur die frische Überladung stößt ab), Krampen-Abschüsse −4 % |
+| V14 | **M9** Siegel-Bot mit Halle | Sieg **10/10**, Dauer Ø 9–12 min, Gleiter-Verluste Ø 1–3. **Gemessen 4c** (Schlusswelle auf Glutstufe 3, M9 ohne Anstieg/Sprung): 10/10, Dauer Ø 7,7 min (Abweichung wie 4b), Herz Ende Ø 96 %, Verluste Ø 1,3 |
+| V15 | M9 ohne Halle (Turm statt Halle) | Sieg ≥ 7/10; Herz-Differenz zu „mit Halle“ ≤ 10 Pp (Halle lohnt, dominiert nicht). **Gemessen 4c:** 10/10, 8,3 min, Herz Ø 93 %, Differenz 2,8 Pp |
 | V16 | **M10** `gliderPhase2`, M10-Insel + Halle + Schlot | Sieg **10/10**, Herz Ø **35–70 %**, Phase 2+3 Ø **7–10 min**, Atemfenster bis Phase 3 Ø 8–10 |
 | V17 | M10 `turretsOnly` (Gleiter nie) | Sieg **0–3/10**; falls Sieg: Dauer ≥ 1,5 × V16 |
 | V18 | Zeitlupen-Anteil (aktiver Bot, Reserve voll) | ≤ **15 %** je Welle bzw. Phase (M6–M10) |
@@ -1075,7 +1142,7 @@ reduzieren“ und „Blitze dämpfen“. Gleiter einmal mit invertierter, einmal
 |---|---|---|
 | Thermik fühlt sich am Handy wie „Gleiter zieht von allein“ an | Kontrollverlust | nur senkrecht, keine Lageänderung, weicher Übergang (τ 0,8 s), sichtbare Spirale; Stellschraube `lift`; Playtest Stufe 1 früh |
 | Endgegner verlangt Gleiter-Können | Frust für Turm-Spieler | Atemfenster 12,5 s, Sog hilft, MG-Zielhilfe Pad/Touch, Halle, Zeitlupe; Ermüdung als Notweg (V17); offene Frage 3 |
-| Krampen nerven (ständig aussteigen) | „Putzarbeit“ | ≤ 4 gleichzeitig, 3 HP/s (kein schneller Verlust), Kuppel-Vorrang als Alternative, nur M8–M10; V11/V12 |
+| Krampen nerven (ständig aussteigen) | „Putzarbeit“ | ≤ 8 gleichzeitig (4c), Lösen auch vom Dach/aus der Luft, 3 HP/s (kein schneller Verlust), Kuppel-Vorrang als Alternative, nur M8–M10; V11/V12 |
 | Pixel-7-Budget (heute 7 k Luft) | Ruckler | Spar-Hebel 12.6 zuerst umsetzen (Stufe 1), Messung je Stufe, Esse 9 k auf Touch |
 | Neue Säulen-Physik bricht Bitgleichheit | Regression | Glut nur bei `ember.level > 0`, eigener Zufallsstrom; V1 je Stufe |
 | Umfang (5 Missionen, 3 Gegner, 2 Gebäude) | Verzug | Stufenplan 24 mit Schnittlinie nach Stufe 3 (spielbares Teilkapitel), DOM-freie Module, Wiederverwendung (Passage = M3, Fanghaken = M5, Phasen/Checkpoint = M7) |

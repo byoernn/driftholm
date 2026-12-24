@@ -236,10 +236,12 @@ export class CombatView {
   private readonly rimOff = new THREE.Color(0, 0, 0);
   private artRim: ((c: THREE.Color, k: number) => void) | null = null;
   private artRimLevel: (() => number) | null = null;
+  /** M9 8.2: weitere Gegner-Rümpfe mit demselben Material (Krampen, ClampView) – zählen für den Sturm-Glanz als Rumpf */
+  readonly extraHulls: THREE.Object3D[] = [];
   /** Debug/Tests: wirksamer Sturm-Glanz der Gegner-Rümpfe (Summe RGB × Stärke) und das Material, das die Rümpfe zeichnet */
   stormRimInfo() {
     const e = this.enemyMat.emissive;
-    return { level: this.artRimLevel ? this.artRimLevel() : (e.r + e.g + e.b) * this.enemyMat.emissiveIntensity, material: this.swarmers.material as THREE.Material, hulls: [this.swarmers, this.bombers, this.soarers] as THREE.Object3D[] };
+    return { level: this.artRimLevel ? this.artRimLevel() : (e.r + e.g + e.b) * this.enemyMat.emissiveIntensity, material: this.swarmers.material as THREE.Material, hulls: [this.swarmers, this.bombers, this.soarers, ...this.extraHulls] as THREE.Object3D[] };
   }
   /**
    * M7 4.4: Lesbarkeit im Sturm – Feind-Rümpfe bekommen ab Stufe 1 einen kalt-türkisen Glanz (storm.enemyRim), damit sie sich
@@ -370,6 +372,9 @@ export class CombatView {
       this.flashes, this.flashCores, this.hexes, this.shards, this.warns, this.chalk];
     scene.add(this.group);
   }
+
+  /** Körpermaterial der Gegner (M9: Krampen im neuen Stil teilen es) */
+  get bodyMaterial(): THREE.Material { return this.soarers.material as THREE.Material; }
 
   /** Vorwarnung: Lichtstreifen in diesen Richtungen (Grad, Polarwinkel), leer = aus. */
   setWarning(dirs: readonly number[]) {
@@ -511,7 +516,8 @@ export class CombatView {
     let ns = 0, nb = 0, ng = 0;
     for (const e of c.enemies) {
       // M7 8: Teile des Sturmträgers zeichnet carrierView
-      if (!e.alive || e.type === 'carrier') continue;
+      // M9 8.2: Krampen zeichnet clampView
+      if (!e.alive || e.type === 'carrier' || e.type === 'clamp') continue;
       if (e.type === 'soarer') {
         // M9 7.2: Kreisen = Schräglage zur Kreismitte; Sturz = Schwinge angelegt (Pfeilform, quer × 0,3); Taumeln = Rollen
         const dive = e.state === 'dive';

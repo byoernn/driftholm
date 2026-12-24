@@ -4,7 +4,8 @@ import type { BaseSim } from './base';
 import { newEnemy, stepBomber, stepSwarmer, type Enemy, type EnemyCtx, type EnemyType, type GliderTarget, type TargetGeo, type TargetRef } from './enemies';
 import { chainHitDamage, chainTargets, pickWeighted, redirectToRod, type StrikeTarget } from './storm';
 import { buildingStats, rodRadius } from './types';
-import { stepSoarer, type CoreHook, type SoarerCtx } from './soarer';
+import { stepSoarer, type CoreHook, type SealHook, type SoarerCtx } from './soarer';
+import { stepClamp, type ClampCtx } from './clamp';
 
 /**
  * Kampf-Simulation (M3 3, 5, 12) – rein logisch: Gegner-Pool, Feindbolzen, Bomben, Spielergeschosse, Schadensregeln
@@ -32,6 +33,18 @@ export type ShotSource = 'manned' | 'auto' | 'glider' | 'hail' | 'chain';
 export interface Ember { alive: boolean; x: number; y: number; z: number; tx: number; ty: number; tz: number; t: number; time: number; wave: number }
 /** M9 7.2: Glutpfeil eines Seglers (fliegt geradlinig zum Zielpunkt, Einschlag nach time s) */
 export interface Dart { alive: boolean; x: number; y: number; z: number; vx: number; vy: number; vz: number; t: number; time: number; damage: number; wave: number; serial: number }
+/**
+ * M9 8.2: festgekrallte Krampe – nicht mehr im Gegner-Pool (kein Ziel für Türme, zählt nicht fürs Wellenende). Haltepunkt am Dach
+ * (Versatz ox/oz zur Sockelmitte, Höhe y), Schaden sammelt sich in acc und geht je clamp.tick s als ein Treffer ans Gebäude.
+ */
+export interface Latch { alive: boolean; id: number; socket: number; ox: number; oz: number; y: number; yaw: number; acc: number; t: number; wave: number; age: number; /** Sprünge der Krampe bisher */ hops: number }
+/** Korrekturrunde 4c: Schadens-Faktor einer Krallung nach `age` s Haltedauer bei `n` Krampen am selben Gebäude */
+export function clampDpsMul(age: number, n: number): number {
+  const C = TUNING.enemies.clamp;
+  return Math.min(C.rampMax, 1 + C.rampPerSec * Math.max(0, age - C.rampDelay)) * (1 + C.stackMul * Math.max(0, n - 1));
+}
+/** M9 8.2: gelöste/abgefallene Krampe fällt in die Wolken (nur Bild) */
+export interface ClampFall { alive: boolean; x: number; y: number; z: number; vx: number; vz: number; t: number; yaw: number; spin: number }
 export interface HailShell { alive: boolean; x: number; y: number; z: number; vx: number; vy: number; vz: number; fuse: number; socket: number; serial: number }
 export interface Shot {
   alive: boolean; x: number; y: number; z: number; vx: number; vy: number; vz: number; life: number; gravity: number;
@@ -42,7 +55,7 @@ export interface Shot {
 
 export type DamageTarget = { kind: 'heart' } | { kind: 'socket'; id: number } | { kind: 'glider' };
 /** M7 Stufe 3: Herkunft eines Schadens (V3 misst nur Bomben- und Funkenflug-Treffer, nicht Blitze) */
-export type DamageSource = 'bomb' | 'bolt' | 'strike' | 'ember' | 'dart' | 'debug';
+export type DamageSource = 'bomb' | 'bolt' | 'strike' | 'ember' | 'dart' | 'clamp' | 'debug';
 
 export type CombatEvent =
   | { kind: 'enemyHit'; id: number; type: EnemyType; x: number; y: number; z: number; source: ShotSource | 'debug'; kill: boolean }
@@ -79,7 +92,11 @@ export type CombatEvent =
   | { kind: 'dartImpact'; x: number; y: number; z: number; hit: boolean }
   | { kind: 'soarerDive'; id: number; x: number; y: number; z: number; core: boolean }
   | { kind: 'soarerTumble'; id: number; x: number; y: number; z: number }
-  | { kind: 'coreGrabbed'; id: number; core: number; x: number; y: number; z: number };
+  | { kind: 'coreGrabbed'; id: number; core: number; x: number; y: number; z: number }
+  /** M9 8.2: Krampe krallt sich fest / wird gelöst (by: Figur, Gebäude weg, Missionsende) / gleitet an überladener Kuppel ab */
+  | { kind: 'clampLand'; id: number; socket: number; x: number; y: number; z: number }
+  | { kind: 'clampFreed'; id: number; socket: number; x: number; y: number; z: number; by: 'player' | 'gone' | 'end' | 'hop' }
+  | { kind: 'clampRepelled'; id: number; socket: number; pylon: number; x: number; y: number; z: number };
 
 /** Abstand eines Punkts zur Oberfläche eines senkrechten Zylinders (0 im Inneren). */
 export function distToCylinder(px: number, py: number, pz: number, c: TargetGeo): number {
@@ -141,11 +158,29 @@ export class CombatSim {
   readonly darts: Dart[] = [];
   /** M9 7.3: Glutkerne der Mission 7 (von der Mission gesetzt; sonst null) */
   cores: CoreHook | null = null;
+  /** M9 9.2: Siegelringe der Mission 9 (Wächter) – von der Mission gesetzt */
+  seals: SealHook | null = null;
+  /** M9 9.2: lebende Wächter am Ring i (Zählung ohne Allokation) */
+  guardsAt(i: number): number { let n = 0; for (const e of this.enemies) if (e.alive && e.type === 'soarer' && e.guard === i) n++; return n; }
+  /** M9 9.2: Wächter am Ring i (alle: −1) geben auf und werden gewöhnliche Segler der Welle wave (Siegel zu) bzw. drehen ab (Sieg) */
+  releaseGuards(i: number, leave: boolean) {
+    for (const e of this.enemies) {
+      if (!e.alive || e.type !== 'soarer' || e.guard < 0 || (i >= 0 && e.guard !== i)) continue;
+      e.guard = -1;
+      if (leave) { e.state = 'leave'; e.countedOut = true; e.col = -1; } else { e.state = 'approach'; e.col = -1; e.st = 0; }
+    }
+  }
   /** M9 V10: Zähler – Glutpfeile, Taumeln */
-  readonly soarerStats = { darts: 0, dartHits: 0, tumbles: 0, dives: 0, grabs: 0 };
+  readonly soarerStats = { darts: 0, dartHits: 0, tumbles: 0, dives: 0, grabs: 0, guards: 0 };
   /** Zahl der erschienenen Segler (Messung) */
   soarerSpawned = 0;
   private soarerCtx!: SoarerCtx;
+  /** M9 8.2: festgekrallte Krampen (Pool enemies.clamp.maxAttached) und fallende (nur Bild, Pool render.ember.clampFall) */
+  readonly latches: Latch[] = [];
+  readonly clampFalls: ClampFall[] = [];
+  /** M9 V11–V13: Zähler – erschienen, festgekrallt, gelöst (Figur), abgeglitten, Abschüsse, Blockade-Zeit (Gebäude·s), Schaden */
+  readonly clampStats = { spawned: 0, latched: 0, freed: 0, repelled: 0, kills: 0, blockTime: 0, damage: 0, hops: 0 };
+  private clampCtx!: ClampCtx;
   /** M4 5: abgefangene Bomben, Salven-Treffer je Sockel (Debug state().hail) */
   readonly hailBombs: number[] = [];
   readonly hailHits: number[] = [];
@@ -188,6 +223,8 @@ export class CombatSim {
     for (let i = 0; i < C.maxBombs; i++) this.bombs.push({ alive: false, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, age: 0, damage: 0, serial: 0, fallTime: 0, wave: 0 });
     for (let i = 0; i < TUNING.storm.gust.embers.pool; i++) this.embers.push({ alive: false, x: 0, y: 0, z: 0, tx: 0, ty: 0, tz: 0, t: 0, time: 0, wave: 0 });
     for (let i = 0; i < TUNING.render.ember.dartPool; i++) this.darts.push({ alive: false, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, t: 0, time: 0, damage: 0, wave: 0, serial: 0 });
+    for (let i = 0; i < TUNING.enemies.clamp.maxAttached; i++) this.latches.push({ alive: false, id: 0, socket: -1, ox: 0, oz: 0, y: 0, yaw: 0, acc: 0, t: 0, wave: 0, age: 0, hops: 0 });
+    for (let i = 0; i < TUNING.render.ember.clampFall; i++) this.clampFalls.push({ alive: false, x: 0, y: 0, z: 0, vx: 0, vz: 0, t: 0, yaw: 0, spin: 0 });
     for (let i = 0; i < C.hail.maxShells; i++) this.hailShells.push({ alive: false, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, fuse: 0, socket: -1, serial: 0 });
     for (let i = 0; i < sim.sockets.length; i++) { this.hailBombs.push(0); this.hailHits.push(0); this.heights.push(0); this.rodSpots.push({ x: 0, z: 0, r: 0 }); }
     // M7 4.3: Blitz-Zielwahl und -Einschlag liefert der Kampf (Sturm plant nur die Zeit)
@@ -216,9 +253,202 @@ export class CombatSim {
       pickTarget: (e) => this.pickSoarerTarget(e),
       targetGeo: (id, out) => this.targetGeo(id, out),
       get cores() { return self.cores; },
+      get seals() { return self.seals; },
       dropDart: (e, tx, ty, tz) => this.dropDart(e, tx, ty, tz),
       escaped: (e) => this.escape(e),
     };
+    this.clampCtx = {
+      get heartTop() { return self.world.heartBase + TUNING.heart.height; },
+      pickTarget: (e) => this.pickClampTarget(e),
+      targetGeo: (id, out) => this.targetGeo(id, out),
+      repels: (id) => this.repels(id) >= 0,
+      canLatch: () => this.latchCount() < TUNING.enemies.clamp.maxAttached,
+      latch: (e, id) => this.latch(e, id),
+      repelled: (e, id) => { this.clampStats.repelled++; const p = this.repels(id); this.events.push({ kind: 'clampRepelled', id: e.id, socket: id, pylon: p, x: e.x, y: e.y, z: e.z }); },
+      escaped: (e) => this.escape(e),
+    };
+  }
+
+  // ---------- M9 8.2: Krampen ----------
+
+  /** Rang eines Gebäudes in targetOrder (bemannter Turm eigener Rang); −1 = kein Ziel */
+  private clampRank(id: number): number {
+    const s = this.sim.sockets[id];
+    if (!s || s.state !== 'ready' || !s.type) return -1;
+    const order = TUNING.enemies.clamp.targetOrder;
+    const key = s.type === 'turret' && this.manned === id ? 'mannedTurret' : s.type;
+    const k = order.indexOf(key);
+    return k < 0 ? order.length : k;
+  }
+
+  /** Bemannter Turm (Sockel-ID, −1 = keiner) – setzt das Spiel */
+  manned = -1;
+
+  /**
+   * Überladene Kuppel über einem Gebäude (Vorrang Schild, Überladung ≥ repelBoost): Pylon-ID, sonst −1. Der Pylon selbst ist
+   * geschützt, wenn seine eigene Kuppel überladen ist.
+   */
+  repels(id: number): number {
+    const s = this.sim.sockets[id];
+    if (!s || this.sim.boostEff < TUNING.enemies.clamp.repelBoost) return -1;
+    return this.coveringPylon(s.x, s.z);
+  }
+
+  /** Ziel einer Krampe: bester Rang, dann das nächste; ohne Gebäude unter überladener Kuppel; −1 = keins */
+  pickClampTarget(e: { x: number; z: number }): number {
+    let best = -1, bestRank = Infinity, bestD = Infinity;
+    const spread = TUNING.enemies.clamp.spread;
+    for (const s of this.sim.sockets) {
+      let rank = this.clampRank(s.id);
+      if (rank < 0 || this.repels(s.id) >= 0) continue;
+      // Stufe 4a (Lead): Krampen verteilen sich – je schon festgekrallter bzw. anfliegender Krampe rückt ein Ziel spread Ränge nach hinten
+      if (spread > 0) {
+        let n = this.latchedAt(s.id);
+        for (const q of this.enemies) if (q.alive && q.type === 'clamp' && q !== e && q.target === s.id) n++;
+        rank += n * spread;
+      }
+      const d = Math.hypot(s.x - e.x, s.z - e.z);
+      if (rank < bestRank || (rank === bestRank && d < bestD)) { bestRank = rank; bestD = d; best = s.id; }
+    }
+    return best;
+  }
+
+  latchCount(): number { let n = 0; for (const l of this.latches) if (l.alive) n++; return n; }
+
+  /** festgekrallte Krampen an einem Gebäude */
+  latchedAt(socket: number): number { let n = 0; for (const l of this.latches) if (l.alive && l.socket === socket) n++; return n; }
+
+  /** Krampe krallt sich fest: verlässt den Gegner-Pool (kein Abschuss, kein Entkommen), Gebäude blockiert */
+  private latch(e: Enemy, socket: number) {
+    const l = this.latches.find((q) => !q.alive);
+    const s = this.sim.sockets[socket];
+    if (!l || !s) return;
+    e.alive = false;
+    const k = this.latchedAt(socket);
+    // Haltepunkt: am Dachrand verteilt (je weitere Krampe 120° weiter), Höhe = Collider-Oberkante
+    const g = tmpGeo;
+    this.targetGeo(socket, g);
+    const a = Math.atan2(e.z - s.z, e.x - s.x) + k * (Math.PI * 2 / 3);
+    const r = g.r * 0.55;
+    l.alive = true; l.id = e.id; l.socket = socket; l.ox = Math.cos(a) * r; l.oz = Math.sin(a) * r; l.y = g.y + g.h; l.yaw = a;
+    l.acc = 0; l.t = 0; l.wave = e.wave; l.age = 0; l.hops = e.hops;
+    s.clamps++;
+    this.clampStats.latched++;
+    this.events.push({ kind: 'clampLand', id: e.id, socket, x: s.x + l.ox, y: l.y, z: s.z + l.oz });
+  }
+
+  /** Krampe lösen (Figur, Gebäude weg, Missionsende): fällt in die Wolken. Kein Abschuss, keine Beute. */
+  private unlatch(l: Latch, by: 'player' | 'gone' | 'end') {
+    if (!l.alive) return;
+    l.alive = false;
+    const s = this.sim.sockets[l.socket];
+    if (s && s.clamps > 0) s.clamps--;
+    const x = (s ? s.x : 0) + l.ox, z = (s ? s.z : 0) + l.oz;
+    if (by === 'player') this.clampStats.freed++;
+    const f = this.clampFalls.find((q) => !q.alive) ?? this.clampFalls[0];
+    if (f) {
+      const C = TUNING.enemies.clamp, r = Math.hypot(l.ox, l.oz) || 1;
+      f.alive = true; f.x = x; f.y = l.y; f.z = z; f.t = 0; f.yaw = l.yaw; f.spin = (l.id % 2 ? 1 : -1) * 3;
+      f.vx = l.ox / r * C.fallSpeed * 0.4; f.vz = l.oz / r * C.fallSpeed * 0.4;
+    }
+    this.events.push({ kind: 'clampFreed', id: l.id, socket: l.socket, x, y: l.y, z, by });
+  }
+
+  /**
+   * Korrekturrunde 4c: Krampe hat ihr Gebäude zerstört – sie löst sich und fliegt als Gegner das nächste Ziel an (gleiche Welle, zählt
+   * nicht neu als erschienen). Kein Platz im Gegner-Pool bzw. keine Welle mehr: fällt ab wie bisher.
+   */
+  private hop(l: Latch) {
+    const s = this.sim.sockets[l.socket];
+    if (!s || l.hops >= TUNING.enemies.clamp.hopMax || this.sim.mission.phase !== 'attack' || (this.sim.mission.id === 'm9' && !TUNING.missions.m9.clampRamp)) { this.unlatch(l, 'gone'); return; }
+    const x = s.x + l.ox, z = s.z + l.oz, y = l.y + 1, wave = l.wave, hops = l.hops + 1;
+    l.alive = false;
+    if (s.clamps > 0) s.clamps--;
+    this.events.push({ kind: 'clampFreed', id: l.id, socket: l.socket, x, y: l.y, z, by: 'hop' });
+    const id = this.spawn('clamp', x, y, z, { yaw: l.yaw, wave });
+    if (id >= 0) { this.clampStats.spawned--; this.clampStats.hops++; const e = this.get(id); if (e) e.hops = hops; }
+  }
+
+  /** Figur löst eine Krampe an diesem Gebäude (Korrekturrunde 4c: die am längsten sitzende zuerst – sie schadet am meisten). true = gelöst */
+  freeClamp(socket: number): boolean {
+    let best: Latch | null = null;
+    for (const l of this.latches) if (l.alive && l.socket === socket && (!best || l.age > best.age)) best = l;
+    if (!best) return false;
+    this.unlatch(best, 'player');
+    return true;
+  }
+
+  /** alle festgekrallten Krampen lösen (Sieg, Niederlage, Laden) */
+  releaseClamps(by: 'end' | 'gone' = 'end'): number {
+    let n = 0;
+    for (const l of this.latches) if (l.alive) { this.unlatch(l, by); n++; }
+    return n;
+  }
+
+  /**
+   * Korrekturrunde 4c (Review 3): Abgleich nach dem Laden – der Speicherstand nennt je Gebäude nur die Zahl der Krampen (SocketSim.clamps).
+   * Fehlen Krallungen, werden sie mit neu verteilten Haltepunkten angelegt (Haltedauer 0); überzählige fallen still weg. Kostet je Schritt
+   * nur einen Zählvergleich.
+   */
+  private syncLatches() {
+    let want = 0;
+    for (const s of this.sim.sockets) want += s.clamps;
+    if (want === this.latchCount()) return;
+    const g = tmpGeo;
+    for (const s of this.sim.sockets) {
+      const gone = s.state !== 'ready' || !s.type;
+      if (gone) s.clamps = 0;
+      let have = this.latchedAt(s.id);
+      // Gebäude weg (Bombe, Abriss) ⇒ abfallen wie bisher; sonst (Laden) überzählige still verwerfen
+      for (const l of this.latches) {
+        if (have <= s.clamps || !l.alive || l.socket !== s.id) continue;
+        if (gone) this.unlatch(l, 'gone'); else l.alive = false;
+        have--;
+      }
+      while (have < s.clamps) {
+        const l = this.latches.find((q) => !q.alive);
+        if (!l || !this.targetGeo(s.id, g)) { s.clamps = have; break; }
+        const a = have * (Math.PI * 2 / 3) + s.id;
+        l.alive = true; l.id = -1 - s.id * 8 - have; l.socket = s.id; l.ox = Math.cos(a) * g.r * 0.55; l.oz = Math.sin(a) * g.r * 0.55; l.y = g.y + g.h; l.yaw = a;
+        l.acc = 0; l.t = 0; l.wave = 0; l.age = 0; l.hops = 0;
+        have++;
+      }
+    }
+  }
+
+  /** Krampen-Schritt: Schaden je tick (Kuppeln dämpfen), Gebäude weg ⇒ abfallen; Fall-Bild */
+  private stepLatches(h: number) {
+    const C = TUNING.enemies.clamp;
+    let blocked = 0;
+    // M9 (Kalte Siegel): kein Anstieg, kein Sprung – siehe missions.m9.clampRamp
+    const ramp = this.sim.mission.id !== 'm9' || TUNING.missions.m9.clampRamp;
+    this.syncLatches();
+    for (const l of this.latches) {
+      if (!l.alive) continue;
+      const s = this.sim.sockets[l.socket];
+      if (!s || s.state !== 'ready' || !s.type) { this.unlatch(l, 'gone'); continue; }
+      l.age += h;
+      // Korrekturrunde 4c (Lead): Schaden steigt mit der Haltedauer (rampPerSec, höchstens rampMax-fach) und je weiterer Krampe am selben
+      // Gebäude um stackMul – eine sitzen gelassene Krampe zerstört ihr Gebäude, Lösen lohnt sich klar
+      l.acc += C.dps * (ramp ? clampDpsMul(l.age, this.latchedAt(l.socket)) : 1) * TUNING.mission.difficulty.enemyDamage * h;
+      l.t += h;
+      if (l.t >= C.tick - 1e-9) {
+        l.t -= C.tick;
+        const a = l.acc; l.acc = 0;
+        this.clampStats.damage += this.applyDamage({ kind: 'socket', id: l.socket }, a, 'clamp').applied;
+        // Korrekturrunde 4c: hat die Krampe ihr Gebäude zerstört, springt sie zum nächsten Ziel (Abriss/Bombe: fällt ab)
+        if (s.state !== 'ready') { this.hop(l); continue; }
+      }
+    }
+    for (const s of this.sim.sockets) if (s.clamps > 0) blocked++;
+    this.clampStats.blockTime += blocked * h;
+    for (const f of this.clampFalls) {
+      if (!f.alive) continue;
+      f.t += h;
+      f.x += f.vx * h; f.z += f.vz * h; f.y -= C.fallSpeed * h * Math.min(1, f.t * 1.5);
+      f.yaw += f.spin * h;
+      if (f.t >= C.fallTime) f.alive = false;
+    }
   }
 
   /** M9 7.2: Schritt eines Seglers (KI in soarer.ts) mit Ereignissen beim Zustandswechsel */
@@ -347,7 +577,7 @@ export class CombatSim {
   // ---------- Erzeugen / Entfernen ----------
 
   /** Gegner erzeugen; −1, wenn maxEnemies erreicht. yaw = Anfangskurs (Standard: zum Herzstein). */
-  spawn(type: EnemyType, x: number, y: number, z: number, opts: { target?: TargetRef; wave?: number; lateral?: number; yaw?: number; hpMul?: number } = {}): number {
+  spawn(type: EnemyType, x: number, y: number, z: number, opts: { target?: TargetRef; wave?: number; lateral?: number; yaw?: number; hpMul?: number; guard?: number } = {}): number {
     const e = this.enemies.find((q) => !q.alive);
     if (!e) return -1;
     if (this.reserve > 0 && type !== 'carrier') {
@@ -388,6 +618,16 @@ export class CombatSim {
       this.soarerSpawned++;
       e.tipY = this.heartTop + Q.tipAbove + this.rng.range(-Q.tipJitter, Q.tipJitter);
       e.target = -1; e.col = -1; e.core = -1; e.vy = -Q.sink;
+      // M9 9.2: Wächter am Siegelring
+      if (opts.guard !== undefined && opts.guard >= 0) { e.guard = opts.guard; this.soarerStats.guards++; }
+    }
+    if (type === 'clamp') {
+      // M9 8.2: Krampe – Ziel nach targetOrder (nie Herzstein); Kreisen über dem Ziel im Drehsinn orbitDir
+      this.clampStats.spawned++;
+      e.target = opts.target !== undefined && typeof opts.target === 'number' ? opts.target : this.pickClampTarget(e);
+      e.st = 0; e.vy = 0;
+      const v0 = TUNING.enemies.clamp.speed;
+      e.vx = Math.cos(e.yaw) * v0; e.vz = Math.sin(e.yaw) * v0;
     }
     return e.id;
   }
@@ -403,6 +643,9 @@ export class CombatSim {
     for (const s of this.hailShells) s.alive = false;
     for (const e of this.embers) e.alive = false;
     for (const d of this.darts) d.alive = false;
+    // M9 8.2: festgekrallte Krampen fallen ab (Gebäude frei), Fall-Bild endet
+    for (const l of this.latches) if (l.alive) { l.alive = false; const s = this.sim.sockets[l.socket]; if (s && s.clamps > 0) s.clamps--; }
+    for (const f of this.clampFalls) f.alive = false;
   }
 
   /** Treffer auf den Herzstein seit Beginn (Schaden nach Schild > 0), auch wenn er unten begrenzt wurde */
@@ -430,10 +673,13 @@ export class CombatSim {
   allLeave(): number {
     let n = 0;
     for (const e of this.enemies) {
-      if (!e.alive || e.countedOut || e.carrierPart) continue;
+      // M9 9.2: Wächter bleiben an ihren Ringen (zählen zu keiner Welle, drehen nicht ab)
+      if (!e.alive || e.countedOut || e.carrierPart || e.guard >= 0) continue;
       // M9 R1: ein Segler im Sturz auf einen Kern gibt ihn auf; ein tragender behält seinen Kern (e.core) bis Entkommen/Abschuss
       if (e.type === 'soarer' && e.state !== 'carry') e.core = -1;
-      e.state = 'leave'; e.countedOut = true; n++;
+      // Korrekturrunde 4c (QA L6): Krampen zählen nicht als „entkommen“ (sie fliegen nur ab bzw. fallen gelöst in die Wolken)
+      e.state = 'leave'; e.countedOut = true;
+      if (e.type !== 'clamp') n++;
     }
     return n;
   }
@@ -441,7 +687,7 @@ export class CombatSim {
   private escape(e: Enemy) {
     e.alive = false;
     if (e.type === 'soarer' && e.core >= 0) { this.cores?.lost(e.core); e.core = -1; }
-    if (!e.countedOut) this.events.push({ kind: 'escaped', id: e.id, type: e.type, wave: e.wave });
+    if (!e.countedOut && e.type !== 'clamp') this.events.push({ kind: 'escaped', id: e.id, type: e.type, wave: e.wave });
   }
 
   // ---------- Waffen der Gegner ----------
@@ -676,6 +922,7 @@ export class CombatSim {
     e.alive = false;
     // M9 7.3: Segler mit Kern abgeschossen ⇒ der Kern sinkt an einem Ascheschirm ab
     if (e.type === 'soarer' && e.core >= 0) { this.cores?.dropped(e.core, e.x, e.y, e.z); e.core = -1; }
+    if (e.type === 'clamp') this.clampStats.kills++;
     const loot = this.sim.credit(TUNING.enemies[e.type].loot);
     this.events.push({ kind: 'kill', id: e.id, type: e.type, x: e.x, y: e.y, z: e.z, source, loot, wave: e.wave });
   }
@@ -782,7 +1029,7 @@ export class CombatSim {
     for (const s of this.sim.sockets) {
       const q = this.rodSpots[s.id];
       q.x = s.x; q.z = s.z;
-      q.r = s.state === 'ready' && s.type === 'lightningRod' ? rodRadius(s.variant!) : 0;
+      q.r = s.state === 'ready' && s.type === 'lightningRod' && s.clamps === 0 ? rodRadius(s.variant!) : 0;
     }
   }
 
@@ -891,7 +1138,7 @@ export class CombatSim {
     if (sim.rodHold > 0) return;
     const R = TUNING.combat.rod;
     for (const s of sim.sockets) {
-      if (s.charges <= 0 || s.state !== 'ready' || s.type !== 'lightningRod') continue;
+      if (s.charges <= 0 || s.state !== 'ready' || s.type !== 'lightningRod' || s.clamps > 0) continue;
       const top = this.world.socketBase(s.id) + TUNING.build.socketHeight + TUNING.build.buildings.lightningRod.collider.height;
       // M7 7.2: in Mission 4 folgen Ladungen auch in der Ruhe dem Vorrang (Wartung = Funke, sonst bleiben sie im Mast)
       const lantern = this.sparkSink?.accepts() ?? false;
@@ -952,6 +1199,7 @@ export class CombatSim {
         if (e.carrierPart) continue;
         if (e.type === 'swarmer') stepSwarmer(e, h, this.ctx);
         else if (e.type === 'soarer') this.stepSoarerOne(e, h);
+        else if (e.type === 'clamp') stepClamp(e, h, this.clampCtx);
         else stepBomber(e, h, this.ctx);
         if (e.alive && Math.hypot(e.x, e.z) > TUNING.enemies.despawnRange) this.escape(e);
       }
@@ -964,6 +1212,7 @@ export class CombatSim {
     this.stepHail(h);
     this.stepEmbers(h);
     this.stepDarts(h);
+    this.stepLatches(h);
     this.stepRods();
     // M5 QA F1: Untergrenze nach der Plünderung endet, sobald die Räuber fort und ihre Geschosse weg sind
     if (this.heartFloor > 0 && this.count(this.heartFloorWave) === 0 && this.projectiles(this.heartFloorWave) === 0) { this.heartFloor = 0; this.heartFloorWave = -1; }

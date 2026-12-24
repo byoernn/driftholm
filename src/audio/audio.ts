@@ -576,6 +576,11 @@ export class Sfx {
   soarerSail(dist: number, pan: number) { if (this.gate('soarerSail')) this.at('soarerSail', dist, pan, TUNING.audio.boltRange); }
   /** M9 7.2: Glutpfeil schlägt ein */
   dartImpact(dist: number, pan: number) { if (this.gate('dart')) this.at('dartImpact', dist, pan, TUNING.audio.explosionRange); }
+  /** M9 8.2: Krampe krallt sich fest (Klack + Sirren) bzw. löst sich (Ratsche, fallend); zwei Varianten je Klang */
+  clampLand(dist: number, pan: number) { if (!this.gate('clampLand')) return; const a = this.att(dist, TUNING.audio.explosionRange); if (a >= 0) this.play('clampLand', a, pan, 0, 1, -1, Math.random() < 0.5 ? 0 : 1); }
+  clampFree(dist: number, pan: number) { const a = this.att(dist, TUNING.audio.explosionRange); if (a >= 0) this.play('clampFree', a, pan, 0, 1, -1, Math.random() < 0.5 ? 0 : 1); }
+  /** M9 8.2: blockiertes Gebäude in der Nähe – stotterndes Brummen */
+  clampStutter(dist: number, pan: number) { const a = this.att(dist, TUNING.audio.hammerRange * 2); if (a >= 0) this.play('clampStutter', a * 0.8, pan); }
   /** M9 7.3: Glutkern geborgen (true) bzw. geraubt (false) */
   coreChime(got: boolean) { this.play('coreChime', 1, 0, 0, 1, -1, got ? 1 : 0); }
 

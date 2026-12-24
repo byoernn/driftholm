@@ -9,7 +9,8 @@ import { Voyage, legDef, voyageRegion } from './voyage';
 import { Storm, stormWind, type StormContext } from './storm';
 import { Ember, emberWind, isVentMission, m6WindMean, newVentSlots, VENT_SLOTS, type EmberContext } from './ember';
 import type { CoreData } from './cores';
-import { allowedOnSocket, atMaxCount, buildingStats, relicKey, rodMaxCharges, typeCount, ventFullOutput, type BuildingType, type RelicKey, type Variant } from './types';
+import type { SealData } from './seals';
+import { allowedOnSocket, atMaxCount, buildingStats, gliderShop, parseRelicKey, relicKey, rodMaxCharges, typeCount, ventFullOutput, type BuildingType, type GliderShop, type RelicKey, type Variant } from './types';
 
 /**
  * Aufbau-Simulation (M2): Sockel, Bauzustände, Energie, Gürtel, abgelegte Relikte, Reparatur, Relikt-Rückkehr.
@@ -57,6 +58,11 @@ export interface SocketSim {
   /** M9 6.3: Steigschlot – Klappe offen (Spieler) und Stellung 0 (zu) … 1 (offen), läuft in toggleTime s nach */
   open: boolean;
   flap: number;
+  /**
+   * M9 8.2: festgekrallte Krampen (Laufzeit, nicht gespeichert; setzt der Kampf). > 0 ⇒ Gebäude blockiert: keine Erzeugung, kein
+   * Feuer, keine Kuppel, keine Ladung
+   */
+  clamps: number;
 }
 
 /** Missionsphasen (M3 4.1). */
@@ -91,6 +97,8 @@ export interface MissionData {
   carrier?: CarrierData | null;
   /** M9 7.3: Glutkerne der Mission 7 (geborgen, Nachwachsen, Schlusswelle) */
   cores?: CoreData | null;
+  /** M9 9.2: Siegel der Mission 9 (geschlossen, Wiederholungen, Schlusswelle) */
+  seals?: SealData | null;
 }
 export interface LanternData { sparks: number; auto: number; finalDue: boolean; final: boolean }
 
@@ -399,7 +407,7 @@ export class BaseSim {
     this.sockets = TUNING.build.sockets.map((s) => ({
       id: s.id, x: s.x, z: s.z, state: 'empty' as SocketState, type: null, variant: null,
       progress: 0, drawn: 0, hp: 0, repairing: false, on: false, powered: false, free: false, waiting: false, stalled: false, auto: true, siteDamage: 0,
-      repairAuto: false, held: false, supply: 1, spin: 1, charges: 0, open: false, flap: 0,
+      repairAuto: false, held: false, supply: 1, spin: 1, charges: 0, open: false, flap: 0, clamps: 0,
     }));
     for (const s of TUNING.build.sockets) {
       if (s.prebuilt) this.finishBuild(this.sockets[s.id], s.prebuilt as BuildingType, 'crystal', false, false);
@@ -473,7 +481,7 @@ export class BaseSim {
     if (this.progress.job && !this.progress.job.held) m = true;
     // M5 4.2: Antrieb (Fahrt) im Kreis Wartung
     if (this.voyage.driveActive) m = true;
-    if (this.heartRepairing || g.state === 'rebuilding' || (g.state === 'docked' && this.gliderAtPad && g.hp < TUNING.glider.hp)) m = true;
+    if (this.heartRepairing || g.state === 'rebuilding' || (g.state === 'docked' && this.gliderAtPad && g.hp < this.gliderShop().maxHp)) m = true;
     const cs = this.circles, r = this.lastReq;
     // wer im letzten Schritt Energie angefordert hat, hat offensichtlich einen Verbraucher (auch ohne Gebäude, z. B. Tests)
     cs[0].users = d || r[0]; cs[1].users = sh || r[1]; cs[2].users = m || r[2];
@@ -826,6 +834,13 @@ export class BaseSim {
 
   /** Bestand einer Relikt-Art in Gürtel + Truhe */
   relicCount(key: RelicKey): number { return this.belt.count(key) + this.vault.count(key); }
+  /** M9 8: Gebäude-Art im Besitz – gebaut (auch Baustelle), im Gürtel, in der Truhe oder abgelegt */
+  ownsType(type: BuildingType): boolean {
+    for (const s of this.sockets) if (s.type === type && s.state !== 'empty') return true;
+    if (this.relicCount(relicKey(type, 'crystal')) > 0 || this.relicCount(relicKey(type, 'glut')) > 0) return true;
+    for (const d of this.dropped) { const k = parseRelicKey(d.key); if (k && k.type === type) return true; }
+    return false;
+  }
 
   /** Passt ein Relikt in Gürtel oder Truhe? */
   canStore(key: RelicKey): boolean { return this.belt.canAdd(key) || (this.vaultSocket() >= 0 && this.vault.canAccept(key)); }
@@ -995,9 +1010,9 @@ export class BaseSim {
   stepEmber(h: number) {
     const c = this.emberCtx, m = this.mission;
     c.fighting = m.phase === 'warning' || m.phase === 'attack';
-    // M9 6.4: Schlotfeuer – Flaute je Welle, Schlusswelle Glutstufe 3 (nicht im Hinterhalt)
+    // M9 6.4: Schlotfeuer – Flaute je Welle, Schlusswelle Glutstufe 3 (nicht im Hinterhalt); M7/M9 (QA M5): Schlusswelle ebenso Stufe 3
     const m6 = isVentMission(m.id) && !m.side && m.phase !== 'won';
-    c.final = (m6 && c.fighting && m.wavesDone >= TUNING.missions.m6.finalWave) || (m.id === 'm7' && !m.side && c.fighting && !!m.cores?.final);
+    c.final = (m6 && c.fighting && m.wavesDone >= TUNING.missions.m6.finalWave) || (m.id === 'm7' && !m.side && c.fighting && !!m.cores?.final) || (m.id === 'm9' && !m.side && c.fighting && !!m.seals?.final);
     c.windMean = m6 ? m6WindMean(m.wavesDone) : undefined;
     c.seed = this.voyage.seed;
     c.wave = m.side ? TUNING.travel.ambush.wave : m.wavesDone;
@@ -1009,7 +1024,8 @@ export class BaseSim {
       s.flap = s.open ? Math.min(1, s.flap + h / V.toggleTime) : Math.max(0, s.flap - h / V.toggleTime);
       if (k >= VENT_SLOTS) continue;
       const vs = c.vents![k++], mul = s.variant === 'glut' ? G.pylonRadiusMul : 1;
-      vs.on = true; vs.x = s.x; vs.z = s.z; vs.core = V.column.core * mul; vs.outer = V.column.outer * mul; vs.bell = V.bell * mul; vs.str = s.flap;
+      // Korrekturrunde 4c (QA L1): eine festgekrallte Krampe legt auch Säule und Glocke still
+      vs.on = s.clamps === 0; vs.x = s.x; vs.z = s.z; vs.core = V.column.core * mul; vs.outer = V.column.outer * mul; vs.bell = V.bell * mul; vs.str = s.flap;
     }
     for (; k < VENT_SLOTS; k++) c.vents![k].on = false;
     this.ember.step(h, this.voyage, c);
@@ -1045,7 +1061,8 @@ export class BaseSim {
     let inc: number = TUNING.energy.baseIncome;
     const w = this.wind;
     for (const s of this.sockets) {
-      if (s.state !== 'ready') continue;
+      // M9 8.2: festgekrallte Krampe legt die Erzeugung still
+      if (s.state !== 'ready' || s.clamps > 0) continue;
       if (s.type === 'windmill') inc += buildingStats('windmill', s.variant!).output * w * this.progress.windmillMul * this.storm.millMul;
       else if (s.type === 'generator') inc += buildingStats('generator', s.variant!).output + this.progress.generatorIncome;
       else if (s.type === 'vent') inc += this.ventOutput(s);
@@ -1122,7 +1139,8 @@ export class BaseSim {
       if (!s.on) { s.powered = false; continue; }
       s.supply += (ratio - s.supply) * (ratio > s.supply ? kUp : kDown);
       if (ratio >= 1 && s.supply > 1 - 1e-6) s.supply = 1;
-      s.powered = s.spin > 0 && s.supply > 1e-3;
+      // M9 8.2: Kuppel eines festgekrallten Pylons bleibt aus (Grundlast läuft weiter)
+      s.powered = s.spin > 0 && s.supply > 1e-3 && s.clamps === 0;
     }
   }
 
@@ -1222,11 +1240,11 @@ export class BaseSim {
       if (announce) { n++; cost += this.repairCost(s.id); }
     }
     if (!announce) return;
-    const GL = TUNING.glider;
+    const GL = this.gliderShop();
     const g = this.glider;
-    const glider = g.state === 'rebuilding' || (g.state === 'docked' && g.hp < GL.hp - 1e-6);
-    if (g.state === 'rebuilding') cost += g.rebuildLeft * GL.rebuildCost / GL.rebuildTime;
-    else if (glider) cost += (GL.hp - g.hp) * GL.dockRepairCostPerHp;
+    const glider = g.state === 'rebuilding' || (g.state === 'docked' && g.hp < GL.maxHp - 1e-6);
+    if (g.state === 'rebuilding') cost += Math.min(g.rebuildLeft, GL.rebuildTime) * GL.rebuildCost / GL.rebuildTime;
+    else if (glider) cost += (GL.maxHp - g.hp) * GL.patchCostPerHp;
     if (n > 0 || glider) this.events.push({ kind: 'maintenanceStart', buildings: n, glider, cost });
   }
 
@@ -1265,19 +1283,23 @@ export class BaseSim {
     const heartWant = this.heartRepairing ? Math.min(H.repairHpPerSec * h, H.hp - this.heartHp) * H.repairCostPerHp : 0;
     want += heartWant;
     // Gleiter (M3.1 5): Nachbau / Reparatur am Steg – im Kampf wartend, außer ausdrücklich oder „Wartung vor“
-    const GL = TUNING.glider, gRate = GL.rebuildCost / GL.rebuildTime;
+    // M9 9.1: Schwingenhalle – Nachbau/Flicken nach gliderShop; ein laufender Nachbau dauert höchstens noch rebuildTime s, die Höchst-HP
+    // folgen der Halle (Glut +glutGliderHp; ohne Halle zurück auf glider.hp)
+    const GL = this.gliderShop(), gRate = GL.rebuildCost / GL.rebuildTime;
     const g = this.glider;
+    if (g.state === 'rebuilding' && g.rebuildLeft > GL.rebuildTime) g.rebuildLeft = GL.rebuildTime;
+    if (g.hp > GL.maxHp) g.hp = GL.maxHp;
     // ausdrücklicher Auftrag gilt nur für den Gleiter am Steg: Abheben oder Zerstörung beenden ihn (sonst startete ein späterer
     // Nachbau im Kampf ungefragt)
     if (this.gliderOrdered && ((g.state === 'docked' && !this.gliderAtPad) || (g.state === 'rebuilding' && this.gliderSeen === 'docked'))) this.gliderOrdered = false;
     this.gliderSeen = g.state;
-    const gNeeds = g.state === 'rebuilding' || (g.state === 'docked' && this.gliderAtPad && g.hp < GL.hp);
+    const gNeeds = g.state === 'rebuilding' || (g.state === 'docked' && this.gliderAtPad && g.hp < GL.maxHp);
     g.held = gNeeds && heldAuto && !this.gliderOrdered;
     if (g.held) maint.held++;
     const gliderWant = g.state === 'rebuilding' && !g.held ? Math.min(gRate * h, g.rebuildLeft * gRate) : 0;
     want += gliderWant;
-    const gRepair = g.state === 'docked' && this.gliderAtPad && g.hp < GL.hp && !g.held
-      ? Math.min(GL.dockRepairHpPerSec * h, GL.hp - g.hp) * GL.dockRepairCostPerHp : 0;
+    const gRepair = g.state === 'docked' && this.gliderAtPad && g.hp < GL.maxHp && !g.held
+      ? Math.min(GL.patchRate * h, GL.maxHp - g.hp) * GL.patchCostPerHp : 0;
     want += gRepair;
     // M4 2.4: Werkbank-Auftrag wie ein Bau (Wunsch cost/time), ruht im Kampf (held, zählt zur Sanduhr)
     const job = this.progress.job;
@@ -1312,14 +1334,14 @@ export class BaseSim {
     if (gRepair > 0) {
       const got = gRepair * ratio;
       this.gliderWaiting = got < gRepair - EPS;
-      g.hp = Math.min(GL.hp, g.hp + got / GL.dockRepairCostPerHp);
-      if (GL.hp - g.hp <= 1e-7) { g.hp = GL.hp; this.gliderOrdered = false; }
+      g.hp = Math.min(GL.maxHp, g.hp + got / GL.patchCostPerHp);
+      if (GL.maxHp - g.hp <= 1e-7) { g.hp = GL.maxHp; this.gliderOrdered = false; }
     }
     if (g.state === 'rebuilding' && gliderWant > 0) {
       const got = gliderWant * ratio;
       g.rebuildLeft = Math.max(0, g.rebuildLeft - got / gRate);
       if (g.rebuildLeft <= 1e-7) {
-        this.glider = { state: 'docked', hp: GL.hp, rebuildLeft: 0, held: false };
+        this.glider = { state: 'docked', hp: GL.maxHp, rebuildLeft: 0, held: false };
         this.gliderOrdered = false;
         this.events.push({ kind: 'gliderRebuilt' });
       }
@@ -1647,10 +1669,24 @@ export class BaseSim {
     return true;
   }
 
+  private readonly shopBuf: GliderShop = { rebuildCost: 0, rebuildTime: 0, patchRate: 0, patchCostPerHp: 0, maxHp: 0 };
+  /**
+   * M9 9.1: Gleiter-Werte nach der Schwingenhalle – eine fertige Halle ohne Krampe gibt Nachbau, Flicken und (Glut) Höchst-HP vor;
+   * sonst die Werte aus `glider`. Ohne Allokation (je Schritt).
+   */
+  gliderShop(): GliderShop {
+    let v: Variant | null = null, held: Variant | null = null;
+    for (const s of this.sockets) if (s.state === 'ready' && s.type === 'hangar') { if (s.clamps > 0) held = s.variant; else v = s.variant; break; }
+    const out = gliderShop(v, this.shopBuf);
+    // Korrekturrunde 4c (Review 1): eine Krampe auf der Halle gibt Nachbau und Flicken die Grundwerte, kürzt aber nicht die Gleiter-HP
+    if (held === 'glut') out.maxHp = TUNING.glider.hp + TUNING.build.buildings.hangar.glutGliderHp;
+    return out;
+  }
+
   /** M3.1 5: ausdrücklicher Gleiter-Auftrag (Halten am Steg): Nachbau bzw. Reparatur laufen sofort. false = nichts zu tun. */
   orderGlider(): boolean {
     const g = this.glider;
-    const need = g.state === 'rebuilding' || (g.state === 'docked' && g.hp < TUNING.glider.hp - 1e-6);
+    const need = g.state === 'rebuilding' || (g.state === 'docked' && g.hp < this.gliderShop().maxHp - 1e-6);
     if (!need || this.gliderOrdered) return false;
     this.gliderOrdered = true;
     g.held = false;
@@ -1889,7 +1925,7 @@ export class BaseSim {
   private clear(s: SocketSim) {
     s.state = 'empty'; s.type = null; s.variant = null; s.progress = 0; s.drawn = 0; s.hp = 0;
     s.repairing = false; s.on = false; s.powered = false; s.free = false; s.waiting = false; s.stalled = false; s.auto = true; s.siteDamage = 0;
-    s.repairAuto = false; s.held = false; s.supply = 1; s.spin = 1; s.charges = 0; s.open = false; s.flap = 0;
+    s.repairAuto = false; s.held = false; s.supply = 1; s.spin = 1; s.charges = 0; s.open = false; s.flap = 0; s.clamps = 0;
   }
 
   /** Abriss im Gange sofort abschließen (beim Laden). */

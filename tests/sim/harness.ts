@@ -187,7 +187,39 @@ export interface Scenario {
   m7MaxTime?: number;
   /** Klappen-Regel (17.1): open (Standard), closed, smart = zu, solange ≥ 2 Segler in der eigenen Säule kreisen */
   ventRule?: 'open' | 'closed' | 'smart';
+  // ----- M9 17.1 (Stufe 4a) -----
+  /**
+   * Mission 8 „Aschestrom“ wie im Spiel: Passage L→M (Missionen 1–7 gewonnen), Fahrthebel nach driveRule. Lösen-Bot (17.1): free =
+   * die Figur steigt nach CLAMP_BOT.react s aus, läuft zum Gebäude und löst jede festgekrallte Krampe (Laufweg + Halten), dann zurück
+   * in den Turm (unterwegs unbemannt); ignore = nie lösen.
+   */
+  m8?: 'free' | 'ignore';
+  /** M8 V13: Vorrang durchgehend festhalten (shield = überladene Kuppel, defense = Abwehr); fehlt: Vorrang-Regel priorityRule */
+  m8Prio?: 'shield' | 'defense';
+  // ----- M9 17.1 (Stufe 4b) -----
+  /**
+   * Mission 9 „Kalte Siegel“ wie im Spiel am Siegelriff (Missionen 1–8 gewonnen). Siegel-Bot (17.1): bot = der Gleiter fliegt die
+   * Siegel in fester Reihenfolge Ost → Süd → Nord (SEAL_BOT), wartet am Nordsiegel auf den Steigstoß, schießt Wächter im Ring zuerst
+   * ab (je Wächter guardKill s, Verlustrisiko lossGuard statt lossBase); unterwegs ist der Turm unbemannt; Nachbau sofort beauftragt.
+   * none = nie fliegen (Wiederholwellen bis maxTime).
+   */
+  m9?: 'bot' | 'none';
+  /** Abbruch nach so vielen s Simulationszeit (Standard 1800) */
+  m9MaxTime?: number;
 }
+/**
+ * M9 Stufe 4b: Annahmen des Siegel-Bots (keine Spielwerte; Spec 9.2 „Ost ≈ 30 s, Süd ≈ 45 s (unten, Rückweg in der Säule), Nord ≈
+ * 40–60 s (Stoß abwarten)“): Flugdauer je Siegel (s, ± jitter), Stoß-Wartezeit am Nordsiegel (gleichverteilt), Anteil bis zum Durchflug,
+ * Wächter abschießen guardKill s je Wächter, Verlust des Gleiters je Flug (lossBase; mit Wächtern lossGuard), Flug im Kampf nur bei
+ * höchstens calmEnemies lebenden Gegnern ohne Bomber ≤ bomberRange m; das letzte Siegel (es ruft die Schlusswelle) erst ab Herz ≥ lastSealHeart.
+ */
+export const SEAL_BOT = { time: [30, 45, 40] as readonly number[], pulseWait: [0, 20] as readonly number[], jitter: 4, touchAt: 0.6, guardKill: 6, lossBase: 0.1, lossGuard: 0.3, calmEnemies: 4, bomberRange: 80, lastSealHeart: 0.6 };
+/**
+ * M9 Stufe 4a: Annahmen des Lösen-Bots (keine Spielwerte; Spec 8.3 „Lösen kostet einschließlich Laufweg ≈ 4–7 s je Krampe“):
+ * Reaktion react s, Aussteigen/Einsteigen exit s, Laufweg mit walk m/s zwischen Turm und Sockeln, je Krampe hold s (Halten) plus
+ * jitter (± s, Zielen, Kletterweg).
+ */
+export const CLAMP_BOT = { react: 1.5, exit: 1, walk: 5.2, hold: 0.8, jitter: 1.5 };
 /**
  * M9 Stufe 3: Annahmen des Bergungs-Bots (keine Spielwerte; Spec 7.3 „Figur mit Jetpack + Säule ≈ 25–40 s je Kern inklusive
  * Rückweg; Gleiter ≈ 20 s für 2 Kerne“): Dauer je Gang (s, ± jitter), Anteil des Gangs bis zur Berührung; Kampf: Gang nur bei
@@ -313,6 +345,17 @@ export interface Result {
     hits: Record<'glide' | 'circle' | 'dive' | 'tumble' | 'carry' | 'leave' | 'pull', number>;
     kills: Record<'glide' | 'circle' | 'dive' | 'tumble' | 'carry' | 'leave' | 'pull', number>;
   } | null;
+  /** M9 Mission 8: Sieg, Fahrzeit (s), Wellen begonnen/entfallen, Krampen-Statistik, Blockade-Zeit (Gebäude-Sekunden), Gänge der Figur */
+  m8: {
+    won: boolean; time: number; waves: number; skipped: number; heartMin: number;
+    spawned: number; landed: number; freed: number; repelled: number; kills: number; blockSec: number; lostSec: number; destroyed: number; damage: number; trips: number; away: number;
+    /** Landungen im Bereich einer Kuppel (Ziel von einem Pylon gedeckt) */ landedDome: number;
+    byTarget: Record<string, number>;
+    /** Abschüsse: Abstand vom Herz (m) und Quelle */ killR: number[]; killBy: Record<string, number>;
+    /** Fahrzeit bei Vorwarnung/Ende je Welle */ waveTimes: { wave: number; warn: number; end: number }[];
+  } | null;
+  /** M9 Mission 9: Sieg, Dauer (s), Siegel-Zeiten (s seit Missionsbeginn), Gleiter-Verluste, Flüge, Herz (Ende, Minimum), Wellen, Wächter */
+  m9?: { won: boolean; time: number; sealTimes: number[]; gliderLosses: number; flights: number; heartEnd: number; heartMin: number; waves: number; repeats: number; guards: number; guardKills: number; blocked: number; rebuildSec: number } | null;
   passage: { arriveTime: number; gateTime: number; wavesFaced: number; wavesSkipped: number; lootE: number; rewardsTaken: number; supplyCalm: number; supplyCombat: number; storedAtGate: number; heartEnd: number; heartGate: number; heartMin: number; won: boolean; /** Stufe und Räuber der Torwache (gateGrow) */ gateGrown: number; gateSize: number; /** QA-Nachbesserung: Fahrzeit bei Vorwarnung/Ende je Welle (Torwelle zuletzt) */ waveTimes: { wave: number; warn: number; end: number }[] } | null;
 }
 
@@ -413,14 +456,14 @@ export async function runScenario(sc: Scenario): Promise<Result> {
   const lead = { x: 0, y: 0, z: 0, t: 0 };
   const shotDir = { x: 0, y: 0, z: 0 };
   const res: Result = {
-    phase: '', heartDmg: 0, time: 0, kills: 0, escaped: 0, shots: { auto: 0, manned: 0, autoFree: 0 }, shotsAt: { auto: { swarmer: 0, bomber: 0, carrier: 0, soarer: 0 }, manned: { swarmer: 0, bomber: 0, carrier: 0, soarer: 0 } },
-    hits: { auto: { swarmer: 0, bomber: 0, carrier: 0, soarer: 0 }, manned: { swarmer: 0, bomber: 0, carrier: 0, soarer: 0 } }, bySt: { approach: { shots: 0, hits: 0 }, circle: { shots: 0, hits: 0 } }, turretsLost: 0, buildingDmg: 0, energyEnd: 0, minEnergy: Infinity,
+    phase: '', heartDmg: 0, time: 0, kills: 0, escaped: 0, shots: { auto: 0, manned: 0, autoFree: 0 }, shotsAt: { auto: { swarmer: 0, bomber: 0, carrier: 0, soarer: 0, clamp: 0 }, manned: { swarmer: 0, bomber: 0, carrier: 0, soarer: 0, clamp: 0 } },
+    hits: { auto: { swarmer: 0, bomber: 0, carrier: 0, soarer: 0, clamp: 0 }, manned: { swarmer: 0, bomber: 0, carrier: 0, soarer: 0, clamp: 0 } }, bySt: { approach: { shots: 0, hits: 0 }, circle: { shots: 0, hits: 0 } }, turretsLost: 0, buildingDmg: 0, energyEnd: 0, minEnergy: Infinity,
     circles: { defense: newCs(), shield: newCs(), maintenance: newCs() }, shieldSupplyAvg: 1, waves: [], heartEnd: 0, lostWave: 0,
     gliderHeldAtEnd: false, gliderRebuildStart: -1, switches: 0, shieldTime: 0, combats: 0, heartBy: { bomb: 0, bolt: 0, absorbed: 0 },
     hail: { bursts: 0, swarmerHits: 0, bomberHits: 0, bombsDowned: 0, energy: 0, byKind: {}, watchTime: 0, idleTime: 0, busyTime: 0 }, bombsDropped: 0, waveStats: [], kniffeDone: [], kniffLog: [],
     heartRepairDeferred: 0, calmIncome: 0, kniffSpent: 0, energyUsed: 0, rebuilt: 0, ambush: null, passage: null,
     storm: { gusts: 0, leeHits: 0, luvHits: 0, heartBombHits: 0, emberHits: 0, strikeHits: 0 }, lantern: null, rod: null, carrier: null,
-    ember: null, vent: null, m6: null, m7: null,
+    ember: null, vent: null, m6: null, m7: null, m8: null,
   };
   // M9: Fallzeit je Bombe (Abwurf bis Ende) und Schlot-Energie
   const bombBorn = new Map<number, number>();
@@ -477,7 +520,7 @@ export async function runScenario(sc: Scenario): Promise<Result> {
     const s = sim.sockets[id];
     if (sc.manned !== id || botAway) {
       // Automatik: derselbe Schritt wie im Spiel (respektiert den Automatik-Schalter)
-      const r = stepAutoTurret(run, t, s.variant!, s.auto, h, autoCtx, autoShot);
+      const r = stepAutoTurret(run, t, s.variant!, s.auto && s.clamps === 0, h, autoCtx, autoShot);
       if (r.fired) {
         res.shots.auto++;
         if (r.starved) res.shots.autoFree++;
@@ -520,7 +563,7 @@ export async function runScenario(sc: Scenario): Promise<Result> {
     else autoTrack(t.state, h, -1);
     rotateTurret(t.state, h, true);
     // derselbe Schritt wie main.ts: will feuern, darf nicht zahlen → Notbetrieb, Bedarf melden (Einnahme-Teilung)
-    const { shot } = stepMannedTurret(t, s.variant!, h, want, sim);
+    const { shot } = stepMannedTurret(t, s.variant!, h, want && s.clamps === 0, sim);
     if (shot) {
       if (e) res.shotsAt.manned[e.type]++;
       shotDir.x = shot.dir.x; shotDir.y = shot.dir.y; shotDir.z = shot.dir.z;
@@ -582,7 +625,7 @@ export async function runScenario(sc: Scenario): Promise<Result> {
   };
   /** M5 Passage: Fahrthebel- und Reparatur-Bot (13.1) */
   const passageBot = () => {
-    if (!sc.passage) return;
+    if (!sc.passage && !sc.m8) return;
     const v = sim.voyage, ph = mission.phase;
     if (sc.repairHeart !== false && ph === 'calm' && !sim.heartRepairing && sim.heartHp < TUNING.heart.hp - 1e-6) sim.repairHeart();
     const rule = sc.driveRule ?? 'fixed:cruise';
@@ -655,6 +698,8 @@ export async function runScenario(sc: Scenario): Promise<Result> {
     }
     if (sc.repairHeartAt !== undefined && Math.abs(atk - sc.repairHeartAt) < h / 2) sim.repairHeart();
   };
+  /** M8: Abschüsse von Krampen – Abstand vom Herz (m) und Quelle */
+  const clampKillR: number[] = [], clampKillBy: Record<string, number> = {};
   let gateGrown = -1, gateSize = -1, destroyedN = 0;
   const waveTimes: { wave: number; warn: number; end: number }[] = [];
   let lootE = 0, rewardsTaken = 0, gateTime = -1, storedAtGate = -1, wavesFaced = 0, heartGate = -1, heartMin = Infinity;
@@ -682,6 +727,8 @@ export async function runScenario(sc: Scenario): Promise<Result> {
     if (mission.phase === 'calm') res.calmIncome += sim.productionRate() * h;
     if (sc.m6 || sc.m7) for (const s of sim.sockets) if (s.state === 'ready' && s.type === 'vent') ventE += sim.ventOutput(s) * h;
     if (sc.gustAlways) holdGust();
+    // M9 8.2: Krampen zielen auf den bemannten Turm (wie main.ts: nur solange der Bot im Turm sitzt)
+    combat.manned = sc.manned !== undefined && !botAway ? sc.manned : -1;
     combat.step(h);
     if (sc.holdHeart && sim.heartHp < 1) sim.heartHp = 1;
     mission.step(h);
@@ -710,6 +757,7 @@ export async function runScenario(sc: Scenario): Promise<Result> {
     sim.events.length = 0;
     for (const ev of combat.events) {
       if (sc.trace && (ev.kind === 'bombDropped' || (ev.kind === 'kill' && ev.type === 'bomber') || (ev.kind === 'damage' && ev.target.kind !== 'socket') )) sc.trace.push(`${atk.toFixed(1)} E${sim.stored.toFixed(0)} ${sim.priority[0]} ${ev.kind} ${'x' in ev ? `${ev.x.toFixed(0)},${ev.z.toFixed(0)}` : ''} ${ev.kind === 'damage' ? ev.amount.toFixed(0) : ''}`);
+      if (ev.kind === 'kill' && ev.type === 'clamp') { clampKillR.push(Math.hypot(ev.x, ev.z)); clampKillBy[ev.source] = (clampKillBy[ev.source] ?? 0) + 1; }
       if (ev.kind === 'kill') { lootE += ev.loot; mission.countKill(ev.wave); if (tc && ev.source !== 'script') tc.reserve = Math.min(tc.reserveMax, tc.reserve + TUNING.time.reserve.killBonus[ev.type]); }
       else if (ev.kind === 'enemyHit' && ev.source === 'hail') res.hail[ev.type === 'swarmer' ? 'swarmerHits' : 'bomberHits']++;
       else if (ev.kind === 'bombDropped') {
@@ -751,8 +799,8 @@ export async function runScenario(sc: Scenario): Promise<Result> {
       if (ev.kind === 'attack' || ev.kind === 'sideAttack') { atk = 0; scriptI = 0; shieldWarned = false; }
       if (ev.kind === 'sideEnd') res.ambush = { outcome: ev.outcome, time: atk, plunderE: ev.plunderE, plunderRelic: ev.plunderRelic };
       if (ev.kind === 'warning' && sc.passage && ev.wave < mission.wavesTotal) wavesFaced++;
-      if (ev.kind === 'warning' && sc.passage) waveTimes.push({ wave: ev.wave, warn: sim.mission.passage?.time ?? -1, end: -1 });
-      if (ev.kind === 'waveEnd' && sc.passage) { const w = waveTimes.find((q) => q.wave === ev.wave && q.end < 0); if (w) w.end = sim.mission.passage?.time ?? -1; }
+      if (ev.kind === 'warning' && (sc.passage || sc.m8)) waveTimes.push({ wave: ev.wave, warn: sim.mission.passage?.time ?? -1, end: -1 });
+      if (ev.kind === 'waveEnd' && (sc.passage || sc.m8)) { const w = waveTimes.find((q) => q.wave === ev.wave && q.end < 0); if (w) w.end = sim.mission.passage?.time ?? -1; }
       if (ev.kind === 'waveEnd' && sc.passage) {
         for (const r of ev.rewards) { if (r.kind === 'energy') lootE += r.amount; else rewardsTaken++; }
         if (ev.wave === mission.wavesTotal) heartGate = sim.heartHp;
@@ -834,7 +882,198 @@ export async function runScenario(sc: Scenario): Promise<Result> {
       used: res.energyUsed - used0, time: t, minEnergy: minE, income: t > 0 ? incSum / t : 0,
     });
   };
-  if (sc.passage) {
+  if (sc.m8) {
+    // M9 8.3: Aschestrom L→M – wie im Spiel nach dem Sieg in Mission 7 am Basaltwald (L)
+    sim.missionsWon = ['m1', 'm2', 'm3', 'm4', 'm5', 'm6', 'm7'];
+    sim.campaign.chapter2.unlocked = true;
+    sim.voyage.node = 'L';
+    sim.voyage.visited = ['A', 'D', 'E', 'G', 'H', 'I', 'J', 'K', 'L'];
+    sim.voyage.driveUnlocked = true;
+    sim.collected.add('E1');
+    sim.mission.id = 'm8';
+    mission.begin('m8');
+    sim.voyage.depart('M', undefined, true);
+    if (sc.energy !== undefined) sim.setEnergy(sc.energy);
+    if (tc) tc.configureReserve(sim.reserveMax, sim.reserveRegen, true);
+    const CB = CLAMP_BOT, home = sim.sockets[sc.manned ?? 0];
+    // Lösen-Bot: 0 bereit, react = Reaktion läuft, go = unterwegs (Plan: Sockel, Ankunftszeit)
+    let react = -1, trips = 0, away = 0, walkT = 0, curX = home.x, curZ = home.z, target = -1, back = false;
+    const clampBot = () => {
+      if (sc.m8 !== 'free' || mission.phase === 'won' || mission.phase === 'lost') return;
+      const any = () => { let b = -1, bd = Infinity; for (const s of sim.sockets) if (s.clamps > 0) { const d = Math.hypot(s.x - curX, s.z - curZ); if (d < bd) { bd = d; b = s.id; } } return b; };
+      if (!botAway) {
+        if (any() < 0) { react = -1; return; }
+        if (react < 0) react = CB.react;
+        react -= h;
+        if (react > 0) return;
+        botAway = true; trips++; curX = home.x; curZ = home.z; target = -1; back = false; walkT = CB.exit;
+      }
+      away += h;
+      walkT -= h;
+      if (walkT > 0) return;
+      if (target >= 0) {
+        // angekommen und gehalten: eine Krampe lösen
+        if (sim.sockets[target].clamps > 0) { combat.freeClamp(target); chapter2Freed++; }
+        target = -1;
+      }
+      if (back) { botAway = false; react = -1; return; }
+      const nx = any();
+      if (nx < 0) {
+        back = true; walkT = Math.hypot(home.x - curX, home.z - curZ) / CB.walk + CB.exit; curX = home.x; curZ = home.z;
+        return;
+      }
+      const so = sim.sockets[nx];
+      walkT = Math.hypot(so.x - curX, so.z - curZ) / CB.walk + CB.hold + botRng.range(0, CB.jitter);
+      curX = so.x; curZ = so.z; target = nx;
+    };
+    let chapter2Freed = 0, heartMin8 = sim.heartHp, blockSec = 0, landedDome = 0, lostSec = 0, clampDestroyed = 0;
+    const clampHad = sim.sockets.map(() => false), clampLost = sim.sockets.map(() => false);
+    const byTarget: Record<string, number> = {};
+    const L0 = combat.clampStats.latched;
+    const maxP = (sc.passageMaxTime ?? 1500) / h;
+    let mt = 0, waves = 0;
+    for (let guard = 0; guard < maxP; guard++) {
+      if (sc.m8Prio && sim.inCombat) setPrio(sc.m8Prio);
+      clampBot();
+      const lat0 = combat.clampStats.latched;
+      const w0 = sim.mission.phase;
+      step();
+      if (w0 !== 'warning' && sim.mission.phase === 'warning') waves++;
+      if (combat.clampStats.latched > lat0) {
+        // neue Landungen: Ziel und Kuppelbereich zählen
+        for (let i = 0; i < combat.latches.length; i++) {
+          const l = combat.latches[i];
+          if (!l.alive || l.age > h * 1.5) continue;
+          const so = sim.sockets[l.socket];
+          byTarget[so.type ?? '-'] = (byTarget[so.type ?? '-'] ?? 0) + 1;
+          if (sim.sockets.some((q) => q.type === 'pylon' && q.state === 'ready' && Math.hypot(q.x - so.x, q.z - so.z) <= TUNING.build.buildings.pylon.radius)) landedDome++;
+        }
+      }
+      for (const s of sim.sockets) {
+        if (s.clamps > 0) blockSec += h;
+        // Korrekturrunde 4c: von Krampen zerstörte Gebäude zählen bis zum Wiederaufbau als Ausfall
+        if (clampHad[s.id] && s.state !== 'ready' && !clampLost[s.id]) { clampLost[s.id] = true; clampDestroyed++; }
+        else if (s.state === 'ready') clampLost[s.id] = false;
+        if (clampLost[s.id]) lostSec += h;
+        clampHad[s.id] = s.clamps > 0;
+      }
+      heartMin8 = Math.min(heartMin8, sim.heartHp);
+      if (tc && Math.abs(tc.reserveMax - sim.reserveMax) > 1e-9) tc.configureReserve(sim.reserveMax, sim.reserveRegen);
+      if (mission.phase === 'won' || mission.phase === 'lost') break;
+      mt += h;
+    }
+    if (mission.phase === 'lost') res.lostWave = sim.mission.wavesDone + 1;
+    const cs = combat.clampStats;
+    res.m8 = {
+      won: mission.phase === 'won', time: mt, waves, skipped: sim.mission.passage?.skipped.length ?? 0, heartMin: heartMin8,
+      spawned: cs.spawned, landed: cs.latched - L0, freed: chapter2Freed, repelled: cs.repelled, kills: cs.kills, blockSec, lostSec, destroyed: clampDestroyed, damage: cs.damage, trips, away,
+      landedDome, byTarget, killR: clampKillR, killBy: clampKillBy, waveTimes,
+    };
+    t = mt;
+  } else if (sc.m9) {
+    // M9 9.2: Kalte Siegel am Siegelriff – wie im Spiel nach dem Sieg in Mission 8
+    sim.missionsWon = ['m1', 'm2', 'm3', 'm4', 'm5', 'm6', 'm7', 'm8'];
+    sim.campaign.chapter2.unlocked = true;
+    sim.voyage.node = 'M';
+    sim.voyage.visited = ['A', 'D', 'E', 'G', 'H', 'I', 'J', 'K', 'L', 'M'];
+    sim.voyage.driveUnlocked = true;
+    sim.collected.add('E1');
+    sim.mission.id = 'm9';
+    mission.begin('m9');
+    if (sc.energy !== undefined) sim.setEnergy(sc.energy);
+    if (tc) tc.configureReserve(sim.reserveMax, sim.reserveRegen, true);
+    const SB = SEAL_BOT;
+    let lastCycle = -1, trip = 0, tripT = 0, touch = 0, seal = -1, flights = 0, losses = 0, guardKills = 0, rebuildSec = 0, heartMin9 = sim.heartHp, waves9 = 0;
+    const sealTimes: number[] = [];
+    const sealsLeft = (d: { east: boolean; south: boolean; north: boolean }) => (d.east ? 0 : 1) + (d.south ? 0 : 1) + (d.north ? 0 : 1);
+    const fightCalm = () => {
+      let n = 0;
+      for (const e of combat.enemies) {
+        if (!e.alive || e.guard >= 0) continue;
+        n++;
+        if (e.type === 'bomber' && Math.hypot(e.x, e.z) <= SB.bomberRange) return false;
+      }
+      return n <= SB.calmEnemies;
+    };
+    const sealBot = () => {
+      const S9 = mission.sealData;
+      // Herz-Reparatur in der Ruhe (wie der Passagen-Bot)
+      if (sc.repairHeartInCalm && mission.phase === 'calm' && !sim.heartRepairing && sim.heartHp < TUNING.heart.hp - 1e-6) sim.repairHeart();
+      if (sc.m9 !== 'bot' || !S9 || mission.phase === 'won' || mission.phase === 'lost') return;
+      if (sim.glider.state === 'rebuilding') { rebuildSec += h; if (!sim.glider.held) { /* läuft */ } else sim.orderGlider(); }
+      if (trip > 0) {
+        tripT += h;
+        if (seal >= 0 && tripT >= touch) {
+          // am Ring: Wächter abschießen (Zeit schon in der Flugdauer), dann Durchflug – oder der Gleiter geht verloren
+          let had = 0;
+          for (const e of combat.enemies) if (e.alive && e.type === 'soarer' && e.guard === seal) { had++; if (combat.damageEnemy(e.id, 1e6, 'glider')) guardKills++; }
+          if (botRng.next() < (had > 0 ? SB.lossGuard : SB.lossBase)) {
+            losses++; lastCycle = -1;
+            sim.glider = { state: 'rebuilding', hp: 0, rebuildLeft: sim.gliderShop().rebuildTime, held: false };
+            trip = 0; botAway = false; seal = -1;
+            return;
+          }
+          if (mission.closeSeal(seal)) sealTimes.push(sim.mission.stats.time);
+          seal = -1;
+        }
+        if (tripT >= trip) { trip = 0; botAway = false; }
+        return;
+      }
+      if (sim.glider.state !== 'docked') return;
+      const next = [0, 1, 2].find((i) => !S9[(['east', 'south', 'north'] as const)[i]]);
+      if (next === undefined) return;
+      if (sealsLeft(S9) === 1 && sim.heartHp < SB.lastSealHeart * TUNING.heart.hp) return;
+      let guards = 0;
+      for (const e of combat.enemies) if (e.alive && e.type === 'soarer' && e.guard === next) guards++;
+      const dur = SB.time[next] + botRng.range(-SB.jitter, SB.jitter) + (next === 2 ? botRng.range(SB.pulseWait[0], SB.pulseWait[1]) : 0) + guards * SB.guardKill;
+      // ein Flug je Wellen-Zyklus (Ruhe + Angriff derselben Welle), wie der Bergungs-Bot in M7: zuerst in der Ruhe, sonst im Angriff
+      // bei beherrschter Lage; ein abgebrochener Flug (Gleiter verloren) darf im selben Zyklus wiederholt werden
+      if (lastCycle === sim.mission.wavesDone + (S9.final ? 100 : 0)) return;
+      const calm = mission.phase === 'calm';
+      if (calm ? sim.mission.timer < dur * SB.touchAt : !(mission.phase === 'attack' && fightCalm())) return;
+      trip = dur; tripT = 0; touch = dur * SB.touchAt; seal = next; flights++; botAway = true; lastCycle = sim.mission.wavesDone + (S9.final ? 100 : 0);
+    };
+    // Krampen lösen wie der M8-Bot (free), solange der Gleiter nicht fliegt
+    const CB = CLAMP_BOT, home = sim.sockets[sc.manned ?? 0];
+    let react = -1, walkT = 0, curX = home.x, curZ = home.z, target = -1, back = false, freeing = false;
+    const clampBot = () => {
+      if (trip > 0 || mission.phase === 'won' || mission.phase === 'lost') return;
+      const any = () => { let b = -1, bd = Infinity; for (const so of sim.sockets) if (so.clamps > 0) { const d = Math.hypot(so.x - curX, so.z - curZ); if (d < bd) { bd = d; b = so.id; } } return b; };
+      if (!freeing) {
+        if (any() < 0) { react = -1; return; }
+        if (react < 0) react = CB.react;
+        react -= h;
+        if (react > 0) return;
+        freeing = true; botAway = true; curX = home.x; curZ = home.z; target = -1; back = false; walkT = CB.exit;
+      }
+      walkT -= h;
+      if (walkT > 0) return;
+      if (target >= 0) { if (sim.sockets[target].clamps > 0) combat.freeClamp(target); target = -1; }
+      if (back) { freeing = false; botAway = false; react = -1; return; }
+      const nx = any();
+      if (nx < 0) { back = true; walkT = Math.hypot(home.x - curX, home.z - curZ) / CB.walk + CB.exit; curX = home.x; curZ = home.z; return; }
+      const so = sim.sockets[nx];
+      walkT = Math.hypot(so.x - curX, so.z - curZ) / CB.walk + CB.hold + botRng.range(0, CB.jitter);
+      curX = so.x; curZ = so.z; target = nx;
+    };
+    const maxM = (sc.m9MaxTime ?? 1800) / h;
+    for (let guard = 0; guard < maxM; guard++) {
+      if (!freeing) sealBot();
+      clampBot();
+      const w0 = sim.mission.phase;
+      step();
+      if (w0 !== 'warning' && sim.mission.phase === 'warning') waves9++;
+      heartMin9 = Math.min(heartMin9, sim.heartHp);
+      if (tc && Math.abs(tc.reserveMax - sim.reserveMax) > 1e-9) tc.configureReserve(sim.reserveMax, sim.reserveRegen);
+      if (mission.phase === 'won' || mission.phase === 'lost') break;
+    }
+    if (mission.phase === 'lost') res.lostWave = sim.mission.wavesDone + 1;
+    res.m9 = {
+      won: mission.phase === 'won', time: sim.mission.stats.time, sealTimes, gliderLosses: losses, flights, heartEnd: sim.heartHp, heartMin: heartMin9,
+      waves: waves9, repeats: sim.mission.seals?.repeats ?? 0, guards: combat.soarerStats.guards, guardKills, blocked: 0, rebuildSec,
+    };
+    t = sim.mission.stats.time;
+  } else if (sc.passage) {
     // M5 9: Passage D→E wie im Spiel – Mission 3 beginnt mit dem Ablegen an der Sturmkante
     sim.missionsWon = ['m1', 'm2'];
     sim.voyage.node = 'D';

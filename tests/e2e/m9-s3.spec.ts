@@ -147,7 +147,7 @@ test.describe('M9 Stufe 3 – Desktop 1280×720', () => {
     for (const m of s.hud.markers) expect(m.y, `Marker ${m.kind} über der Gürtelleiste`).toBeLessThanOrEqual(belt.y);
     expect(errors).toEqual([]);
   });
-  test('Q2 nach Sieg M7: L–M bleibt gesperrt („Mission 8 – folgt“), m8 gilt nicht als gewonnen', async ({ page }) => {
+  test('Q2 nach Sieg M7: L–M öffnet als Passage „Aschestrom“ (Stufe 4a), m8 gilt nicht als gewonnen', async ({ page }) => {
     test.setTimeout(180_000);
     const errors = await boot(page, Q);
     await toBasalt(page);
@@ -156,25 +156,26 @@ test.describe('M9 Stufe 3 – Desktop 1280×720', () => {
     expect(await call(page, 'mapOpen')).toBe(true);
     await adv(page, 15);
     let ms: S = await call(page, 'mapState');
-    expect(ms.reachable).not.toContain('M');
+    expect(ms.reachable).toContain('M');
     expect(await call(page, 'mapTap', 'M')).toBe(true);
     await adv(page, 15);
     ms = await call(page, 'mapState');
-    expect(ms.info.canGo).toBe(false);
-    expect(ms.info.blocked).toBe('Mission 8 – folgt');
-    expect(ms.info.lines).toContain('Mission 8 – folgt');
+    expect(ms.info.canGo).toBe(true);
+    expect(ms.info.button).toBe('Mission beginnen');
+    expect(ms.info.sub).toContain('Aschestrom');
     expect((await st(page)).voyage.trip).toBeFalsy();
+    expect((await st(page)).mission.missionsWon).not.toContain('m8');
     expect(errors).toEqual([]);
   });
 });
 
-/** TT2 (M7): Wellenzeile auf Touch kurz („Kerne 0/3 · W1 1:30“), keine Überdeckung mit Bedienelementen */
+/** TT2 (M7): Wellenzeile auf Touch kurz („Kerne 0/3 · W1 · 1:30“), keine Überdeckung mit Bedienelementen */
 async function tt2(page: Page) {
   const errors = await boot(page, Q);
   await toBasalt(page);
   await adv(page, 10);
   const s: S = await st(page);
-  expect(s.hud.waveText).toMatch(/^Kerne 0\/3 · W1 \d:\d\d$/);
+  expect(s.hud.waveText).toMatch(/^Kerne 0\/3 · W1 · \d:\d\d$/);
   const wl = (await page.locator('#wave-line').boundingBox())!;
   for (const sel of ['.tbtn', '#belt', '#energy', '#heart-medal']) {
     for (const b of await page.locator(sel).all()) {

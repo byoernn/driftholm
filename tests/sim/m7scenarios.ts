@@ -56,3 +56,24 @@ export const M7 = (seed: number, bot: NonNullable<Scenario['m7']> = 'mixed', ext
   wave: 1, seed, m7: bot, builds: M7_ISLAND, manned: 0, aimGust: true, priorityRule: 'active', rebuildInCalm: true,
   repairHeartInCalm: true, kniffPolicy: 'afterHeart', kniffe: { ...M3_KNIFFE }, energy: 1e6, calmRules: true, reserveModel: true, slowGreedy: true, ...extra,
 });
+
+/**
+ * M9 17.1 (Stufe 4a): „M8-Insel“ = M7-Insel (Belohnungen aus M7 bleiben im Gürtel: alle Sockel belegt). Mission 8 „Aschestrom“ mit
+ * Lösen-Bot (free/ignore) und Fahrthebel (driveRule, Standard Fahrt).
+ */
+export const M8_ISLAND: B = M7_ISLAND;
+export const M8 = (seed: number, bot: NonNullable<Scenario['m8']> = 'free', extra: Partial<Scenario> = {}): Scenario => ({
+  wave: 1, seed, m8: bot, driveRule: 'fixed:cruise', builds: M8_ISLAND, manned: 0, aimGust: true, priorityRule: 'active', rebuildInCalm: true,
+  repairHeart: true, kniffPolicy: 'afterHeart', kniffe: { ...M3_KNIFFE }, energy: 1e6, calmRules: true, reserveModel: true, slowGreedy: true, ...extra,
+});
+
+/**
+ * M9 17.1 (Stufe 4b): „M9-Insel“ = M8-Insel; „mit Halle“ = Kristall-Schwingenhalle statt des Kristall-Turms auf Sockel 2 (alle Sockel
+ * belegt – die Halle kostet einen Turm), „ohne Halle“ = M8-Insel (Turm auf 2). Mission 9 „Kalte Siegel“ mit Siegel-Bot.
+ */
+export const M9_TOWER: B = M8_ISLAND;
+export const M9_HANGAR: B = M8_ISLAND.map((b) => (b.socket === 2 ? { socket: 2, type: 'hangar', variant: 'crystal' } : b));
+export const M9 = (seed: number, builds: B = M9_HANGAR, extra: Partial<Scenario> = {}): Scenario => ({
+  wave: 1, seed, m9: 'bot', builds, manned: 0, aimGust: true, priorityRule: 'active', rebuildInCalm: true,
+  repairHeartInCalm: true, kniffPolicy: 'afterHeart', kniffe: { ...M3_KNIFFE }, energy: 1e6, calmRules: true, reserveModel: true, slowGreedy: true, ...extra,
+});

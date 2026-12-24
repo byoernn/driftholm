@@ -45,6 +45,11 @@ export function rateText(type: BuildingType, variant: Variant, wind?: number): s
     case 'lightningRod': return `Fängt Blitze ${fmt(rodRadius(variant), 0)} m · ${rodMaxCharges(variant)} Ladung${rodMaxCharges(variant) > 1 ? 'en' : ''} · ${Math.round(st.hp)} HP`;
     // M9 6.2: Erzeuger im Glutriff (offen), außerhalb Restwärme; Säule und warme Glocke
     case 'vent': return `+${fmt(st.output)} E/s im Glutriff · außerhalb +${fmt(TUNING.build.buildings.vent.outsideOutput * (variant === 'glut' ? TUNING.build.glut.ventOutputMul : 1))} · Aufwind`;
+    // M9 9.1: Schwingenhalle – nur Flugzeit
+    case 'hangar': {
+      const H = TUNING.build.buildings.hangar, g = variant === 'glut';
+      return `Gleiter-Nachbau ${g ? H.glutRebuildCost : H.rebuildCost} E / ${g ? H.glutRebuildTime : H.rebuildTime} s · Flicken ${g ? H.glutPatchRate : H.patchRate} HP/s${g ? ` · +${H.glutGliderHp} Gleiter-HP` : ''}`;
+    }
   }
 }
 

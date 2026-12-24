@@ -318,6 +318,10 @@ body.touch-mode #threat .th { width: 12px; height: 6px; margin-left: -6px; margi
 #markers .mk.hatch i { left: -15px; top: -12px; width: 30px; height: 24px; background: #ffd166; animation: blink .35s infinite alternate; }
 /* M9 7.2/7.3: Segler (breiter Fächer, türkis) und Segler mit geraubtem Glutkern (warm, blinkt) */
 #markers .mk.soarer i { left: -13px; top: -11px; width: 26px; height: 22px; background: #6fd6c8; clip-path: polygon(0 0, 100% 50%, 0 100%, 40% 50%); }
+#markers .mk.seal::after { position: absolute; left: -9px; top: -38px; width: 18px; text-align: center; font: bold 16px/1 sans-serif; color: #ffb066; text-shadow: 0 0 3px #000, 0 0 2px #000; }
+#markers .mk.seal.up::after { content: '▲'; }
+#markers .mk.seal.down::after { content: '▼'; top: 22px; }
+#markers .mk.seal i { left: -14px; top: -14px; width: 28px; height: 28px; border-radius: 50%; border: 5px solid #ff9a3c; box-sizing: border-box; background: transparent; clip-path: none; }
 #markers .mk.core i { left: -15px; top: -13px; width: 30px; height: 26px; background: #ffb347; animation: blink .3s infinite alternate; }
 #markers .mk.carrier i { left: -20px; top: -16px; width: 40px; height: 32px; background: #8fd8ff; }
 #markers .mk { position: absolute; left: 0; top: 0; width: 0; height: 0; display: none; }

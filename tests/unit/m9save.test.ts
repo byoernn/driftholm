@@ -3,6 +3,7 @@ import { TUNING, type LegId } from '../../src/config/tuning';
 import { BaseSim } from '../../src/systems/base';
 import { applySave, migrateV6, serialize } from '../../src/systems/save';
 import { cloudPlan, emberKindsValid, emberPlan, planStats, planValid, sheetUnlocked, stormPlan, voyagePlan } from '../../src/systems/voyage';
+import { SEAL_NODE } from '../../src/systems/seals';
 
 /**
  * M9 15 Speicherstand Version 7 (Stufe 1: Gerüst, Migration v6, Härtung der Plan-Teile, Kapitel 2) und V19/A4 (Glut-Plan,
@@ -206,6 +207,8 @@ describe('M9 Speicher v7', () => {
       // als Checkpoint: ungültig ⇒ Checkpoint verworfen (Hauptstand lädt)
       const good = wonSim(order.slice(0, k) as string[]);
       good.mission.id = order[k]; good.mission.phase = 'calm';
+      // QA L4: Mission 9 läuft nur am Siegelriff
+      if (order[k] === 'm9') good.voyage.node = SEAL_NODE;
       const g = json(serialize(good, 0)) as unknown as Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
       g.checkpoint = json(raw);
       const r2 = load(g);
@@ -258,5 +261,64 @@ describe('M9 Speicher v7', () => {
       expect(planValid(f.voyage.plan), name).toBe(true);
       steps(f, 2);
     }
+  });
+});
+
+describe('Korrekturrunde 4c: Härtung des Speicherstands (QA L2–L4, Review 5)', () => {
+  const at9 = (won: string[]) => {
+    const s = wonSim(won);
+    s.mission.id = 'm9'; s.mission.phase = 'won'; s.mission.wavesDone = 4;
+    s.voyage.node = SEAL_NODE;
+    return s;
+  };
+  it('L2: Mission 9 „gewonnen“ ohne m9 in missionsWon ⇒ Ruhe vor der letzten Welle (kein Sieg)', () => {
+    const raw = json(serialize(at9(['m1', 'm2', 'm3', 'm4', 'm5', 'm6', 'm7', 'm8']), 0)) as unknown as Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
+    const f = new BaseSim();
+    expect(applySave(f, raw)).toBe(true);
+    expect(f.mission.id).toBe('m9');
+    expect(f.mission.phase).toBe('calm');
+    expect(f.mission.wavesDone).toBeLessThan(TUNING.missions.m9.list.length);
+    expect(f.missionsWon).not.toContain('m9');
+  });
+  it('L3: unbekannte Variante bei Schlot/Halle ⇒ Kristall (Stand bleibt gültig)', () => {
+    const s = wonSim(ALL5);
+    s.build(6, 'vent', 'crystal', { instant: true, free: true });
+    s.build(7, 'hangar', 'glut', { instant: true, free: true });
+    const raw = json(serialize(s, 0)) as unknown as Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
+    raw.sockets[6].variant = 'nebel'; raw.sockets[7].variant = 42;
+    const f = new BaseSim();
+    expect(applySave(f, raw)).toBe(true);
+    expect([f.sockets[6].type, f.sockets[6].variant]).toEqual(['vent', 'crystal']);
+    expect([f.sockets[7].type, f.sockets[7].variant]).toEqual(['hangar', 'crystal']);
+  });
+  it('L4: Mission 9 an einem anderen Wegpunkt ⇒ Rückfall auf „Mission 8 gewonnen“; im Checkpoint ungültig', () => {
+    const s = at9(['m1', 'm2', 'm3', 'm4', 'm5', 'm6', 'm7', 'm8']);
+    s.mission.phase = 'calm'; s.mission.wavesDone = 0;
+    s.voyage.node = 'K';
+    const raw = json(serialize(s, 0)) as unknown as Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
+    const f = new BaseSim();
+    expect(applySave(f, raw)).toBe(true);
+    expect(f.mission.id).toBe('m8');
+    expect(f.mission.phase).toBe('won');
+  });
+  it('Review 5: gewonnene Missionen nur als lückenlose Folge (nach einer Lücke verworfen)', () => {
+    const s = wonSim(['m1', 'm2', 'm4', 'm5']);
+    s.mission.id = 'm2';
+    const f = new BaseSim();
+    expect(applySave(f, json(serialize(s, 0)))).toBe(true);
+    expect(f.missionsWon).toEqual(['m1', 'm2']);
+  });
+  it('QA L4: Verkaufszähler des festen Händlers bleibt am selben Wegpunkt (Neuladen setzt ihn nicht zurück)', () => {
+    const s = wonSim(ALL5);
+    s.voyage.station = { node: s.voyage.node, sold: 4, bought: true, part: false };
+    const f = new BaseSim();
+    expect(applySave(f, json(serialize(s, 0)))).toBe(true);
+    expect(f.voyage.station).toEqual({ node: s.voyage.node, sold: 4, bought: true, part: false });
+    // anderer Wegpunkt ⇒ verworfen
+    const raw = json(serialize(s, 0)) as unknown as Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
+    raw.voyage.station.node = 'Q';
+    const g = new BaseSim();
+    expect(applySave(g, raw)).toBe(true);
+    expect(g.voyage.station.node).toBe('');
   });
 });
