@@ -1029,3 +1029,59 @@ Collage: `docs/qa/grafik-shots/iteration-collage-r14.jpg` (r13 | r14: Totale und
 - Den kalten Start messen, sobald die Maschine ohne Fremdlast ist.
 
 Collage: `docs/qa/grafik-shots/iteration-collage-r15.jpg` (r14 | r15: Heimat-Totale, Glutriff-Totale an L, Basaltnadeln nah).
+
+## 31. Runde 16: Boden und Figur bei weiterer Kamera, Glutriff-Feinschliff
+
+**Sichtung (Pixel 7 quer und hoch, M10-Kamera).**
+- *Boden:*
+  - Kacheln sind nicht zu sehen.
+  - Die Pinselstriche der Grastextur zeigten aber überall in dieselbe Richtung und wirkten wie Bewegungsunschärfe.
+  - Große Flächen waren gleichförmig.
+  - Im Hochformat ist das untere Bilddrittel naher Boden ohne Feinstruktur.
+- *Grasbüschel:* Auf dem Handy waren es zu wenige (Faktor 0,45).
+- *Figur:* Von hinten klein im Bild. Kessel und Hose hatten einen ähnlichen Helligkeitswert wie das Gras, beide Schalenden waren hinter den Kesseln verdeckt.
+- *LOD-Grenzen:* Keine sichtbaren Sprünge in den Aufnahmen.
+
+**Maßnahmen.**
+- *Wiesenmaterial (`terrainMaterial`):*
+  - Zwei Abtastungen der Grastextur, die zweite gedreht und skaliert, überblendet nach einem großräumigen Muster. Die Normale wird ebenso gemischt, mit zurückgedrehter Tangente.
+  - Großflecken trocken/satt aus derselben Textur weit vergrößert.
+  - Im Nahbereich (3–14 m) eine dritte, 3,7× dichtere Abtastung für Feinstruktur.
+  - Kein Rauschen im Shader, eine Pipeline wie zuvor.
+- *Grasbüschel:*
+  - Auf dem Handy 0,8 statt 0,45 (`ART.island.tuftTouch`).
+  - Drei Töne über die Instanzfarbe: satt, mittel, trocken.
+- *Figur:*
+  - Ein langes rotes Schalende über die rechte Schulter neben dem Kessel, sichtbar von hinten.
+  - Die Hose ist dunkler (Helligkeitsabstand zum Gras).
+- *Basaltnadeln:*
+  - Kühler getönt (Blaugrau statt Braungrau, weniger Wärme am Fuß).
+  - Rissnetz in zwei Ebenen: wenige große, stark verzerrte Hauptrisse mit wechselnder Stärke und stellenweise kleinere Zellen.
+- *Siegelring:*
+  - Behauene, verwitterte Blöcke statt glatter Fasenquader mit Mauerwerk-Textur. Sie sind gerundet, bauchig, mit Dellen und einer abgeschlagenen Ecke, je Block in Maß und Ton leicht verschieden, und bleiben in der alten Hülle (Fugen und Glut unverändert).
+  - Moos- und Aschepolster als flache Buckelgruppen, die über die Kante hängen.
+  - Neues Atlas-Uniform `moss` je Material: Ring 0,25, Gegner 0.
+- *Schwingenhalle:*
+  - Tuchbahnen als durchhängendes, beidseitiges Segel statt starrer Bretter.
+  - Abwechselnd gebleichtes Leinen und verwaschenes Blaugrau, 5 cm Überlappung (vorher 8 cm Spalt mit dunklen Streifen).
+  - Rostrote und ockerfarbene Flicken.
+- *Krampe:*
+  - Zangen und Beine aus Schiefer (Fels-Zelle, kühl getönt) statt rostig wirkendem Eisen.
+  - Abgewetzte Außenkante, Schuppenplatte und Messingniet am Zangenansatz, Kniegelenke.
+  - Vertex-Farben: Asche oben, angelaufene Krallenspitzen, Rost am Ansatz.
+  - Rumpf 290 Dreiecke, Beine 120 (Budget ≤ 300 / ≤ 120).
+
+**Budget Pixel 7** (Heimat, Spielsicht, SwiftShader):
+
+| Messung | r15 | r16 |
+|---|---|---|
+| Draw-Calls | 220 | 220 |
+| Dreiecke | 155 k | 161 k (Grasbüschel) |
+| Bildzeit ohne Drosselung | ≈ 9,5 ms | ≈ 11,3 ms |
+| Totale, CPU 4× | 40,7 ms | 44,4 ms |
+
+Die Mehrkosten kommen aus den zusätzlichen Texturzugriffen der Wiese. Auf echter GPU sind sie deutlich kleiner; unter SwiftShader rechnet die CPU jeden Bildpunkt.
+
+**Startzeit:** In dieser Runde kein neuer Hebel umgesetzt. Bewuchs ist seit r15 aus dem ersten Bild heraus.
+
+Collage: `docs/qa/grafik-shots/iteration-collage-r16.jpg` (r15 | r16: Spielsicht quer, Siegelring, Schwingenhalle, Krampe nah, Basaltnadeln nah; unten Hochformat r15, r15, r16, r16).

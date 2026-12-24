@@ -1,5 +1,5 @@
 import * as THREE from 'three/webgpu';
-import { positionWorld, mix, normalWorld, smoothstep, texture, uv, vec2, vec3, float, positionLocal, attribute, time, sin, cos, fract, hash, floor, uniform, abs } from 'three/tsl';
+import { positionWorld, mix, normalWorld, smoothstep, texture, uv, vec2, vec3, float, positionLocal, attribute, time, sin, cos, fract, hash, floor, uniform, abs, normalMap, cameraPosition } from 'three/tsl';
 import { ART } from './config';
 import { tex, type TexKey } from './textures';
 import type { MatKey } from './kit';
@@ -49,14 +49,33 @@ function terrainMaterial() {
   const g = tex('grass'), r = tex('rock');
   const m = new THREE.MeshStandardNodeMaterial({ vertexColors: true, roughness: 1, metalness: 0 });
   const steep = float(1).sub(smoothstep(float(0.82), float(0.93), normalWorld.y)).max(attribute('rocky', 'float'));
-  const grassC = texture(g.map, uv()).rgb;
+  // Runde 16: Mit der weiteren Kamera (M10) sieht man mehr Boden. Eine einzige Abtastung zeigte die gerichteten Pinselstriche überall
+  // gleich ausgerichtet (wirkte wie Bewegungsunschärfe) und große Flächen gleichförmig. Darum zwei Abtastungen (zweite gedreht
+  // und skaliert), überblendet nach einem großräumigen Muster, dazu Großflecken (trockener / satter) aus derselben Textur
+  // weit vergrößert. Vier Texturzugriffe, kein Rauschen im Shader.
+  const u0 = uv();
+  const u1 = vec2(u0.x.mul(0.62).sub(u0.y.mul(0.79)), u0.x.mul(0.79).add(u0.y.mul(0.62))).mul(0.71).add(vec2(0.31, 0.57));
+  const LUM = vec3(0.3, 0.5, 0.2);
+  const macroA = texture(g.map, u0.mul(0.043).add(vec2(0.2, 0.7))).rgb.dot(LUM);
+  const macroB = texture(g.map, u1.mul(0.061).add(vec2(0.5, 0.1))).rgb.dot(LUM);
+  const wAB = smoothstep(float(0.17), float(0.26), macroA);
+  const grassC0 = mix(texture(g.map, u0).rgb, texture(g.map, u1).rgb, wAB);
+  const dry = smoothstep(float(0.215), float(0.29), macroB), lush = smoothstep(float(0.2), float(0.15), macroB);
+  // Nahbereich (Hochformat: das untere Bilddrittel ist Boden 2–8 m vor der Kamera): feine Helligkeitsstruktur aus einer dritten,
+  // 3,7× dichteren Abtastung, mit der Entfernung ausgeblendet
+  const near = smoothstep(float(14), float(3), positionWorld.sub(cameraPosition).length());
+  const det = texture(g.map, u1.mul(3.7)).rgb.dot(LUM).mul(1 / 0.215);
+  const grassC = grassC0.mul(mix(mix(vec3(1, 1, 1), vec3(1.12, 1.04, 0.78), dry), vec3(0.82, 0.95, 0.8), lush)).mul(mix(float(1), det.mul(0.6).add(0.4), near));
   const p = positionLocal;
   // Fels: an Wänden seitlich projiziert, auf flachen Rücken von oben (zwei Abtastungen statt verzerrter Streifen)
   const rockSide = texture(r.map, vec2(p.x.add(p.z).mul(1 / ART.tile.rock), p.y.mul(1 / ART.tile.rock))).rgb;
   const rockTop = texture(r.map, p.xz.mul(1 / ART.tile.rock)).rgb;
   const rockC = mix(rockSide, rockTop, smoothstep(float(0.7), float(0.92), normalWorld.y)).mul(vec3(0.98, 0.9, 0.8));
   m.colorNode = mix(grassC, rockC, steep);
-  m.normalMap = g.normal;
+  // Normale ebenso aus beiden Abtastungen (die gedrehte zurück in den Tangentenraum der ersten gedreht)
+  const nA = texture(g.normal, u0).xyz.mul(2).sub(1), nB0 = texture(g.normal, u1).xyz.mul(2).sub(1);
+  const nB = vec3(nB0.x.mul(0.62).add(nB0.y.mul(0.79)), nB0.x.mul(-0.79).add(nB0.y.mul(0.62)), nB0.z);
+  m.normalNode = normalMap(mix(nA, nB, wAB).mul(0.5).add(0.5));
   m.roughnessMap = g.orm;
   m.aoMap = g.orm;
   m.name = 'art:terrain';
@@ -193,7 +212,7 @@ export function glutRockNeedle(): THREE.Material {
   const c = texture(r.map, uv()).rgb;
   const l = c.dot(vec3(0.3, 0.33, 0.37));
   // Textur nur als Struktur (Helligkeit, leicht kontrastverstärkt), Ton aus den Vertex-Farben
-  n.colorNode = vec3(l, l, l).mul(1.45).mul(vec3(0.9, 0.94, 1.0));
+  n.colorNode = vec3(l, l, l).mul(1.4).mul(vec3(0.84, 0.9, 1.02));
   const crack = smoothstep(float(0.2), float(0.09), l);
   n.emissiveNode = vec3(1.0, 0.36, 0.1).mul(attribute('glow', 'float').mul(crack.mul(0.8).add(0.35)).mul(emberGlow).mul(1.6));
   n.normalMap = r.normal;

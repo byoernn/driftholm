@@ -1127,9 +1127,9 @@ export function artDecorate(data: IslandData, seed: number, avoid: { x: number; 
 
   // Grasbüschel (eine Instanz-Zeichnung) – Fläche + dichter Saum an der Kante
   const area = Math.PI * data.radius * data.radius * 0.8;
-  const nT = Math.round(((area / 100) * ART.island.tuftsPer100 + Math.PI * 2 * data.radius * ART.island.fringePerM) * (ART_RUNTIME.touch ? 0.45 : 1));
+  const nT = Math.round(((area / 100) * ART.island.tuftsPer100 + Math.PI * 2 * data.radius * ART.island.fringePerM) * (ART_RUNTIME.touch ? ART.island.tuftTouch : 1));
   const tufts = new THREE.InstancedMesh(D.tuft, D.tuftMat, nT);
-  const m = new THREE.Matrix4(), q = new THREE.Quaternion(), sc = new THREE.Vector3(), p = new THREE.Vector3(), e = new THREE.Euler();
+  const m = new THREE.Matrix4(), q = new THREE.Quaternion(), sc = new THREE.Vector3(), p = new THREE.Vector3(), e = new THREE.Euler(), tc = new THREE.Color();
   const rr = rng(seed + 77);
   let k = 0;
   for (let i = 0; i < nT * 3 && k < nT; i++) {
@@ -1142,6 +1142,9 @@ export function artDecorate(data: IslandData, seed: number, avoid: { x: number; 
     const y = data.heightAt(x, z);
     const s = rim ? 0.9 + rr() * 0.8 : 0.6 + rr() * 0.7;
     m.compose(p.set(x, y - 0.03, z), q.setFromEuler(e.set(0, rr() * 6, 0)), sc.set(s, s * (0.8 + rr() * 0.5), s));
+    // Runde 16: Büschel in drei Tönen (satt, mittel, trocken) – aus der weiteren Kamera wirkten sie als gleichförmige Tupfen
+    const tn = rr();
+    tufts.setColorAt(k, tc.setRGB(...(tn < 0.45 ? [0.86, 1.0, 0.86] : tn < 0.8 ? [1.05, 1.05, 0.95] : [1.35, 1.22, 0.78]) as [number, number, number]));
     tufts.setMatrixAt(k++, m);
   }
   tufts.count = k;
