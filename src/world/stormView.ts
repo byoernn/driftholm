@@ -1,5 +1,6 @@
 import * as THREE from 'three/webgpu';
 import { TUNING } from '../config/tuning';
+import { artHooks } from '../art/hooks';
 
 /**
  * M7 4.3/4.5/5 – Gewitter-Darstellung (nur Bild, ohne Einfluss auf die Simulation): Blitzmal (kalt-weißer Zickzack-Ring, nebelfrei,
@@ -114,8 +115,10 @@ export class StormView {
       this.scorches.push({ mesh, t: -1 });
     }
     // Funkenflug: Glutstücke (eigene Form: kleiner Doppelkegel, warm, nebelfrei)
-    const emberGeo = new THREE.OctahedronGeometry(0.28, 0);
-    const emberMat = new THREE.MeshBasicMaterial({ color: '#ffb066', fog: false, toneMapped: false });
+    // Runde 17 (?art=neu): Glutstück als weicher Lichtstern (additiv, auslaufend) statt Doppelkegel
+    const fxa = artHooks.fx?.();
+    const emberGeo: THREE.BufferGeometry = fxa ? fxa.sparkStar(0.6) : new THREE.OctahedronGeometry(0.28, 0);
+    const emberMat = fxa ? fxa.tracerMaterial('#ffb066') : new THREE.MeshBasicMaterial({ color: '#ffb066', fog: false, toneMapped: false });
     for (let i = 0; i < TUNING.storm.gust.embers.pool; i++) {
       const mesh = new THREE.Mesh(emberGeo, emberMat);
       mesh.visible = false;

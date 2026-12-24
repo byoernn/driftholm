@@ -28,6 +28,12 @@ export const ART = {
   },
   /** Vertex-Verdeckung: Mindesthelligkeit, Stärke der Kugel-Verdeckung */
   ao: { min: 0.38, strength: 1.0, ground: 0.5 },
+  /**
+   * Runde 17 – Effekte: Bildtafel-Größe je Partikelgröße (Rauch/Staub, Flamme), Deckkraft Rauch, Flammen-Additivanteil (1 = rein
+   * additiv) und -Helligkeit, Funkenstrich (Länge = Größe × (a + b × Tempo), Breite × Größe, Helligkeit), Kristallsplitter-Skala,
+   * Nah-Ausblenden (m über nearCull hinaus)
+   */
+  fx: { smokeScale: 1.7, smokeAlpha: 0.9, fireScale: 1.0, fireAdd: 0.5, fireGain: 1.15, sparkLen: [1.2, 0.18] as readonly number[], sparkWidth: 0.45, sparkGain: 1.25, crystalScale: 0.65, nearFade: 1.6 },
   /** helle, abgegriffene Kanten (Anteil Aufhellung) */
   edgeWear: 0.28,
 } as const;
