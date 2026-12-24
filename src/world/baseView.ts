@@ -61,7 +61,7 @@ export class BaseView {
   private markMats: Record<Mark | 'selected' | 'touched', THREE.MeshBasicMaterial>;
   private grooveDim: THREE.MeshBasicMaterial;
   private grooveBright: THREE.MeshBasicMaterial;
-  private diamondMat: THREE.MeshStandardMaterial;
+  private diamondMat: THREE.Material;
   private arrow: THREE.Mesh;
   private ghosts = new Map<string, THREE.Group>();
   private ghostShown: THREE.Group | null = null;
@@ -103,8 +103,11 @@ export class BaseView {
     const ringGeo = new THREE.RingGeometry(B.socketRadius + 0.12, B.socketRadius + 0.34, 40);
     ringGeo.rotateX(-Math.PI / 2);
     const dashGeo = dashedRing(B.socketRadius + 0.12, B.socketRadius + 0.34, 16);
-    const diamondGeo = new THREE.OctahedronGeometry(0.28, 0);
-    diamondGeo.scale(0.8, 1.3, 0.8);
+    // Runde 17 (?art=neu): geschliffener Bernstein-Edelstein mit Kristallglanz statt flacher Messing-Raute
+    const fxa = artHooks.fx?.();
+    const diamondGeo: THREE.BufferGeometry = fxa ? fxa.gemGeometry(0.62, 0.21, 8) : new THREE.OctahedronGeometry(0.28, 0);
+    if (fxa) this.diamondMat = fxa.crystalMaterial('#ffb347', 1.1);
+    else diamondGeo.scale(0.8, 1.3, 0.8);
     const dustGeo = new THREE.RingGeometry(0.8, 1, 32);
     dustGeo.rotateX(-Math.PI / 2);
 

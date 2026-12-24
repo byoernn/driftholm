@@ -31,6 +31,8 @@ export interface ArtHooks {
   /** Wasserfall über die Kante: Objekte (lokal zur Insel) */
   waterfall?: (WF: any, a: number, e: number, top: number) => any[];
   /** Runde 5 – Gegner: je Typ Körper- und Leuchtgeometrie (Nase +X), gemeinsames Körpermaterial, Instanzfarben der Leuchtteile */
+  /** Runde 17: Effekte im neuen Stil (Partikel-Bildtafeln, Brocken/Kristallsplitter, Leuchtspur, Edelstein) – siehe art/fxArt.ts */
+  fx?: () => any;
   enemies?: () => { swarmer: { body: any; glow: any }; bomber: { body: any; glow: any }; soarer?: { body: any; glow: any; material?: any }; bomb?: any; bombMaterial?: any; material: any; setStormRim?: (c: any, k: number) => void; stormRimLevel?: () => number; accent: { swarmer: string; bomber: string; bomberDim: string } };
   /** M9 12.4 – Krampe: Körper und Leuchtteile (Nase +X, Mitte im Kern); Material = enemies().material */
   clamp?: () => { body: any; glow: any; /** Korrekturrunde 4c: Gelenkbeine (festgekrallt) */ legs?: any };

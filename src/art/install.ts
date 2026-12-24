@@ -16,6 +16,7 @@ import { playerArt } from './playerArt';
 import { benchArt, helmArt } from './helmArt';
 import { findMossRock, findRock } from './findArt';
 import { padArt, waterfallArt } from './padArt';
+import { fxArt } from './fxArt';
 import { ART_RUNTIME, ART_STATS } from './config';
 import { emberGlow, glutRockNeedle } from './materials';
 import { geoHits, geoMisses } from './geoCache';
@@ -43,6 +44,7 @@ export function installArt() {
   artHooks.launchPad = padArt;
   artHooks.waterfall = waterfallArt;
   artHooks.enemies = enemyArt;
+  artHooks.fx = fxArt;
   artHooks.clamp = clampArt;
   artHooks.seal = sealArt;
   artHooks.carrier = carrierArt;

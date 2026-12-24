@@ -89,7 +89,10 @@ export class ClampView {
     this.glow = mk(art?.glow ?? clampGlowGeo(), new THREE.MeshBasicMaterial({ vertexColors: true }), n);
     for (let i = 0; i < n; i++) this.glow.setColorAt(i, this.cGlow);
     const sm = new THREE.MeshBasicMaterial({ color: '#ffffff', transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false });
-    this.sparks = mk(new THREE.OctahedronGeometry(0.09, 0), sm, TUNING.enemies.clamp.maxAttached * 3);
+    // Runde 17 (?art=neu): Funken als kleiner Lichtstern (gekreuzte, auslaufende Bänder) statt Oktaeder
+    const fxa = artHooks.fx?.();
+    if (fxa) { sm.vertexColors = true; sm.side = THREE.DoubleSide; }
+    this.sparks = mk(fxa ? fxa.sparkStar(0.22) : new THREE.OctahedronGeometry(0.09, 0), sm, TUNING.enemies.clamp.maxAttached * 3);
     for (let i = 0; i < this.sparks.instanceMatrix.count; i++) this.sparks.setColorAt(i, this.cCold);
     scene.add(this.group);
   }
