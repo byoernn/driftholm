@@ -705,6 +705,8 @@ export const TUNING = {
   },
   /** HUD (Spezifikation 7) – alle Zeiten in Echtzeit */
   ui: {
+    /** QA N3: Spielzeit Kapitel 2 in Echtzeit; ein Bild zählt höchstens so viele s (Tab im Hintergrund, Ruckler) */
+    playTimeMaxDt: 0.25,
     toastTime: 2.5,
     /** Energieleiste: Breite (px) */
     energyBarPx: 220,
@@ -887,6 +889,10 @@ export const TUNING = {
       ] as readonly string[],
       replaySuffix: 'erneut',
       replayLine: 'ab dem jetzigen Inselstand, der Kampagnenstand bleibt',
+      /** Korrekturrunde (Lead): Wiederholungen geben keine Relikte, Kniffe oder Wellen-Energie – nur diese feste Energie je Sieg */
+      replayReward: 25,
+      replayAbort: 'Wiederholung abbrechen',
+      replayAbortToast: 'Wiederholung abgebrochen – die Insel ist wie vorher',
     },
   },
   music: {
@@ -1639,16 +1645,22 @@ export const TUNING = {
       riseDist: 80, riseTop: 5, riseTime: 12,
       bpm: 96, beatsPerBar: 4, cycleBars: 16, glowBars: 11, warnBars: 2,
       parts: {
-        /** Balance Stufe 5 (V16): 560 statt 700 (−20 %, Empfindlichkeit 18 Punkt 5) – Atemfenster bis Phase 3 Ø 8,4 */
-        bN: { hp: 560, r: 3.5, deg: 90, ring: 21, up: -9 },
-        bE: { hp: 560, r: 3.5, deg: 0, ring: 21, up: -9 },
-        bS: { hp: 560, r: 3.5, deg: 270, ring: 21, up: -9 },
-        bW: { hp: 560, r: 3.5, deg: 180, ring: 21, up: -9 },
-        core: { hp: 3200, r: 5, deg: 0, ring: 0, up: -30 },
+        /** Korrekturrunde (trefferbasierter Bot): wieder 700 wie in der Spec – Atemfenster bis Phase 3 Ø 8,3 */
+        bN: { hp: 700, r: 3.5, deg: 90, ring: 21, up: -9 },
+        bE: { hp: 700, r: 3.5, deg: 0, ring: 21, up: -9 },
+        bS: { hp: 700, r: 3.5, deg: 270, ring: 21, up: -9 },
+        bW: { hp: 700, r: 3.5, deg: 180, ring: 21, up: -9 },
+        /** Korrekturrunde B1: am Schalengrund (−0,62 × 38 ≈ −23,6 m) statt im Rumpf (−30) */
+        core: { hp: 3200, r: 5, deg: 0, ring: 0, up: -19 },
       },
-      bellowsGlowCut: 3, bellowsReward: 30, bellowsReserve: 2,
+      /** Phase 3: der Kaltherd steigt im Aufstieg in die Mündung (m über der Oberkante) – in Sicht der Inseltürme und des Gleiters */
+      coreOpenUp: 3,
+      /** Glühen je zerstörtem Balg ganze Takte kürzer (eingefroren je Zyklus, Taktraster hat Vorrang vor „−3 s“) */
+      bellowsGlowCutBars: 1, bellowsReward: 30, bellowsReserve: 2,
+      /** Hüllen-Proben (m) für Schüsse, Gleiter und Sichtlinie */
+      castStep: 1,
       /** Balance Stufe 5 (V22): Schaden 32 statt 45 – ohne Hagelturm-Wache 1,6 × Schlackenschaden statt 2,5 × */
-      slag: { every: 9, everyP3: 7, count: 3, warn: 3, flight: 4, damage: 32, splash: 3, hitRadius: 1.2, groundShare: 0.25, figureClear: 4, groundR: [6, 24] as readonly number[], first: 4 },
+      slag: { every: 9, everyP3: 7, count: 3, warn: 3, flight: 4, /** Korrekturrunde: 80 statt 32 – Druck gleichmäßig auf alle Seeds (V16) */ damage: 80, splash: 3, hitRadius: 1.2, groundShare: 0.25, figureClear: 4, groundR: [6, 24] as readonly number[], first: 4 },
       /** Balance Stufe 5 (V16): 1 Segler je Glühen statt 2 */
       soarersPerGlow: 1, soarersP3: [3, 20] as readonly number[], clampEveryOther: true, clampEveryP3: 30, firstClampP3: 10,
       suck: { radius: 30, accel: 2 },
@@ -2058,11 +2070,12 @@ export const TUNING = {
       victoryTitle: 'Die Esse erkaltet',
       calmFirst: 120, phase2Delay: 20, hpMul: 1.0, checkpointHeartFloor: 0.4,
       hint: 'Die Esse atmet – im Atem ist sie verwundbar. Nur der Gleiter kommt hinab.', hintTime: 7,
-      /** Begleitung je Zyklus (Balance Stufe 5, V16: 3 Schwärmer statt 4, Härte 1,5 statt 1,7 – der Turm ist im Esse-Kampf meist unbemannt) */
-      escort: { swarmers: 3, bombers: 1, bomberFrom: 3, hpMul: 1.5, dist: 200 },
+      /** Begleitung je Zyklus (Balance Stufe 5, V16: 3 Schwärmer statt 4, Härte 1,5 statt 1,7 – der Turm ist im Esse-Kampf meist unbemannt; Korrekturrunde: Bomber ab Zyklus 1) */
+      escort: { swarmers: 3, bombers: 1, bomberFrom: 1, hpMul: 1.5, dist: 200 },
       p3: { soarerHp: 1.75, clampHp: 1.75 },
       list: [
-        { groups: [{ t: 0, dir: 40, swarmers: 10, bombers: 2 }, { t: 6, dir: 200, swarmers: 0, bombers: 0, soarers: 6 }, { t: 12, dir: 300, swarmers: 0, bombers: 0, clusters: 1 }], rewards: [{ kind: 'energy', amount: 40 }], hpMul: 1.7 },
+        /** Korrekturrunde (V16, trefferbasierter Bot): Vorwelle hpMul 1,4 statt 1,7 – sonst startet die Esse auf leerem Speicher (Einbruch Seed 4) */
+        { groups: [{ t: 0, dir: 40, swarmers: 10, bombers: 2 }, { t: 6, dir: 200, swarmers: 0, bombers: 0, soarers: 6 }, { t: 12, dir: 300, swarmers: 0, bombers: 0, clusters: 1 }], rewards: [{ kind: 'energy', amount: 40 }], hpMul: 1.4 },
         { groups: [], rewards: [{ kind: 'relic', key: 'turret:glut' }, { kind: 'relic', key: 'hailTower:glut' }], hpMul: 1.7 },
       ] as readonly WaveDef[],
     },

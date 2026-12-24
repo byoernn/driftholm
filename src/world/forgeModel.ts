@@ -28,8 +28,9 @@ export function forgeBodyGeo(lo = false): THREE.BufferGeometry {
   const p = new PartList(), C = F(), segs = lo ? 12 : 18;
   const { outer, inner } = forgeProfile();
   p.add(lathe(outer, segs), BAS);
-  // Schale innen (Normalen nach innen: Profil von unten nach oben drehen)
-  p.add(lathe(inner.slice().reverse(), segs), BAS_D);
+  // Schale innen bis zum geschlossenen Grund (Profil läuft von oben nach unten ⇒ Normalen zur Achse; Korrekturrunde: vorher umgedreht
+  // und daher weggeschnitten – die Glocke wirkte wie ein Käfig)
+  p.add(lathe(inner, segs), BAS_D);
   // Gussrippen: senkrechte Leisten außen
   const ribs = lo ? 8 : 12;
   for (let i = 0; i < ribs; i++) {

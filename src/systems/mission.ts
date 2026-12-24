@@ -21,7 +21,7 @@ export type MissionEvent =
   | { kind: 'attack'; wave: number }
   | { kind: 'spawn'; wave: number; type: EnemyType; id: number; group: number }
   | { kind: 'waveEnd'; wave: number; rewards: readonly WaveReward[]; timeout: boolean; /** QA F7e: Kniffe dieser Welle, die wirklich eine Stufe gaben */ learned: readonly KniffId[] }
-  | { kind: 'won' }
+  | { kind: 'won'; /** Wiederholung (M9 11): gutgeschriebene Energie, sonst fehlt */ replayE?: number }
   | { kind: 'lost'; wave: number }
   /** M5 8: Hinterhalt (Nebenwelle) – Vorwarnung, Angriff, Ende (Sieg/Plünderung/Timeout) */
   | { kind: 'sideWarning'; dirs: readonly number[] }
@@ -620,9 +620,11 @@ export class Mission {
     if (this.forgeWave) {
       // M9 10.5: Phase 2 – die Esse beginnt mit „Glühen“, Takt 0 (frisch bzw. mit dem Stand des Checkpoints)
       d.timer = 0;
-      this.forgeTime = 0;
+      // QA N2: Kampfzeit läuft ab dem gespeicherten Stand weiter
+      this.forgeTime = d.forge?.time ?? 0;
       this.forge.begin(d.forge ?? null, TUNING.missions.m10.hpMul, d.wavesDone + 1, TUNING.missions.m10.escort.hpMul, this.sim.voyage.seed);
       d.forge = this.forge.data();
+      d.forge.time = this.forgeTime;
     }
     this.events.push({ kind: 'attack', wave: d.wavesDone + 1 });
     for (const e of this.carrier.events) this.events.push({ kind: 'carrier', e });
@@ -1064,7 +1066,7 @@ export class Mission {
         for (const p of add) { p.t += this.attackTime; this.pending.push(p); }
         this.pending.sort((p, q) => p.t - q.t);
       } else if (e.kind === 'forgeDown') { this.pending = []; this.countEscaped(this.combat.allLeave()); }
-      if (e.kind === 'bellowsDown' || e.kind === 'forgePhase' || e.kind === 'breathe' || e.kind === 'tire') d.forge = f.data();
+      if (e.kind === 'bellowsDown' || e.kind === 'forgePhase' || e.kind === 'breathe' || e.kind === 'tire') { d.forge = f.data(); d.forge.time = this.forgeTime; }
       this.events.push({ kind: 'forge', e });
     }
     f.events.length = 0;
@@ -1078,7 +1080,8 @@ export class Mission {
 
   private win() {
     const d = this.sim.mission;
-    if (isMarkPassage(d.id) && d.phase !== 'won') {
+    const replay = !!d.replay && d.phase !== 'won';
+    if (isMarkPassage(d.id) && d.phase !== 'won' && !replay) {
       // M9 8: Siegesbelohnung, dazu ein Steigschlot, falls keiner im Besitz ist (gebaut, Gürtel, Truhe); Krampen fallen ab
       const M = TUNING.missions.m8;
       for (const r of M.victoryRewards) applyReward(this.sim, r, d.wavesDone);
@@ -1088,9 +1091,11 @@ export class Mission {
     if (d.phase !== 'won') this.combat.releaseClamps('end');
     // M9 9.2: Die Glut weicht – Wächter drehen ab
     if (isSealMission(d.id)) this.combat.releaseGuards(-1, true);
-    d.phase = 'won'; d.timer = 0; d.carrier = null; d.forge = null;
+    d.phase = 'won'; d.timer = 0; d.carrier = null; d.forge = null; d.replay = null;
     if (!this.sim.missionsWon.includes(d.id)) this.sim.missionsWon.push(d.id);
-    this.events.push({ kind: 'won' });
+    // M9 11 (Korrekturrunde): Wiederholung – kleine feste Energie-Belohnung statt der Missionsbelohnungen
+    if (replay) this.events.push({ kind: 'won', replayE: this.sim.credit(TUNING.campaign.chapter2.replayReward) });
+    else this.events.push({ kind: 'won' });
   }
 
   /** Nebenwelle (8.1/8.2): eigene Zeiten, keine Niederlage (Plünderung), keine Statistik. */
@@ -1129,6 +1134,8 @@ export class Mission {
     let rewards = this.def(d.wavesDone)!.rewards;
     // M9 9.2: Schwingenhalle als Belohnung nur, wenn keine im Besitz ist – sonst ein Glut-Schlot
     if (isSealMission(d.id)) { const M = TUNING.missions.m9; if (rewards.some((r) => r.kind === 'relic' && r.key === M.hangarRelic) && this.sim.ownsType('hangar')) rewards = rewards.map((r) => (r.kind === 'relic' && r.key === M.hangarRelic ? { kind: 'relic' as const, key: M.hangarFallback } : r)); }
+    // M9 11 (Korrekturrunde): Wiederholung – keine Wellenbelohnungen erneut
+    if (d.replay) rewards = [];
     const learned: KniffId[] = [];
     for (const r of rewards) if (applyReward(this.sim, r, wave) > 0 && r.kind === 'kniff') learned.push(r.id);
     d.wavesDone = wave;

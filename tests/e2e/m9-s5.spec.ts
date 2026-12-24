@@ -167,13 +167,31 @@ test.describe('M9 Stufe 5: Mission 10 Die kalte Esse', () => {
       expect(r.mission.missionsWon).toEqual(won);
       return r;
     };
-    // N: Die kalte Esse erneut; Sieg ⇒ Tafel erneut, doneAt unverändert
+    // N: Die kalte Esse erneut – zuerst abbrechen (Pause-Menü), Insel wie vorher ohne Strafe
+    const e0 = s.energy.stored;
     s = await replayAt('N', TUNING.missions.m10.name, 'm10');
     expect(s.mission.phase).toBe('calm');
+    await page.keyboard.down('p'); await adv(page, 2); await page.keyboard.up('p'); await adv(page, 1);
+    expect((await st(page)).paused).toBe(true);
+    await expect(page.locator('#opt-replay-abort')).toBeVisible();
+    await expect(page.locator('#opt-replay-abort')).toHaveText(C2.replayAbort);
+    await page.locator('#opt-replay-abort').click();
+    await adv(page, 4);
+    s = await st(page);
+    log('A27 abgebrochen', { id: s.mission.id, phase: s.mission.phase, paused: s.paused, e: s.energy.stored, e0 });
+    expect(s.paused).toBe(false);
+    expect(s.mission.id).toBe('m10');
+    expect(s.mission.phase).toBe('won');
+    expect(s.voyage.node).toBe('N');
+    expect(s.energy.stored).toBeGreaterThanOrEqual(e0 - 1);
+    expect(s.mission.missionsWon).toEqual(won);
+    expect(s.ember.campaign.doneAt).toBe(doneAt);
+    // erneut; Sieg ⇒ Siegtafel (kein Epilog), nur die feste Energie, doneAt unverändert
+    s = await replayAt('N', TUNING.missions.m10.name, 'm10');
     await call(page, 'startWave', 2, { skipWarning: true });
     await adv(page, 4);
     expect(await call(page, 'chapter2End')).toBe(true);
-    expect(await advUntil(page, "s.hud.overlay === 'epilog2'", 60 * (TUNING.enemies.forge.coolTime + TUNING.enemies.forge.crashTime + C2.epilogDelay + 6), 30)).toBeGreaterThanOrEqual(0);
+    expect(await advUntil(page, "s.hud.overlay === 'victory'", 60 * (TUNING.enemies.forge.coolTime + TUNING.enemies.forge.crashTime + 6), 30)).toBeGreaterThanOrEqual(0);
     await page.locator('#panel .pn-btn').first().click();
     await adv(page, 3);
     s = await st(page);
@@ -248,6 +266,21 @@ for (const [label, use] of [
       log(`TT2 ${label} Hinweis`, toast);
       expect(toast.show).toBe(true);
       expect(overlap(toast as R, bar as R) || overlap(toast as R, arc as R), `${label}: Hinweis über der Esse-Leiste`).toBe(false);
+      // Korrekturrunde: Abstand Hinweis ↔ Atem-Bogen ≥ 8 px (Querformat)
+      if (toast.y >= arc.y) expect(toast.y - (arc.y + arc.h), `${label}: Abstand Hinweis ↔ Atem-Bogen`).toBeGreaterThanOrEqual(8);
+      // Korrekturrunde (QA M2): im Gleiter – Kontextknopf „Abspringen“ und alle Touch-Knöpfe frei von Leiste, Bogen und Wellenzeile
+      expect(await call(page, 'enterGlider')).toBe(true);
+      // bis der Start vorbei ist (Kontextknopf erst im Flug)
+      expect(await advUntil(page, "s.mode === 'glider' && s.glider && s.glider.state !== 'launching'", 60 * 8, 15)).toBeGreaterThanOrEqual(0);
+      await adv(page, 30);
+      expect((await st(page)).mode).toBe('glider');
+      await noOverlap(page, '#threat', `${label} Gleiter Esse-Leiste`);
+      await noOverlap(page, '#threat .br', `${label} Gleiter Atem-Bogen`);
+      await noOverlap(page, '#wave-line', `${label} Gleiter Wellenzeile`);
+      const ctx = await page.evaluate(() => [...document.querySelectorAll('#touch .tb, #touch button')].filter((e) => { const cs = getComputedStyle(e); const r = e.getBoundingClientRect(); return cs.display !== 'none' && cs.visibility !== 'hidden' && Number(cs.opacity) > 0 && r.width > 0; }).map((e) => ({ id: e.id || e.className, t: e.textContent?.trim() ?? '' })));
+      log(`TT2 ${label} Gleiter-Knöpfe`, ctx);
+      expect(ctx.some((b) => b.t.includes('Abspringen')), `${label}: Kontextknopf Abspringen sichtbar`).toBe(true);
+      for (const b of ctx) { const c = b.id.split(' ').find((k) => k.startsWith('tbtn-')); if (c) await noOverlap(page, `#touch .${c}`, `${label} Gleiter ${b.t}`); }
       // Epilog 2: Knöpfe ≥ 48 px, im Bild
       expect(await call(page, 'chapter2End')).toBe(true);
       expect(await advUntil(page, "s.hud.overlay === 'epilog2'", 60 * (F.coolTime + F.crashTime + C2.epilogDelay + 6), 30)).toBeGreaterThanOrEqual(0);

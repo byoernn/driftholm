@@ -50,6 +50,10 @@ for (const [device, use] of [['desktop', {}], ['pixel7', strip(devices['Pixel 7 
         // Glühen: Totale
         await deepCam(page, s);
         await shot('esse-gluehen');
+        // Korrekturrunde: Blick von oben in die Schale – geschlossener Grund, Kaltherd darüber
+        await call(page, 'photoCam', s.forge.x + 6, s.forge.top + 34, s.forge.z + 10, s.forge.x, s.forge.top - 20, s.forge.z);
+        await adv(page, 2);
+        await shot('esse-schale');
         // HUD (Spielkamera, Blick zur Esse)
         await call(page, 'photoCam');
         await call(page, 'setCameraYaw', Math.atan2(-s.forge.x, -s.forge.z));

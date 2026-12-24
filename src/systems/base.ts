@@ -102,6 +102,12 @@ export interface MissionData {
   cores?: CoreData | null;
   /** M9 9.2: Siegel der Mission 9 (geschlossen, Wiederholungen, Schlusswelle) */
   seals?: SealData | null;
+  /**
+   * M9 11 (Korrekturrunde): Wiederholung nach dem Kapitelende – keine Relikte, Kniffe oder Energie aus Wellen, beim Sieg nur
+   * campaign.chapter2.replayReward E. to = Ziel-Wegpunkt einer Passage (Mission 8), sonst null. Der Stand vor dem Start liegt in
+   * missionStart (Abbrechen und Neubeginn setzen ihn zurück).
+   */
+  replay?: { to: string | null } | null;
 }
 export interface LanternData { sparks: number; auto: number; finalDue: boolean; final: boolean }
 

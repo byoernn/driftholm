@@ -28,25 +28,31 @@ const sum = (rs: Result[]) => {
     slag: mean(rs.map((r) => r.forge!.slagThrown)), slagShot: mean(rs.map((r) => r.forge!.slagShot / Math.max(1, r.forge!.slagThrown))),
     slagDmg: mean(rs.map((r) => r.forge!.slagDamage)), slagDmgPerThrow: mean(rs.map((r) => r.forge!.slagDamage / Math.max(1, r.forge!.slagThrown))),
     slow2: mean(rs.map((r) => r.forge!.slowShare.p2)), slow3: mean(rs.map((r) => r.forge!.slowShare.p3)),
+    shots: mean(rs.map((r) => r.forge!.shots)), deflect: mean(rs.map((r) => r.forge!.deflects / Math.max(1, r.forge!.shots))),
+    hearts: rs.map((r) => `${r.forge!.won ? '' : '✗'}${f(r.forge!.heartEnd / HP * 100)}`).join(' '),
   };
 };
 type S = ReturnType<typeof sum>;
 const line = (name: string, q: S) =>
   `${name}: Sieg ${q.won}/${q.n}${q.lost.length ? ` (verloren ${q.lost.join(', ')})` : ''}, Dauer Ø ${f(q.time / 60, 1)} min, Phase 2+3 Ø ${f(q.p23 / 60, 1)} min (P3 Ø ${f(q.p3)} s), ` +
   `Herz Ende Ø ${pct(q.heart)} (Minimum Ø ${pct(q.heartMin)}), Atemfenster bis P3 Ø ${f(q.breaths, 1)}, Steigung Ø ${f(q.rise)} m, Gleiter-Verluste Ø ${f(q.losses, 1)} ` +
-  `(Einsätze Ø ${f(q.sorties, 1)}), Schlacke Ø ${f(q.slag)} (abgefangen ${pct(q.slagShot)}, Schaden Ø ${f(q.slagDmg)} = ${f(q.slagDmgPerThrow, 1)} je Brocken), Zeitlupe P2 ${pct(q.slow2)} / P3 ${pct(q.slow3)}`;
+  `(Einsätze Ø ${f(q.sorties, 1)}), Schlacke Ø ${f(q.slag)} (abgefangen ${pct(q.slagShot)}, Schaden Ø ${f(q.slagDmg)} = ${f(q.slagDmgPerThrow, 1)} je Brocken), Zeitlupe P2 ${pct(q.slow2)} / P3 ${pct(q.slow3)}, ` +
+  `Bot-Schüsse Ø ${f(q.shots)} (davon abgeprallt ${pct(q.deflect)}), Herz Ende je Seed [${q.hearts}] %`;
 const runAll = (mk: (seed: number) => Scenario) => Promise.all(SEEDS.map((s) => runScenario(mk(s))));
 
 it('M9 V16/V17/V22/V23: Mission 10 „Die kalte Esse“', async (ctx) => {
   if (CI) ctx.skip();
   const rs = await runAll((s) => M10(s));
   const glide = sum(rs);
+  // ONLY=V16: nur der Gleiter-Lauf (Stellschrauben-Suche)
+  if (env.ONLY === 'V16') { console.log(line('V16 gliderPhase2', glide)); return; }
   const turrets = sum(await runAll((s) => M10(s, 'turretsOnly', { m10MaxTime: 1800 })));
   const noHail = sum(await runAll((s) => M10(s, 'gliderPhase2', { slagNoHail: true })));
   // V23: Atem-Beginn relativ zum Beginn der Phase 2 – Vielfache des Zyklus plus Glühen (Takt-Raster 2,5 s), Abweichung in Bildern
   const bar = (60 / TUNING.enemies.forge.bpm) * TUNING.enemies.forge.beatsPerBar;
-  let worst = 0;
+  let worst = 0, starts = 0;
   for (const r of rs) {
+    starts += r.forge!.breathStarts.length;
     const b = r.forge!.breathStarts;
     for (let i = 0; i < b.length; i++) { const k = (b[i] - b[0]) / bar; worst = Math.max(worst, Math.abs(k - Math.round(k)) * bar * 60); }
   }
@@ -55,6 +61,6 @@ it('M9 V16/V17/V22/V23: Mission 10 „Die kalte Esse“', async (ctx) => {
     `V17 Dauer-Verhältnis (falls Sieg): ${turrets.won ? f(turrets.time / Math.max(1, glide.time), 2) : '–'}`,
     line('V22 ohne Hagel-Wache gegen Schlacke', noHail),
     `V22 Schlackenschaden ohne/mit Hagel-Wache: ${f(noHail.slagDmg / Math.max(1, glide.slagDmg), 2)} ×; abgefangen mit Wache ${pct(glide.slagShot)}`,
-    `V23 Atem-Beginn auf dem Takt-Raster: größte Abweichung ${f(worst, 2)} Bilder`,
+    `V23 Atem-Beginn auf dem Takt-Raster: größte Abweichung ${f(worst, 2)} Bilder über ${starts} Atem-Beginne`,
   ].join('\n'));
 }, 3_600_000);

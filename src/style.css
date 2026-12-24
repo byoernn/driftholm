@@ -206,7 +206,7 @@ body.touch-mode #belt.compact .slot .icon svg { width: 16px; height: 16px; }
 body.touch-mode #belt.compact .belt-tab span { opacity: .8; }
 body.touch-mode #view-info { bottom: calc(8px + env(safe-area-inset-bottom)); max-width: calc(100vw - 250px); min-width: 0; font-size: 11px; line-height: 1.3; padding: 4px 9px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 body.touch-mode #view-info > div { overflow: hidden; text-overflow: ellipsis; }
-body.touch-mode #toast { bottom: auto; top: calc(var(--toast-top, 124px) + env(safe-area-inset-top)); }
+body.touch-mode #toast { bottom: auto; top: max(calc(var(--toast-top, 124px) + env(safe-area-inset-top)), calc(var(--threat-bottom, 0px) + 8px)); }
 body.touch-mode #wind-pennant { display: none; }
 body.touch-mode #energy-net { min-width: 46px; font-size: 12px; }
 /* Touch-Gebäudemenü (QA F3): unter dem Gürtel und dem ✕-Knopf, rechtsbündig, Zeilen zweispaltig (je 48 px hoch);
@@ -735,8 +735,9 @@ body.left-handed.touch-mode #belt .belt-tab span { border-radius: 10px 0 0 10px;
   body.left-handed.touch-mode #prio .plist { left: auto; right: 100%; margin: 0 6px 0 0; }
   body.left-handed.touch-mode #prio .peta { left: auto; right: 0; margin: 4px 0 0 0; }
   /* M9 Q6: Kontextknopf (und Zahnrad/Heimkehr/Abbruch darunter) unter die Bedrohungs-Leiste (y 52–62) statt darauf */
-  .tbtn-interact, .tbtn-cancel { top: calc(68px + env(safe-area-inset-top)); }
-  .tbtn-gear, .tbtn-home { top: calc(74px + 48px * var(--tz, 1) + env(safe-area-inset-top)); }
+  /* Korrekturrunde (QA M2): Esse-Leiste samt Atem-Bogen reicht tiefer – unter deren Unterkante (--threat-bottom aus hud.ts) */
+  .tbtn-interact, .tbtn-cancel { top: max(calc(68px + env(safe-area-inset-top)), calc(var(--threat-bottom, 0px) + 6px)); }
+  .tbtn-gear, .tbtn-home { top: max(calc(74px + 48px * var(--tz, 1) + env(safe-area-inset-top)), calc(var(--threat-bottom, 0px) + 12px + 48px * var(--tz, 1))); }
 }
 
 /* Vorschau „Layout ansehen“: Pause-Tafel ausblenden, nur Szene + Knöpfe */

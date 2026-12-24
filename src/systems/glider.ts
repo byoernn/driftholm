@@ -188,6 +188,8 @@ export class GliderSim implements GliderTarget {
     this.sync();
   }
 
+  /** Review 7: aus einem Hindernis heraus versetzen (Lage, Tempo bleibt) */
+  displace(x: number, y: number, z: number) { this.f.x = x; this.f.y = y; this.f.z = z; }
   get x() { return this.f.x; }
   get y() { return this.f.y; }
   get z() { return this.f.z; }

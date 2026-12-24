@@ -11,16 +11,38 @@ import { FOE, GlowParts, chuteArt, finishFoe, spike } from './enemyArt';
  * Blech. Gleiche Drehpunkte wie der einfache Stil (forgeModel.ts). Desktop ≤ 14 k Dreiecke, Touch (lo) ≤ 9 k; Leuchtteile als eigene
  * Geometrie (Signalfarbe nie texturiert). Keine Öffnungen mit Gestalten.
  */
-const FG = { basalt: '#5a5660', basaltDark: '#3c3a42', rib: '#4a4650', claw: '#5d6779', blech: '#6a6470', blechDark: '#433f48' };
+const FG = { cast: '#4e4c56', castDark: '#34323a', rivet: '#7a7680', slag: '#2c2a30', basalt: '#5a5660', basaltDark: '#3c3a42', rib: '#4a4650', claw: '#5d6779', blech: '#6a6470', blechDark: '#433f48' };
 const F = () => TUNING.enemies.forge;
 let mat: THREE.Material | null = null, chuteMat: THREE.Material | null = null;
 const cache: Record<string, THREE.BufferGeometry> = {};
 
+/** Drechselkörper mit eigenen, großen UV-Kacheln (Gussform) */
+function castLathe(profile: [number, number][], segs: number, tu: number, tv: number): THREE.BufferGeometry {
+  const g = new THREE.LatheGeometry(profile.map(([x, y]) => new THREE.Vector2(x, y)), segs);
+  const uv = g.attributes.uv;
+  for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * tu, uv.getY(i) * tv);
+  return g;
+}
+
 function body(lo: boolean): THREE.BufferGeometry {
   const C = F(), k = new Kit(911), segs = lo ? 14 : 22;
   const { outer, inner } = forgeProfile();
-  k.add(lathe(outer, segs), 'rock', { tint: FG.basalt, uv: 'cyl', vary: 0.06 });
-  k.add(lathe(inner.slice().reverse(), segs), 'stoneRough', { tint: FG.basaltDark, uv: 'cyl', occlude: false });
+  // Gussform: grobe Eisen-Textur in großen Kacheln (u × castU um den Umfang, v × castV längs des Profils) statt feiner Fels-Kacheln
+  k.add(castLathe(outer, segs, 12, 4), 'iron', { tint: FG.cast, uv: 'keep', vary: 0.05, wear: 0.25 });
+  // Schale innen bis zum geschlossenen Grund (Profil oben → unten ⇒ Normalen zur Achse)
+  k.add(castLathe(inner, segs, 10, 3), 'iron', { tint: FG.castDark, uv: 'keep', occlude: false, wear: 0.15 });
+  // Nietreihen unter dem Rand und auf halber Höhe, Schlackekruste am Fuß
+  for (const [y, n] of [[-3.2, lo ? 16 : 28], [-C.height * 0.45, lo ? 12 : 22]] as const) {
+    const R = C.hullTop + (C.hullBottom - C.hullTop) * (-y / C.height) + 0.35;
+    for (let i = 0; i < n; i++) {
+      const a = (i / n) * Math.PI * 2;
+      k.add(new THREE.SphereGeometry(0.42, 5, 3), 'iron', { pos: [Math.cos(a) * R, y, Math.sin(a) * R], scale: [1, 1, 0.7], tint: FG.rivet, occlude: false });
+    }
+  }
+  for (let i = 0; i < (lo ? 7 : 12); i++) {
+    const a = i * 2.39, y = -C.height + 2 + (i % 4) * 2.2, R = C.hullBottom + (C.hullTop - C.hullBottom) * ((y + C.height) / C.height) + 0.2;
+    k.add(new THREE.DodecahedronGeometry(1.3 + (i % 3) * 0.4, 0), 'stoneRough', { pos: [Math.cos(a) * R, y, Math.sin(a) * R], scale: [1.4, 0.7, 1.1], rot: [0.4 * i, a, 0], tint: FG.slag, occlude: false });
+  }
   const ribs = lo ? 8 : 12;
   for (let i = 0; i < ribs; i++) {
     const a = (i / ribs) * Math.PI * 2 + Math.PI / ribs;

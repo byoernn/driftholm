@@ -15,7 +15,7 @@ import { CombatSim, leadPoint } from '../../src/systems/combat';
 import { Mission } from '../../src/systems/mission';
 import { soarerPhase } from '../../src/systems/soarer';
 import type { EnemyType } from '../../src/systems/enemies';
-import type { CarrierPart } from '../../src/config/tuning';
+import type { CarrierPart, ForgePart } from '../../src/config/tuning';
 import { ambushSetup } from '../../src/systems/travelEvents';
 import { neighborPlacement } from '../../src/systems/geometry';
 import { buildingStats, type BuildingType, type Variant } from '../../src/systems/types';
@@ -246,10 +246,13 @@ export const SEAL_BOT = { time: [30, 45, 40].map((t) => t * BOT_K.glide) as read
  */
 /**
  * M9 17.1 (Stufe 5): Esse-Bot – Sturz zur Esse dive s (≈ 70 m waagrecht, 85 m tiefer, Reise-Anteil skaliert mit dem Tempo),
- * Rückweg über die Schlotsäule ret s, MG-Treffer-Anteil hitShare auf den offenen Balg (Zielen aim s je Fenster), Verlustrisiko je
- * Fenster loss; Phase 3: Einsatz p3Sortie s gegen den Kaltherd, Verlust p3Loss je Einsatz.
+ * Rückweg über die Schlotsäule ret s (nach stay Fenstern unten), Verlustrisiko je Fenster loss; Phase 3: Einsatz p3Sortie s gegen den
+ * Kaltherd, Verlust p3Loss je Einsatz.
+ * Korrekturrunde B1: trefferbasiert – der Bot feuert echte MG-Schüsse (combat.fireShot, Takt gun.interval, Anteil onTarget der Zeit
+ * auf dem Ziel, Streuung errDeg) aus seiner Anflug-Lage: Balg schräg von außen (bellowOut m waagrecht, bellowUp m höher), Herd von
+ * oben (coreBack m zur Insel hin, coreUp m darüber). Die Hülle lenkt ab (castHull wie im Spiel) – gemessen wird die Trefferbarkeit.
  */
-export const FORGE_BOT = { dive: 6 * BOT_K.glide, ret: 12 * BOT_K.glide, stay: 3, hitShare: 0.5, aim: 2.5, loss: 0.08, p3Sortie: 30, p3Loss: 0.1, p3HitShare: 0.4 };
+export const FORGE_BOT = { dive: 6 * BOT_K.glide, ret: 12 * BOT_K.glide, stay: 3, aim: 2.5, loss: 0.08, p3Sortie: 30, p3Loss: 0.1, onTarget: 0.55, p3OnTarget: 0.45, errDeg: 1.2, bellowOut: 22, bellowUp: 10, coreBack: 14, coreUp: 24 };
 export const CLAMP_BOT = { react: 1.5, exit: 1, walk: TUNING.player.walkSpeed, jitter: 1.5 };
 /**
  * M9 Stufe 3: Annahmen des Bergungs-Bots (keine Spielwerte; Spec 7.3 „Figur mit Jetpack + Säule ≈ 25–40 s je Kern inklusive
@@ -389,7 +392,7 @@ export interface Result {
   /** M9 Mission 10: Sieg, Dauer, Atemfenster (bis Phase 3), Reihenfolge der Bälge, Phasen-Zeiten (s seit Missionsbeginn: P1-Angriff, P2, P3, Sieg), Schlacke, Steigung */
   forge?: {
     won: boolean; time: number; breaths: number; bellowsOrder: string[]; phaseTimes: { p1: number; p2: number; p3: number; win: number }; slagThrown: number; slagHits: number; slagShot: number;
-    slagDamage: number; rise: number; heartEnd: number; heartMin: number; gliderLosses: number; sorties: number; breathStarts: number[]; slowShare: { p2: number; p3: number };
+    slagDamage: number; rise: number; heartEnd: number; heartMin: number; gliderLosses: number; sorties: number; breathStarts: number[]; shots: number; deflects: number; slowShare: { p2: number; p3: number };
   } | null;
   m9?: { won: boolean; time: number; sealTimes: number[]; gliderLosses: number; flights: number; heartEnd: number; heartMin: number; waves: number; repeats: number; guards: number; guardKills: number; blocked: number; rebuildSec: number } | null;
   passage: { arriveTime: number; gateTime: number; wavesFaced: number; wavesSkipped: number; lootE: number; rewardsTaken: number; supplyCalm: number; supplyCombat: number; storedAtGate: number; heartEnd: number; heartGate: number; heartMin: number; won: boolean; /** Stufe und Räuber der Torwache (gateGrow) */ gateGrown: number; gateSize: number; /** QA-Nachbesserung: Fahrzeit bei Vorwarnung/Ende je Welle (Torwelle zuletzt) */ waveTimes: { wave: number; warn: number; end: number }[] } | null;
@@ -459,6 +462,13 @@ export async function runScenario(sc: Scenario): Promise<Result> {
   if (sc.mission) sim.mission.id = sc.mission;
   const mission = new Mission(sim, combat);
   mission.paused = true;
+  // M9 Korrekturrunde B1: Schüsse prallen an der Hülle der Glutesse ab (wie main.ts extraHit)
+  const hullN = { nx: 0, ny: 1, nz: 0 };
+  combat.extraHit = (ax, ay, az, bx, by, bz) => {
+    const F = mission.forge;
+    if (F.alive && F.castHull(ax, ay, az, bx, by, bz, 0, hullN) >= 0) { F.deflects++; return true; }
+    return false;
+  };
   for (const id of sc.remove ?? []) sim.demolish(id, { instant: true });
   for (const b of sc.builds ?? []) sim.build(b.socket, b.type, b.variant, { instant: true, free: true });
   if (sc.energy !== undefined) sim.setEnergy(sc.energy);
@@ -481,13 +491,16 @@ export async function runScenario(sc: Scenario): Promise<Result> {
   let botErrYaw = 0, botErrPitch = 0, botErrTimer = 0;
   const pivot = new THREE.Vector3();
   const losRay = new RAPIER.Ray({ x: 0, y: 0, z: 0 }, { x: 0, y: 0, z: 1 });
+  const losN = { nx: 0, ny: 1, nz: 0 };
   const losFrom = (x: number, y: number, z: number) => {
     const o = pivot;
     const dx = x - o.x, dy = y - o.y, dz = z - o.z, d = Math.hypot(dx, dy, dz);
     if (d < 1e-3) return true;
     losRay.origin.x = o.x; losRay.origin.y = o.y; losRay.origin.z = o.z;
     losRay.dir.x = dx / d; losRay.dir.y = dy / d; losRay.dir.z = dz / d;
-    return islandCollider.castRay(losRay, d, true) < 0;
+    if (islandCollider.castRay(losRay, d, true) >= 0) return false;
+    // M9 Korrekturrunde B1: die Hülle der Glutesse verdeckt wie im Spiel
+    return !(mission.forge.active && mission.forge.castHull(o.x, o.y, o.z, x, y, z, 0, losN) >= 0);
   };
   const lead = { x: 0, y: 0, z: 0, t: 0 };
   const shotDir = { x: 0, y: 0, z: 0 };
@@ -1124,7 +1137,39 @@ export async function runScenario(sc: Scenario): Promise<Result> {
     if (sc.energy !== undefined) sim.setEnergy(sc.energy);
     if (tc) tc.configureReserve(sim.reserveMax, sim.reserveRegen, true);
     const FB = FORGE_BOT, F = mission.forge, G = TUNING.glider.gun;
-    const dps = G.damage / G.interval;
+    const fp = { x: 0, y: 0, z: 0 };
+    let gunT = 0, shotsAtForge = 0;
+    // V23: Atem-Beginne vor dem Zurücksetzen der Esse (Sieg) sichern
+    const breathLog: number[] = [];
+    /** echter MG-Schuss aus der Anflug-Lage des Bots auf Teil p (Takt gun.interval; Anteil share der Zeit auf dem Ziel) */
+    const shootAt = (p: ForgePart, share: number) => {
+      gunT -= h;
+      if (gunT > 0) return;
+      gunT += G.interval;
+      if (botRng.next() >= share) return;
+      F.partPos(p, fp);
+      let ox: number, oy: number, oz: number;
+      if (p === 'core') {
+        const d = Math.hypot(fp.x, fp.z) || 1;
+        ox = fp.x - fp.x / d * FB.coreBack; oy = fp.y + FB.coreUp; oz = fp.z - fp.z / d * FB.coreBack;
+      } else {
+        const dx = fp.x - F.x, dz = fp.z - F.z, d = Math.hypot(dx, dz) || 1;
+        ox = fp.x + dx / d * FB.bellowOut; oy = fp.y + FB.bellowUp; oz = fp.z + dz / d * FB.bellowOut;
+      }
+      // Richtung zum Ziel, um bis zu errDeg gestreut (Kegel um die Sichtlinie)
+      const L = Math.hypot(fp.x - ox, fp.y - oy, fp.z - oz) || 1;
+      const ddx = (fp.x - ox) / L, ddy = (fp.y - oy) / L, ddz = (fp.z - oz) / L;
+      let ux = -ddz, uz = ddx;
+      const ul = Math.hypot(ux, uz);
+      if (ul < 1e-6) { ux = 1; uz = 0; } else { ux /= ul; uz /= ul; }
+      // v = u × d
+      const vx = -uz * ddy, vy = uz * ddx - ux * ddz, vz = ux * ddy;
+      const e = Math.tan(FB.errDeg * DEG * Math.sqrt(botRng.next())), a = botRng.next() * Math.PI * 2, ca = Math.cos(a) * e, sa = Math.sin(a) * e;
+      const dx = ddx + ux * ca + vx * sa, dy = ddy + vy * sa, dz = ddz + uz * ca + vz * sa;
+      const n = Math.hypot(dx, dy, dz);
+      combat.fireShot(ox, oy, oz, dx / n, dy / n, dz / n, { source: 'glider', damage: G.damage, speed: G.speed, life: G.life, gravity: 0 });
+      shotsAtForge++;
+    };
     let trip = 0, tripT = 0, losses = 0, sorties = 0, heartMin10 = sim.heartHp, windowSeen = -1, firing = false, inWindow = false, stayed = 0;
     const ph = { p1: -1, p2: -1, p3: -1, win: -1 };
     let slowP2 = 0, slowP3 = 0, tP2 = 0, tP3 = 0;
@@ -1142,9 +1187,8 @@ export async function runScenario(sc: Scenario): Promise<Result> {
           // im Atemfenster: auf den ersten offenen Balg schießen (nach dem Zielen)
           if (firing && F.breath === 'breathe') inWindow = true;
           if (firing && tripT >= FB.dive && F.breath === 'breathe' && F.ct - F.glowLen() >= FB.aim) {
-            for (const p of ['bN', 'bE', 'bS', 'bW'] as const) { const e = F.part(p); if (e) { combat.damageEnemy(e.id, dps * FB.hitShare * h, 'glider'); break; } }
+            for (const p of ['bN', 'bE', 'bS', 'bW'] as const) { if (F.part(p)) { shootAt(p, FB.onTarget); break; } }
           }
-          // Fenster vorbei: Verlustwurf, Rückweg
           // Fenster vorbei: Verlustwurf; zurück über die Säule nach stay Fenstern (dazwischen bleibt er unten, Schlacke und Sog meidend)
           if (firing && inWindow && F.breath === 'glow') {
             inWindow = false; stayed++;
@@ -1152,8 +1196,7 @@ export async function runScenario(sc: Scenario): Promise<Result> {
             if (stayed >= FB.stay) { firing = false; stayed = 0; trip = tripT + FB.ret; }
           }
         } else if (F.state === 'open') {
-          const e = F.part('core');
-          if (e && tripT >= FB.dive) combat.damageEnemy(e.id, dps * FB.p3HitShare * h, 'glider');
+          if (F.part('core') && tripT >= FB.dive) shootAt('core', FB.p3OnTarget);
         }
         if (tripT >= trip) {
           if (F.phase === 3 && botRng.next() < FB.p3Loss) { lose(); return; }
@@ -1199,6 +1242,7 @@ export async function runScenario(sc: Scenario): Promise<Result> {
       const w0 = sim.mission.phase;
       step();
       const t10 = sim.mission.stats.time;
+      if (F.breathStarts.length > breathLog.length) for (let i = breathLog.length; i < F.breathStarts.length; i++) breathLog.push(F.breathStarts[i]);
       if (w0 === 'warning' && sim.mission.phase === 'attack') { if (ph.p1 < 0) ph.p1 = t10; else if (ph.p2 < 0) ph.p2 = t10; }
       if (F.phase === 3 && ph.p3 < 0) ph.p3 = t10;
       if (F.alive && F.phase === 2) { tP2 += h; if (tc && tc.step === 'slow') slowP2 += h; }
@@ -1213,7 +1257,8 @@ export async function runScenario(sc: Scenario): Promise<Result> {
     res.forge = {
       won: mission.phase === 'won', time: sim.mission.stats.time, breaths: F.breaths, bellowsOrder: [...F.bellowsOrder], phaseTimes: ph,
       slagThrown: ss.thrown, slagHits: ss.landed, slagShot: ss.shot, slagDamage: ss.damage, rise: F.rise, heartEnd: sim.heartHp, heartMin: heartMin10,
-      gliderLosses: losses, sorties, breathStarts: [...F.breathStarts], slowShare: { p2: tP2 > 0 ? slowP2 / tP2 : 0, p3: tP3 > 0 ? slowP3 / tP3 : 0 },
+      gliderLosses: losses, sorties, breathStarts: breathLog, shots: shotsAtForge, deflects: F.deflects,
+ slowShare: { p2: tP2 > 0 ? slowP2 / tP2 : 0, p3: tP3 > 0 ? slowP3 / tP3 : 0 },
     };
     t = sim.mission.stats.time;
   } else if (sc.passage) {

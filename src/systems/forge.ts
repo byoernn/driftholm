@@ -19,7 +19,7 @@ export const BELLOWS: readonly ForgePart[] = ['bN', 'bE', 'bS', 'bW'];
 export const FORGE_NODE = 'N';
 
 /** Gespeicherter Stand (15.1): Phase, Teil-HP, abgelaufene Atemfenster (Ermüdung), schon gestiegene Meter */
-export interface ForgeData { phase: 2 | 3; hp: Record<ForgePart, number>; breaths: number; rise: number }
+export interface ForgeData { phase: 2 | 3; hp: Record<ForgePart, number>; breaths: number; rise: number; /** QA N2: Kampfzeit gegen die Esse bis zum Stand (s, Epilog-Statistik) */ time?: number }
 
 export type ForgeBreath = 'glow' | 'warn' | 'breathe';
 /** deep = Phase 2 unten, rising = Aufstieg (Phase 3), open = Phase 3 neben der Insel, cool = Erkalten und Sinken */
@@ -104,8 +104,10 @@ export class Forge {
   /** Zähler (Harness, Tests, Debug) */
   slagThrown = 0; soarersOut = 0; deflects = 0;
   readonly bellowsOrder: ForgePart[] = [];
-  /** Zeiten (Simulationszeit seit begin): Beginn der Atemfenster, Phase 3, Sieg */
+  /** Zeiten (Simulationszeit seit begin): Beginn der Atemfenster, Phase 3, Sieg (höchstens 64 Einträge, Harness/Tests) */
   readonly breathStarts: number[] = [];
+  /** Herd im Aufstieg aus der Schale in die Mündung gehoben: 0 (am Schalengrund) … 1 (Mündung) */
+  coreLift = 0;
   t = 0; p3At = -1; downAt = -1;
   events: ForgeEvent[] = [];
   /** Zielpunkte des laufenden Bogens (Welt) und ihr Sockel (−1 = Boden) */
@@ -126,8 +128,18 @@ export class Forge {
   isOpen(p: ForgePart): boolean { return this.ids[p] >= 0; }
   /** Takt im Zyklus (0-basiert) */
   get bar(): number { return Math.floor(this.ct / forgeBar() + 1e-9); }
-  /** Glühen in s (Zyklus; je zerstörtem Balg − bellowsGlowCut s, Atmen bleibt) */
-  glowLen(): number { return forgeGlowTime() - F().bellowsGlowCut * (BELLOWS.length - this.bellowsUp); }
+  /**
+   * Glühen in Takten des laufenden Zyklus – beim Zyklusbeginn eingefroren (Lead-Entscheidung Korrekturrunde: das Taktraster hat Vorrang):
+   * je zerstörtem Balg bellowsGlowCutBars Takte kürzer, nie kürzer als Vorwarnung + 1 Takt. Ein Balg, der im Atmen fällt, verkürzt erst
+   * den nächsten Zyklus.
+   */
+  glowBarsNow: number = F().glowBars;
+  private freezeGlow() {
+    const C = F();
+    this.glowBarsNow = Math.max(C.warnBars + 1, C.glowBars - C.bellowsGlowCutBars * (BELLOWS.length - this.bellowsUp));
+  }
+  /** Glühen in s (Zyklus, eingefroren) */
+  glowLen(): number { return this.glowBarsNow * forgeBar(); }
   cycleLen(): number { return this.glowLen() + (forgeCycle() - forgeGlowTime()); }
   /** Füllstand des Atem-Bogens 0..1 (Glühen füllt, Atmen leert) */
   get breathFill(): number {
@@ -144,7 +156,7 @@ export class Forge {
     this.state = 'off'; this.phase = 0; this.events.length = 0; this.bellowsOrder.length = 0; this.breathStarts.length = 0;
     this.combat.reserve = 0;
     this.slagThrown = 0; this.soarersOut = 0; this.deflects = 0; this.t = 0; this.p3At = -1; this.downAt = -1;
-    this.cycle = 0; this.ct = 0; this.breath = 'glow';
+    this.cycle = 0; this.ct = 0; this.breath = 'glow'; this.coreLift = 0; this.glowBarsNow = F().glowBars;
   }
 
   /**
@@ -166,13 +178,14 @@ export class Forge {
     this.top = base + C.top + this.rise;
     this.ct = 0; this.cycle = 0; this.breath = 'glow';
     this.nextSlag = C.slag.first;
-    if (d?.phase === 3 && this.bellowsUp === 0) {
-      // Checkpoint Phase 3: gleich neben der Insel, Herd offen
-      this.phase = 3; this.state = 'open';
+    if (this.bellowsUp === 0) {
+      // Checkpoint Phase 3 (bzw. Stand ohne Bälge – Review 4: Phase 3 erzwingen): gleich neben der Insel, Herd offen
+      this.phase = 3; this.state = 'open'; this.coreLift = 1;
       this.x = Math.cos(this.dir) * C.riseDist; this.z = Math.sin(this.dir) * C.riseDist; this.top = base + C.riseTop;
       this.openP3();
     } else {
       this.phase = 2; this.state = 'deep';
+      this.freezeGlow();
       this.events.push({ kind: 'glow', cycle: 0 });
       this.escort();
     }
@@ -183,8 +196,10 @@ export class Forge {
 
   /** Lage eines Teils (auch wenn es nicht im Pool ist) nach out */
   partPos(p: ForgePart, out: { x: number; y: number; z: number }) {
-    const o = F().parts[p], a = o.deg * DEG;
-    out.x = this.x + Math.cos(a) * o.ring; out.z = this.z + Math.sin(a) * o.ring; out.y = this.top + o.up;
+    const C = F(), o = C.parts[p], a = o.deg * DEG;
+    // Kaltherd: am Schalengrund, im Aufstieg in die Mündung gehoben (Phase 3 in Sicht der Inseltürme)
+    const up = p === 'core' ? o.up + (C.coreOpenUp - o.up) * this.coreLift : o.up;
+    out.x = this.x + Math.cos(a) * o.ring; out.z = this.z + Math.sin(a) * o.ring; out.y = this.top + up;
     return out;
   }
   /** Lage der Schlot-Mündung i (0..2) nach out */
@@ -239,7 +254,7 @@ export class Forge {
       const got = this.sim.credit(C.bellowsReward);
       this.partPos(p, tmpP);
       this.events.push({ kind: 'bellowsDown', part: p, x: tmpP.x, y: tmpP.y, z: tmpP.z, energy: got });
-      // 10.3: Glühen −bellowsGlowCut s (gilt sofort für die laufende Rechnung über glowLen)
+      // 10.3: Glühen −bellowsGlowCutBars Takte ab dem nächsten Zyklus (eingefroren)
       if (this.bellowsUp === 0) this.startRise();
     }
   }
@@ -314,6 +329,7 @@ export class Forge {
       const r0 = Math.hypot(this.rx0, this.rz0), r = r0 + (C.riseDist - r0) * e;
       this.x = Math.cos(this.dir) * r; this.z = Math.sin(this.dir) * r;
       this.top = this.rt0 + (this.combat.world.heartBase + C.riseTop - this.rt0) * e;
+      this.coreLift = e;
       if (k >= 1) this.openP3();
     } else if (this.state === 'open') this.stepP3(h);
     this.updateReserve();
@@ -329,7 +345,7 @@ export class Forge {
     if (this.breath === 'warn' && this.ct >= g - 1e-9) {
       this.breath = 'breathe';
       this.breaths++;
-      this.breathStarts.push(this.t);
+      if (this.breathStarts.length < 64) this.breathStarts.push(this.t);
       for (const p of BELLOWS) this.spawnPart(p);
       this.events.push({ kind: 'breathe', n: this.breaths });
     }
@@ -339,6 +355,7 @@ export class Forge {
       if (this.ct < 0) this.ct = 0;
       this.cycle++;
       this.breath = 'glow';
+      this.freezeGlow();
       // 10.3 Ermüdung: ab dem tireFrom. Atemfenster steigt die Esse je Zyklus um tireRise m
       if (this.breaths >= C.tireFrom && this.rise < forgeRiseMax()) {
         const step = Math.min(C.tireRise, forgeRiseMax() - this.rise);
@@ -396,7 +413,7 @@ export class Forge {
    * Schlackenmal warn s vor dem Einschlag (Ereignis slagWarn mit Verzögerung über die Ansicht: Mal ab flight − warn).
    */
   private throwSlag(n: number) {
-    const S = F().slag, base = this.combat.world.heartBase, B = TUNING.enemies.bomb;
+    const S = F().slag, B = TUNING.enemies.bomb;
     let k = 0;
     for (let i = 0; i < n && i < 16; i++) {
       if (!this.pickSlag(k)) continue;
@@ -408,26 +425,21 @@ export class Forge {
       this.events.push({ kind: 'slagWarn', i: k, x: tx, y: ty, z: tz, socket: this.slagSock[k] });
       k++;
     }
-    void base;
     this.slagThrown += k;
     if (k > 0) this.events.push({ kind: 'slagThrow', n: k });
   }
 
   /** Ziel k des Bogens wählen (slagPts/slagSock); false = keins */
   private pickSlag(k: number): boolean {
-    const S = F().slag, socks = this.sim.sockets, p = this.combat.player;
-    const clearOf = (x: number, z: number) => {
-      for (let j = 0; j < k; j++) if (Math.hypot(x - this.slagPts[j * 3], z - this.slagPts[j * 3 + 2]) < S.splash * 2) return false;
-      return !p || Math.hypot(x - p.x, z - p.z) > S.figureClear;
-    };
+    const S = F().slag, socks = this.sim.sockets;
     if (this.rng() >= S.groundShare) {
       // Gebäude nach Höhe (wie Blitzziele, M7 4.3)
       let sum = 0;
-      for (const s of socks) if (this.slagOk(s.id, k) && clearOf(s.x, s.z)) sum += TUNING.build.buildings[s.type!].collider.height;
+      for (const s of socks) if (this.slagOk(s.id, k) && this.slagClear(s.x, s.z, k)) sum += TUNING.build.buildings[s.type!].collider.height;
       if (sum > 0) {
         let r = this.rng() * sum;
         for (const s of socks) {
-          if (!this.slagOk(s.id, k) || !clearOf(s.x, s.z)) continue;
+          if (!this.slagOk(s.id, k) || !this.slagClear(s.x, s.z, k)) continue;
           r -= TUNING.build.buildings[s.type!].collider.height;
           if (r <= 0) {
             this.slagPts[k * 3] = s.x; this.slagPts[k * 3 + 1] = this.combat.world.socketBase(s.id) + TUNING.build.socketHeight; this.slagPts[k * 3 + 2] = s.z;
@@ -441,7 +453,7 @@ export class Forge {
       const a = this.rng() * Math.PI * 2, d = S.groundR[0] + (S.groundR[1] - S.groundR[0]) * Math.sqrt(this.rng());
       const x = Math.cos(a) * d, z = Math.sin(a) * d;
       if (Math.hypot(x, z) < TUNING.heart.radius + S.splash) continue;
-      if (!clearOf(x, z)) continue;
+      if (!this.slagClear(x, z, k)) continue;
       const y = this.combat.world.groundAt(x, z);
       if (y === null) continue;
       this.slagPts[k * 3] = x; this.slagPts[k * 3 + 1] = y; this.slagPts[k * 3 + 2] = z;
@@ -449,6 +461,12 @@ export class Forge {
       return true;
     }
     return false;
+  }
+  /** Ziel (x, z) frei von den schon gewählten Zielen 0..k−1 (Splitter) und von der Figur */
+  private slagClear(x: number, z: number, k: number): boolean {
+    const S = F().slag, p = this.combat.player;
+    for (let j = 0; j < k; j++) if (Math.hypot(x - this.slagPts[j * 3], z - this.slagPts[j * 3 + 2]) < S.splash * 2) return false;
+    return !p || Math.hypot(x - p.x, z - p.z) > S.figureClear;
   }
   private slagOk(id: number, k: number): boolean {
     const s = this.sim.sockets[id];
@@ -480,11 +498,34 @@ export class Forge {
     if (d2 >= (r + pad) * (r + pad)) return false;
     // oben offene Schale (Wand bowlWall m, Grund bei bowlDepth × Höhe): innen frei – der Kaltherd liegt am Grund
     const C = F(), ri = r - C.bowlWall - pad;
-    return !(dy > -C.height * C.bowlDepth + pad && ri > 0 && d2 < ri * ri);
+    if (dy > -C.height * C.bowlDepth + pad && ri > 0 && d2 < ri * ri) return false;
+    // offene Teile (Balg-Membran, Kaltherd) sind Trefferflächen, keine Hülle: ihre Trefferkugel spart die Hülle aus
+    for (const p of FORGE_PARTS) {
+      if (this.ids[p] < 0) continue;
+      this.partPos(p, tmpH);
+      const rr = C.parts[p].r;
+      if ((x - tmpH.x) ** 2 + (y - tmpH.y) ** 2 + (z - tmpH.z) ** 2 < rr * rr) return false;
+    }
+    return true;
   }
   /**
-   * Strecke a→b gegen die Hülle (8 Proben): Anteil t ∈ [0, 1] des ersten Eintritts (−1 = frei) und nach außen zeigende Normale in out.
-   * Für Gleiter-Kollision (pad = Kollisionsradius) und abprallende Schüsse.
+   * Review 7: Punkt (Gleiter, Radius pad) steckt in der Wand (z. B. weil die Esse beim Aufstieg oder bei der Ermüdung unter ihm anhebt)?
+   * Dann nach out den nächsten freien Punkt waagrecht außen an der Wand bzw. über der Krone; false = frei.
+   */
+  pushOut(x: number, y: number, z: number, pad: number, out: { x: number; y: number; z: number }): boolean {
+    if (!this.inHull(x, y, z, pad)) return false;
+    const dx = x - this.x, dz = z - this.z, d = Math.hypot(dx, dz);
+    const ux = d > 1e-3 ? dx / d : 1, uz = d > 1e-3 ? dz / d : 0;
+    const dy = Math.min(0, Math.max(-F().height, y - this.top));
+    const toSide = hullRadius(dy) + pad + 0.5 - d, toTop = this.top + pad + 0.5 - y;
+    if (toTop < toSide) { out.x = x; out.y = this.top + pad + 0.5; out.z = z; }
+    else { out.x = this.x + ux * (hullRadius(dy) + pad + 0.5); out.y = y; out.z = this.z + uz * (hullRadius(dy) + pad + 0.5); }
+    return true;
+  }
+  /**
+   * Strecke a→b gegen die Hülle (Proben höchstens castStep m auseinander, mindestens 2, höchstens 200): Anteil t ∈ [0, 1] des ersten
+   * Eintritts (−1 = frei) und nach außen zeigende Normale in out. Für Gleiter-Kollision (pad = Kollisionsradius), abprallende Schüsse
+   * und die Sichtlinie der Türme (Wände sind bowlWall m dick).
    */
   castHull(ax: number, ay: number, az: number, bx: number, by: number, bz: number, pad: number, out: { nx: number; ny: number; nz: number }): number {
     if (!this.active || this.state === 'gone') return -1;
@@ -493,15 +534,19 @@ export class Forge {
     const cy = this.top - C.height / 2, R = Math.hypot(C.hullTop, C.height / 2) + pad;
     const mx = (ax + bx) / 2, my = (ay + by) / 2, mz = (az + bz) / 2, L = Math.hypot(bx - ax, by - ay, bz - az);
     if (Math.hypot(mx - this.x, my - cy, mz - this.z) > R + L / 2) return -1;
-    for (let i = 0; i <= 8; i++) {
-      const t = i / 8, x = ax + (bx - ax) * t, y = ay + (by - ay) * t, z = az + (bz - az) * t;
+    const n = Math.max(2, Math.min(200, Math.ceil(L / C.castStep)));
+    for (let i = 0; i <= n; i++) {
+      const t = i / n, x = ax + (bx - ax) * t, y = ay + (by - ay) * t, z = az + (bz - az) * t;
       if (!this.inHull(x, y, z, pad)) continue;
       const dx = x - this.x, dz = z - this.z, r = Math.hypot(dx, dz) || 1;
-      if (y > this.top - 1) { out.nx = 0; out.ny = 1; out.nz = 0; } else { out.nx = dx / r; out.ny = 0; out.nz = dz / r; }
-      return Math.max(0, (i - 1) / 8);
+      // Schalengrund (innen, von oben getroffen) bzw. Krone: Normale nach oben, sonst waagrecht nach außen
+      const inner = r < hullRadius(Math.min(0, y - this.top)) - C.bowlWall;
+      if (y > this.top - 1 || inner) { out.nx = 0; out.ny = 1; out.nz = 0; } else { out.nx = dx / r; out.ny = 0; out.nz = dz / r; }
+      return Math.max(0, (i - 1) / n);
     }
     return -1;
   }
 }
 
 const tmpP = { x: 0, y: 0, z: 0 };
+const tmpH = { x: 0, y: 0, z: 0 };

@@ -52,8 +52,10 @@ export class ForgeView {
   private cGlow = new THREE.Color('#ff7a2e');
   private cGlowHot = new THREE.Color('#ffd08a');
   private cGlowCold = new THREE.Color('#3a3f48');
-  private cMem = new THREE.Color('#2fb8b0');
-  private cMemOpen = new THREE.Color('#9ffcf2');
+  /** Membran: im Glühen glutrot/orange (geschlossen, Panzer), im Atmen türkis (offen, verwundbar) – klar unterscheidbar */
+  private cMem = new THREE.Color('#c23a12');
+  private cMemWarn = new THREE.Color('#ff8a3c');
+  private cMemOpen = new THREE.Color('#5ff0e4');
   private cHit = new THREE.Color('#ffffff');
   private cMark = new THREE.Color('#ffd166');
   private cCore = new THREE.Color('#7fd8e8');
@@ -84,12 +86,11 @@ export class ForgeView {
     for (let i = 0; i < 4; i++) this.membranes.setColorAt(i, this.cMem);
     this.coreMat = new THREE.MeshBasicMaterial({ color: '#7fd8e8', transparent: true, opacity: 0.9, toneMapped: false });
     this.core = new THREE.Mesh(art?.core ?? forgeCoreGeo(), this.coreMat);
-    const P = TUNING.enemies.forge.parts.core;
-    this.core.position.set(0, P.up, 0);
+    this.core.position.set(0, TUNING.enemies.forge.parts.core.up, 0);
     this.body.add(this.hull, this.glow, this.bellows, this.membranes, this.core);
     this.group.add(this.body);
     const ringGeo = new THREE.RingGeometry(0.82, 1, 24);
-    this.marks = inst(ringGeo, new THREE.MeshBasicMaterial({ color: '#ffffff', transparent: true, opacity: 0.85, depthTest: false, fog: false, toneMapped: false, side: THREE.DoubleSide }), 5);
+    this.marks = inst(ringGeo, new THREE.MeshBasicMaterial({ color: '#ffffff', transparent: true, opacity: 0.85, depthWrite: false, fog: false, toneMapped: false, side: THREE.DoubleSide }), 5);
     this.marks.renderOrder = 7;
     for (let i = 0; i < 5; i++) this.marks.setColorAt(i, this.cMark);
     // Schlackenmal: Signalfarbe, nie texturiert (12.1) – zwei Ringe in einem Mesh (außen fest, innen zieht sich zusammen)
@@ -164,7 +165,8 @@ export class ForgeView {
         this.membranes.setMatrixAt(n, this.m);
         const e = f.part(p);
         if (e && e.flash > TUNING.enemies.hitFlash - TUNING.feedback.fx.hitFlash) this.c.copy(this.cHit);
-        else this.c.copy(this.cMem).lerp(this.cMemOpen, breathe ? 0.7 + 0.3 * Math.sin(realT * 4) : warn ? 0.3 : 0);
+        else if (breathe) this.c.copy(this.cMemOpen).multiplyScalar(0.85 + 0.15 * Math.sin(realT * 4));
+        else this.c.copy(this.cMem).lerp(this.cMemWarn, warn ? 0.5 + 0.5 * Math.sin(realT * 6) : 0);
         this.membranes.setColorAt(n, this.c);
         n++;
       }
@@ -177,6 +179,8 @@ export class ForgeView {
       if (this.cool > 0) this.coreMat.color.lerp(this.cGlowCold, this.cool);
       this.coreMat.opacity = f.phase === 3 && this.cool === 0 ? 0.8 + 0.2 * Math.sin(realT * 4) : 0.85;
       this.core.visible = !f.down.core || this.cool < 1;
+      // Herd: am Schalengrund, im Aufstieg in die Mündung gehoben (wie forge.partPos)
+      this.core.position.y = C.parts.core.up + (C.coreOpenUp - C.parts.core.up) * f.coreLift;
     }
     // Schwachstellen-Ringe: offene Bälge (nur im Atmen) und Herd (Phase 3)
     let m = 0;

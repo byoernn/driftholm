@@ -75,7 +75,7 @@ import { diagStored, loadDiag, type DiagBootInfo, type DiagRuntime } from './dia
 import { applyCheckpointHeartFloor, applySave, freshVoyageSeed, loadFrom, saveTo, snapshot } from './systems/save';
 import { DRIVE_STAGES, EVENT_KINDS, departBlock, legBetween, legOpen, legSheet, legUnlocked, missionSheet, newTripEvent, nodeDef, nodeName, nodeSheet, NODE_IDS, sheetUnlocked, voyagePlan as computePlan, voyageRegion } from './systems/voyage';
 import {
-  allowedOnSocket, BUILDING_NAMES, buildingStats, ventFullOutput, fmt, isBuildingType, isVariant, parseRelicKey, relicKey,
+  allowedOnSocket, BUILDING_NAMES, BUILDING_TYPES, VARIANTS, buildingStats, ventFullOutput, fmt, isBuildingType, isVariant, parseRelicKey, relicKey,
   VARIANT_NAMES, rodMaxCharges, rodRadius, type BuildingType, type Variant,
 } from './systems/types';
 
@@ -440,7 +440,7 @@ async function boot() {
   const padU = { x: Math.cos(launchPad.angle), z: Math.sin(launchPad.angle) };
   const castBall = new RAPIER.Ball(GL.collisionRadius);
   const castPos = { x: 0, y: 0, z: 0 }, castVel = { x: 0, y: 0, z: 0 }, castRot = { x: 0, y: 0, z: 0, w: 1 };
-  const forgeN = { nx: 0, ny: 1, nz: 0 }, suckOut = { x: 0, y: 0, z: 0 };
+  const forgeN = { nx: 0, ny: 1, nz: 0 }, suckOut = { x: 0, y: 0, z: 0 }, pushTmp = { x: 0, y: 0, z: 0 }, losN = { nx: 0, ny: 1, nz: 0 };
   /** Spielfigur-Collider, sobald erzeugt (aus dem Shape-Cast ausgenommen) */
   let castExclude: RAPIER.Collider | undefined;
   const glider = new GliderSim(() => sim.glider, {
@@ -684,7 +684,7 @@ async function boot() {
   };
   const showPause = () => {
     paused = true;
-    pauseSel = 0; pauseNav = false; showPauseFocus();
+    pauseSel = 0; pauseNav = false; refreshReplayAbort(); showPauseFocus();
     mouseStartPending = false;
     input.lockOnClick = false;
     overlay.classList.remove('hidden');
@@ -708,7 +708,12 @@ async function boot() {
     if (pendingToast) { hud.toast(pendingToast); pendingToast = ''; }
   };
   // M6 9.1: Pause als Liste „Weiter“ (vorgewählt) / „Einstellungen“; der Schalter „Gleiter-Nicken“ wohnt jetzt im Menü (Steuerung)
-  const pauseItems = [document.getElementById('start-go')!, document.getElementById('opt-settings')!];
+  const replayAbortBtn = document.getElementById('opt-replay-abort')!;
+  replayAbortBtn.textContent = TUNING.campaign.chapter2.replayAbort;
+  const pauseItems = [document.getElementById('start-go')!, document.getElementById('opt-settings')!, replayAbortBtn];
+  /** sichtbare Einträge (Wiederholung abbrechen nur in einer laufenden Wiederholung) */
+  const pauseCount = () => (replayAbortBtn.hidden ? 2 : 3);
+  function refreshReplayAbort() { replayAbortBtn.hidden = !(sim.mission.replay && sim.mission.phase !== 'won' && sim.mission.phase !== 'lost'); }
   /** gewählter Eintrag; Fokus erst nach Tastatur-/Gamepad-Navigation sichtbar */
   let pauseSel = 0;
   let pauseNav = false;
@@ -721,6 +726,9 @@ async function boot() {
   };
   pauseItems[1].addEventListener('click', (e) => { e.stopPropagation(); sfx.start(); openSettings(); });
   pauseItems[1].addEventListener('pointerdown', (e) => e.stopPropagation());
+  const pauseAbortReplay = () => { sfx.click(); if (abortReplay()) resume(); };
+  replayAbortBtn.addEventListener('click', (e) => { e.stopPropagation(); pauseAbortReplay(); });
+  replayAbortBtn.addEventListener('pointerdown', (e) => e.stopPropagation());
   /**
    * Playtest (Touch): der Tipp auf ❚❚ öffnete die Pause schon beim pointerdown; der Klick desselben Tipps landete danach auf der
    * Pause-Tafel darüber und setzte das Spiel sofort fort (mehrfach tippen nötig). Fortsetzen per Klick daher nur, wenn der Tipp
@@ -748,9 +756,9 @@ async function boot() {
     if (paused) {
       if (input.pressed('pause')) { resume(); return true; }
       const down = input.pressed('menuDown'), up = input.pressed('menuUp');
-      if (down !== up) { pauseNav = true; pauseSel = (pauseSel + (down ? 1 : pauseItems.length - 1)) % pauseItems.length; showPauseFocus(); sfx.click(); }
+      if (down !== up) { const n = pauseCount(); pauseNav = true; pauseSel = (pauseSel + (down ? 1 : n - 1)) % n; showPauseFocus(); sfx.click(); }
       if (input.pressed('confirm')) {
-        if (pauseSel === 1) { sfx.start(); openSettings(); } else resume();
+        if (pauseSel === 1) { sfx.start(); openSettings(); } else if (pauseSel === 2) pauseAbortReplay(); else resume();
         return true;
       }
     } else if (input.pressed('pause')) {
@@ -1654,7 +1662,9 @@ async function boot() {
     if (d < 1e-3) return true;
     losRay.origin.x = o.x; losRay.origin.y = o.y; losRay.origin.z = o.z;
     losRay.dir.x = dx / d; losRay.dir.y = dy / d; losRay.dir.z = dz / d;
-    return islandCollider.castRay(losRay, d, true) < 0;
+    if (islandCollider.castRay(losRay, d, true) >= 0) return false;
+    // M9 Korrekturrunde B1: auch die Hülle der Glutesse verdeckt (offene Teile sind ausgespart)
+    return !(mission.forge.active && mission.forge.castHull(o.x, o.y, o.z, x, y, z, 0, losN) >= 0);
   };
   const autoCtx: AutoTurretCtx = { combat, sim, los: losFrom, rnd: spreadRnd, pivot: pivotTmp };
   const autoShot = newAutoShot();
@@ -1971,6 +1981,8 @@ async function boot() {
       }
       case 'glow': sfx.forgeRhythm(false, timeCtl.step === 'normal'); break;
       case 'breathWarn': {
+        // 10.3: Vorwarnung 2 Takte vor dem Atmen – die Musik nimmt die Trommeln heraus („einatmen“)
+        sfx.forgeRhythm(true, false);
         if (!forgeHints.deep) { forgeHints.deep = true; queueToast('Die Bälge blähen sich – gleich atmet die Esse. Mit dem Gleiter hinab!', TUNING.ui.toastTime, false, { front: true }); }
         break;
       }
@@ -1986,7 +1998,8 @@ async function boot() {
         const sp = spatial(f.x, f.y, f.z);
         sfx.podDown(sp.dist, sp.pan);
         haptic('bomberKill');
-        explosionFx(f.x, f.y, f.z, FXT.flash.bomber * FX.bellowsFlash);
+        // Review 9: mit „Blitze dämpfen“ höchstens so hell wie ein Bomber-Abschuss
+        explosionFx(f.x, f.y, f.z, FXT.flash.bomber * (dimFlashes ? Math.min(1, FX.bellowsFlash) : FX.bellowsFlash));
         burstAt('smoke', f.x, f.y, f.z, FX.bellowsSmoke[0], FX.bellowsSmoke[1]);
         queueToast(`Blasebalg zerstört${f.energy > 0 ? ` · +${Math.round(f.energy)} E` : ''} · ${F.bellowsUp > 0 ? `noch ${F.bellowsUp}` : 'die Esse steigt!'}`, TUNING.ui.toastTime, false, { front: true });
         saveDirty = true;
@@ -2051,12 +2064,18 @@ async function boot() {
   const resumeEpilog2 = () => { const c2 = sim.campaign.chapter2; if (c2.done && !c2.epilogSeen && epilog2T < 0) epilog2T = TUNING.campaign.chapter2.epilogDelay; };
   resumeEpilog2();
   /** Epilog 2: fünf Zeilen, Statistik (Spielzeit Kapitel 2, Missionen, Relikte, Abschüsse/Segler, Krampen, Esse-Zeit) */
+  const relicKinds = new Set<string>();
   const epilog2Rows = (): string[] => {
-    const C2 = TUNING.campaign.chapter2, c2 = sim.campaign.chapter2, total = TUNING.relics.spawns.length;
+    // QA N3 (Spec 11): Relikte als Arten – jede Gebäude-Variante, die die Insel besitzt (gebaut, im Gürtel, in der Truhe), von 18
+    const C2 = TUNING.campaign.chapter2, c2 = sim.campaign.chapter2, total = BUILDING_TYPES.length * VARIANTS.length;
+    relicKinds.clear();
+    for (const so of sim.sockets) if (so.type && so.variant) relicKinds.add(relicKey(so.type, so.variant));
+    for (const sl of sim.belt.slots) if (sl) relicKinds.add(sl.key);
+    for (const sl of sim.vault.slots) if (sl) relicKinds.add(sl.key);
     const ft = c2.stats.forgeTime, play = c2.stats.playTime > 0 ? c2.stats.playTime : -1;
     return [
       ...C2.lines,
-      `${play >= 0 ? `Spielzeit Kapitel 2 <b>${mss(Math.round(play))}</b> · ` : ''}Missionen <b>${Math.min(TUNING.missions.order.length, sim.missionsWon.length)}/${TUNING.missions.order.length}</b> · Relikte <b>${Math.min(total, sim.collected.size)}/${total}</b>`,
+      `${play >= 0 ? `Spielzeit Kapitel 2 <b>${mss(Math.round(play))}</b> · ` : ''}Missionen <b>${Math.min(TUNING.missions.order.length, sim.missionsWon.length)}/${TUNING.missions.order.length}</b> · Relikte <b>${Math.min(total, relicKinds.size)}/${total}</b>`,
       `Abschüsse <b>${c2.stats.kills}</b> (davon Segler <b>${c2.stats.soarers}</b>) · Krampen gelöst <b>${c2.stats.clampsFreed}</b>${ft > 0 ? ` · Esse <b>${mss(ft)}</b>` : ''}`,
     ];
   };
@@ -2262,6 +2281,9 @@ async function boot() {
         break;
       }
       case 'won':
+        refreshReplayAbort();
+        // Korrekturrunde: Wiederholung gewonnen – Siegtafel statt Epilog, nur die feste Energie
+        if (e.replayE !== undefined) { openPanel('victory'); sfx.victory(); queueToast(`${replayLabel(mission.id as MissionId)} gewonnen · +${Math.round(e.replayE)} E`, TUNING.ui.toastTime, true); saveDirty = true; break; }
         // M7 9: Sieg in Mission 5 – Absturz und Aufklaren, nach epilogDelay s die Epilog-Tafel
         if (isCarrierMission(mission.id)) { finishCampaign(); break; }
         // M9 11: Sieg in Mission 10 – Erkalten und Sinken, nach epilogDelay s Epilog 2
@@ -2305,6 +2327,8 @@ async function boot() {
     combat.clearAll();
     carrierView.clear();
     forgeView.clear();
+    // Review 5: nach der Niederlage im Atem bleibt die Musik nicht ohne Trommeln
+    sfx.forgeRhythm(false, false);
     combat.aiEnabled = aiBeforeDefeat;
     combatView.clearParticles();
     combatView.setWarning([]);
@@ -2338,6 +2362,7 @@ async function boot() {
     combat.clearAll();
     carrierView.clear(); carrierCam = 0; epilogT = -1;
     forgeView.clear(); forgeCam = 0; epilog2T = -1;
+    sfx.forgeRhythm(false, false);
     combatView.clearParticles();
     combatView.setWarning([]);
     sim.checkpoint = null;
@@ -2378,6 +2403,12 @@ async function boot() {
    * Insel neu (Herzstein voll) – nie Rückfall auf Mission 1.
    */
   const restartMission = () => {
+    // Korrekturrunde: in einer Wiederholung = abbrechen und dieselbe Wiederholung neu (Stand vor dem Start bleibt der Ausgang)
+    const rp = sim.mission.replay;
+    if (rp && sim.missionStart) {
+      const id = sim.mission.id as MissionId, pre = sim.missionStart;
+      if (abortReplay()) { startReplay(id, rp.to as NodeId | null, pre); return; }
+    }
     const ms = sim.missionStart;
     if (mission.id !== TUNING.missions.order[0]) {
       const id = sim.mission.id as MissionId;
@@ -2577,9 +2608,16 @@ async function boot() {
     const l = legBetween(voyage.node, to), id = l?.mission as MissionId | undefined;
     return l && id && l.a === voyage.node && isPassageMission(id) && TUNING.missions.order.indexOf(id) >= TUNING.missions.order.indexOf('m6') && sim.missionsWon.includes(id) ? id : null;
   };
+  /** Korrekturrunde: Wiederholungen geben keine Relikte, Kniffe oder Wellen-Energie */
+  const REPLAY_REWARD_LINE = `Ohne Relikte und Kniffe · Sieg +${TUNING.campaign.chapter2.replayReward} E`;
   const replayLabel = (id: MissionId) => `${missionName(id)} ${TUNING.campaign.chapter2.replaySuffix}`;
-  /** Wiederholung beginnen: Mission bzw. Passage neu, danach Kampagnenstand (Kapitel, Statistik, gewonnene Missionen) zurück */
-  const startReplay = (id: MissionId, to: NodeId | null) => {
+  /**
+   * Wiederholung beginnen: Mission bzw. Passage neu, danach Kampagnenstand (Kapitel, Statistik, gewonnene Missionen) zurück.
+   * Korrekturrunde: Flag mission.replay (keine Wellenbelohnungen, Sieg +replayReward E); missionStart = Stand vor dem Start, damit
+   * „Wiederholung abbrechen“ und „Mission neu beginnen“ ihn ohne Strafe wiederherstellen.
+   */
+  const startReplay = (id: MissionId, to: NodeId | null, pre?: Record<string, unknown>) => {
+    const before = pre ?? snapshot(sim, Date.now()) as unknown as Record<string, unknown>;
     const c = sim.campaign;
     const keep: typeof c = { ...c, stats: { ...c.stats }, chapter2: { ...c.chapter2, stats: { ...c.chapter2.stats } } };
     const won = [...sim.missionsWon];
@@ -2588,8 +2626,32 @@ async function boot() {
     sim.campaign = keep;
     sim.missionsWon.length = 0;
     for (const m of won) sim.missionsWon.push(m);
+    sim.mission.replay = { to };
+    sim.missionStart = before;
+    if (store && saveEnabled) saveTo(store, sim, Date.now());
     hud.toast(`${replayLabel(id)} – Räuber in ${mss(sim.mission.timer)}`);
     saveDirty = true;
+    refreshReplayAbort();
+  };
+  /** Korrekturrunde: Wiederholung abbrechen – Stand vor dem Start (Insel, Energie, Wegpunkt) ohne Strafe; false = keine Wiederholung */
+  const abortReplay = (): boolean => {
+    const pre = sim.missionStart;
+    if (!sim.mission.replay || !pre) return false;
+    resetRunState();
+    if (!applySave(sim, pre, false, true)) return false;
+    sim.missionStart = null;
+    sim.checkpoint = null;
+    mission.paused = false;
+    timeCtl.set('normal', { instant: true });
+    timeCtl.configureReserve(sim.reserveMax, sim.reserveRegen, true);
+    if (mode === 'turret') exitTurret();
+    forceDockGlider();
+    anchors.update(voyage, null, carry);
+    player.setPosition(spawn);
+    if (store && saveEnabled) saveTo(store, sim, Date.now());
+    hud.toast(TUNING.campaign.chapter2.replayAbortToast);
+    refreshReplayAbort();
+    return true;
   };
   /** M9 5.3: Infozeile des festen Händlers */
   const STATION_LINE = `${TUNING.travel.trader.station.name} am Ankerplatz – Glut-Ankauf ${TUNING.travel.trader.station.sellGlut} E`;
@@ -2611,7 +2673,7 @@ async function boot() {
       // M7 9: nach dem Kampagnenende lässt sich Mission 5 an H erneut beginnen (ab missionStart, Kampagnenstand bleibt)
       if (canReplayEye()) return { title, sub, lines: ['Hier liegt die Insel', 'Auge des Sturms erneut – ab dem Missionsbeginn, der Kampagnenstand bleibt'], warn: '', button: 'Auge des Sturms erneut', blocked: '', canGo: true };
       const rp = replayHere();
-      if (rp) return { title, sub, lines: ['Hier liegt die Insel', `${replayLabel(rp)} – ${TUNING.campaign.chapter2.replayLine}`], warn: '', button: replayLabel(rp), blocked: '', canGo: true };
+      if (rp) return { title, sub, lines: ['Hier liegt die Insel', `${replayLabel(rp)} – ${TUNING.campaign.chapter2.replayLine}`, REPLAY_REWARD_LINE], warn: '', button: replayLabel(rp), blocked: '', canGo: true };
       const nh = nextHere();
       if (nh) return { title, sub, lines: ['Hier liegt die Insel', `${missionName(nh)} · ${missionWaves(nh).length} Wellen · Ruhe ${mss(missionCalm(nh, 0))}`], warn: '', button: 'Mission beginnen', blocked: '', canGo: true };
       return { title, sub, lines: ['Hier liegt die Insel', ...(d.station ? [STATION_LINE] : [])], warn: '', button: '', blocked: '', canGo: false };
@@ -2638,7 +2700,7 @@ async function boot() {
     const rpm = replayPassage(sel);
     if (rpm) {
       const blocked = blockReason();
-      return { title, sub: `${missionName(rpm)} · ${TUNING.missions.m8.list.length} Wellen · Krampen`, lines: [`${l.length} m`, `${replayLabel(rpm)} – ${TUNING.campaign.chapter2.replayLine}`, 'Die Mission beginnt mit dem Ablegen', ...(TUNING.travel.legs.some((q) => q.mission !== rpm && ((q.a === sel && q.b !== voyage.node) || (q.b === sel && q.a !== voyage.node))) ? ['Ruhige Fahrt: über einen anderen Weg'] : [])], warn: '', button: replayLabel(rpm), blocked, canGo: !blocked };
+      return { title, sub: `${missionName(rpm)} · ${TUNING.missions.m8.list.length} Wellen · Krampen`, lines: [`${l.length} m`, `${replayLabel(rpm)} – ${TUNING.campaign.chapter2.replayLine}`, REPLAY_REWARD_LINE, 'Die Mission beginnt mit dem Ablegen', ...(TUNING.travel.legs.some((q) => q.mission !== rpm && ((q.a === sel && q.b !== voyage.node) || (q.b === sel && q.a !== voyage.node))) ? ['Ruhige Fahrt: über einen anderen Weg'] : [])], warn: '', button: replayLabel(rpm), blocked, canGo: !blocked };
     }
     const pm = passageMission(sel);
     if (pm) {
@@ -3932,6 +3994,8 @@ async function boot() {
         stepTurrets(h);
         const gx0 = glider.x, gy0 = glider.y, gz0 = glider.z, gAir = glider.airborne;
         glider.step(h);
+        // Review 7: hebt die Esse unter dem Gleiter an, schiebt ihre Wand ihn heraus (kein Feststecken in der Hülle)
+        if (glider.airborne && mission.forge.active && mission.forge.pushOut(glider.x, glider.y, glider.z, GL.collisionRadius, pushTmp)) glider.displace(pushTmp.x, pushTmp.y, pushTmp.z);
         // M9 9.2: Siegel – Gleiter-Strecke dieses Schritts durch die Ringe
         if (gAir && glider.airborne && mission.sealData) mission.gliderPass(gx0, gy0, gz0, glider.x, glider.y, glider.z, glider.vy);
         // M7 4.3: Blitze kennen die Figur (nie Ziel, Schubs bei Nähe)
@@ -4047,7 +4111,7 @@ async function boot() {
       }
       // M9 10: Glutesse (Bild, Kamerafahrt beim Auftauchen) und Epilog 2
       forgeView.sync(mission.forge, simDt, realClock, camera, combat.heartTop, dimFlashes);
-      { const c2 = sim.campaign.chapter2; if (c2.titleSeen && !c2.done && simDt > 0) c2.stats.playTime = Math.min(TUNING.save.maxStat, c2.stats.playTime + simDt); }
+      { const c2 = sim.campaign.chapter2; if (c2.titleSeen && !c2.done && !paused && dt > 0) c2.stats.playTime = Math.min(TUNING.save.maxStat, c2.stats.playTime + Math.min(dt, TUNING.ui.playTimeMaxDt)); }
       if (forgeCam > 0 && !paused) {
         forgeCam -= dt;
         const F = mission.forge;
@@ -4635,6 +4699,8 @@ async function boot() {
       waveOut[1] = d.phase === 'warning' ? 'warn' : '';
       return waveOut;
     }
+    // QA N3: nach dem Sieg in Mission 10 bleibt die Zeile beim Erkalten (nicht „Mission gewonnen“ vor dem Epilog)
+    if (isForgeMission(mission.id) && d.phase === 'won' && !d.side && !sim.voyage.trip) { waveOut[0] = TUNING.missions.m10.victoryTitle; waveOut[1] = 'won'; return waveOut; }
     if (isForgeMission(mission.id) && !d.side && (d.phase === 'calm' || d.phase === 'warning' || d.phase === 'attack')) {
       // M9 10.5: Die kalte Esse – Vorhut (Phase 1), dann die Esse (Phase 2: Atem, Phase 3: Aufstieg)
       const boss = d.wavesDone + 1 >= n, F = mission.forge, T = input.usingTouch;
