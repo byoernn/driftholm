@@ -12,7 +12,7 @@ import { ART, ART_RUNTIME, ART_STATS, tris } from './config';
  * fünf Teile (Körper, zwei Beine, zwei Arme) für einfache Gelenkposen beim Laufen, Springen und Fliegen. Füße bei y = 0, Blick −Z.
  */
 const C = {
-  shirt: '#8fb0bc', sleeve: '#82a3b0', trousers: '#8a7258', leather: '#a06a3e', leatherDark: '#6e4a2c', boot: '#5a4030',
+  shirt: '#8fb0bc', sleeve: '#82a3b0', trousers: '#6f5a46', leather: '#a06a3e', leatherDark: '#6e4a2c', boot: '#5a4030',
   skin: '#d6a07c', hair: '#4a3020', scarf: '#c0503a', lens: '#20303a', brass: '#ffe2b0', iron: '#c8ccd4', wood: '#c89a6a',
 };
 const F = () => ART.figure;
@@ -76,6 +76,9 @@ function bodyGeo() {
   part(k, new THREE.TorusGeometry(0.1, 0.04, 5, 10), 'canvas', { pos: [0, 1.5, 0], rot: [Math.PI / 2, 0, 0], scale: [1, 0.85, 1], tint: C.scarf });
   part(k, new THREE.SphereGeometry(0.045, sg(5), sg(4)), 'canvas', { pos: [0.03, 1.49, 0.1], tint: C.scarf });
   k.add(taperTube([new THREE.Vector3(0.03, 1.49, 0.1), new THREE.Vector3(0.07, 1.38, 0.16), new THREE.Vector3(0.05, 1.24, 0.2)], [0.04, 0.035, 0.02], 4), 'canvas', { scale: [1, 1, 0.5], tint: C.scarf });
+  // Runde 16: langes Ende über die rechte Schulter neben dem Kessel – aus der weiteren Kamera (Figur von hinten, klein im Bild) der
+  // rote Farbtupfer gegen das Grün; vorher verdeckten die Kessel beide Enden
+  k.add(taperTube([new THREE.Vector3(0.06, 1.48, 0.1), new THREE.Vector3(0.19, 1.45, 0.22), new THREE.Vector3(0.26, 1.32, 0.34), new THREE.Vector3(0.29, 1.12, 0.4)], [0.05, 0.05, 0.042, 0.025], 4), 'canvas', { scale: [1, 1, 1], tint: C.scarf });
   // Rückentriebwerk: Holzgestell, zwei Messingkessel mit Eisenbändern, Ventilrad, Düsen
   part(k, chamferBox(0.36, 0.5, 0.06, 0.015), 'wood', { pos: [0, 1.13, 0.2], tint: C.wood, grain: 1 });
   for (const s of [-1, 1]) {

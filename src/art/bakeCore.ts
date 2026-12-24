@@ -256,9 +256,15 @@ const basalt: Gen = (u, v, p) => {
   const plate = vnoise(u * 3, v * 9 + fbm(u, v, 3, 2, 92) * 1.5, 3, 93, 9);
   mul(p, 0.94 + smooth(0.45, 0.7, plate) * 0.1);
   // Abkühlungsrisse: Kanten eines verzerrten Zellmusters, dazu feine Haarrisse
-  const wu = u + (fbm(u, v, 4, 2, 94) - 0.5) * 0.08, wv = v + (fbm(u, v, 4, 2, 95) - 0.5) * 0.08;
-  const c = worley(wu, wv, 9, 9, 96);
-  const edge = smooth(0.05, 0.0, c.f2 - c.f1) * (0.55 + 0.45 * vnoise(u * 6, v * 6, 6, 100));
+  // Runde 16: zwei Ebenen statt eines gleichmäßigen Netzes – wenige große Hauptrisse (stark verzerrt, mal kräftig, mal fast
+  // verschwunden) und kleinere Zellen nur stellenweise; aus der Nähe wirkte das Einzelnetz wie Pflaster
+  const wu = u + (fbm(u, v, 4, 2, 94) - 0.5) * 0.16, wv = v + (fbm(u, v, 4, 2, 95) - 0.5) * 0.16;
+  const c = worley(wu, wv, 5, 5, 96);
+  const big = smooth(0.06, 0.0, c.f2 - c.f1) * (0.35 + 0.65 * smooth(0.3, 0.7, vnoise(u * 5, v * 5, 5, 100)));
+  const cid = c.id;
+  const c2 = worley(wu * 1.0 + 0.13, wv, 12, 12, 108);
+  const small = smooth(0.035, 0.0, c2.f2 - c2.f1) * smooth(0.45, 0.75, vnoise(u * 7, v * 7, 7, 109)) * 0.7;
+  const edge = Math.max(big, small);
   const hair = smooth(0.02, 0.0, Math.abs(vnoise(u * 14, v * 14, 14, 97, 14) - 0.5)) * 0.6;
   const crack = Math.max(edge, hair * smooth(0.5, 0.7, vnoise(u * 4, v * 4, 4, 98)));
   mixTo(p, [0.1, 0.095, 0.1], crack * 0.5);
@@ -266,7 +272,7 @@ const basalt: Gen = (u, v, p) => {
   const ves = worley(u, v, 40, 40, 99);
   const pore = ves.id < 0.25 ? smooth(0.2, 0.06, ves.f1) * smooth(0.4, 0.65, fbm(u, v, 3, 2, 104)) : 0;
   mixTo(p, [0.2, 0.19, 0.19], pore * 0.6);
-  p.h = 0.5 + (m - 0.5) * 0.3 + grain * 0.08 - crack * 0.45 - pore * 0.3 + (c.id - 0.5) * 0.12;
+  p.h = 0.5 + (m - 0.5) * 0.3 + grain * 0.08 - crack * 0.45 - pore * 0.3 + (cid - 0.5) * 0.12;
   p.ao = 0.55 + 0.45 * sat(1 - crack * 0.8 - pore * 0.6);
   p.rough = 0.82 + grain * 0.1;
 };

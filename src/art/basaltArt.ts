@@ -29,7 +29,8 @@ function tri(b: Buf, P: number[][], C: number[][], G: number[], U: number[][]) {
   }
 }
 
-const BASALT = [[0.36, 0.34, 0.34], [0.4, 0.36, 0.33], [0.33, 0.32, 0.34], [0.43, 0.37, 0.32], [0.38, 0.35, 0.36]];
+// Runde 16: kühler (Blaugrau statt Braungrau) – im warmen Abendlicht des Glutriffs wirkten die Nadeln sonst braun
+const BASALT = [[0.33, 0.34, 0.38], [0.36, 0.36, 0.39], [0.3, 0.31, 0.36], [0.38, 0.37, 0.39], [0.34, 0.35, 0.4]];
 const ASH = [0.62, 0.58, 0.53];
 
 /**
@@ -71,7 +72,7 @@ function column(b: Buf, r: () => number, o: { x: number; z: number; r0: number; 
     const R = rings[ri], hy = (R.y - o.y0) / Math.max(1, o.H);
     // Farbe: Grundton je Säule, Flächen leicht verschieden (Bruchflächen), unten wärmer (Glutlicht/Oxid), oben etwas heller
     const face = 0.9 + ((k * 7 + Math.floor(R.y)) % 5) * 0.05;
-    const warm = smooth(0.35, 0, hy) * 0.12;
+    const warm = smooth(0.35, 0, hy) * 0.07;
     const l = cv * face * R.dark * mixn(0.92, 1.08, hy);
     return [base[0] * l + warm, base[1] * l + warm * 0.4, base[2] * l];
   };

@@ -23,6 +23,8 @@ export const ART = {
     strataH: 1.7, ledge: 0.42, crevice: 0.5,
     /** Grasbüschel je 100 m² Oberfläche; Kanten-Fransen je m Rand */
     tuftsPer100: 16, fringePerM: 1.6,
+    /** Runde 16: Anteil der Grasbüschel auf dem Handy (weitere Kamera zeigt mehr Boden; vorher 0,45) */
+    tuftTouch: 0.8,
   },
   /** Vertex-Verdeckung: Mindesthelligkeit, Stärke der Kugel-Verdeckung */
   ao: { min: 0.38, strength: 1.0, ground: 0.5 },
