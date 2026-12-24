@@ -36,6 +36,8 @@ export interface ArtHooks {
   clamp?: () => { body: any; glow: any; /** Korrekturrunde 4c: Gelenkbeine (festgekrallt) */ legs?: any };
   /** Korrekturrunde 4c – Siegelring als Steinruine: Steingeometrie je Siegel (lokal, Ring waagrecht um 0) und Atlas-Material */
   seal?: () => { stone: (i: number) => any; material: any };
+  /** M9 12.4 – Glutesse: Körper, Leuchtteile, Balg, Membran, Herd (gleiche Drehpunkte wie world/forgeModel.ts), Körpermaterial, Beuteschirm; lo = Touch-Fassung */
+  forge?: (lo: boolean) => { body: any; glow: any; bellows: any; membrane: any; core: any; material: any; chute?: any; chuteMaterial?: any };
   /** Runde 5 – Spielfigur: Körper (Füße bei y = 0, Blick −Z), Flamme, optional Gelenke für Lauf-/Flugposen */
   player?: () => { body: any; flame: any; pose: (phase: number, move: number, grounded: boolean, jet: boolean, vy: number, dt: number) => void };
   /** Runde 5 – Steuerpult am Herz: Gruppe (lokal), Rad (dreht um z), Zugsegel (Stufe 1, 2) */

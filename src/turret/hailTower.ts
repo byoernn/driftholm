@@ -119,7 +119,7 @@ function pickTarget(run: HailRun, combat: CombatSim, delay: number) {
   // 1. bedrohliche Bombe, die sich abfangen lässt (früheste zuerst)
   let best: Bomb | null = null, bestT = Infinity;
   for (const b of combat.bombs) {
-    if (!b.alive || !bombThreat(combat, b)) continue;
+    if (!b.alive || (b.slag && combat.hailIgnoresSlag) || !bombThreat(combat, b)) continue;
     if (!interceptBomb(combat, b, delay, bp)) continue;
     if (bp.t < bestT) { bestT = bp.t; best = b; }
   }

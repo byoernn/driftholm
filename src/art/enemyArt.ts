@@ -490,7 +490,7 @@ function carrierCore(): THREE.BufferGeometry {
  * Saum), Fangleinen aus Seil, darunter eine genagelte Bretterkiste mit Eisenecken. Vorher Kegelstücke und Klötze in Flachfarben.
  * Maße wie cargoChuteGeo (Kappe um y 3, Kiste um y 0,1).
  */
-function chuteArt(): THREE.BufferGeometry {
+export function chuteArt(): THREE.BufferGeometry {
   const k = new Kit(331), lo = ART_RUNTIME.touch;
   const prof: [number, number][] = [[0.22, 3.62], [0.7, 3.55], [1.15, 3.35], [1.45, 3.02], [1.55, 2.7]];
   const n = 8, seg = lo ? 2 : 3;

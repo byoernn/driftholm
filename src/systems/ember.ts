@@ -133,6 +133,8 @@ export interface EmberContext {
   wave?: number;
   /** M9 6.4: Flaute der Mission (windMean je Welle) – fehlt: ember.windMean */
   windMean?: number;
+  /** M9 10.4: Unterkante der Schlotsäulen (m, relativ zum Herzstein-Fuß) – fehlt: vent.column.bottom */
+  ventBottom?: number;
 }
 
 /** M9 6.4: Schlotfeuer – Flaute je Welle (windMean der Ruhe vor und der Welle i, 0-basiert), Schlusswelle mit Glutstufe 3 */
@@ -306,7 +308,7 @@ export class Ember {
       if (col.kind === 'vent') {
         const vs = c.vents?.[i - this.ventIdx];
         col.on = !!vs && vs.on && vs.str > 0;
-        if (vs) { col.x = vs.x; col.z = vs.z; col.core = vs.core; col.outer = vs.outer; col.str = vs.str; }
+        if (vs) { col.x = vs.x; col.z = vs.z; col.core = vs.core; col.outer = vs.outer; col.str = vs.str; col.bottom = c.ventBottom ?? TUNING.build.buildings.vent.column.bottom; }
         continue;
       }
       if (q.node) {

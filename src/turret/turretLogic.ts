@@ -166,7 +166,7 @@ export function aimError(s: TurretState, dx: number, dy: number, dz: number): nu
   return Math.acos(clamp((x * dx + y * dy + z * dz) / d, -1, 1));
 }
 
-export interface AutoCandidate { alive: boolean; id: number; type: 'swarmer' | 'bomber' | 'carrier' | 'soarer' | 'clamp'; x: number; y: number; z: number }
+export interface AutoCandidate { alive: boolean; id: number; type: 'swarmer' | 'bomber' | 'carrier' | 'soarer' | 'clamp' | 'forge'; x: number; y: number; z: number }
 
 /**
  * Zielwahl der Automatik: Gegner in Reichweite (Drehpunkt → Gegner), Neigung im Turmbereich; Vorrang für Bomber, sobald einer

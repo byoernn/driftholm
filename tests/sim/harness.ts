@@ -206,6 +206,19 @@ export interface Scenario {
   m9?: 'bot' | 'none';
   /** Abbruch nach so vielen s Simulationszeit (Standard 1800) */
   m9MaxTime?: number;
+  // ----- M9 17.1 (Stufe 5) -----
+  /**
+   * Mission 10 „Die kalte Esse“ am Essengrund (Missionen 1–9 gewonnen). Esse-Bot (17.1): gliderPhase2 = der Gleiter startet mit der
+   * Vorwarnung des Atems (Sturz FORGE_BOT.dive s), schießt im Atemfenster auf einen offenen Balg (N → O → S → W, MG-Treffer-Anteil
+   * hitShare), kehrt mit dem Glühen über die Schlotsäule zurück (ret s); Verlustrisiko je Fenster loss (Sog, Schlacke, Begleiter). In
+   * Phase 3 Einsätze gegen den Kaltherd (p3Sortie s, Verlust p3Loss). Unterwegs ist der Turm unbemannt; Nachbau sofort beauftragt.
+   * turretsOnly = der Gleiter startet nie.
+   */
+  m10?: 'gliderPhase2' | 'turretsOnly';
+  /** Abbruch nach so vielen s Simulationszeit (Standard 2400) */
+  m10MaxTime?: number;
+  /** ohne Hagelturm-Wache gegen Schlacke (V22-Vergleich: Hageltürme ignorieren Schlackenbrocken) */
+  slagNoHail?: boolean;
 }
 /**
  * M10: Die Bot-Annahmen unten (Flug- und Gangdauern) wurden bei Gehen 5,2 m/s, Jetpack in der Säule 6 + 4 m/s und Gleiter-Reise
@@ -231,6 +244,12 @@ export const SEAL_BOT = { time: [30, 45, 40].map((t) => t * BOT_K.glide) as read
  * je Krampe freeHold s (Halten, M10: aus TUNING) plus
  * jitter (± s, Zielen, Kletterweg).
  */
+/**
+ * M9 17.1 (Stufe 5): Esse-Bot – Sturz zur Esse dive s (≈ 70 m waagrecht, 85 m tiefer, Reise-Anteil skaliert mit dem Tempo),
+ * Rückweg über die Schlotsäule ret s, MG-Treffer-Anteil hitShare auf den offenen Balg (Zielen aim s je Fenster), Verlustrisiko je
+ * Fenster loss; Phase 3: Einsatz p3Sortie s gegen den Kaltherd, Verlust p3Loss je Einsatz.
+ */
+export const FORGE_BOT = { dive: 6 * BOT_K.glide, ret: 12 * BOT_K.glide, stay: 3, hitShare: 0.5, aim: 2.5, loss: 0.08, p3Sortie: 30, p3Loss: 0.1, p3HitShare: 0.4 };
 export const CLAMP_BOT = { react: 1.5, exit: 1, walk: TUNING.player.walkSpeed, jitter: 1.5 };
 /**
  * M9 Stufe 3: Annahmen des Bergungs-Bots (keine Spielwerte; Spec 7.3 „Figur mit Jetpack + Säule ≈ 25–40 s je Kern inklusive
@@ -367,6 +386,11 @@ export interface Result {
     /** Fahrzeit bei Vorwarnung/Ende je Welle */ waveTimes: { wave: number; warn: number; end: number }[];
   } | null;
   /** M9 Mission 9: Sieg, Dauer (s), Siegel-Zeiten (s seit Missionsbeginn), Gleiter-Verluste, Flüge, Herz (Ende, Minimum), Wellen, Wächter */
+  /** M9 Mission 10: Sieg, Dauer, Atemfenster (bis Phase 3), Reihenfolge der Bälge, Phasen-Zeiten (s seit Missionsbeginn: P1-Angriff, P2, P3, Sieg), Schlacke, Steigung */
+  forge?: {
+    won: boolean; time: number; breaths: number; bellowsOrder: string[]; phaseTimes: { p1: number; p2: number; p3: number; win: number }; slagThrown: number; slagHits: number; slagShot: number;
+    slagDamage: number; rise: number; heartEnd: number; heartMin: number; gliderLosses: number; sorties: number; breathStarts: number[]; slowShare: { p2: number; p3: number };
+  } | null;
   m9?: { won: boolean; time: number; sealTimes: number[]; gliderLosses: number; flights: number; heartEnd: number; heartMin: number; waves: number; repeats: number; guards: number; guardKills: number; blocked: number; rebuildSec: number } | null;
   passage: { arriveTime: number; gateTime: number; wavesFaced: number; wavesSkipped: number; lootE: number; rewardsTaken: number; supplyCalm: number; supplyCombat: number; storedAtGate: number; heartEnd: number; heartGate: number; heartMin: number; won: boolean; /** Stufe und Räuber der Torwache (gateGrow) */ gateGrown: number; gateSize: number; /** QA-Nachbesserung: Fahrzeit bei Vorwarnung/Ende je Welle (Torwelle zuletzt) */ waveTimes: { wave: number; warn: number; end: number }[] } | null;
 }
@@ -468,8 +492,8 @@ export async function runScenario(sc: Scenario): Promise<Result> {
   const lead = { x: 0, y: 0, z: 0, t: 0 };
   const shotDir = { x: 0, y: 0, z: 0 };
   const res: Result = {
-    phase: '', heartDmg: 0, time: 0, kills: 0, escaped: 0, shots: { auto: 0, manned: 0, autoFree: 0 }, shotsAt: { auto: { swarmer: 0, bomber: 0, carrier: 0, soarer: 0, clamp: 0 }, manned: { swarmer: 0, bomber: 0, carrier: 0, soarer: 0, clamp: 0 } },
-    hits: { auto: { swarmer: 0, bomber: 0, carrier: 0, soarer: 0, clamp: 0 }, manned: { swarmer: 0, bomber: 0, carrier: 0, soarer: 0, clamp: 0 } }, bySt: { approach: { shots: 0, hits: 0 }, circle: { shots: 0, hits: 0 } }, turretsLost: 0, buildingDmg: 0, energyEnd: 0, minEnergy: Infinity,
+    phase: '', heartDmg: 0, time: 0, kills: 0, escaped: 0, shots: { auto: 0, manned: 0, autoFree: 0 }, shotsAt: { auto: { swarmer: 0, bomber: 0, carrier: 0, soarer: 0, clamp: 0, forge: 0 }, manned: { swarmer: 0, bomber: 0, carrier: 0, soarer: 0, clamp: 0, forge: 0 } },
+    hits: { auto: { swarmer: 0, bomber: 0, carrier: 0, soarer: 0, clamp: 0, forge: 0 }, manned: { swarmer: 0, bomber: 0, carrier: 0, soarer: 0, clamp: 0, forge: 0 } }, bySt: { approach: { shots: 0, hits: 0 }, circle: { shots: 0, hits: 0 } }, turretsLost: 0, buildingDmg: 0, energyEnd: 0, minEnergy: Infinity,
     circles: { defense: newCs(), shield: newCs(), maintenance: newCs() }, shieldSupplyAvg: 1, waves: [], heartEnd: 0, lostWave: 0,
     gliderHeldAtEnd: false, gliderRebuildStart: -1, switches: 0, shieldTime: 0, combats: 0, heartBy: { bomb: 0, bolt: 0, absorbed: 0 },
     hail: { bursts: 0, swarmerHits: 0, bomberHits: 0, bombsDowned: 0, energy: 0, byKind: {}, watchTime: 0, idleTime: 0, busyTime: 0 }, bombsDropped: 0, waveStats: [], kniffeDone: [], kniffLog: [],
@@ -629,7 +653,8 @@ export async function runScenario(sc: Scenario): Promise<Result> {
   const plan = new Map<number, BuildingType>();
   for (const s of sim.sockets) if (s.state === 'ready' && s.type) plan.set(s.id, s.type);
   const rebuildBot = () => {
-    if (!sc.rebuildInCalm || mission.phase !== 'calm') return;
+    // M10: im langen Esse-Kampf baut der Bot auch zwischen zwei Einsätzen wieder auf (Gleiter am Steg, wie ein Spieler im Glühen)
+    if (!sc.rebuildInCalm || (mission.phase !== 'calm' && !(sc.m10 && mission.forge.alive && !botAway))) return;
     for (const [id, type] of plan) {
       if (sim.sockets[id].state !== 'empty') continue;
       if (sim.canBuild(id, type, 'crystal') && sim.build(id, type, 'crystal')) res.rebuilt++;
@@ -1083,6 +1108,112 @@ export async function runScenario(sc: Scenario): Promise<Result> {
     res.m9 = {
       won: mission.phase === 'won', time: sim.mission.stats.time, sealTimes, gliderLosses: losses, flights, heartEnd: sim.heartHp, heartMin: heartMin9,
       waves: waves9, repeats: sim.mission.seals?.repeats ?? 0, guards: combat.soarerStats.guards, guardKills, blocked: 0, rebuildSec,
+    };
+    t = sim.mission.stats.time;
+  } else if (sc.m10) {
+    // M9 10.5: Die kalte Esse am Essengrund – wie im Spiel nach dem Sieg in Mission 9
+    sim.missionsWon = ['m1', 'm2', 'm3', 'm4', 'm5', 'm6', 'm7', 'm8', 'm9'];
+    sim.campaign.chapter2.unlocked = true;
+    sim.voyage.node = 'N';
+    sim.voyage.visited = ['A', 'D', 'E', 'G', 'H', 'I', 'J', 'K', 'L', 'M', 'N'];
+    sim.voyage.driveUnlocked = true;
+    sim.collected.add('E1');
+    sim.mission.id = 'm10';
+    mission.begin('m10');
+    combat.hailIgnoresSlag = !!sc.slagNoHail;
+    if (sc.energy !== undefined) sim.setEnergy(sc.energy);
+    if (tc) tc.configureReserve(sim.reserveMax, sim.reserveRegen, true);
+    const FB = FORGE_BOT, F = mission.forge, G = TUNING.glider.gun;
+    const dps = G.damage / G.interval;
+    let trip = 0, tripT = 0, losses = 0, sorties = 0, heartMin10 = sim.heartHp, windowSeen = -1, firing = false, inWindow = false, stayed = 0;
+    const ph = { p1: -1, p2: -1, p3: -1, win: -1 };
+    let slowP2 = 0, slowP3 = 0, tP2 = 0, tP3 = 0;
+    const lose = () => {
+      losses++; firing = false; inWindow = false; stayed = 0; trip = 0; botAway = false;
+      sim.glider = { state: 'rebuilding', hp: 0, rebuildLeft: sim.gliderShop().rebuildTime, held: false };
+    };
+    const forgeBot = () => {
+      if (sc.repairHeartInCalm && mission.phase === 'calm' && !sim.heartRepairing && sim.heartHp < TUNING.heart.hp - 1e-6) sim.repairHeart();
+      if (sim.glider.state === 'rebuilding' && sim.glider.held) sim.orderGlider();
+      if (sc.m10 !== 'gliderPhase2' || mission.phase !== 'attack' || !F.alive) { if (trip > 0 && !F.alive) { trip = 0; botAway = false; firing = false; } return; }
+      if (trip > 0) {
+        tripT += h;
+        if (F.phase === 2) {
+          // im Atemfenster: auf den ersten offenen Balg schießen (nach dem Zielen)
+          if (firing && F.breath === 'breathe') inWindow = true;
+          if (firing && tripT >= FB.dive && F.breath === 'breathe' && F.ct - F.glowLen() >= FB.aim) {
+            for (const p of ['bN', 'bE', 'bS', 'bW'] as const) { const e = F.part(p); if (e) { combat.damageEnemy(e.id, dps * FB.hitShare * h, 'glider'); break; } }
+          }
+          // Fenster vorbei: Verlustwurf, Rückweg
+          // Fenster vorbei: Verlustwurf; zurück über die Säule nach stay Fenstern (dazwischen bleibt er unten, Schlacke und Sog meidend)
+          if (firing && inWindow && F.breath === 'glow') {
+            inWindow = false; stayed++;
+            if (botRng.next() < FB.loss) { lose(); return; }
+            if (stayed >= FB.stay) { firing = false; stayed = 0; trip = tripT + FB.ret; }
+          }
+        } else if (F.state === 'open') {
+          const e = F.part('core');
+          if (e && tripT >= FB.dive) combat.damageEnemy(e.id, dps * FB.p3HitShare * h, 'glider');
+        }
+        if (tripT >= trip) {
+          if (F.phase === 3 && botRng.next() < FB.p3Loss) { lose(); return; }
+          trip = 0; botAway = false; firing = false;
+        }
+        return;
+      }
+      if (sim.glider.state !== 'docked') return;
+      // Phase 2: Start mit der Vorwarnung des Atems (ein Einsatz je Fenster); Phase 3: Einsätze gegen den Herd, sobald er offen ist
+      if (F.phase === 2 && F.breath !== 'breathe' && F.ct >= F.glowLen() - FB.dive - 1 && windowSeen !== F.cycle) {
+        windowSeen = F.cycle; trip = Infinity; tripT = 0; firing = true; botAway = true; sorties++;
+      } else if (F.phase === 3 && F.state === 'open') {
+        trip = FB.dive + FB.p3Sortie; tripT = 0; botAway = true; sorties++;
+      }
+    };
+    // Krampen lösen wie der M8-Bot (free), solange der Gleiter nicht fliegt
+    const CB = CLAMP_BOT, home = sim.sockets[sc.manned ?? 0];
+    let react = -1, walkT = 0, curX = home.x, curZ = home.z, target = -1, back = false, freeing = false;
+    const clampBot10 = () => {
+      if (trip > 0 || mission.phase === 'won' || mission.phase === 'lost') return;
+      const any = () => { let b = -1, bd = Infinity; for (const so of sim.sockets) if (so.clamps > 0) { const d = Math.hypot(so.x - curX, so.z - curZ); if (d < bd) { bd = d; b = so.id; } } return b; };
+      if (!freeing) {
+        if (any() < 0) { react = -1; return; }
+        if (react < 0) react = CB.react;
+        react -= h;
+        if (react > 0) return;
+        freeing = true; botAway = true; curX = home.x; curZ = home.z; target = -1; back = false; walkT = CB.exit;
+      }
+      walkT -= h;
+      if (walkT > 0) return;
+      if (target >= 0) { if (sim.sockets[target].clamps > 0) combat.freeClamp(target); target = -1; }
+      if (back) { freeing = false; botAway = false; react = -1; return; }
+      const nx = any();
+      if (nx < 0) { back = true; walkT = Math.hypot(home.x - curX, home.z - curZ) / CB.walk + CB.exit; curX = home.x; curZ = home.z; return; }
+      const so = sim.sockets[nx];
+      walkT = Math.max(0, Math.hypot(so.x - curX, so.z - curZ) - TUNING.enemies.clamp.freeRange) / CB.walk + TUNING.enemies.clamp.freeHold + botRng.range(0, CB.jitter);
+      curX = so.x; curZ = so.z; target = nx;
+    };
+    const maxM = (sc.m10MaxTime ?? 2400) / h;
+    for (let guard = 0; guard < maxM; guard++) {
+      if (!freeing) forgeBot();
+      clampBot10();
+      const w0 = sim.mission.phase;
+      step();
+      const t10 = sim.mission.stats.time;
+      if (w0 === 'warning' && sim.mission.phase === 'attack') { if (ph.p1 < 0) ph.p1 = t10; else if (ph.p2 < 0) ph.p2 = t10; }
+      if (F.phase === 3 && ph.p3 < 0) ph.p3 = t10;
+      if (F.alive && F.phase === 2) { tP2 += h; if (tc && tc.step === 'slow') slowP2 += h; }
+      if (F.alive && F.phase === 3) { tP3 += h; if (tc && tc.step === 'slow') slowP3 += h; }
+      heartMin10 = Math.min(heartMin10, sim.heartHp);
+      if (tc && Math.abs(tc.reserveMax - sim.reserveMax) > 1e-9) tc.configureReserve(sim.reserveMax, sim.reserveRegen);
+      if (mission.phase === 'won' || mission.phase === 'lost') break;
+    }
+    if (mission.phase === 'won') ph.win = sim.mission.stats.time;
+    if (mission.phase === 'lost') res.lostWave = sim.mission.wavesDone + 1;
+    const ss = combat.slagStats;
+    res.forge = {
+      won: mission.phase === 'won', time: sim.mission.stats.time, breaths: F.breaths, bellowsOrder: [...F.bellowsOrder], phaseTimes: ph,
+      slagThrown: ss.thrown, slagHits: ss.landed, slagShot: ss.shot, slagDamage: ss.damage, rise: F.rise, heartEnd: sim.heartHp, heartMin: heartMin10,
+      gliderLosses: losses, sorties, breathStarts: [...F.breathStarts], slowShare: { p2: tP2 > 0 ? slowP2 / tP2 : 0, p3: tP3 > 0 ? slowP3 / tP3 : 0 },
     };
     t = sim.mission.stats.time;
   } else if (sc.passage) {

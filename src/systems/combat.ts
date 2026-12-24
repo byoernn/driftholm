@@ -24,7 +24,7 @@ export interface CombatWorld {
 
 /** wave = Welle des Schützen (Wellenende wartet, bis Bolzen und Bomben der Welle weg sind) */
 export interface Bolt { alive: boolean; x: number; y: number; z: number; vx: number; vy: number; vz: number; life: number; damage: number; serial: number; wave: number }
-export interface Bomb { alive: boolean; x: number; y: number; z: number; vx: number; vy: number; vz: number; age: number; damage: number; serial: number; fallTime: number; wave: number }
+export interface Bomb { alive: boolean; x: number; y: number; z: number; vx: number; vy: number; vz: number; age: number; damage: number; serial: number; fallTime: number; wave: number; /** M9 10.3: Schlackenbrocken der Glutesse (kein Bombenkreis, keine Glut-Wirkung; Splitter reach m) */ slag: boolean; reach: number }
 /** Herkunft eines Spielergeschosses: bemannter Turm, Automatik, Gleiter */
 /** M7: 'chain' = Kettenblitz eines Blitzfängers */
 export type ShotSource = 'manned' | 'auto' | 'glider' | 'hail' | 'chain';
@@ -55,7 +55,7 @@ export interface Shot {
 
 export type DamageTarget = { kind: 'heart' } | { kind: 'socket'; id: number } | { kind: 'glider' };
 /** M7 Stufe 3: Herkunft eines Schadens (V3 misst nur Bomben- und Funkenflug-Treffer, nicht Blitze) */
-export type DamageSource = 'bomb' | 'bolt' | 'strike' | 'ember' | 'dart' | 'clamp' | 'debug';
+export type DamageSource = 'bomb' | 'bolt' | 'strike' | 'ember' | 'dart' | 'clamp' | 'slag' | 'debug';
 
 export type CombatEvent =
   | { kind: 'enemyHit'; id: number; type: EnemyType; x: number; y: number; z: number; source: ShotSource | 'debug'; kill: boolean }
@@ -64,14 +64,14 @@ export type CombatEvent =
   | { kind: 'escaped'; id: number; type: EnemyType; wave: number }
   | { kind: 'boltFired'; x: number; y: number; z: number }
   | { kind: 'bombDropped'; x: number; y: number; z: number; fallTime: number }
-  | { kind: 'bombExploded'; x: number; y: number; z: number; air: boolean }
+  | { kind: 'bombExploded'; x: number; y: number; z: number; air: boolean; /** M9 10.3: Schlackenbrocken */ slag?: boolean }
   | { kind: 'boltImpact'; x: number; y: number; z: number }
   | { kind: 'damage'; target: DamageTarget; amount: number; absorbed: number; pylon: number; x: number; y: number; z: number; src: DamageSource }
   | { kind: 'domePass'; pylon: number; x: number; y: number; z: number }
   // M4 5: Hagelturm
   | { kind: 'hailFired'; socket: number; x: number; y: number; z: number }
   | { kind: 'hailBurst'; socket: number; x: number; y: number; z: number; hits: number; bombs: number }
-  | { kind: 'bombIntercepted'; socket: number; x: number; y: number; z: number }
+  | { kind: 'bombIntercepted'; socket: number; x: number; y: number; z: number; slag?: boolean }
   /** M5 QA F1: Bombe/Bolzen der plündernden Räuber verpufft harmlos in der Luft (kleiner Effekt, kein Schaden) */
   | { kind: 'fizzle'; x: number; y: number; z: number; bomb: boolean }
   /** M7 4.3: Blitzmal beginnt (Ziel nach dem Umlenken), Einschlag; nudge = Figur geschubst (Richtung) */
@@ -106,11 +106,13 @@ export function distToCylinder(px: number, py: number, pz: number, c: TargetGeo)
 }
 
 /** Bombenschaden nach Abstand zur Collider-Oberfläche (M3 3.2): voll bis fullRadius, linear auf falloffMin bei falloffRadius, darüber 0. */
-export function bombDamage(dist: number, damage: number = TUNING.enemies.bomb.damage): number {
+export function bombDamage(dist: number, damage: number = TUNING.enemies.bomb.damage, reach = 0): number {
   const B = TUNING.enemies.bomb;
-  if (dist <= B.fullRadius) return damage;
-  if (dist > B.falloffRadius + 1e-9) return 0;
-  const t = (dist - B.fullRadius) / (B.falloffRadius - B.fullRadius);
+  // M9 10.3: Schlacke mit eigenem Splitterradius (reach > 0; voller Schaden bis zum gleichen Anteil wie bei Bomben)
+  const full = reach > 0 ? B.fullRadius * reach / B.falloffRadius : B.fullRadius, fall = reach > 0 ? reach : B.falloffRadius;
+  if (dist <= full) return damage;
+  if (dist > fall + 1e-9) return 0;
+  const t = (dist - full) / (fall - full);
   return damage * (1 - t * (1 - B.falloffMin));
 }
 
@@ -220,7 +222,7 @@ export class CombatSim {
     const C = TUNING.combat;
     for (let i = 0; i < C.maxEnemies; i++) this.enemies.push(newEnemy(-1));
     for (let i = 0; i < C.maxEnemyShots; i++) this.bolts.push({ alive: false, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, life: 0, damage: 0, serial: 0, wave: 0 });
-    for (let i = 0; i < C.maxBombs; i++) this.bombs.push({ alive: false, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, age: 0, damage: 0, serial: 0, fallTime: 0, wave: 0 });
+    for (let i = 0; i < C.maxBombs; i++) this.bombs.push({ alive: false, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, age: 0, damage: 0, serial: 0, fallTime: 0, wave: 0, slag: false, reach: 0 });
     for (let i = 0; i < TUNING.storm.gust.embers.pool; i++) this.embers.push({ alive: false, x: 0, y: 0, z: 0, tx: 0, ty: 0, tz: 0, t: 0, time: 0, wave: 0 });
     for (let i = 0; i < TUNING.render.ember.dartPool; i++) this.darts.push({ alive: false, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, t: 0, time: 0, damage: 0, wave: 0, serial: 0 });
     for (let i = 0; i < TUNING.enemies.clamp.maxAttached; i++) this.latches.push({ alive: false, id: 0, socket: -1, ox: 0, oz: 0, y: 0, yaw: 0, acc: 0, t: 0, wave: 0, age: 0, hops: 0 });
@@ -580,7 +582,7 @@ export class CombatSim {
   spawn(type: EnemyType, x: number, y: number, z: number, opts: { target?: TargetRef; wave?: number; lateral?: number; yaw?: number; hpMul?: number; guard?: number } = {}): number {
     const e = this.enemies.find((q) => !q.alive);
     if (!e) return -1;
-    if (this.reserve > 0 && type !== 'carrier') {
+    if (this.reserve > 0 && type !== 'carrier' && type !== 'forge') {
       let free = 0;
       for (const q of this.enemies) if (!q.alive) free++;
       if (free <= this.reserve) return -1;
@@ -674,7 +676,7 @@ export class CombatSim {
     let n = 0;
     for (const e of this.enemies) {
       // M9 9.2: Wächter bleiben an ihren Ringen (zählen zu keiner Welle, drehen nicht ab)
-      if (!e.alive || e.countedOut || e.carrierPart || e.guard >= 0) continue;
+      if (!e.alive || e.countedOut || e.carrierPart || e.forgePart || e.guard >= 0) continue;
       // M9 R1: ein Segler im Sturz auf einen Kern gibt ihn auf; ein tragender behält seinen Kern (e.core) bis Entkommen/Abschuss
       if (e.type === 'soarer' && e.state !== 'carry') e.core = -1;
       // Korrekturrunde 4c (QA L6): Krampen zählen nicht als „entkommen“ (sie fliegen nur ab bzw. fallen gelöst in die Wolken)
@@ -726,13 +728,30 @@ export class CombatSim {
     const b = this.bombs.find((q) => !q.alive);
     if (!b) return false; // Grenze maxBombs: Abwurf ausgelassen
     b.alive = true; b.x = x; b.y = y; b.z = z;
-    b.vx = vx; b.vy = 0; b.vz = vz; b.age = 0; b.wave = wave;
+    b.vx = vx; b.vy = 0; b.vz = vz; b.age = 0; b.wave = wave; b.slag = false; b.reach = 0;
     b.damage = TUNING.enemies.bomb.damage * TUNING.mission.difficulty.enemyDamage * dmgMul;
     b.serial = this.serial++;
     // M9 4.2: über warmer Luft zeigt der Bombenkreis die längere Fallzeit
     const gm = this.sim.ember.level > 0 ? this.sim.ember.bombGravMul(x, y - this.world.heartBase, z) : 1;
     b.fallTime = Math.sqrt(Math.max(0, 2 * (b.y - this.world.heartBase) / (TUNING.enemies.bomb.gravity * gm)));
     this.events.push({ kind: 'bombDropped', x: b.x, y: b.y, z: b.z, fallTime: b.fallTime });
+    return true;
+  }
+
+  /** M9 10.3: Schlacken-Zähler (geworfen, vom Hagel abgefangen, Einschläge, Schaden an Herzstein/Gebäuden) */
+  readonly slagStats = { thrown: 0, shot: 0, landed: 0, damage: 0 };
+  /** Messung V22: Hageltürme lassen Schlackenbrocken aus (nur Harness) */
+  hailIgnoresSlag = false;
+  /**
+   * M9 10.3: Schlackenbrocken der Glutesse – ballistisch (Bomben-Schwerkraft, ohne Glut-Wirkung) von (x, y, z) mit (vx, vy, vz); Schaden
+   * damage (Splitter reach m). Liegt im Bomben-Pool: die Bombenwache des Hagelturms fängt ihn wie eine Bombe. false = Pool voll.
+   */
+  throwSlag(x: number, y: number, z: number, vx: number, vy: number, vz: number, wave: number, damage: number, reach: number): boolean {
+    const b = this.bombs.find((q) => !q.alive);
+    if (!b) return false;
+    b.alive = true; b.x = x; b.y = y; b.z = z; b.vx = vx; b.vy = vy; b.vz = vz; b.age = 0; b.wave = wave; b.slag = true; b.reach = reach;
+    b.damage = damage; b.serial = this.serial++; b.fallTime = 0;
+    this.slagStats.thrown++;
     return true;
   }
 
@@ -767,7 +786,8 @@ export class CombatSim {
     for (const b of this.bombs) {
       if (!b.alive || Math.hypot(b.x - sh.x, b.y - sh.y, b.z - sh.z) > R) continue;
       bombs++;
-      this.events.push({ kind: 'bombIntercepted', socket: sh.socket, x: b.x, y: b.y, z: b.z });
+      if (b.slag) this.slagStats.shot++;
+      this.events.push({ kind: 'bombIntercepted', socket: sh.socket, x: b.x, y: b.y, z: b.z, ...(b.slag ? { slag: true } : {}) });
       this.explode(b, true);
     }
     if (sh.socket >= 0 && sh.socket < this.hailBombs.length) { this.hailBombs[sh.socket] += bombs; this.hailHits[sh.socket] += hits; }
@@ -930,23 +950,25 @@ export class CombatSim {
   /** Bombe explodiert: Flächenschaden an Herzstein und Gebäuden (Abstand zur Collider-Oberfläche). */
   private explode(b: Bomb, air: boolean) {
     b.alive = false;
-    this.events.push({ kind: 'bombExploded', x: b.x, y: b.y, z: b.z, air });
+    this.events.push({ kind: 'bombExploded', x: b.x, y: b.y, z: b.z, air, ...(b.slag ? { slag: true } : {}) });
     if (air) return;
     const g = tmpGeo;
+    const src: DamageSource = b.slag ? 'slag' : 'bomb', reach = b.slag ? b.reach : 0;
+    if (b.slag) this.slagStats.landed++;
     if (this.targetGeo('heart', g)) {
-      const d = bombDamage(distToCylinder(b.x, b.y, b.z, g), b.damage);
-      if (d > 0) this.applyDamage({ kind: 'heart' }, d, 'bomb');
+      const d = bombDamage(distToCylinder(b.x, b.y, b.z, g), b.damage, reach);
+      if (d > 0) { const a = this.applyDamage({ kind: 'heart' }, d, src).applied; if (b.slag) this.slagStats.damage += a; }
     }
     for (const s of this.sim.sockets) {
       if (!this.targetGeo(s.id, g)) continue;
-      const d = bombDamage(distToCylinder(b.x, b.y, b.z, g), b.damage);
-      if (d > 0) this.applyDamage({ kind: 'socket', id: s.id }, d, 'bomb');
+      const d = bombDamage(distToCylinder(b.x, b.y, b.z, g), b.damage, reach);
+      if (d > 0) { const a = this.applyDamage({ kind: 'socket', id: s.id }, d, src).applied; if (b.slag) this.slagStats.damage += a; }
     }
     if (this.glider && this.glider.present && this.targetGeo('glider', g)) {
-      const d = bombDamage(distToCylinder(b.x, b.y, b.z, g), b.damage);
-      if (d > 0) this.applyDamage({ kind: 'glider' }, d, 'bomb');
+      const d = bombDamage(distToCylinder(b.x, b.y, b.z, g), b.damage, reach);
+      if (d > 0) this.applyDamage({ kind: 'glider' }, d, src);
     }
-    this.throwEmbers(b);
+    if (!b.slag) this.throwEmbers(b);
   }
 
   /**
@@ -1196,7 +1218,7 @@ export class CombatSim {
         e.age += h;
         e.flash = Math.max(0, e.flash - h);
         // M7 8.2: Teile des Sturmträgers bewegt carrier.ts
-        if (e.carrierPart) continue;
+        if (e.carrierPart || e.forgePart) continue;
         if (e.type === 'swarmer') stepSwarmer(e, h, this.ctx);
         else if (e.type === 'soarer') this.stepSoarerOne(e, h);
         else if (e.type === 'clamp') stepClamp(e, h, this.clampCtx);
@@ -1264,7 +1286,7 @@ export class CombatSim {
     for (const b of this.bombs) {
       if (!b.alive) continue;
       // M9 4.2: über warmer Luft (innerhalb des Säulenrands) fällt die Bombe langsamer – nur im Glutriff (Stufe ≥ 1, sonst bitgleich)
-      if (this.sim.ember.level > 0) {
+      if (this.sim.ember.level > 0 && !b.slag) {
         // M9 4.3: Steigstoß setzt ein – die Glut wirft die Bombe zurück (+bombKick m/s, einmal je Stoß)
         if (this.sim.ember.kicked(b.x, b.y - this.world.heartBase, b.z)) { b.vy += TUNING.ember.pulse.bombKick; this.bombKicks++; }
         b.vy -= B.gravity * this.sim.ember.bombGravMul(b.x, b.y - this.world.heartBase, b.z) * h;
@@ -1334,8 +1356,9 @@ export class CombatSim {
 }
 
 /** M7 8.2: Trefferkugel eines Gegners (Teile des Sturmträgers je Teil) */
-export function enemyHitRadius(e: Pick<Enemy, 'type' | 'carrierPart' | 'tumble' | 'state'>): number {
+export function enemyHitRadius(e: Pick<Enemy, 'type' | 'carrierPart' | 'forgePart' | 'tumble' | 'state'>): number {
   if (e.carrierPart) return TUNING.enemies.carrier.parts[e.carrierPart].r;
+  if (e.forgePart) return TUNING.enemies.forge.parts[e.forgePart].r;
   // M9 V10: Sturz in Pfeilform – angelegte Schwinge
   if (e.type === 'soarer' && e.state === 'dive') return TUNING.enemies.soarer.hitRadius * TUNING.enemies.soarer.diveHitMul;
   // M9 7.2: taumelnder Segler – Trefferkugel × tumbleHitMul

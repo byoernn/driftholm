@@ -519,6 +519,35 @@ export const R: Record<string, Recipe> = {
     for (let i = 0; i < 4; i++) for (const m of [1, 1.41]) tone(k, 0.04 + i * 0.05, 'sine', 480 * m, 300 * m, 0.5, 0.04, 0.003);
     for (let i = 0; i < 10; i++) noise(k, 0.35 + i * 0.11, 0.06, 'bandpass', 900 + 200 * k.r(), 500, 2, 0.12 * (1 - i / 10));
   }, 0.2),
+  // ---------- M9 Stufe 5: Glutesse (live; Ruf gebacken) ----------
+  /** Ruf der Esse beim ersten Atmen: dreitöniges Signal, tiefer als der Sturmträger, Formant „o“ (≈ 450/800 Hz) */
+  forgeCall: r(0, 2.3, 0, 'fx', (k) => {
+    for (const [d, f0, f1] of [[0, 147, 140], [0.6, 131, 124], [1.2, 98, 92]] as const) {
+      saw(k, d, f0, f1, 450, 5, 0.3, 0.1, 0.75);
+      saw(k, d, f0, f1, 800, 7, 0.14, 0.1, 0.75);
+    }
+  }, 0.3),
+  /** Atemzug: gefiltertes Rauschen schwillt an (Ansaugen), dann ab – auf 5 Takte gestreckt (12,5 s) */
+  forgeBreath: r(2, 12.6, 0, 'amb', (k) => {
+    noise(k, 0, 6, 'bandpass', 180, 620, 0.9, 0.5, 5.5);
+    noise(k, 6, 6.5, 'bandpass', 620, 160, 0.9, 0.45, 0.4);
+    tone(k, 0, 'sine', 46, 52, 12.2, 0.25, 4);
+  }),
+  /** Schlackenbogen: Zischen + fallender Ton */
+  slagThrow: r(2, 1.6, 0, 'fx', (k) => {
+    noise(k, 0, 1.2, 'bandpass', 3800, 1500, 1.4, 0.3, 0.05);
+    tone(k, 0.05, 'triangle', 760, 240, 1.4, 0.12, 0.02);
+    crackle(k, 0, 1.0, 14, 0.08);
+  }),
+  /** Schlackenmal: kaltes Glas-Ticken in Achteln (3 s) */
+  slagTick: r(3, 3.1, 0, 'fx', (k) => {
+    for (let i = 0; i < 10; i++) tone(k, i * 0.3125, 'sine', 2637, 2600, 0.12, 0.07 + 0.012 * i, 0.002);
+  }),
+  /** Esse erkaltet: Herd-Glas klingt aus (fallender Glas-Ton), Dampf */
+  forgeCool: r(1, 4.2, 0, 'fx', (k) => {
+    for (const m of [1, 2.76, 5.4]) tone(k, 0, 'sine', 1175 * m, 587 * m, 3.6, 0.2 / m, 0.004);
+    noise(k, 0.2, 3.8, 'highpass', 2400, 900, 0.7, 0.32, 0.6);
+  }),
   /** Baubeginn: Holz setzt auf */
   buildStart: r(1, 0.3, 0, 'fx', (k) => { wood(k, 0, 180, 0.14, 0.4); wood(k, 0.07, 230, 0.08, 0.2); }),
 };

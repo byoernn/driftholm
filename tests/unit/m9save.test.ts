@@ -93,7 +93,7 @@ describe('M9 Speicher v7', () => {
     expect(f.voyage.node).toBe('I');
     expect(f.voyage.plan).toEqual(voyagePlan(4242));
     expect(f.voyage.updraftSeen).toBe(1);
-    expect(f.campaign.chapter2).toEqual({ unlocked: true, done: false, doneAt: 0, epilogSeen: false, titleSeen: true, pulseSeen: true, notice: false, stats: { kills: 4, soarers: 0, clampsFreed: 0 } });
+    expect(f.campaign.chapter2).toEqual({ unlocked: true, done: false, doneAt: 0, epilogSeen: false, titleSeen: true, pulseSeen: true, notice: false, stats: { kills: 4, soarers: 0, clampsFreed: 0, playTime: 0, forgeTime: 0 } });
     steps(f, 1);
     expect(f.ember.level).toBe(1);
   });
@@ -247,7 +247,7 @@ describe('M9 Speicher v7', () => {
       ['updraftSeen riesig', (d) => { d.voyage.updraftSeen = 1e9; }, (f) => expect(f.voyage.updraftSeen).toBeLessThanOrEqual(TUNING.travel.legs.length)],
       ['Kapitel 2 frei ohne M5', (d) => { d.missionsWon = ['m1', 'm2', 'm3']; d.campaign.done = false; d.voyage.node = 'E'; }, (f) => expect(f.campaign.chapter2.unlocked).toBe(false)],
       ['Kapitel 2 fertig ohne M10', (d) => { d.campaign.chapter2.done = true; d.campaign.chapter2.epilogSeen = true; }, (f) => { expect(f.campaign.chapter2.done).toBe(false); expect(f.campaign.chapter2.epilogSeen).toBe(false); }],
-      ['Kapitel 2 Unsinn', (d) => { d.campaign.chapter2 = { stats: { kills: -3, soarers: 'x' }, titleSeen: 'ja' }; }, (f) => { expect(f.campaign.chapter2.stats).toEqual({ kills: 0, soarers: 0, clampsFreed: 0 }); expect(f.campaign.chapter2.titleSeen).toBe(false); expect(f.campaign.chapter2.unlocked).toBe(true); }],
+      ['Kapitel 2 Unsinn', (d) => { d.campaign.chapter2 = { stats: { kills: -3, soarers: 'x' }, titleSeen: 'ja' }; }, (f) => { expect(f.campaign.chapter2.stats).toEqual({ kills: 0, soarers: 0, clampsFreed: 0, playTime: 0, forgeTime: 0 }); expect(f.campaign.chapter2.titleSeen).toBe(false); expect(f.campaign.chapter2.unlocked).toBe(true); }],
       ['Fahrt L–M (gesperrt)', (d) => { d.voyage.node = 'L'; d.voyage.trip = { leg: 'L-M', dist: 100, drawn: 0, status: 'sailing' }; }, (f) => expect(f.voyage.trip).toBeNull()],
       ['Fahrt H–I ohne Sieg M5', (d) => { d.missionsWon = ['m1', 'm2', 'm3', 'm4']; d.campaign.done = false; d.voyage.node = 'H'; d.voyage.trip = { leg: 'H-I', dist: 100, drawn: 0, status: 'sailing' }; }, (f) => expect(f.voyage.trip).toBeNull()],
       ['Steigfund-Ereignis mit Unsinn', (d) => { d.voyage.node = 'H'; d.voyage.trip = { leg: 'H-I', dist: 300, drawn: 0, status: 'sailing', event: { kind: 'updraft', phase: 'active', t: 1e9, at: 0.3, seed: 4, taken: ['zz'], hooked: [7], gone: null } }; }, (f) => { const e = f.voyage.trip?.event; if (e) { expect(e.t).toBeLessThanOrEqual(updraftTopTime() + 1e-6); expect(e.taken).toEqual([]); expect(e.hooked).toEqual([]); } }],

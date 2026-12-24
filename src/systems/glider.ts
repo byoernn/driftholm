@@ -171,6 +171,8 @@ export class GliderSim implements GliderTarget {
    * Versatz (m/s), der nach der Böe mit storm.gust.gliderDriftTau abklingt. Rollimpuls beim Böen-Beginn: gustRoll() .
    */
   gustAx = 0; gustAz = 0;
+  /** M9 14.3: Untergrenze des Flugraums (m relativ zum Herzstein-Fuß) – null = glider.boundsMinY; am Essengrund und am Südsiegel tiefer */
+  minY: number | null = null;
   driftX = 0; driftZ = 0;
   /**
    * M9 4.2: Thermik – Ziel-Steigrate (m/s, vom Spiel/Harness je Schritt aus der Glut gesetzt) und der daraus aufgebaute zusätzliche
@@ -374,7 +376,7 @@ export class GliderSim implements GliderTarget {
   private bounds(h: number) {
     const G = TUNING.glider, f = this.f;
     const r = Math.hypot(f.x, f.z);
-    const top = this.world.heartBase + G.boundsMaxY, bottom = this.world.heartBase + G.boundsMinY;
+    const top = this.world.heartBase + G.boundsMaxY, bottom = this.world.heartBase + (this.minY ?? G.boundsMinY);
     const turn = G.boundsTurnDeg * DEG * h;
     let out = false;
     if (r > G.boundsRadius) {
@@ -454,7 +456,7 @@ export class GliderSim implements GliderTarget {
       }
     } else { f.x += dx; f.y += dy; f.z += dz; }
     // harte Höhengrenze des Flugraums
-    const top = this.world.heartBase + G.boundsMaxY + G.boundsHardMargin, bottom = this.world.heartBase + G.boundsMinY - G.boundsHardMargin;
+    const top = this.world.heartBase + G.boundsMaxY + G.boundsHardMargin, bottom = this.world.heartBase + (this.minY ?? G.boundsMinY) - G.boundsHardMargin;
     if (f.y > top) f.y = top; else if (f.y < bottom) f.y = bottom;
     if (h > 0) { this.vx = (f.x - x0) / h; this.vy = (f.y - y0) / h; this.vz = (f.z - z0) / h; }
   }

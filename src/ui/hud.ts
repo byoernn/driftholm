@@ -236,6 +236,8 @@ export class Hud {
   private threatFill = Array.from(this.threatEl.querySelectorAll('.tp b')) as HTMLElement[];
   private threatParts = Array.from(this.threatEl.querySelectorAll('.tp')) as HTMLElement[];
   private threatSig = -1;
+  private threatBreath = this.threatEl.querySelector('.br b') as HTMLElement;
+  private threatBreathPct = -1;
   private threatPlace = 0;
   /** gleiche Bedingung wie das Hochformat-Layout in style.css (Energie rechtsbündig) */
   private readonly portraitMq = matchMedia('(orientation: portrait) and (max-width: 520px)');
@@ -621,6 +623,7 @@ export class Hud {
     if (sig === this.threatSig) return;
     this.threatSig = sig;
     this.threatEl.classList.toggle('on', !!t);
+    this.threatEl.classList.remove('forge', 'breathe', 'warn');
     // QA M7 (15): Desktop-Warnzeile rückt unter die Leiste
     this.energyBox.classList.toggle('threat-on', !!t);
     if (!t) return;
@@ -632,6 +635,35 @@ export class Hud {
     this.threatParts[1].classList.toggle('shell', t.shell);
     this.threatEl.classList.toggle('hatch', t.hatch);
     this.threatEl.classList.toggle('p3', t.phase3);
+  }
+  /**
+   * M9 10.3: Bedrohungs-Leiste der Glutesse (null = aus): Anteile 0…1 der Bälge N/O/S/W und des Kaltherds; open = Atemfenster (Bälge
+   * offen), warn = Vorwarnung, fill = Atem-Bogen 0…1, phase3 = Aufstieg (Herd offen). Gleiche Leiste wie der Sturmträger, eigene Klasse.
+   */
+  setForgeThreat(t: { bN: number; bE: number; bS: number; bW: number; core: number; open: boolean; warn: boolean; fill: number; phase3: boolean } | null) {
+    if (!t) { this.setThreat(null); return; }
+    if (this.threatPlace-- <= 0 || !this.threatEl.classList.contains('on')) { this.threatPlace = 20; this.placeThreat(); }
+    const pct = Math.round(Math.max(0, Math.min(1, t.fill)) * 100);
+    if (pct !== this.threatBreathPct) { this.threatBreathPct = pct; this.threatBreath.style.width = `${pct}%`; }
+    const q = (v: number) => Math.ceil(Math.max(0, Math.min(1, v)) * 20);
+    const sig = -2 - ((((q(t.bN) * 21 + q(t.bE)) * 21 + q(t.bS)) * 21 + q(t.bW)) * 21 + q(t.core)) * 8 - (t.open ? 4 : 0) - (t.warn ? 2 : 0) - (t.phase3 ? 1 : 0);
+    if (sig === this.threatSig) return;
+    this.threatSig = sig;
+    const el = this.threatEl;
+    el.classList.add('on', 'forge');
+    el.classList.remove('hatch');
+    el.classList.toggle('breathe', t.open);
+    el.classList.toggle('warn', t.warn);
+    el.classList.toggle('p3', t.phase3);
+    this.energyBox.classList.toggle('threat-on', true);
+    // Felder: 0 = N, 1 = Herd, 2 = O, 3 = S, 4 = W (Reihenfolge im Bild per CSS order: N O Herd S W)
+    for (let i = 0; i < 5; i++) {
+      const v = i === 0 ? t.bN : i === 1 ? t.core : i === 2 ? t.bE : i === 3 ? t.bS : t.bW;
+      this.threatFill[i].style.width = `${Math.max(0, Math.min(1, v)) * 100}%`;
+      this.threatParts[i].classList.toggle('down', v <= 0);
+      if (i !== 1) this.threatParts[i].classList.toggle('shut', !t.open && v > 0);
+    }
+    this.threatParts[1].classList.toggle('shell', !t.phase3);
   }
   private placeThreat() {
     const el = this.threatEl;

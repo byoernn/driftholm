@@ -77,3 +77,13 @@ export const M9 = (seed: number, builds: B = M9_HANGAR, extra: Partial<Scenario>
   wave: 1, seed, m9: 'bot', builds, manned: 0, aimGust: true, priorityRule: 'active', rebuildInCalm: true,
   repairHeartInCalm: true, kniffPolicy: 'afterHeart', kniffe: { ...M3_KNIFFE }, energy: 1e6, calmRules: true, reserveModel: true, slowGreedy: true, ...extra,
 });
+
+/**
+ * M9 17.1 (Stufe 5): „M10-Insel“ = M9-Insel mit Halle und Schlot (Belohnungen aus M9 im Gürtel: alle Sockel belegt). Mission 10
+ * „Die kalte Esse“ mit Esse-Bot (gliderPhase2 / turretsOnly).
+ */
+export const M10_ISLAND: B = M9_HANGAR;
+export const M10 = (seed: number, bot: NonNullable<Scenario['m10']> = 'gliderPhase2', extra: Partial<Scenario> = {}): Scenario => ({
+  wave: 1, seed, m10: bot, builds: M10_ISLAND, manned: 0, aimGust: true, priorityRule: 'active', rebuildInCalm: true,
+  repairHeartInCalm: true, kniffPolicy: 'afterHeart', kniffe: { ...M3_KNIFFE }, energy: 1e6, calmRules: true, reserveModel: true, slowGreedy: true, ...extra,
+});

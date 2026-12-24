@@ -32,6 +32,8 @@ export class Sequencer {
   /** M7 10: Region (Lead-Stimme: Flöte bzw. Glas-Lead; Sturm-Puls im Sturmgürtel) und Endkampf (Phase 3: Ostinato in Sechzehnteln im letzten Takt jeder Phrase) */
   region = 'cloud';
   boss = false;
+  /** M9 10.3: Atemfenster der Esse – Trommeln aus (Ostinato und Teppich bleiben, „einatmen“) */
+  breath = false;
   private r: () => number;
   private next = -1;
   private want: 'storm' | 'motif' | 'victory' | 'epilog' | null = null;
@@ -52,6 +54,8 @@ export class Sequencer {
   private motifBell = false;
   /** M7 9: Epilog – Motiv mit Glocke und Glas-Lead, danach Stille (s) */
   private motifGlass = false;
+  /** M9 11: Epilog 2 – zusätzlich das Rohrblatt (alle drei Region-Leads einmal zusammen) */
+  private motifReed = false;
   private epilogSilence = 0;
 
   constructor(seed = 1) { this.r = rng(seed); this.line.fill(NaN); }
@@ -77,7 +81,13 @@ export class Sequencer {
   motif() { if (this.state !== 'defeat' && this.want === null) this.want = 'motif'; }
   victory() { if (this.state !== 'defeat') { this.want = 'victory'; this.fadeEnd = 0; } }
   /** M7 9: Epilog – Heimkehr-Motiv voll mit Zupf, Glocke und Glas-Lead, danach campaign.silenceAfter s Stille, dann Drift */
-  epilog() { if (this.state !== 'defeat') { this.want = 'epilog'; this.fadeEnd = 0; } }
+  epilog(reed = false) { if (this.state !== 'defeat') { this.want = 'epilog'; this.fadeEnd = 0; this.motifReedWant = reed; } }
+  private motifReedWant = false;
+  /**
+   * M9 10.3 (V23): Takt-Raster neu ausrichten – der nächste Takt beginnt bei t (Kontextzeit). Die Esse ruft das zu Beginn jedes Zyklus;
+   * ihr Atmen fällt so bei Zeit 1× auf einen Taktanfang.
+   */
+  align(t: number) { if (this.next < 0) return; this.next = t; if (this.step !== 0) { this.step = 0; this.bar++; } }
   /** Lead-Stimme der Region */
   private get lead(): number { const l = M.regionLead[this.region]; return l === 'glass' ? GLASS : l === 'reed' ? REED : FLUTE; }
   /** M9 13.1: Name der Lead-Stimme (Debug state().music.lead) */
@@ -121,7 +131,7 @@ export class Sequencer {
     if (w === 'storm') { this.state = 'storm'; this.stormBars = 0; this.want = null; this.lineBar = -1; }
     else if (w === 'victory') { this.state = 'victory'; this.until = t + M.victoryTime; this.motifPos = 0; this.motifBell = true; this.want = null; }
     else if (w === 'epilog') {
-      this.state = 'victory'; this.until = t + M.victoryTime; this.motifPos = 0; this.motifBell = true; this.motifGlass = true; this.want = null;
+      this.state = 'victory'; this.until = t + M.victoryTime; this.motifPos = 0; this.motifBell = true; this.motifGlass = true; this.motifReed = this.motifReedWant; this.want = null;
       this.epilogSilence = TUNING.campaign.silenceAfter;
     } else if (w === 'motif') { this.motifPos = 0; this.motifBell = false; this.want = null; this.leadRest = Math.max(this.leadRest, t + 16 * STEP); }
     if (this.state === 'storm') {
@@ -129,7 +139,7 @@ export class Sequencer {
       else this.stormBars++;
     } else if (this.state === 'victory') {
       if (t >= this.until) {
-        if (this.epilogSilence > 0) { this.state = 'silence'; this.until = t + this.epilogSilence; this.epilogSilence = 0; this.motifGlass = false; emit(t, PAD, 0, 0, 0); return; }
+        if (this.epilogSilence > 0) { this.state = 'silence'; this.until = t + this.epilogSilence; this.epilogSilence = 0; this.motifGlass = false; this.motifReed = false; emit(t, PAD, 0, 0, 0); return; }
         this.phrase(t);
       }
     }
@@ -182,8 +192,8 @@ export class Sequencer {
       // M7 10: Endkampf – im letzten Takt jeder Phrase (8 Takte) das Ostinato in Sechzehnteln
       if (this.boss && half && (this.bar & 7) === 7) emit(t + STEP / 2, PLUCK, root - 12 + M.ostinato[(s + 1) & 7], 0.24 * fade, 1);
       if (this.region === 'storm' && this.isPulse(s)) emit(t, PULSE, 0, M.stormPulse.gain * v, 0);
-      if (s === 0 || s === 3 || s === 4 || s === 6) emit(t, DRUM, s === 0 ? 0 : 1 + Math.floor(r * 2), (s === 0 ? 1 : s === 4 ? 0.8 : 0.6) * v, 0);
-      if ((s === 2 || s === 7) && r < M.blockChance) emit(t, BLOCK, s === 7 ? 1 : 0, 0.7 * v, 0);
+      if (!this.breath && (s === 0 || s === 3 || s === 4 || s === 6)) emit(t, DRUM, s === 0 ? 0 : 1 + Math.floor(r * 2), (s === 0 ? 1 : s === 4 ? 0.8 : 0.6) * v, 0);
+      if (!this.breath && (s === 2 || s === 7) && r < M.blockChance) emit(t, BLOCK, s === 7 ? 1 : 0, 0.7 * v, 0);
       if (s & 1) emit(t, SHAKER, s & 2 ? 1 : 0, 0.5 * v, 0);
       if (s === 0 && this.heartLow) emit(t, HEART, 0, 0.8, 0);
       // Kernmotiv in Halben alle 8 Takte (nach dem Einblenden)
@@ -227,6 +237,7 @@ export class Sequencer {
         emit(t, PLUCK, note - 12, 0.45, 0);
         if (this.motifBell && (i === 0 || i === m.length - 1)) emit(t, BELL, note, 0.7, 0);
         if (this.motifGlass) emit(t, GLASS, note, 0.7, L[i]);
+        if (this.motifReed) emit(t, REED, note - 12, 0.5, L[i]);
       }
       at += L[i];
     }
