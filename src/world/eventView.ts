@@ -178,10 +178,13 @@ export class EventView {
     ring.rotation.x = Math.PI / 2;
     ring.position.y = 2.6;
     R.add(ring);
-    const lampMat = new THREE.MeshBasicMaterial({ color: '#ffcf7a' });
+    // Runde 18 (?art=neu): Laternen (Kolben, Kappe, Fuß) statt Oktaeder, eine geteilte Geometrie
+    const fxa = artHooks.fx?.();
+    const lampMat = new THREE.MeshBasicMaterial({ color: '#ffcf7a', vertexColors: !!fxa });
+    const lampGeo: THREE.BufferGeometry = fxa ? fxa.lampGeometry(0.15) : new THREE.OctahedronGeometry(0.16, 0);
     for (let i = 0; i < 8; i++) {
       const b = i / 8 * Math.PI * 2;
-      const l = new THREE.Mesh(new THREE.OctahedronGeometry(0.16, 0), lampMat);
+      const l = new THREE.Mesh(lampGeo, lampMat);
       l.position.set(Math.cos(b) * r * 0.85, 2.35, Math.sin(b) * r * 0.85);
       R.add(l);
       this.lanterns.push(l);

@@ -28,11 +28,11 @@ export class ForgeView {
   private body = new THREE.Group();
   private hull: THREE.Mesh;
   private glow: THREE.Mesh;
-  private glowMat: THREE.MeshBasicMaterial;
+  private glowMat: THREE.MeshBasicMaterial | THREE.MeshBasicNodeMaterial;
   private bellows: THREE.InstancedMesh;
   private membranes: THREE.InstancedMesh;
   private core: THREE.Mesh;
-  private coreMat: THREE.MeshBasicMaterial;
+  private coreMat: THREE.MeshBasicMaterial | THREE.MeshBasicNodeMaterial;
   private marks: THREE.InstancedMesh;
   private slag: THREE.InstancedMesh;
   private chutes: THREE.InstancedMesh;
@@ -73,7 +73,7 @@ export class ForgeView {
     const body = (art?.material as THREE.Material | undefined) ?? std;
     this.hull = new THREE.Mesh(art?.body ?? forgeBodyGeo(lo), body);
     this.hull.castShadow = true;
-    this.glowMat = new THREE.MeshBasicMaterial({ color: '#ff7a2e', toneMapped: false });
+    this.glowMat = (art?.glowMaterial as THREE.MeshBasicNodeMaterial | undefined) ?? new THREE.MeshBasicMaterial({ color: '#ff7a2e', toneMapped: false });
     this.glow = new THREE.Mesh(art?.glow ?? forgeGlowGeo(lo), this.glowMat);
     const inst = (geo: THREE.BufferGeometry, mat: THREE.Material, n: number) => {
       const im = new THREE.InstancedMesh(geo, mat, n);
@@ -82,9 +82,9 @@ export class ForgeView {
       return im;
     };
     this.bellows = inst(art?.bellows ?? forgeBellowsGeo(), body, 4);
-    this.membranes = inst(art?.membrane ?? forgeMembraneGeo(), new THREE.MeshBasicMaterial({ color: '#ffffff', toneMapped: false }), 4);
+    this.membranes = inst(art?.membrane ?? forgeMembraneGeo(), (art?.membraneMaterial as THREE.Material | undefined) ?? new THREE.MeshBasicMaterial({ color: '#ffffff', toneMapped: false }), 4);
     for (let i = 0; i < 4; i++) this.membranes.setColorAt(i, this.cMem);
-    this.coreMat = new THREE.MeshBasicMaterial({ color: '#7fd8e8', transparent: true, opacity: 0.9, toneMapped: false });
+    this.coreMat = (art?.coreMaterial as THREE.MeshBasicNodeMaterial | undefined) ?? new THREE.MeshBasicMaterial({ color: '#7fd8e8', transparent: true, opacity: 0.9, toneMapped: false });
     this.core = new THREE.Mesh(art?.core ?? forgeCoreGeo(), this.coreMat);
     this.core.position.set(0, TUNING.enemies.forge.parts.core.up, 0);
     this.body.add(this.hull, this.glow, this.bellows, this.membranes, this.core);
@@ -94,8 +94,7 @@ export class ForgeView {
     this.marks.renderOrder = 7;
     for (let i = 0; i < 5; i++) this.marks.setColorAt(i, this.cMark);
     // Schlackenmal: Signalfarbe, nie texturiert (12.1) – zwei Ringe in einem Mesh (außen fest, innen zieht sich zusammen)
-    const g = new THREE.RingGeometry(0.72, 1, 28);
-    g.rotateX(-Math.PI / 2);
+    const g: THREE.BufferGeometry = (art?.slagRing as THREE.BufferGeometry | undefined) ?? new THREE.RingGeometry(0.72, 1, 28).rotateX(-Math.PI / 2);
     this.slag = inst(g, new THREE.MeshBasicMaterial({ color: '#ffffff', transparent: true, opacity: 0.85, depthWrite: false, fog: false, toneMapped: false, side: THREE.DoubleSide }), MAX_MARKS * 2);
     this.slag.renderOrder = 5;
     this.chutes = inst(art?.chute ?? cargoChuteGeo(), (art?.chuteMaterial as THREE.Material | undefined) ?? new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 0.8, side: THREE.DoubleSide }), V().chutes);

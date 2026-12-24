@@ -1,6 +1,6 @@
 import * as THREE from 'three/webgpu';
 import {
-  cameraPosition, float, fract, instanceColor, instancedDynamicBufferAttribute, mix, normalView, normalWorld, normalize, positionViewDirection,
+  abs, attribute, cameraPosition, float, mx_noise_float, time, fract, instanceColor, instancedDynamicBufferAttribute, mix, normalView, normalWorld, normalize, positionViewDirection,
   positionWorld, pow, reflect, refract, sin, smoothstep, texture, uv, vec2, vec3,
 } from 'three/tsl';
 import { TUNING } from '../config/tuning';
@@ -73,6 +73,22 @@ function particleAtlas(): THREE.DataTexture {
   return (atlasTex = t);
 }
 
+/**
+ * Runde 18: weicher Dunst als Bildtafel (Sprite, Atlas-Zelle Rauch), z. B. Gischt am Wasserfall. Dreht sich langsam (je Tafel versetzt
+ * über die Weltlage), Farbe/Deckkraft fest.
+ */
+export function mistMaterial(color: string, opacity: number): THREE.SpriteNodeMaterial {
+  const m = new THREE.SpriteNodeMaterial({ transparent: true, depthWrite: false, fog: true });
+  const c = uv().sub(0.5), a = time.mul(0.05);
+  const r = vec2(c.x.mul(a.cos()).sub(c.y.mul(a.sin())), c.x.mul(a.sin()).add(c.y.mul(a.cos()))).mul(0.92).add(0.5).clamp(0.02, 0.98);
+  const t = texture(particleAtlas(), vec2(r.x.mul(1 / NC), r.y));
+  const col = new THREE.Color(color);
+  m.colorNode = vec3(col.r, col.g, col.b).mul(t.r.mul(0.35).add(0.75));
+  m.opacityNode = t.a.mul(opacity);
+  m.name = 'art:dunst';
+  return m;
+}
+
 /** Bildtafel 1 × 1 (Mitte im Ursprung, Ebene xy) */
 function quad(): THREE.BufferGeometry {
   const g = new THREE.PlaneGeometry(1, 1);
@@ -142,11 +158,17 @@ export function chunkPieces(n: number) {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const ck = instancedDynamicBufferAttribute(attr, 'float') as any;
   const m = new THREE.MeshStandardNodeMaterial({ roughness: 0.85, metalness: 0 });
-  m.roughnessNode = mix(float(0.85), float(0.12), ck);
-  // Kristall: dunkler Grundton (Licht kommt aus dem Glanz), Fels/Holz: Instanzfarbe
-  m.colorNode = mix(vec3(1), vec3(0.12), ck);
+  // ck: 0 Fels/Holz, 1 Kristall, 2 glühende Schlacke (Runde 18)
+  const isC = float(1).sub(abs(ck.sub(1))).clamp(0, 1), isM = ck.sub(1).clamp(0, 1);
+  m.roughnessNode = mix(mix(float(0.85), float(0.12), isC), float(0.95), isM);
+  // Kristall: dunkler Grundton (Licht kommt aus dem Glanz), Fels/Holz/Schlacke: Instanzfarbe
+  m.colorNode = mix(vec3(1), vec3(0.12), isC);
   m.envMapIntensity = 0.3;
-  m.emissiveNode = crystalEmissive(instanceColor, ck);
+  // Schlacke: Glut in Rissen (Nulllinien des Rauschens auf der Geometrie, wandert nicht mit), dazu glimmende Grundfläche
+  const gp = attribute('position', 'vec3');
+  const cr = float(1).sub(smoothstep(float(0), float(0.09), abs(mx_noise_float(gp.mul(9))))).max(float(1).sub(smoothstep(float(0), float(0.07), abs(mx_noise_float(gp.mul(17).add(3.1))))).mul(0.6));
+  const molten = vec3(1, 0.36, 0.07).mul(cr.mul(2.4).add(0.14)).mul(sin(time.mul(5).add(gp.x.mul(20))).mul(0.15).add(0.9));
+  m.emissiveNode = crystalEmissive(instanceColor, isC).add(molten.mul(isM));
   m.name = 'art:fx-brocken';
   return { geometry: chunk(3.1, 0.75, 1.6, 0.6), material: m, attr };
 }
@@ -174,6 +196,64 @@ export const shardGeometry = () => chunk(7.7, 1.4, 0.18, 1.0);
 export function gemGeometry(h = 0.7, r = 0.24, sides = 8): THREE.BufferGeometry {
   const prof: [number, number][] = [[0.0001, -h * 0.62], [r, -h * 0.02], [r, h * 0.06], [r * 0.62, h * 0.32], [0.0001, h * 0.34]];
   const g = new THREE.LatheGeometry(prof.map(([x, y]) => new THREE.Vector2(x, y)), sides).toNonIndexed();
+  g.computeVertexNormals();
+  return g;
+}
+
+/** Runde 18: Edelstein mit eingebrannter Facetten-Helligkeit (Vertex-Farbe) – für unbeleuchtete Leuchtmaterialien (Signalfarbe bleibt) */
+export function shadedGem(h: number, r: number, sides = 6): THREE.BufferGeometry {
+  const g = gemGeometry(h, r, sides), n = g.attributes.normal, col = new Float32Array(n.count * 3);
+  for (let i = 0; i < n.count; i += 3) {
+    // Licht von oben links, Facetten deutlich verschieden; Krone hell, Pavillon dunkler
+    const k = 0.62 + 0.3 * Math.max(0, n.getY(i) * 0.7 - n.getX(i) * 0.5 + n.getZ(i) * 0.2) + 0.12 * Math.sin(i * 1.7);
+    for (let j = 0; j < 3; j++) col.set([k, k, k], (i + j) * 3);
+  }
+  g.setAttribute('color', new THREE.BufferAttribute(col, 3));
+  return g;
+}
+
+/**
+ * Runde 18: kleine Laterne statt Oktaeder – Glaskolben (Mitte hell, Rand dunkler), Messingkappe oben und Fuß unten (dunkel über die
+ * Vertex-Farbe; Material bleibt unbeleuchtet in der Lampenfarbe). Höhe ≈ 2,6 r, Mitte im Ursprung.
+ */
+export function lampGeometry(r: number): THREE.BufferGeometry {
+  const parts: [THREE.BufferGeometry, number | ((y: number, x: number) => number)][] = [];
+  const bulb = new THREE.LatheGeometry([[0.001, -0.9], [0.55, -0.75], [0.8, -0.3], [0.82, 0.2], [0.6, 0.65], [0.35, 0.85]].map(([x, y]) => new THREE.Vector2(x * r, y * r)), 10);
+  parts.push([bulb, (y, x) => 1.15 - 0.45 * Math.min(1, Math.abs(x) / (0.82 * r)) - 0.1 * (y / r)]);
+  const cap = new THREE.CylinderGeometry(0.42 * r, 0.6 * r, 0.4 * r, 8); cap.translate(0, 1.0 * r, 0); parts.push([cap, 0.22]);
+  const knob = new THREE.SphereGeometry(0.16 * r, 6, 4); knob.translate(0, 1.32 * r, 0); parts.push([knob, 0.3]);
+  const foot = new THREE.CylinderGeometry(0.5 * r, 0.38 * r, 0.25 * r, 8); foot.translate(0, -1.0 * r, 0); parts.push([foot, 0.2]);
+  const pos: number[] = [], col: number[] = [];
+  for (const [g0, k] of parts) {
+    const g = g0.index ? g0.toNonIndexed() : g0, P = g.attributes.position;
+    for (let i = 0; i < P.count; i++) {
+      const x = P.getX(i), y = P.getY(i), z = P.getZ(i), v = typeof k === 'number' ? k : k(y, Math.hypot(x, z));
+      pos.push(x, y, z); col.push(v, v, v);
+    }
+  }
+  const out = new THREE.BufferGeometry();
+  out.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  out.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  out.computeVertexNormals();
+  return out;
+}
+
+/** Runde 18: Ballon der Übungsziele – Tropfenform mit Bahnen (glatt schattiert), Mitte im Ursprung, Radius r */
+export function balloonGeometry(r: number): THREE.BufferGeometry {
+  const prof: [number, number][] = [];
+  for (let i = 0; i <= 14; i++) {
+    const t = i / 14, a = -Math.PI / 2 + t * Math.PI;
+    const rr = Math.cos(a) * (1 - 0.32 * Math.max(0, -Math.sin(a))) + 0.0001;
+    prof.push([rr * r, Math.sin(a) * r * 1.12]);
+  }
+  const g = new THREE.LatheGeometry(prof.map(([x, y]) => new THREE.Vector2(x, y)), 16);
+  // Bahnen: jede zweite Bahn etwas dunkler (Vertex-Farbe)
+  const P = g.attributes.position, col = new Float32Array(P.count * 3);
+  for (let i = 0; i < P.count; i++) {
+    const a = Math.atan2(P.getZ(i), P.getX(i)), k = Math.floor(((a + Math.PI) / (Math.PI * 2)) * 8 + 0.0001) % 2 ? 0.86 : 1;
+    col.set([k, k, k], i * 3);
+  }
+  g.setAttribute('color', new THREE.BufferAttribute(col, 3));
   g.computeVertexNormals();
   return g;
 }
@@ -211,5 +291,5 @@ export function sparkStar(d: number): THREE.BufferGeometry {
 export const tracerMaterial = (c: string) => new THREE.MeshBasicMaterial({ color: c, vertexColors: true, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, toneMapped: false, fog: false });
 
 export function fxArt() {
-  return { cfg: ART.fx, particleSprites, chunkPieces, crystalMaterial, shardGeometry, gemGeometry, tracerGeometry, sparkStar, tracerMaterial, cells: FX_CELLS };
+  return { cfg: ART.fx, particleSprites, chunkPieces, crystalMaterial, mistMaterial, shardGeometry, gemGeometry, shadedGem, lampGeometry, balloonGeometry, tracerGeometry, sparkStar, tracerMaterial, cells: FX_CELLS };
 }

@@ -68,7 +68,10 @@ export class LanternView {
       const glass = new THREE.Mesh(new THREE.CylinderGeometry(r * 0.92, r, ch * 0.78, 6), mat);
       glass.position.y = y;
       const coreMat = new THREE.MeshBasicMaterial({ color: '#dff4ff', transparent: true, opacity: 0, fog: false, toneMapped: false });
-      const core = new THREE.Mesh(new THREE.OctahedronGeometry(r * 0.45, 0), coreMat);
+      // Runde 18 (?art=neu): geschliffener Leuchtkern (Facetten-Helligkeit) statt Oktaeder
+      const fxa = artHooks.fx?.();
+      if (fxa) coreMat.vertexColors = true;
+      const core = new THREE.Mesh(fxa ? fxa.shadedGem(r * 1.0, r * 0.36, 6) : new THREE.OctahedronGeometry(r * 0.45, 0), coreMat);
       core.position.y = y;
       const ring = new THREE.Mesh(new THREE.CylinderGeometry(r + 0.08, r + 0.08, 0.14, 6), dark);
       ring.position.y = bottom + ch * i + 0.02;

@@ -1,4 +1,5 @@
 import * as THREE from 'three/webgpu';
+import { mistMaterial } from './fxArt';
 import { float, fract, hash, floor, mix, smoothstep, time, uv, vec3 } from 'three/tsl';
 import { Kit, bevelCyl, chamferBox, lathe, rodBetween } from './kit';
 import { atlasMaterial, toAtlas } from './atlas';
@@ -115,13 +116,12 @@ export function waterfallArt(WF: { width: number; drop: number }, a: number, e: 
   lip.rotation.y = Math.PI / 2 - a;
   lip.castShadow = true;
   out.push(lip);
-  // Gischt: drei weiche, flache Bälle
-  const mm = new THREE.MeshBasicMaterial({ color: '#ffffff', transparent: true, opacity: 0.22, depthWrite: false });
-  const sg = new THREE.SphereGeometry(WF.width, 10, 6);
+  // Gischt: Runde 18 – drei weiche Dunst-Bildtafeln (Rauch-Zelle des Effekt-Atlas) statt halbdurchsichtiger Kugeln
+  const mm = mistMaterial('#f4f8fb', 0.55);
   for (let i = 0; i < 3; i++) {
-    const mist = new THREE.Mesh(sg, mm);
-    const sc = 1.1 + i * 0.35;
-    mist.scale.set(sc * 1.2, sc * 0.45, sc * 1.2);
+    const mist = new THREE.Sprite(mm);
+    const sc = (1.1 + i * 0.35) * WF.width * 2.3;
+    mist.scale.set(sc, sc * 0.7, 1);
     const rr = e + 2.9 + i * 0.6;
     mist.position.set(Math.cos(a) * rr, top - WF.drop + 0.8 - i * 0.9, Math.sin(a) * rr);
     out.push(mist);
