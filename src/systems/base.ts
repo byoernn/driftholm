@@ -1,4 +1,5 @@
 import type { CarrierData } from './carrier';
+import type { ForgeData } from './forge';
 import { TUNING, type DriveStage, type EnergyCircle, type KniffId } from '../config/tuning';
 import { windAt } from './wind';
 import { Belt } from './belt';
@@ -95,10 +96,18 @@ export interface MissionData {
   lantern?: LanternData | null;
   /** M7 8.3: Sturmträger-Stand ab Phase 3 (Checkpoint „Stand beim Unterschreiten“); fehlt = frisch beim Angriff der Welle 2 */
   carrier?: CarrierData | null;
+  /** M9 10: Glutesse (Phase, Teil-HP, Atemfenster, Steigung); fehlt = frisch beim Angriff der Welle 2 */
+  forge?: ForgeData | null;
   /** M9 7.3: Glutkerne der Mission 7 (geborgen, Nachwachsen, Schlusswelle) */
   cores?: CoreData | null;
   /** M9 9.2: Siegel der Mission 9 (geschlossen, Wiederholungen, Schlusswelle) */
   seals?: SealData | null;
+  /**
+   * M9 11 (Korrekturrunde): Wiederholung nach dem Kapitelende – keine Relikte, Kniffe oder Energie aus Wellen, beim Sieg nur
+   * campaign.chapter2.replayReward E. to = Ziel-Wegpunkt einer Passage (Mission 8), sonst null. Der Stand vor dem Start liegt in
+   * missionStart (Abbrechen und Neubeginn setzen ihn zurück).
+   */
+  replay?: { to: string | null } | null;
 }
 export interface LanternData { sparks: number; auto: number; finalDue: boolean; final: boolean }
 
@@ -225,10 +234,14 @@ export type SimEvent =
  */
 export interface Chapter2Data {
   unlocked: boolean; done: boolean; doneAt: number; epilogSeen: boolean; titleSeen: boolean; pulseSeen: boolean; notice: boolean;
-  stats: { kills: number; soarers: number; clampsFreed: number };
+  /**
+   * M9 11: Statistik Kapitel 2 – Abschüsse (davon Segler), gelöste Krampen; playTime = Spielzeit seit der Kapitel-Tafel (s, Simulation),
+   * forgeTime = Kampfzeit gegen die Esse beim ersten Sieg (s, 0 = noch keiner)
+   */
+  stats: { kills: number; soarers: number; clampsFreed: number; playTime: number; forgeTime: number };
 }
 export interface CampaignData { done: boolean; doneAt: number; epilogSeen: boolean; stats: { kills: number; relics: number }; chapter2: Chapter2Data }
-export const freshChapter2 = (): Chapter2Data => ({ unlocked: false, done: false, doneAt: 0, epilogSeen: false, titleSeen: false, pulseSeen: false, notice: false, stats: { kills: 0, soarers: 0, clampsFreed: 0 } });
+export const freshChapter2 = (): Chapter2Data => ({ unlocked: false, done: false, doneAt: 0, epilogSeen: false, titleSeen: false, pulseSeen: false, notice: false, stats: { kills: 0, soarers: 0, clampsFreed: 0, playTime: 0, forgeTime: 0 } });
 export const freshCampaignData = (): CampaignData => ({ done: false, doneAt: 0, epilogSeen: false, stats: { kills: 0, relics: 0 }, chapter2: freshChapter2() });
 
 export interface CrystalReturn { key: RelicKey; remaining: number; socket: number }
@@ -1012,7 +1025,11 @@ export class BaseSim {
     c.fighting = m.phase === 'warning' || m.phase === 'attack';
     // M9 6.4: Schlotfeuer – Flaute je Welle, Schlusswelle Glutstufe 3 (nicht im Hinterhalt); M7/M9 (QA M5): Schlusswelle ebenso Stufe 3
     const m6 = isVentMission(m.id) && !m.side && m.phase !== 'won';
-    c.final = (m6 && c.fighting && m.wavesDone >= TUNING.missions.m6.finalWave) || (m.id === 'm7' && !m.side && c.fighting && !!m.cores?.final) || (m.id === 'm9' && !m.side && c.fighting && !!m.seals?.final);
+    c.final = (m6 && c.fighting && m.wavesDone >= TUNING.missions.m6.finalWave) || (m.id === 'm7' && !m.side && c.fighting && !!m.cores?.final) || (m.id === 'm9' && !m.side && c.fighting && !!m.seals?.final)
+      // M9 10.5: Esse Phase 3 „Aufstieg“ – Glutstufe 3
+      || (m.id === 'm10' && !m.side && c.fighting && m.forge?.phase === 3);
+    // M9 10.4: am Essengrund reicht die Schlotsäule bis zur Esse hinab
+    c.ventBottom = this.voyage.node === 'N' && !this.voyage.trip ? TUNING.ember.boundsMinY : undefined;
     c.windMean = m6 ? m6WindMean(m.wavesDone) : undefined;
     c.seed = this.voyage.seed;
     c.wave = m.side ? TUNING.travel.ambush.wave : m.wavesDone;

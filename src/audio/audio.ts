@@ -993,10 +993,24 @@ export class Sfx {
   get musicLead(): string { return this.seq.leadName; }
   carrierHum(dist: number, pan: number) { this.at('carrierHum', dist, pan, TUNING.audio.carrierRange); }
   carrierCall() { this.play('carrierCall'); }
+  /** M9 10: Glutesse – Ruf (erstes Atmen), Atemzug, Schlackenbogen und -mal, Erkalten */
+  forgeCall() { this.play('forgeCall'); }
+  forgeBreath(dist: number, pan: number) { const a = this.att(dist, TUNING.audio.carrierRange * 1.5); if (a >= 0) this.play('forgeBreath', Math.max(0.35, a), pan, 0, 1, 3); }
+  slagThrow(dist: number, pan: number) { this.at('slagThrow', dist, pan, TUNING.audio.carrierRange); }
+  slagTick(dist: number, pan: number) { this.at('slagTick', dist, pan, TUNING.audio.explosionRange); }
+  forgeCool(dist: number, pan: number) { const a = this.att(dist, TUNING.audio.carrierRange * 2); if (a >= 0) this.play('forgeCool', Math.max(0.6, a), pan); }
+  /** M9 10.3: Trommeln wegen des Atems aus (Debug) */
+  get musicBreath(): boolean { return this.seq.breath; }
+  /** M9 10.3 (V23): Atem der Esse – Trommeln aus bzw. an; align = Takt-Raster auf jetzt (Zyklusbeginn, nur bei Zeit 1×) */
+  forgeRhythm(breath: boolean, align: boolean) {
+    this.seq.breath = breath;
+    if (align) this.seq.align(this.ctx ? this.ctx.currentTime + 0.02 : this.clock);
+    this.record(breath ? 'forgeBreath' : 'forgeGlow', -1, align ? 1 : 0);
+  }
   hatchOpen(dist: number, pan: number) { this.at('hatchOpen', dist, pan, TUNING.audio.carrierRange); }
   podDown(dist: number, pan: number, crash = false) { const a = this.att(dist, TUNING.audio.carrierRange * 1.5); if (a >= 0) this.play('podDown', Math.max(0.5, a), pan, 0, 1, -1, crash ? 1 : 0); }
   /** Epilog: Heimkehr-Motiv voll mit Glocke und Glas-Lead, danach 20 s Stille */
-  epilog() { this.drums = false; this.drumFade = 0; this.seq.epilog(); this.record('epilog', -1, 0); }
+  epilog(reed = false) { this.drums = false; this.drumFade = 0; this.seq.breath = false; this.seq.epilog(reed); this.record('epilog', -1, reed ? 1 : 0); }
   /** Wetterleuchten: fernes, leises Grollen (Stufe ≥ 1) */
   sheetThunder(pan: number, delay: number) { this.play('thunder', 0.35, pan, delay, 1, 3, 3); }
 

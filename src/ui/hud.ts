@@ -236,6 +236,8 @@ export class Hud {
   private threatFill = Array.from(this.threatEl.querySelectorAll('.tp b')) as HTMLElement[];
   private threatParts = Array.from(this.threatEl.querySelectorAll('.tp')) as HTMLElement[];
   private threatSig = -1;
+  private threatBreath = this.threatEl.querySelector('.br b') as HTMLElement;
+  private threatBreathPct = -1;
   private threatPlace = 0;
   /** gleiche Bedingung wie das Hochformat-Layout in style.css (Energie rechtsbündig) */
   private readonly portraitMq = matchMedia('(orientation: portrait) and (max-width: 520px)');
@@ -621,9 +623,10 @@ export class Hud {
     if (sig === this.threatSig) return;
     this.threatSig = sig;
     this.threatEl.classList.toggle('on', !!t);
+    this.threatEl.classList.remove('forge', 'breathe', 'warn');
     // QA M7 (15): Desktop-Warnzeile rückt unter die Leiste
     this.energyBox.classList.toggle('threat-on', !!t);
-    if (!t) return;
+    if (!t) { this.markThreatBottom(); return; }
     for (let i = 0; i < 3; i++) {
       const v = i === 0 ? t.podL : i === 1 ? t.core : t.podR;
       this.threatFill[i].style.width = `${Math.max(0, Math.min(1, v)) * 100}%`;
@@ -633,9 +636,40 @@ export class Hud {
     this.threatEl.classList.toggle('hatch', t.hatch);
     this.threatEl.classList.toggle('p3', t.phase3);
   }
+  /**
+   * M9 10.3: Bedrohungs-Leiste der Glutesse (null = aus): Anteile 0…1 der Bälge N/O/S/W und des Kaltherds; open = Atemfenster (Bälge
+   * offen), warn = Vorwarnung, fill = Atem-Bogen 0…1, phase3 = Aufstieg (Herd offen). Gleiche Leiste wie der Sturmträger, eigene Klasse.
+   */
+  setForgeThreat(t: { bN: number; bE: number; bS: number; bW: number; core: number; open: boolean; warn: boolean; fill: number; phase3: boolean } | null) {
+    if (!t) { this.setThreat(null); return; }
+    if (this.threatPlace-- <= 0 || !this.threatEl.classList.contains('on')) { this.threatPlace = 20; this.placeThreat(); }
+    const pct = Math.round(Math.max(0, Math.min(1, t.fill)) * 100);
+    if (pct !== this.threatBreathPct) { this.threatBreathPct = pct; this.threatBreath.style.width = `${pct}%`; }
+    const q = (v: number) => Math.ceil(Math.max(0, Math.min(1, v)) * 20);
+    const sig = -2 - ((((q(t.bN) * 21 + q(t.bE)) * 21 + q(t.bS)) * 21 + q(t.bW)) * 21 + q(t.core)) * 8 - (t.open ? 4 : 0) - (t.warn ? 2 : 0) - (t.phase3 ? 1 : 0);
+    if (sig === this.threatSig) return;
+    this.threatSig = sig;
+    const el = this.threatEl;
+    const first = !el.classList.contains('forge');
+    el.classList.add('on', 'forge');
+    el.classList.remove('hatch');
+    if (first) this.markThreatBottom();
+    el.classList.toggle('breathe', t.open);
+    el.classList.toggle('warn', t.warn);
+    el.classList.toggle('p3', t.phase3);
+    this.energyBox.classList.toggle('threat-on', true);
+    // Felder: 0 = N, 1 = Herd, 2 = O, 3 = S, 4 = W (Reihenfolge im Bild per CSS order: N O Herd S W)
+    for (let i = 0; i < 5; i++) {
+      const v = i === 0 ? t.bN : i === 1 ? t.core : i === 2 ? t.bE : i === 3 ? t.bS : t.bW;
+      this.threatFill[i].style.width = `${Math.max(0, Math.min(1, v)) * 100}%`;
+      this.threatParts[i].classList.toggle('down', v <= 0);
+      if (i !== 1) this.threatParts[i].classList.toggle('shut', !t.open && v > 0);
+    }
+    this.threatParts[1].classList.toggle('shell', !t.phase3);
+  }
   private placeThreat() {
     const el = this.threatEl;
-    if (!document.body.classList.contains('touch-mode')) { el.style.top = ''; el.style.marginTop = ''; el.style.width = ''; el.style.left = ''; el.style.right = ''; el.style.transform = ''; return; }
+    if (!document.body.classList.contains('touch-mode')) { el.style.top = ''; el.style.marginTop = ''; el.style.width = ''; el.style.left = ''; el.style.right = ''; el.style.transform = ''; this.markThreatBottom(); return; }
     const par = el.offsetParent as HTMLElement | null, belt = document.getElementById('belt');
     if (!par) return;
     const p = par.getBoundingClientRect(), w = this.waveLine.getBoundingClientRect();
@@ -664,7 +698,24 @@ export class Hud {
     if (this.portraitMq.matches && !document.body.classList.contains('left-handed')) { el.style.left = 'auto'; el.style.right = `${Math.round(p.right - (bx + bw))}px`; }
     else { el.style.right = ''; el.style.left = `${Math.round(bx - p.left)}px`; }
     el.style.transform = 'none';
+    this.markThreatBottom();
   }
+  /**
+   * Korrekturrunde (QA M2): Unterkante der Leiste samt Atem-Bogen bzw. Luken-Zeichen als --threat-bottom (px, Bildschirm) – Toast und
+   * Kontextknopf (Hochformat) rücken darunter; 0 = keine Leiste.
+   */
+  private markThreatBottom() {
+    const el = this.threatEl;
+    let b = 0;
+    if (el.classList.contains('on') && document.body.classList.contains('touch-mode')) {
+      b = el.getBoundingClientRect().bottom;
+      const sub = el.querySelector(el.classList.contains('forge') ? '.br' : '.th') as HTMLElement | null;
+      if (sub && getComputedStyle(sub).display !== 'none') b = Math.max(b, sub.getBoundingClientRect().bottom);
+    }
+    const v = `${Math.ceil(b)}px`;
+    if (this.threatBottom !== v) { this.threatBottom = v; document.documentElement.style.setProperty('--threat-bottom', v); }
+  }
+  private threatBottom = '';
   get threatOn() { return this.threatEl.classList.contains('on'); }
 
   /** Wellen-Zeile unter der Energieleiste; cls '' | 'warn' | 'won'. */
@@ -674,6 +725,8 @@ export class Hud {
     this.waveSig = sig;
     this.waveLine.textContent = text;
     this.waveLine.className = cls;
+    // Korrekturrunde: neue Wellenzeile kann umbrechen – Leiste (und --threat-bottom) im selben Bild neu legen
+    this.threatPlace = 0;
   }
   get waveText() { return this.waveLine.textContent ?? ''; }
 
@@ -806,6 +859,8 @@ export class Hud {
     this.toastEl.textContent = text;
     this.toastEl.classList.add('show');
     this.toastTimer = time;
+    // Korrekturrunde: Leisten-Unterkante frisch messen (die Leiste hängt am Energie-Kasten, der mit der Wellenzeile wandern kann)
+    this.markThreatBottom();
   }
   /** Sichtbaren Toast sofort ausblenden (z. B. Gleiter-Hinweis beim Aussteigen). */
   hideToast() { this.toastTimer = 0; this.toastEl.classList.remove('show'); }

@@ -705,6 +705,8 @@ export const TUNING = {
   },
   /** HUD (Spezifikation 7) – alle Zeiten in Echtzeit */
   ui: {
+    /** QA N3: Spielzeit Kapitel 2 in Echtzeit; ein Bild zählt höchstens so viele s (Tab im Hintergrund, Ruckler) */
+    playTimeMaxDt: 0.25,
     toastTime: 2.5,
     /** Energieleiste: Breite (px) */
     energyBarPx: 220,
@@ -872,6 +874,25 @@ export const TUNING = {
       chapterTitle: 'Kapitel 2 · Glutriff',
       chapterLine: 'Unter dem Riff glüht der Grund. Wo die Hitze steigt, steigen auch die Räuber.',
       farBeam: { radius: 14, height: 360, color: '#ff8a3c' },
+      /**
+       * M9 11: Epilog 2 epilogDelay s nach dem Erkalten (Sinken + Aufklaren), Titel und fünf eigene Zeilen; danach Stille silenceAfter s.
+       * Wiederholung: an J/L/M/N (Mission 6–10) nach dem Kapitelende „<Name> erneut“ – ab dem jetzigen Inselstand, ohne Einfluss auf den
+       * Kampagnenstand; Mission 8 legt dafür an L ab.
+       */
+      title: 'Die Esse erkaltet',
+      lines: [
+        'Tief im Riff ist die kalte Glut erloschen.',
+        'Keine neuen Räuberschwingen steigen mehr aus der Asche.',
+        'Die Kerne aus dem Basaltwald wärmen jetzt euren Herzstein.',
+        'Wo die Glut warm bleibt, trägt sie euch hinauf, nicht hinab.',
+        'Driftholm treibt weiter – wohin ihr wollt.',
+      ] as readonly string[],
+      replaySuffix: 'erneut',
+      replayLine: 'ab dem jetzigen Inselstand, der Kampagnenstand bleibt',
+      /** Korrekturrunde (Lead): Wiederholungen geben keine Relikte, Kniffe oder Wellen-Energie – nur diese feste Energie je Sieg */
+      replayReward: 25,
+      replayAbort: 'Wiederholung abbrechen',
+      replayAbortToast: 'Wiederholung abgebrochen – die Insel ist wie vorher',
     },
   },
   music: {
@@ -944,7 +965,7 @@ export const TUNING = {
       maxCap: 30,
       regenCap: 2,
       /** M3: Abschuss-Bonus auf die Reserve (s), gedeckelt durch die Kapazität */
-      killBonus: { swarmer: 0.25, bomber: 1.0, /** M7 8.3: Abschuss eines Sturmträger-Teils */ carrier: 2, /** M9 7.2 */ soarer: 0.5, /** M9 8.2 */ clamp: 0.25 },
+      killBonus: { swarmer: 0.25, bomber: 1.0, /** M7 8.3: Abschuss eines Sturmträger-Teils */ carrier: 2, /** M9 7.2 */ soarer: 0.5, /** M9 8.2 */ clamp: 0.25, /** M9 10.2: Balg bzw. Kaltherd der Glutesse */ forge: 2 },
     },
     /** M3: Hinweis „Im Kampf kein Schnellvorlauf“ höchstens so oft (s, Echtzeit) */
     fastDeniedHintCooldown: 3,
@@ -1049,7 +1070,7 @@ export const TUNING = {
       { id: 'K', name: 'Glimmhang', kind: 'rest', sheet: 'ember', glut: true, station: true, map: { x: 46, y: 30 }, anchor: { seed: 127, radius: 8, plateau: 0.7, depth: 12, edgeGap: 12, yOffset: -5 } },
       { id: 'L', name: 'Basaltwald', kind: 'mission', mission: 'm7', sheet: 'ember', glut: true, map: { x: 64, y: 14 }, anchor: { seed: 131, radius: 11, plateau: 1.1, depth: 24, edgeGap: 14, yOffset: -1 } },
       { id: 'M', name: 'Siegelriff', kind: 'mission', mission: 'm9', sheet: 'ember', glut: true, map: { x: 76, y: 44 }, anchor: { seed: 137, radius: 9, plateau: 0.9, depth: 18, edgeGap: 14, yOffset: -3 } },
-      { id: 'N', name: 'Essengrund', kind: 'rest', sheet: 'ember', glut: true, teaser: 'Mission 10 „Die kalte Esse“ – folgt', map: { x: 92, y: 26 }, anchor: { seed: 139, radius: 6, plateau: 0.5, depth: 8, edgeGap: 18, yOffset: -6 } },
+      { id: 'N', name: 'Essengrund', kind: 'mission', mission: 'm10', sheet: 'ember', glut: true, map: { x: 92, y: 26 }, anchor: { seed: 139, radius: 6, plateau: 0.5, depth: 8, edgeGap: 18, yOffset: -6 } },
     ] as readonly TravelNodeDef[],
     /** Teilstücke (5.1): Länge m, Kurs (nur Darstellung), Gegend; mission = Passage (ohne umgesetzte Mission: „folgt“) */
     legs: [
@@ -1608,6 +1629,47 @@ export const TUNING = {
       hopMax: 1,
       loot: 2, length: 1.4,
     },
+    /**
+     * M9 10.2/10.3 – Glutesse (Mission 10): stehende Räuber-Schmiede tief unter der Insel. Mittelpunkt dist m waagrecht von der
+     * Heimatmitte (Richtung aus dem Seed, ± dockClearDeg um den Steg ausgespart), Oberkante top m unter dem Herzstein-Fuß; Phase 3 steigt sie in
+     * riseTime s auf riseDist m / Oberkante riseTop. Teile (Trefferkugel r, Lage: Ring ring m um die Mitte, up m unter der Oberkante):
+     * vier Blasebälge (nur im Atemfenster offen, sonst Panzer) und der Kaltherd (erst in Phase 3). Zyklus cycleBars Takte (glowBars Glühen,
+     * Rest Atmen), Vorwarnung warnBars Takte vor dem Atmen; Takt = 60/bpm × beatsPerBar s. Schlackenbogen alle slag.every s (Phase 3
+     * slag.everyP3) mit count Brocken (je zerstörtem Balg −1, mindestens 1), Mal warn s vor dem Einschlag, Flugzeit flight s, Schaden damage ×
+     * Gegner-Schaden, Splitter splash m; groundShare Anteil auf freien Boden; nie ≤ figureClear m an der Figur. Sog im Atmen: radius m, accel
+     * m/s². Ermüdung: ab tireFrom Atemfenstern je Zyklus + tireRise m bis Oberkante tireMax. Erkalten coolTime s, Sinken crashTime s.
+     * Rumpf (Gleiter-Kollision, Schüsse prallen ab): Glocke mit Radius hullTop oben bis hullBottom unten, height m hoch.
+     */
+    forge: {
+      poolSlots: 6, dist: 70, dockClearDeg: 50, top: -75, height: 38, hullTop: 23, hullBottom: 7,
+      riseDist: 80, riseTop: 5, riseTime: 12,
+      bpm: 96, beatsPerBar: 4, cycleBars: 16, glowBars: 11, warnBars: 2,
+      parts: {
+        /** Korrekturrunde (trefferbasierter Bot): wieder 700 wie in der Spec – Atemfenster bis Phase 3 Ø 8,3 */
+        bN: { hp: 700, r: 3.5, deg: 90, ring: 21, up: -9 },
+        bE: { hp: 700, r: 3.5, deg: 0, ring: 21, up: -9 },
+        bS: { hp: 700, r: 3.5, deg: 270, ring: 21, up: -9 },
+        bW: { hp: 700, r: 3.5, deg: 180, ring: 21, up: -9 },
+        /** Korrekturrunde B1: am Schalengrund (−0,62 × 38 ≈ −23,6 m) statt im Rumpf (−30) */
+        core: { hp: 3200, r: 5, deg: 0, ring: 0, up: -19 },
+      },
+      /** Phase 3: der Kaltherd steigt im Aufstieg in die Mündung (m über der Oberkante) – in Sicht der Inseltürme und des Gleiters */
+      coreOpenUp: 3,
+      /** Glühen je zerstörtem Balg ganze Takte kürzer (eingefroren je Zyklus, Taktraster hat Vorrang vor „−3 s“) */
+      bellowsGlowCutBars: 1, bellowsReward: 30, bellowsReserve: 2,
+      /** Hüllen-Proben (m) für Schüsse, Gleiter und Sichtlinie */
+      castStep: 1,
+      /** Balance Stufe 5 (V22): Schaden 32 statt 45 – ohne Hagelturm-Wache 1,6 × Schlackenschaden statt 2,5 × */
+      slag: { every: 9, everyP3: 7, count: 3, warn: 3, flight: 4, /** Korrekturrunde: 80 statt 32 – Druck gleichmäßig auf alle Seeds (V16) */ damage: 80, splash: 3, hitRadius: 1.2, groundShare: 0.25, figureClear: 4, groundR: [6, 24] as readonly number[], first: 4 },
+      /** Balance Stufe 5 (V16): 1 Segler je Glühen statt 2 */
+      soarersPerGlow: 1, soarersP3: [3, 20] as readonly number[], clampEveryOther: true, clampEveryP3: 30, firstClampP3: 10,
+      suck: { radius: 30, accel: 2 },
+      tireFrom: 6, tireRise: 6, tireMax: -45,
+      crashTime: 6, coolTime: 3,
+      /** Schlote (Krone, lokal zur Oberkante): Lage der Mündungen (Ring m, Höhe m) – Schlacke und Segler steigen dort aus */
+      chimneyRing: 8, chimneyUp: 6, /** oben offene Schale: Wandstärke (m) und Tiefe (Anteil der Höhe) */ bowlWall: 2.2, bowlDepth: 0.62,
+      hp: 1, hitRadius: 3, loot: 0,
+    },
     carrier: {
       length: 32, poolSlots: 4, radius: [55, 65] as readonly number[], altitude: 32, altitudeP3: 22, sinkRate: 2,
       speed: 7, turnDeg: 12, approachSpeed: 22, appearDist: 300, appearDir: 20, appearCam: 2,
@@ -1712,7 +1774,7 @@ export const TUNING = {
    * M4 8 – Missionsfolge. m1 nutzt `waves` (Ruhezeiten, Liste); m2 „Sturmkante“ eigene Liste, Vorwarnung/Timeout wie `waves`.
    */
   missions: {
-    order: ['m1', 'm2', 'm3', 'm4', 'm5', 'm6', 'm7', 'm8', 'm9'] as readonly MissionId[],
+    order: ['m1', 'm2', 'm3', 'm4', 'm5', 'm6', 'm7', 'm8', 'm9', 'm10'] as readonly MissionId[],
     m1: { name: 'Erste Wacht', victoryTitle: 'Die Insel hält stand' },
     m2: {
       name: 'Sturmkante',
@@ -1996,6 +2058,26 @@ export const TUNING = {
       ] as readonly WaveDef[],
       final: { groups: [{ t: 0, dir: 0, swarmers: 10, bombers: 2 }, { t: 10, dir: 120, swarmers: 0, bombers: 0, clusters: 1 }, { t: 4, dir: 180, swarmers: 0, bombers: 0, soarers: 6 }], rewards: [{ kind: 'relic', key: 'generator:glut' }], hpMul: 1.75 } as WaveDef,
       hangarRelic: 'hangar:crystal', hangarFallback: 'vent:glut',
+    },
+    /**
+     * M9 10 – Mission 10 „Die kalte Esse“ am Essengrund (N). Ruhe calmFirst s ⇒ Phase 1 Vorhut (Welle 1, Glutstufe 2) ⇒ phase2Delay s nach
+     * deren Ende Phase 2 „Glutatem“ (Welle 2 = Esse + Begleitung je Zyklus) ⇒ Phase 3 „Aufstieg“, sobald alle Bälge zerstört sind
+     * (Glutstufe 3) ⇒ Sieg mit dem Kaltherd. Härte der Esse hpMul; Begleitung je Zyklus escort (Schwärmer, ab Zyklus bomberFrom
+     * + bombers Bomber, Härte escortHp); Phase-3-Checkpoint hebt den Herzstein beim Laden auf checkpointHeartFloor. hint: Ruhe-Hinweis.
+     */
+    m10: {
+      name: 'Die kalte Esse',
+      victoryTitle: 'Die Esse erkaltet',
+      calmFirst: 120, phase2Delay: 20, hpMul: 1.0, checkpointHeartFloor: 0.4,
+      hint: 'Die Esse atmet – im Atem ist sie verwundbar. Nur der Gleiter kommt hinab.', hintTime: 7,
+      /** Begleitung je Zyklus (Balance Stufe 5, V16: 3 Schwärmer statt 4, Härte 1,5 statt 1,7 – der Turm ist im Esse-Kampf meist unbemannt; Korrekturrunde: Bomber ab Zyklus 1) */
+      escort: { swarmers: 3, bombers: 1, bomberFrom: 1, hpMul: 1.5, dist: 200 },
+      p3: { soarerHp: 1.75, clampHp: 1.75 },
+      list: [
+        /** Korrekturrunde (V16, trefferbasierter Bot): Vorwelle hpMul 1,4 statt 1,7 – sonst startet die Esse auf leerem Speicher (Einbruch Seed 4) */
+        { groups: [{ t: 0, dir: 40, swarmers: 10, bombers: 2 }, { t: 6, dir: 200, swarmers: 0, bombers: 0, soarers: 6 }, { t: 12, dir: 300, swarmers: 0, bombers: 0, clusters: 1 }], rewards: [{ kind: 'energy', amount: 40 }], hpMul: 1.4 },
+        { groups: [], rewards: [{ kind: 'relic', key: 'turret:glut' }, { kind: 'relic', key: 'hailTower:glut' }], hpMul: 1.7 },
+      ] as readonly WaveDef[],
     },
   },
   /** Kampf: Grenzen, Automatik-Türme, Rückmeldung (Spezifikation 5, 8, 12) */
@@ -2348,6 +2430,15 @@ export const TUNING = {
      * carpetWarn + carpetRingExtra s, Schwachstellen-Ring = Trefferkugel × markScale + Abstand × markGrow; Kamerafahrt beim Auftauchen
      * camTime s (entfällt bei „Bewegung reduzieren“); Bedrohungs-Leiste Desktop/Touch (px)
      */
+    /**
+     * M9 10/12.4 – Glutesse (Darstellung): Beuteschirme chutes (Dauer chuteTime s), Schwachstellen-Ringe wie beim Sturmträger,
+     * Balg-Atem breathAmp (Aufblähen im Atmen, Hub der Skala), Vorwarnung warnAmp; Schlackenmal Radius = slag.splash, pulsiert pulseHz
+     * (mit „Blitze dämpfen“ pulseHzDim; höchstens 3 Aufhellungen/s, V24); Erkalten: Glut erlischt über coolFade s. Rückmeldung Balg:
+     * Blitz × bellowsFlash (Bomber), Rauch bellowsSmoke [Anzahl, Tempo]; Erkalten: Dampf coolSteam [Anzahl, Tempo], Wackeln coolShake;
+     * Kamerafahrt beim Auftauchen camTime s.
+     */
+    forge: { chutes: 8, chuteTime: 10, markScale: 1.2, markGrow: 0.006, breathAmp: 0.18, warnAmp: 0.08, pulseHz: 2.5, pulseHzDim: 1, coolFade: 3,
+      bellowsFlash: 1.6, bellowsSmoke: [24, 5] as readonly number[], coolSteam: [60, 7] as readonly number[], coolShake: 0.5, camTime: 2, deflectSparks: 5 },
     carrier: { chutes: 6, chuteTime: 9, chuteSink: 3.2, carpetRingExtra: 2.2, markScale: 1.25, markGrow: 0.006, camTime: 2, bar: { w: 360, h: 14, wTouch: 240, hTouch: 10 },
       /**
        * Rückmeldung: Phase 3 – Horn (1 Stoß, Tonhöhe phaseHornPitch), Wackeln phaseShake; Segelwerk fällt – Blitz × podFlash (Bomber),
@@ -2485,9 +2576,11 @@ export type AutoLevel = 'normal' | 'strong' | 'off';
 export interface WaveGroupDef { t: number; dir: number; swarmers: number; bombers: number; dist?: number; /** M9 7.3: Aschesegler der Gruppe (erscheinen von unten) */ soarers?: number; /** M9 8.2: Krampen-Trauben der Gruppe (je enemies.clamp.cluster Krampen) */ clusters?: number; /** M9 9.2: davon Wächter (kreisen in den Siegelringen) */ guards?: number }
 /** M4: Kniff-IDs (Spezifikation M4 2.2) */
 export type KniffId = 'beltSlot' | 'stack' | 'reserve' | 'regen' | 'windmill' | 'generator' | 'sail';
-export type MissionId = 'm1' | 'm2' | 'm3' | 'm4' | 'm5' | 'm6' | 'm7' | 'm8' | 'm9';
+export type MissionId = 'm1' | 'm2' | 'm3' | 'm4' | 'm5' | 'm6' | 'm7' | 'm8' | 'm9' | 'm10';
 /** M7 8.2: Trefferteile des Sturmträgers (Stufe 4); Stufe 3 bereitet den Kettenblitz-Bonus vor */
 export type CarrierPart = 'podL' | 'podR' | 'hatch' | 'core';
+/** M9 10.2: Trefferteile der Glutesse (vier Blasebälge, Kaltherd) */
+export type ForgePart = 'bN' | 'bE' | 'bS' | 'bW' | 'core';
 /** M5: Wegpunkte, Teilstücke, Fahrtstufen, Ereignisarten */
 export type NodeId = 'A' | 'B' | 'C' | 'D' | 'E' | 'F' | 'G' | 'H' | 'I' | 'J' | 'K' | 'L' | 'M' | 'N';
 export type LegId = 'A-B' | 'A-C' | 'B-C' | 'B-D' | 'C-D' | 'D-E' | 'E-F' | 'F-G' | 'E-G' | 'G-H'

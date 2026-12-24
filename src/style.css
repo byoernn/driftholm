@@ -206,7 +206,7 @@ body.touch-mode #belt.compact .slot .icon svg { width: 16px; height: 16px; }
 body.touch-mode #belt.compact .belt-tab span { opacity: .8; }
 body.touch-mode #view-info { bottom: calc(8px + env(safe-area-inset-bottom)); max-width: calc(100vw - 250px); min-width: 0; font-size: 11px; line-height: 1.3; padding: 4px 9px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 body.touch-mode #view-info > div { overflow: hidden; text-overflow: ellipsis; }
-body.touch-mode #toast { bottom: auto; top: calc(var(--toast-top, 124px) + env(safe-area-inset-top)); }
+body.touch-mode #toast { bottom: auto; top: max(calc(var(--toast-top, 124px) + env(safe-area-inset-top)), calc(var(--threat-bottom, 0px) + 8px)); }
 body.touch-mode #wind-pennant { display: none; }
 body.touch-mode #energy-net { min-width: 46px; font-size: 12px; }
 /* Touch-Gebäudemenü (QA F3): unter dem Gürtel und dem ✕-Knopf, rechtsbündig, Zeilen zweispaltig (je 48 px hoch);
@@ -314,6 +314,24 @@ body.touch-mode #wave-line { margin-top: 1px; font-size: 11px; }
 #threat.hatch .th { border-color: #ffd166; background: #ffd166; animation: hatchPulse .35s infinite alternate; }
 @keyframes hatchPulse { to { background: #fff3c4; box-shadow: 0 0 6px #ffd166; } }
 body.touch-mode #threat { margin-top: 16px; width: 240px; height: 10px; gap: 3px; }
+/* M9 10.3: Glutesse – vier Bälge (N, O | Herd | S, W) und Atem-Bogen (füllt sich im Glühen, leert sich im Atmen) */
+#threat .tp.fx, #threat .br { display: none; }
+#threat.forge .tp.fx { display: block; }
+#threat.forge .th { display: none; }
+#threat.forge .tp:nth-child(1) { order: 1; } #threat.forge .tp:nth-child(3) { order: 2; } #threat.forge .tp:nth-child(2) { order: 3; }
+#threat.forge .tp:nth-child(4) { order: 4; } #threat.forge .tp:nth-child(5) { order: 5; }
+#threat.forge .tp b { background: linear-gradient(#ffc98a, #d0612a); }
+#threat.forge .tp.core b { background: linear-gradient(#ffe6b0, #b8482a); }
+#threat.forge .tp.shut { border-color: #6b5a48; }
+#threat.forge .tp.shut b { background: repeating-linear-gradient(135deg, #a8552c 0 4px, #5e3420 4px 8px); }
+#threat.forge .tp.core.shell b { background: repeating-linear-gradient(135deg, #8a4a30 0 4px, #4a2a1c 4px 8px); }
+#threat.forge .br { display: block; position: absolute; left: 20%; right: 20%; top: 100%; margin-top: 4px; height: 5px; border: 1px solid #c9a24a; border-top: none; border-radius: 0 0 9px 9px; background: #120c08cc; overflow: hidden; }
+#threat.forge .br b { position: absolute; left: 0; top: 0; bottom: 0; width: 0; background: #ff9a4c; }
+#threat.forge.warn .br b { background: #ffd166; }
+#threat.forge.breathe .br { border-color: #ffd166; box-shadow: 0 0 5px #ffd166; }
+#threat.forge.breathe .br b { background: #fff3c4; }
+#threat.forge.breathe .tp:not(.core):not(.down) { border-color: #ffd166; }
+body.touch-mode #threat.forge .br { height: 4px; margin-top: 2px; }
 body.touch-mode #threat .th { width: 12px; height: 6px; margin-left: -6px; margin-top: 2px; }
 #markers .mk.hatch i { left: -15px; top: -12px; width: 30px; height: 24px; background: #ffd166; animation: blink .35s infinite alternate; }
 /* M9 7.2/7.3: Segler (breiter Fächer, türkis) und Segler mit geraubtem Glutkern (warm, blinkt) */
@@ -717,8 +735,9 @@ body.left-handed.touch-mode #belt .belt-tab span { border-radius: 10px 0 0 10px;
   body.left-handed.touch-mode #prio .plist { left: auto; right: 100%; margin: 0 6px 0 0; }
   body.left-handed.touch-mode #prio .peta { left: auto; right: 0; margin: 4px 0 0 0; }
   /* M9 Q6: Kontextknopf (und Zahnrad/Heimkehr/Abbruch darunter) unter die Bedrohungs-Leiste (y 52–62) statt darauf */
-  .tbtn-interact, .tbtn-cancel { top: calc(68px + env(safe-area-inset-top)); }
-  .tbtn-gear, .tbtn-home { top: calc(74px + 48px * var(--tz, 1) + env(safe-area-inset-top)); }
+  /* Korrekturrunde (QA M2): Esse-Leiste samt Atem-Bogen reicht tiefer – unter deren Unterkante (--threat-bottom aus hud.ts) */
+  .tbtn-interact, .tbtn-cancel { top: max(calc(68px + env(safe-area-inset-top)), calc(var(--threat-bottom, 0px) + 6px)); }
+  .tbtn-gear, .tbtn-home { top: max(calc(74px + 48px * var(--tz, 1) + env(safe-area-inset-top)), calc(var(--threat-bottom, 0px) + 12px + 48px * var(--tz, 1))); }
 }
 
 /* Vorschau „Layout ansehen“: Pause-Tafel ausblenden, nur Szene + Knöpfe */

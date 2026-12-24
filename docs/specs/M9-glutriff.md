@@ -584,9 +584,14 @@ Gestalten. Sie baut die Flugmaschinen der Räuber, das ist die Erzählung, nicht
 
 | Teil | HP (× Missionshärte) | Trefferkugel | Regel |
 |---|---|---|---|
-| **Blasebalg** × 4 (N/O/S/W) | je 700 | r 3,5 | nur im **Atemfenster** offen (Membran sichtbar). Zerstört: Glühen −3 s, je Schlackenbogen −1 Brocken, +30 E, +2 s Reserve |
+| **Blasebalg** × 4 (N/O/S/W) | je 700 | r 3,5 | nur im **Atemfenster** offen (Membran sichtbar). Zerstört: Glühen ab dem **nächsten Zyklus 1 Takt** kürzer (Korrekturrunde, Lead: das Taktraster hat Vorrang vor „−3 s“), je Schlackenbogen −1 Brocken, +30 E, +2 s Reserve |
 | **Schlote** × 3 | unverwundbar | – | werfen Schlacke, setzen Segler aus |
-| **Kaltherd** | 3200 | r 5,0 | erst in Phase 3 offen |
+| **Kaltherd** | 3200 | r 5,0 | erst in Phase 3 offen. Lage: in der Schale **über dem Schalengrund** (Mitte 19 m unter der Oberkante, Grund bei ≈ 23,6 m); beim Aufstieg hebt er sich in die Mündung (Mitte 3 m über der Oberkante) – von Gleiter und Inselturm sichtbar und trefferbar (Korrekturrunde B1) |
+
+- **Hülle:** Die Glocke ist ein **massiver Körper** mit geschlossenem Schalengrund. Schüsse, die die Wand oder den Grund treffen,
+  prallen sichtbar ab (Funken); offene Teile (Bälge im Atem, Herd in Phase 3) sind aus der Hülle ausgespart. Die Hülle verdeckt
+  auch die Sichtlinie der Automatik-Türme (wie die Insel). Ein Gleiter, über dem sich die Hülle hebt, wird hinausgeschoben.
+- **Membran:** im Glühen glutrot, kurz vor dem Atem orange pulsierend, im Atmen **türkis** (klar unterscheidbar).
 
 - **Lage Phase 1–2:** Mittelpunkt 70 m waagrecht von der Heimatmitte (Richtung aus dem Seed, nie unter dem Steg), Oberkante
   **−75 m** unter dem Herzstein-Fuß. Turm-Neigung (min −25°) reicht nicht hinab. Flugraum im Glutriff an N:
@@ -595,8 +600,10 @@ Gestalten. Sie baut die Flugmaschinen der Räuber, das ist die Erzählung, nicht
 
 ### 10.3 Atem-Rhythmus und Angriffe (Phase 2)
 - **Zyklus 40 s = 16 Takte** bei 96 BPM (2,5 s je Takt): **Glühen 27,5 s (11 Takte)** → **Atmen 12,5 s (5 Takte)**. Beginn immer
-  auf einem Taktanfang der Musik (V23). Vorwarnung 2 Takte vor dem Atmen: Die Bälge blähen sich, die Musik nimmt die Trommeln heraus,
-  der Teppich schwillt an („einatmen“).
+  auf einem Taktanfang der Musik (V23). Die Glühdauer wird **zu Zyklusbeginn eingefroren**: Zerstörte Bälge kürzen erst den nächsten
+  Zyklus, je Balg um **1 ganzen Takt** (`bellowsGlowCutBars`), mindestens Vorwarnung + 1 Takt. Ein Balg, der im Atmen fällt, verkürzt
+  das laufende Fenster nicht. Vorwarnung 2 Takte vor dem Atmen: Die Bälge blähen sich, **die Trommeln setzen mit der Vorwarnung aus**
+  (nicht erst mit dem Atem), der Teppich schwillt an („einatmen“).
 - **Glühen:** Bälge geschlossen (Panzer, Treffer prallen ab, Funkenspritzer als Rückmeldung).
   - **Schlackenbogen** alle 9 s: 3 Brocken (bei 4 Bälgen; je zerstörtem Balg −1, mindestens 1) fliegen von den Schloten in hohem
     Bogen **von unten** auf Gebäude oder freien Boden (Gewichtung wie Blitzziele M7 4.3, nie Herzstein, nie ≤ 4 m an der Figur).
@@ -629,7 +636,9 @@ eigenen Aufzug direkt neben dem Steg. Belohnt wird, wer den Schlot aus M6 behalt
 | **Sieg** | Kaltherd 0 | Die Esse erkaltet: Das Türkis erlischt von unten nach oben (3 s), Dampf, sie sinkt langsam in die Glut (6 s). **Fracht-/Beuteschirme** steigen mit dem Aufwind (Relikt-Beute) – keine Explosion von Personen, keine Besatzung. Glut → 1, Licht klart auf → Epilog (11) | → 1 |
 
 - **Checkpoints** am Beginn jeder Phase (Esse-Zustand: Teil-HP; Phase 2 beginnt beim Laden mit „Glühen“, Takt 0).
-  Herz-Untergrenze beim Laden **40 %** (wie M5, `checkpointHeartFloor`).
+  Herz-Untergrenze beim Laden **40 %** (wie M5, `checkpointHeartFloor`) – beim Laden des Spielstands ebenso wie bei „Welle
+  wiederholen“. Der Esse-Stand (Teil-HP, Kampfzeit) gilt nur im Checkpoint der Esse-Welle; ein in der Ruhe gespeicherter Stand
+  beginnt die Esse frisch.
 - **Bedrohungs-Leiste** (oben Mitte, Maße wie M7 8.3): vier kleine Balg-Felder um ein großes Herd-Feld, darunter ein **Atem-Bogen**
   (füllt sich im Glühen, pulsiert im Atmen). Touch 240 × 10 px, ohne Überlappung (A29). Richtungsmarker am Rand zeigen offene Bälge
   mit ▼ (unter der Insel).
@@ -646,9 +655,15 @@ eigenen Aufzug direkt neben dem Steg. Belohnt wird, wer den Schlot aus M6 behalt
   „Tief im Riff ist die kalte Glut erloschen. / Keine neuen Räuberschwingen steigen mehr aus der Asche. / Die Kerne aus dem Basaltwald
   wärmen jetzt euren Herzstein. / Wo die Glut warm bleibt, trägt sie euch hinauf, nicht hinab. / Driftholm treibt weiter – wohin ihr
   wollt.“
-- **Statistik:** Spielzeit Kapitel 2, Missionen 10/10, Relikte x/y (18 Arten), Abschüsse (davon Segler), Krampen gelöst, Esse-Zeit.
+- **Statistik:** Spielzeit Kapitel 2 (Echtzeit ohne Pause), Missionen 10/10, Relikte x/18 (Arten = Gebäude-Varianten, die die Insel
+  besitzt: gebaut, im Gürtel, in der Truhe), Abschüsse (davon Segler), Krampen gelöst, Esse-Zeit (läuft über Checkpoints weiter).
+  Nach dem Sieg zeigt die Wellenzeile „Die Esse erkaltet“.
 - **Knöpfe:** „Weiter frei spielen“ (vorausgewählt) · „Zur Himmelskarte“. Mission 10 lässt sich über N erneut beginnen (Infozeile
-  „Die kalte Esse erneut“, ab `missionStart`, ohne Einfluss auf den Kampagnenstand), ebenso M6–M9 an ihren Wegpunkten.
+  „Die kalte Esse erneut“, ohne Einfluss auf den Kampagnenstand), ebenso M6–M9 an ihren Wegpunkten.
+- **Wiederholungen (Korrekturrunde, Lead):** keine Relikte, Kniffe oder Energie aus Wellen erneut; je Sieg nur eine kleine feste
+  Energie-Belohnung (`campaign.chapter2.replayReward` 25 E), Siegtafel statt Epilog. Das Flag `MissionData.replay` wird gespeichert
+  (nur für eine schon gewonnene Mission ab M6, gehärtet). Im Pause-Menü **„Wiederholung abbrechen“**: Stand wie vor dem Start
+  (Insel, Energie, Wegpunkt), ohne Strafe; „Mission neu beginnen“ startet dieselbe Wiederholung von diesem Stand.
 - **Klang:** Heimkehr-Motiv vollständig mit Zupf, Glocke, Glas-Lead **und** Rohrblatt (alle drei Region-Leads einmal zusammen),
   danach 20 s Stille, dann Drift.
 - **Danach:** Glutriff bleibt Stufe 1 (Thermik, Flaute). Hinterhalte auf K–L bleiben mit Seglern (erste Befahrung schon verbraucht –
@@ -858,7 +873,7 @@ Rückfall auf „Mission 8 gewonnen“, im Checkpoint ungültig (QA L4).
 | `build.buildings.hangar` | `{ cost: 45, buildTime: 10, hp: 260, rebuildCost: 15, rebuildTime: 6, glutRebuildCost: 10, glutRebuildTime: 4, patchRate: 12, glutPatchRate: 20, patchCostPerHp: 0.1, glutGliderHp: 30, maxCount: 1, collider: { radius: 1.6, height: 3.2 }, onlySockets: null }` | 9.1 |
 | `enemies.soarer` | `{ hp: 45, glide: 13, sink: 2.5, circleR: 10, circleSpeed: 7, tipAbove: 40, tipJitter: 6, dive: 32, dropAt: 10, dartDamage: 40, dartSplash: 2.5, seekRange: 150, giveUp: 25, hitRadius: 1.6, spawnBelow: [60, 90], poolSlots: 1, killBonus: 0.5, guardShare: 0.4, coreCarry: 12, coreCarrySink: 1, targetOrder: ['vent', 'generator', 'windmill'] }` | 7.2, 9.2 |
 | `enemies.clamp` | `{ hp: 50, speed: 10, cluster: 3, spacing: 3, hitRadius: 1.0, dps: 3, maxAttached: 4, freeHold: 0.8, freeRange: 2.6, boostDomeRepels: true, targetOrder: ['vent', 'generator', 'windmill', 'mannedTurret', 'turret'], killBonus: 0.25 }` | 8.2 |
-| `enemies.forge` | `{ poolSlots: 6, dist: 70, top: -75, riseDist: 80, riseTop: 5, riseTime: 12, cycleBars: 16, glowBars: 11, warnBars: 2, parts: { bellows: { hp: 700, r: 3.5 }, core: { hp: 3200, r: 5 } }, bellowsGlowCut: 3, bellowsReward: 30, bellowsReserve: 2, slag: { every: 9, everyP3: 7, count: 3, warn: 3, flight: 4, damage: 45, splash: 3, hitRadius: 1.2, groundShare: 0.25 }, soarersPerGlow: 2, soarersP3: [3, 20], clampEveryOther: true, clampEveryP3: 30, suck: { radius: 30, accel: 2 }, tireFrom: 6, tireRise: 6, tireMax: -45, crashTime: 6, coolTime: 3 }` | 10 |
+| `enemies.forge` | `{ poolSlots: 6, dist: 70, top: -75, riseDist: 80, riseTop: 5, riseTime: 12, cycleBars: 16, glowBars: 11, warnBars: 2, parts: { bellows: { hp: 700, r: 3.5 }, core: { hp: 3200, r: 5 } }, bellowsGlowCutBars: 1, bellowsReward: 30, bellowsReserve: 2, slag: { every: 9, everyP3: 7, count: 3, warn: 3, flight: 4, damage: 80 /* Korrekturrunde V16 */, splash: 3, hitRadius: 1.2, groundShare: 0.25 }, soarersPerGlow: 2, soarersP3: [3, 20], clampEveryOther: true, clampEveryP3: 30, suck: { radius: 30, accel: 2 }, tireFrom: 6, tireRise: 6, tireMax: -45, crashTime: 6, coolTime: 3 }` | 10 |
 | `glider.aimAssistDeg` | 2 (nur Gamepad/Touch) – umgesetzt: bestehende `glider.gun.aimAssistDeg` 4 / Maus 1,5 (14) | 14.2 |
 | `travel.sheets` | + `{ id: 'ember', label: 'Glutriff', nodes: ['I','J','K','L','M','N'], edge: [{ node: 'H', x: 6, y: 30 }], unlock: 'm5' }`; Blatt `storm` edge + `{ node: 'I', x: 97, y: 6 }` | 3.1 |
 | `travel.nodes`, `relics.spawns` | I–N laut 3.2; I1, I2, K1 (Hochfunde mit `height` über Plateau) | 3.2 |
@@ -870,7 +885,7 @@ Rückfall auf „Mission 8 gewonnen“, im Checkpoint ungültig (QA L4).
 | `missions.m7` | `{ name: 'Hohe Kerne', victoryTitle: 'Die Kerne glühen in Driftholm', calmFirst: 90, calmBetween: 50, need: 3, cores: [{ id: 'c1', h: 20, ripe: 0 }, { id: 'c2', h: 26, ripe: 1 }, { id: 'c3', h: 32, ripe: 2 }, { id: 'c4', h: 38, ripe: 3 }], ripeDelay: 15, ripeSoarers: 2, regrow: 90, coreEnergy: 40, coreReserveCap: 1, finalDelay: 12, repeatHpStep: 0.05, list: [7.3], final: {…} }` | 7.3 |
 | `missions.m8` | `{ name: 'Aschestrom', victoryTitle: 'Aus der Asche', length: 900, gateAt: 780, list: [8.3 mit at in m] }` (Passage wie `m3`) | 8.3 |
 | `missions.m9` | `{ name: 'Kalte Siegel', victoryTitle: 'Die Glut weicht', calmFirst: 90, calmBetween: 30, seals: [{ id: 'east', dist: 70, deg: 80, h: 10 }, { id: 'south', dist: 95, deg: 200, h: -40 }, { id: 'north', dist: 110, deg: 330, h: 55, pulseOnly: true }], ringR: 6, sealEase: { swarmers: 2, hp: 0.05 }, finalDelay: 12, list: [9.2] }` | 9.2 |
-| `missions.m10` | `{ name: 'Die kalte Esse', victoryTitle: 'Die Esse erkaltet', calmFirst: 120, vanguard: {…10.5}, phase2Delay: 20, escort: { swarmers: 4, bomberFrom: 3 }, hpMul: 1.0, checkpointHeartFloor: 0.4 }` | 10.5 |
+| `missions.m10` | `{ name: 'Die kalte Esse', victoryTitle: 'Die Esse erkaltet', calmFirst: 120, vanguard: {…10.5}, phase2Delay: 20, escort: { swarmers: 3, bomberFrom: 1, hpMul: 1.5 } /* Korrekturrunde V16; Vorhut-Härte 1,4 */, hpMul: 1.0, checkpointHeartFloor: 0.4 }` | 10.5 |
 | `campaign.chapter2` | `{ titleTime: 3.5, epilogDelay: 6, title: 'Die Esse erkaltet', lines: [11], silenceAfter: 20, unlockToast: 6, teaserPulseHz: 1.2, teaserPulseTime: 6, farBeam: { radius: 14, height: 360 } }`; `campaign.teaserMap` entfällt (Randknoten I) | 2, 11 |
 | `music.regionLead` | `{ cloud: 'flute', storm: 'glass', ember: 'reed' }`; `music.reed` `{ duty: 0.28, lp: 900, lpPeak: 1600, attack: 0.06, decay: 0.4, breathDb: -24, vibHz: 4.5, vibCent: 8, vibDelay: 0.5, octave: -1 }`; `music.emberBreath` `{ everyBars: 4, swellBars: 2, lp: [600, 1400] }`; `music.gain.reed` 0.3 | 13.1 |
 | `audio.bake.maxSeconds` | 27 → **29** | 13.2 |
@@ -1077,7 +1092,7 @@ weitere wie in `docs/ESSENCE.md`.
 | A20 | M7: 3 von 4 Kernen; Raub 12 s, Abschuss ⇒ Kern am Schirm; verloren ⇒ Nachwachsen 90 s; Schlusswelle nach 12 s; +1 s Reserve-Kapazität je Kern nur in M7 | ja |
 | A21 | M8: Passage 900 m, Tor 780 m, Wellen an Streckenmarken, Sieg bei Ankunft | ja |
 | A22 | M9: Siegel nur bei Durchflug von unten nach oben; Wächter im Ring sperrt; Nord nur im Stoß erreichbar; Wellen schwächer je Siegel; Wiederholwelle; Sieg | ja |
-| A23 | M10: Rhythmus 16 Takte (11 Glühen / 5 Atmen), Atmen auf Taktanfang; Bälge nur im Atmen verwundbar; Balg fällt ⇒ Glühen −3 s, −1 Brocken, +30 E, +2 s; Schlackenmal 3 s; Hagelturm fängt Brocken; Ermüdung ab Fenster 6 (+6 m, bis −45 m); Phase 3 Aufstieg, Herd verwundbar; Sieg ⇒ Erkalten 3 s + Sinken 6 s ⇒ Epilog 2 | ja |
+| A23 | M10: Rhythmus 16 Takte (11 Glühen / 5 Atmen), Atmen auf Taktanfang; Bälge nur im Atmen verwundbar; Balg fällt ⇒ nächster Zyklus 1 Takt kürzer, −1 Brocken, +30 E, +2 s; Schlackenmal 3 s; Hagelturm fängt Brocken; Ermüdung ab Fenster 6 (+6 m, bis −45 m); Phase 3 Aufstieg, Herd verwundbar; Sieg ⇒ Erkalten 3 s + Sinken 6 s ⇒ Epilog 2 | ja |
 | A24 | Esse belegt 6 Pool-Plätze; nie mehr als 24 | ja |
 | A25 | Steigschlot-Säule reicht in M10 bis −150 m | ja |
 | A26 | Niederlage M6–M10: „Welle wiederholen“ ⇒ Stand der Welle/Phase (Kerne, Siegel, Bälge); Herz ≥ 40 % beim Laden des M10-Checkpoints; „Mission neu“ ⇒ `missionStart` | ja |

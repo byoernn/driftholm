@@ -5,6 +5,7 @@ import { parseRelicKey, type RelicKey } from './types';
 import type { CombatSim } from './combat';
 import type { EnemyType } from './enemies';
 import { Carrier, type CarrierEvent } from './carrier';
+import { Forge, type ForgeEvent } from './forge';
 import { Cores, freshCores, type CoreData, type CoreEvent } from './cores';
 import { coreSpots, CORE_NODE } from './ember';
 import { freshSeals, isSealMission, ringCross, SEAL_IDS, sealOpen, sealsClosed, sealSpot, sealWave, type SealData, type SealId } from './seals';
@@ -20,7 +21,7 @@ export type MissionEvent =
   | { kind: 'attack'; wave: number }
   | { kind: 'spawn'; wave: number; type: EnemyType; id: number; group: number }
   | { kind: 'waveEnd'; wave: number; rewards: readonly WaveReward[]; timeout: boolean; /** QA F7e: Kniffe dieser Welle, die wirklich eine Stufe gaben */ learned: readonly KniffId[] }
-  | { kind: 'won' }
+  | { kind: 'won'; /** Wiederholung (M9 11): gutgeschriebene Energie, sonst fehlt */ replayE?: number }
   | { kind: 'lost'; wave: number }
   /** M5 8: Hinterhalt (Nebenwelle) – Vorwarnung, Angriff, Ende (Sieg/Plünderung/Timeout) */
   | { kind: 'sideWarning'; dirs: readonly number[] }
@@ -37,6 +38,8 @@ export type MissionEvent =
   | { kind: 'energyHint' }
   /** M7 8: Ereignis des Sturmträgers (Auftauchen, Phase 3, Teile, Luke, Teppich, Blitzruf, Absturz) */
   | { kind: 'carrier'; e: CarrierEvent }
+  /** M9 10: Ereignis der Glutesse (Atem, Bälge, Aufstieg, Schlacke, Erkalten) */
+  | { kind: 'forge'; e: ForgeEvent }
   /** M9 7.3: Ereignis der Glutkerne (geborgen, am Haken, geraubt, abgeworfen, verloren, nachgewachsen, alle beisammen) */
   | { kind: 'core'; e: CoreEvent }
   /** M9 9.2: Siegel geschlossen (closed = Zahl zu), Durchflug gesperrt (Wächter im Ring) bzw. falsch herum, alle zu */
@@ -186,9 +189,14 @@ export const isCarrierMission = (id: string) => id === 'm5';
 /** Index der Sturmträger-Welle (0-basiert) */
 export const CARRIER_WAVE = 1;
 
+/** M9 10: Mission mit Glutesse (Welle 2 = Esse + Begleitung je Zyklus) */
+export const isForgeMission = (id: string) => id === 'm10';
+/** Index der Esse-Welle (0-basiert) */
+export const FORGE_WAVE = 1;
+
 /** M4 8: Wellenliste einer Mission */
 export function missionWaves(id: string): readonly WaveDef[] {
-  return id === 'm2' ? TUNING.missions.m2.list : id === 'm3' ? PASSAGE_WAVES : id === 'm8' ? TUNING.missions.m8.list : id === 'm9' ? TUNING.missions.m9.list : id === 'm4' ? lanternWaves() : id === 'm5' ? TUNING.missions.m5.list : id === 'm6' ? TUNING.missions.m6.list : id === 'm7' ? coreWaves() : WAVES;
+  return id === 'm2' ? TUNING.missions.m2.list : id === 'm3' ? PASSAGE_WAVES : id === 'm8' ? TUNING.missions.m8.list : id === 'm9' ? TUNING.missions.m9.list : id === 'm4' ? lanternWaves() : id === 'm5' ? TUNING.missions.m5.list : id === 'm6' ? TUNING.missions.m6.list : id === 'm7' ? coreWaves() : id === 'm10' ? TUNING.missions.m10.list : WAVES;
 }
 
 /** M7 7.2: frische Laterne (0 Funken) */
@@ -219,6 +227,8 @@ export function missionCalm(id: string, wavesDone: number): number {
   if (id === 'm8') return (TUNING.missions.m8.list[0].at ?? 0) / TUNING.travel.drive.full.speed;
   // M7 8.3: Sturmträger carrierDelay s nach dem Ende der Vorhut (Ruhe + Vorwarnung)
   if (id === 'm5') return wavesDone === 0 ? TUNING.missions.m5.calmFirst * TUNING.mission.difficulty.calmMul : Math.max(0, TUNING.missions.m5.carrierDelay - TUNING.waves.warningTime);
+  // M9 10.5: Phase 2 phase2Delay s nach dem Ende der Vorhut (Ruhe + Vorwarnung)
+  if (id === 'm10') return wavesDone === 0 ? TUNING.missions.m10.calmFirst * TUNING.mission.difficulty.calmMul : Math.max(0, TUNING.missions.m10.phase2Delay - TUNING.waves.warningTime);
   const c = id === 'm2' ? TUNING.missions.m2 : id === 'm4' ? TUNING.missions.m4 : id === 'm6' ? TUNING.missions.m6 : id === 'm7' ? TUNING.missions.m7 : id === 'm9' ? TUNING.missions.m9 : TUNING.waves;
   return (wavesDone === 0 ? c.calmFirst : c.calmBetween) * TUNING.mission.difficulty.calmMul;
 }
@@ -251,7 +261,7 @@ export function ambushWave(side: Pick<SideWave, 'dirOffset' | 'reward' | 'hpMul'
 }
 
 export function missionName(id: string): string {
-  return id === 'm2' ? TUNING.missions.m2.name : id === 'm3' ? TUNING.missions.m3.name : id === 'm4' ? TUNING.missions.m4.name : id === 'm5' ? TUNING.missions.m5.name : id === 'm6' ? TUNING.missions.m6.name : id === 'm7' ? TUNING.missions.m7.name : id === 'm8' ? TUNING.missions.m8.name : id === 'm9' ? TUNING.missions.m9.name : TUNING.missions.m1.name;
+  return id === 'm2' ? TUNING.missions.m2.name : id === 'm3' ? TUNING.missions.m3.name : id === 'm4' ? TUNING.missions.m4.name : id === 'm5' ? TUNING.missions.m5.name : id === 'm6' ? TUNING.missions.m6.name : id === 'm7' ? TUNING.missions.m7.name : id === 'm8' ? TUNING.missions.m8.name : id === 'm9' ? TUNING.missions.m9.name : id === 'm10' ? TUNING.missions.m10.name : TUNING.missions.m1.name;
 }
 
 /** Nächste Mission in der Folge oder null */
@@ -270,6 +280,8 @@ export class Mission {
   events: MissionEvent[] = [];
   /** M7 8: Sturmträger (läuft im Angriff der Sturmträger-Welle) */
   readonly carrier: Carrier;
+  /** M9 10: Glutesse (läuft im Angriff der Esse-Welle) */
+  readonly forge: Forge;
   /** M9 7.3: Glutkerne (Laufzeit; der gespeicherte Teil liegt in sim.mission.cores) */
   readonly cores = new Cores();
   /** Nadel-Spitzen setzt das Spiel aus der echten Ankerinsel (sonst Schätzung aus Ankerplatz und Nadelhöhe) */
@@ -280,6 +292,7 @@ export class Mission {
 
   constructor(private sim: BaseSim, private combat: CombatSim) {
     this.carrier = new Carrier(sim, combat);
+    this.forge = new Forge(sim, combat);
     // M7 7.2: Ladungen bei Vorrang Wartung werden in Mission 4 zu Funken der Sturmlaterne
     combat.sparkSink = { accepts: () => this.lanternOpen, add: (socket) => this.addSpark(socket) };
   }
@@ -405,6 +418,7 @@ export class Mission {
     d.passage = isPassageMission(d.id) ? { time: 0, lastEnd: -1, skipped: [] } : null;
     d.lantern = isLanternMission(d.id) ? freshLantern() : null;
     d.carrier = null;
+    d.forge = null;
     d.cores = isCoreMission(d.id) ? freshCores() : null;
     d.seals = isSealMission(d.id) ? freshSeals() : null;
     this.combat.seals = d.seals ? this.sealHook : null;
@@ -485,9 +499,17 @@ export class Mission {
     this.paused = false;
   }
 
-  private clearRun() { this.attackTime = 0; this.pending = []; this.carrier.reset(); this.earlySoarers = false; }
+  private clearRun() { this.attackTime = 0; this.pending = []; this.carrier.reset(); this.forge.reset(); this.earlySoarers = false; }
+  /** M9 11: Kampfzeit gegen die Glutesse (s, Phase 2 bis Erkalten) – Epilog-Statistik */
+  forgeTime = 0;
   /** M7 9: Kampfzeit gegen den Sturmträger (s, Auftauchen bis Absturz) – Epilog-Statistik */
   carrierTime = 0;
+
+  /** M9 10: Läuft gerade die Esse-Welle (Vorwarnung/Angriff/Niederlage)? */
+  get forgeWave(): boolean {
+    const d = this.sim.mission;
+    return isForgeMission(d.id) && !d.side && d.wavesDone === FORGE_WAVE && (d.phase === 'warning' || d.phase === 'attack' || d.phase === 'lost');
+  }
 
   /** Läuft gerade die Sturmträger-Welle (Vorwarnung/Angriff/Niederlage)? */
   get carrierWave(): boolean {
@@ -595,9 +617,19 @@ export class Mission {
       this.carrierTime = 0;
       this.carrier.begin(d.carrier ?? null, TUNING.missions.m5.hpMul, d.wavesDone + 1, w.hpMul ?? 1, this.sim.voyage.seed);
     }
+    if (this.forgeWave) {
+      // M9 10.5: Phase 2 – die Esse beginnt mit „Glühen“, Takt 0 (frisch bzw. mit dem Stand des Checkpoints)
+      d.timer = 0;
+      // QA N2: Kampfzeit läuft ab dem gespeicherten Stand weiter
+      this.forgeTime = d.forge?.time ?? 0;
+      this.forge.begin(d.forge ?? null, TUNING.missions.m10.hpMul, d.wavesDone + 1, TUNING.missions.m10.escort.hpMul, this.sim.voyage.seed);
+      d.forge = this.forge.data();
+      d.forge.time = this.forgeTime;
+    }
     this.events.push({ kind: 'attack', wave: d.wavesDone + 1 });
     for (const e of this.carrier.events) this.events.push({ kind: 'carrier', e });
     this.carrier.events.length = 0;
+    this.flushForge();
   }
 
   /** Debug startWave(n, opts): springt zur Vorwarnung (bzw. direkt zum Angriff) der Welle n. */
@@ -869,6 +901,7 @@ export class Mission {
       case 'attack': {
         this.attackTime += h;
         if (this.carrierWave) { this.stepCarrierWave(h); break; }
+        if (this.forgeWave) { this.stepForgeWave(h); break; }
         const tmo = missionTimeout(d.id);
         d.timer = Math.max(0, tmo - this.attackTime);
         const wave = d.wavesDone + 1;
@@ -995,6 +1028,50 @@ export class Mission {
     }
   }
 
+  /**
+   * M9 10.5: Angriff der Esse-Welle – ohne Zeitgrenze. Die Esse atmet, wirft Schlacke, setzt Segler aus und meldet je Zyklus ihre
+   * Begleitung (Schwärmer, Bomber, Krampen-Traube), die hier in den Spawn-Plan geht. Nach dem Erkalten drehen übrige Räuber ab; die Welle
+   * endet, wenn die Esse versunken ist und keine Bomben/Bolzen/Schlacke mehr fliegen.
+   */
+  private stepForgeWave(h: number) {
+    const d = this.sim.mission, wave = d.wavesDone + 1, f = this.forge;
+    if (f.alive) this.forgeTime += h;
+    this.spawnDue(wave, TUNING.missions.m10.escort.hpMul);
+    f.step(h);
+    this.flushForge();
+    d.timer = 0;
+    if (f.state === 'gone' && this.pending.length === 0 && this.combat.projectiles(wave) === 0 && (this.combat.count(wave, false) === 0 || this.allLeaving(wave))) {
+      if (this.combat.count(wave, false) > 0) this.countEscaped(this.combat.allLeave());
+      this.endWave(false);
+    }
+  }
+  /** fällige Spawns der laufenden Welle (Begleitung) */
+  private spawnDue(wave: number, hpMul?: number) {
+    while (this.pending.length > 0 && this.pending[0].t <= this.attackTime + 1e-9) {
+      const p = this.pending[0];
+      const id = this.combat.spawn(p.type, p.x, p.y, p.z, { wave, lateral: p.lateral, yaw: p.yaw, hpMul: p.type === 'clamp' && this.forge.phase === 3 ? TUNING.missions.m10.p3.clampHp : hpMul });
+      if (id < 0) break;
+      this.pending.shift();
+      this.events.push({ kind: 'spawn', wave, type: p.type, id, group: p.group });
+    }
+  }
+  /** Ereignisse der Esse übernehmen: Begleitung in den Spawn-Plan, Stand bei Balg/Phase/Atem/Ermüdung nach sim.mission.forge */
+  private flushForge() {
+    const f = this.forge, d = this.sim.mission;
+    for (const e of f.events) {
+      if (e.kind === 'escort') {
+        const E = TUNING.missions.m10.escort;
+        const w: WaveDef = { groups: [{ t: 0, dir: e.dir, swarmers: e.swarmers, bombers: e.bombers, clusters: e.clusters, dist: E.dist }], rewards: [] };
+        const add = this.buildSpawns(w);
+        for (const p of add) { p.t += this.attackTime; this.pending.push(p); }
+        this.pending.sort((p, q) => p.t - q.t);
+      } else if (e.kind === 'forgeDown') { this.pending = []; this.countEscaped(this.combat.allLeave()); }
+      if (e.kind === 'bellowsDown' || e.kind === 'forgePhase' || e.kind === 'breathe' || e.kind === 'tire') { d.forge = f.data(); d.forge.time = this.forgeTime; }
+      this.events.push({ kind: 'forge', e });
+    }
+    f.events.length = 0;
+  }
+
   /** Alle lebenden, noch nicht gezählten Räuber der Welle fliegen ab (state 'leave') */
   private allLeaving(wave: number): boolean {
     for (const e of this.combat.enemies) if (e.alive && e.wave === wave && !e.countedOut && e.state !== 'leave') return false;
@@ -1003,7 +1080,8 @@ export class Mission {
 
   private win() {
     const d = this.sim.mission;
-    if (isMarkPassage(d.id) && d.phase !== 'won') {
+    const replay = !!d.replay && d.phase !== 'won';
+    if (isMarkPassage(d.id) && d.phase !== 'won' && !replay) {
       // M9 8: Siegesbelohnung, dazu ein Steigschlot, falls keiner im Besitz ist (gebaut, Gürtel, Truhe); Krampen fallen ab
       const M = TUNING.missions.m8;
       for (const r of M.victoryRewards) applyReward(this.sim, r, d.wavesDone);
@@ -1013,9 +1091,11 @@ export class Mission {
     if (d.phase !== 'won') this.combat.releaseClamps('end');
     // M9 9.2: Die Glut weicht – Wächter drehen ab
     if (isSealMission(d.id)) this.combat.releaseGuards(-1, true);
-    d.phase = 'won'; d.timer = 0; d.carrier = null;
+    d.phase = 'won'; d.timer = 0; d.carrier = null; d.forge = null; d.replay = null;
     if (!this.sim.missionsWon.includes(d.id)) this.sim.missionsWon.push(d.id);
-    this.events.push({ kind: 'won' });
+    // M9 11 (Korrekturrunde): Wiederholung – kleine feste Energie-Belohnung statt der Missionsbelohnungen
+    if (replay) this.events.push({ kind: 'won', replayE: this.sim.credit(TUNING.campaign.chapter2.replayReward) });
+    else this.events.push({ kind: 'won' });
   }
 
   /** Nebenwelle (8.1/8.2): eigene Zeiten, keine Niederlage (Plünderung), keine Statistik. */
@@ -1054,6 +1134,8 @@ export class Mission {
     let rewards = this.def(d.wavesDone)!.rewards;
     // M9 9.2: Schwingenhalle als Belohnung nur, wenn keine im Besitz ist – sonst ein Glut-Schlot
     if (isSealMission(d.id)) { const M = TUNING.missions.m9; if (rewards.some((r) => r.kind === 'relic' && r.key === M.hangarRelic) && this.sim.ownsType('hangar')) rewards = rewards.map((r) => (r.kind === 'relic' && r.key === M.hangarRelic ? { kind: 'relic' as const, key: M.hangarFallback } : r)); }
+    // M9 11 (Korrekturrunde): Wiederholung – keine Wellenbelohnungen erneut
+    if (d.replay) rewards = [];
     const learned: KniffId[] = [];
     for (const r of rewards) if (applyReward(this.sim, r, wave) > 0 && r.kind === 'kniff') learned.push(r.id);
     d.wavesDone = wave;

@@ -1,9 +1,10 @@
 import { TUNING, type KniffId, type MissionId } from '../config/tuning';
 import { BaseSim, freshChapter2, freshMission, type Chapter2Data, type CrystalReturn, type LanternData, type MissionData, type SideWave, type SocketSim } from './base';
-import { CARRIER_WAVE, freshLantern, isCarrierMission, isCoreMission, isLanternMission, isMissionId, isPassageMission, missionCalm, missionWarning, missionWaves } from './mission';
+import { CARRIER_WAVE, FORGE_WAVE, isForgeMission, freshLantern, isCarrierMission, isCoreMission, isLanternMission, isMissionId, isPassageMission, missionCalm, missionWarning, missionWaves } from './mission';
 import { freshCores, type CoreData } from './cores';
 import { freshSeals, isSealMission, SEAL_IDS, SEAL_NODE, sealsClosed, type SealData } from './seals';
 import { CARRIER_PARTS, freshCarrierData, partMax, type CarrierData } from './carrier';
+import { BELLOWS, FORGE_NODE, FORGE_PARTS, forgePartMax, forgeRiseMax, freshForgeData, type ForgeData } from './forge';
 import { buildingStats, isBuildingType, isVariant, parseRelicKey, rodMaxCharges, type RelicKey } from './types';
 import { emberPlan, migrateVoyage, stormPlan, type VoyageSave } from './voyage';
 
@@ -41,7 +42,7 @@ export interface SaveData {
   crystalReturns: CrystalReturn[];
   sockets: SaveSocket[];
   /** M3: Missionsstand (gespeichert nur in calm/won; im Checkpoint warning) */
-  mission?: { id: string; wavesDone: number; phase: string; calmLeft: number; heartHp: number; heartRepairing?: boolean; stats: MissionData['stats']; side?: SideWave; passage?: NonNullable<MissionData['passage']>; lantern?: LanternData; carrier?: CarrierData; cores?: CoreData; seals?: SealData };
+  mission?: { id: string; wavesDone: number; phase: string; calmLeft: number; heartHp: number; heartRepairing?: boolean; stats: MissionData['stats']; side?: SideWave; passage?: NonNullable<MissionData['passage']>; lantern?: LanternData; carrier?: CarrierData; cores?: CoreData; seals?: SealData; forge?: ForgeData };
   /** M3: Turm-Automatik je Sockel */
   turretAuto?: Record<string, boolean>;
   /** M3: Gleiter (steht nach dem Laden am Steg oder wird nachgebaut) */
@@ -80,7 +81,7 @@ export function snapshot(sim: BaseSim, savedAt: number): SaveData {
   for (const s of sim.sockets) if (s.type === 'turret' || s.type === 'hailTower') turretAuto[String(s.id)] = s.auto;
   return {
     ...serializeBase(sim, savedAt),
-    mission: { id: m.id, wavesDone: m.wavesDone, phase: m.phase, calmLeft: m.timer, heartHp: sim.heartHp, heartRepairing: sim.heartRepairing, stats: { ...m.stats }, ...(m.side ? { side: { ...m.side } } : {}), ...(m.passage ? { passage: { time: m.passage.time, lastEnd: m.passage.lastEnd, skipped: [...m.passage.skipped], ...(m.passage.gateT !== undefined ? { gateT: m.passage.gateT } : {}) } } : {}), ...(m.lantern ? { lantern: { ...m.lantern } } : {}), ...(m.carrier ? { carrier: { phase: m.carrier.phase, hp: { ...m.carrier.hp }, hatchDown: m.carrier.hatchDown } } : {}), ...(m.cores ? { cores: { got: [...m.cores.got], regrow: { ...m.cores.regrow }, finalDue: m.cores.finalDue, final: m.cores.final } } : {}), ...(m.seals ? { seals: { ...m.seals } } : {}) },
+    mission: { id: m.id, wavesDone: m.wavesDone, phase: m.phase, calmLeft: m.timer, heartHp: sim.heartHp, heartRepairing: sim.heartRepairing, stats: { ...m.stats }, ...(m.side ? { side: { ...m.side } } : {}), ...(m.passage ? { passage: { time: m.passage.time, lastEnd: m.passage.lastEnd, skipped: [...m.passage.skipped], ...(m.passage.gateT !== undefined ? { gateT: m.passage.gateT } : {}) } } : {}), ...(m.lantern ? { lantern: { ...m.lantern } } : {}), ...(m.carrier ? { carrier: { phase: m.carrier.phase, hp: { ...m.carrier.hp }, hatchDown: m.carrier.hatchDown } } : {}), ...(m.cores ? { cores: { got: [...m.cores.got], regrow: { ...m.cores.regrow }, finalDue: m.cores.finalDue, final: m.cores.final } } : {}), ...(m.seals ? { seals: { ...m.seals } } : {}), ...(m.forge ? { forge: { phase: m.forge.phase, hp: { ...m.forge.hp }, breaths: m.forge.breaths, rise: m.forge.rise, ...(m.forge.time !== undefined ? { time: m.forge.time } : {}) } } : {}), ...(m.replay ? { replay: { to: m.replay.to } } : {}) },
     turretAuto,
     glider: { state: sim.glider.state, hp: sim.glider.hp, rebuildLeft: sim.glider.rebuildLeft, held: !!sim.glider.held },
     priority: sim.priority,
@@ -283,8 +284,10 @@ export function migrateV6(raw: Record<string, unknown>, nested = false): Record<
  * Nach applySave(…, inCheckpoint) aufrufen; true = angehoben.
  */
 export function applyCheckpointHeartFloor(sim: BaseSim): boolean {
-  if (!isCarrierMission(sim.mission.id) || sim.mission.carrier?.phase !== 3) return false;
-  const floor = TUNING.missions.m5.checkpointHeartFloor * TUNING.heart.hp;
+  // M9 10.5: ebenso Mission 10 ab dem Phase-3-Checkpoint der Esse
+  const m5 = isCarrierMission(sim.mission.id) && sim.mission.carrier?.phase === 3, m10 = isForgeMission(sim.mission.id) && sim.mission.forge?.phase === 3;
+  if (!m5 && !m10) return false;
+  const floor = (m10 ? TUNING.missions.m10.checkpointHeartFloor : TUNING.missions.m5.checkpointHeartFloor) * TUNING.heart.hp;
   if (sim.heartHp >= floor) return false;
   sim.heartHp = floor;
   return true;
@@ -312,7 +315,8 @@ export function parseCampaign(raw: unknown, won: readonly string[]): CampaignSav
   ch.titleSeen = ch.unlocked && r2.titleSeen === true;
   ch.pulseSeen = ch.unlocked && r2.pulseSeen === true;
   ch.notice = ch.unlocked && r2.notice === true;
-  ch.stats = { kills: cap(s2.kills), soarers: cap(s2.soarers), clampsFreed: cap(s2.clampsFreed) };
+  const sec = (v: unknown) => (num(v) ? Math.max(0, Math.min(TUNING.save.maxStat, v)) : 0);
+  ch.stats = { kills: cap(s2.kills), soarers: cap(s2.soarers), clampsFreed: cap(s2.clampsFreed), playTime: sec(s2.playTime), forgeTime: ch.done ? sec(s2.forgeTime) : 0 };
   return c;
 }
 
@@ -362,6 +366,31 @@ function parseCarrier(raw: unknown): CarrierData | null {
   if (d.hp.core <= 0) return null;
   d.phase = r.phase === 3 && d.hp.core < TUNING.missions.m5.phase3At * partMax('core') ? 3 : 2;
   d.hatchDown = num(r.hatchDown) ? Math.max(0, Math.min(TUNING.enemies.carrier.hatchClosed, r.hatchDown)) : 0;
+  return d;
+}
+
+/**
+ * M9 15.1/15.4: Glutesse (Mission 10) geprüft – Teil-HP in [0, max] (fehlende/unlesbare Zahl ⇒ ganzer Stand verworfen), Phase ∈ {2, 3}
+ * (3 nur mit allen Bälgen 0, sonst 2), Herd 0 ⇒ verworfen (sonst wäre die Mission gewonnen), breaths ∈ [0, 99], rise ∈ [0, riseMax].
+ * Unlesbar ⇒ null (frische Esse).
+ */
+function parseForge(raw: unknown): ForgeData | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const r = raw as Record<string, unknown>;
+  const hp = (r.hp && typeof r.hp === 'object' ? r.hp : null) as Record<string, unknown> | null;
+  if (!hp) return null;
+  const d = freshForgeData();
+  for (const p of FORGE_PARTS) {
+    const v = hp[p];
+    if (!num(v)) return null;
+    d.hp[p] = Math.max(0, Math.min(forgePartMax(p), v));
+  }
+  if (d.hp.core <= 0) return null;
+  d.phase = r.phase === 3 && BELLOWS.every((p) => d.hp[p] <= 0) ? 3 : 2;
+  d.breaths = num(r.breaths) ? Math.max(0, Math.min(99, Math.floor(r.breaths))) : 0;
+  d.rise = num(r.rise) ? Math.max(0, Math.min(forgeRiseMax(), r.rise)) : 0;
+  // QA N2: Kampfzeit (s) – gedeckelt wie andere Zeiten
+  if (num(r.time)) d.time = Math.max(0, Math.min(TUNING.save.maxStat, r.time));
   return d;
 }
 
@@ -465,6 +494,15 @@ function parseMission(raw: unknown, allowWarning: boolean, id: string = TUNING.m
     ...(isSealMission(id) && phase !== 'won' ? { seals: parseSeals(m.seals, phase === 'warning') } : {}),
   };
   if (isCarrierMission(id) && waves === CARRIER_WAVE && phase !== 'won') { const c = parseCarrier(m.carrier); if (c) mission.carrier = c; }
+  // Review 8: Esse-Stand nur im Checkpoint (Vorwarnung der Esse-Welle) – in der Ruhe beginnt die Welle frisch
+  if (isForgeMission(id) && waves === FORGE_WAVE && phase === 'warning') { const f = parseForge(m.forge); if (f) mission.forge = f; }
+  // M9 11 (Korrekturrunde): Wiederholung nur für eine schon gewonnene Mission ab Mission 6, laufend (nicht gewonnen)
+  const rp = m.replay as { to?: unknown } | null | undefined;
+  const order = TUNING.missions.order as readonly string[];
+  if (rp && typeof rp === 'object' && phase !== 'won' && won.includes(id) && order.indexOf(id) >= order.indexOf('m6')) {
+    const to = typeof rp.to === 'string' && TUNING.travel.nodes.some((n) => n.id === rp.to) && isPassageMission(id) ? rp.to : null;
+    mission.replay = { to };
+  }
   return { mission, heartHp, heartRepairing: !!m.heartRepairing && heartHp < H.hp };
 }
 
@@ -497,6 +535,8 @@ export function applySave(sim: BaseSim, raw: unknown, inCheckpoint = false, inSt
       copyInto(sim, cp);
       sim.checkpoint = snapshot(cp, num(d.checkpoint.savedAt) ? d.checkpoint.savedAt : 0) as unknown as Record<string, unknown>;
       sim.missionStart = missionStart;
+      // QA N1 (Spec 10.5): Herzboden 40 % auch beim Laden eines Phase-3-Checkpoints, nicht erst bei „Welle wiederholen“
+      applyCheckpointHeartFloor(sim);
       return true;
     }
   }
@@ -610,7 +650,9 @@ export function applySave(sim: BaseSim, raw: unknown, inCheckpoint = false, inSt
   fresh.missionsWon = fresh.missionsWon.filter((m) => { const i = order.indexOf(m as MissionId); return i < 0 || i < prefix; });
   const k = order.indexOf(fresh.mission.id as MissionId);
   // QA L4: Mission 9 nur am Siegelriff (Wegpunkt M) – sonst wie eine Mission ohne Vorgänger-Sieg
-  const wrongNode = isSealMission(fresh.mission.id) && fresh.mission.phase !== 'won' && (d.voyage as { node?: unknown } | undefined)?.node !== SEAL_NODE;
+  const node = (d.voyage as { node?: unknown } | undefined)?.node;
+  // M9 15.4: Mission 10 nur am Essengrund (Wegpunkt N)
+  const wrongNode = fresh.mission.phase !== 'won' && ((isSealMission(fresh.mission.id) && node !== SEAL_NODE) || (isForgeMission(fresh.mission.id) && node !== FORGE_NODE));
   if ((k > prefix || wrongNode) && k > 0) {
     if (inCheckpoint) return false;
     const id = order[Math.min(k - 1, prefix)];

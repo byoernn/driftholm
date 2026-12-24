@@ -589,7 +589,7 @@ export class CombatView {
     for (const e of c.enemies) {
       // M7 8: Teile des Sturmträgers zeichnet carrierView
       // M9 8.2: Krampen zeichnet clampView
-      if (!e.alive || e.type === 'carrier' || e.type === 'clamp') continue;
+      if (!e.alive || e.type === 'carrier' || e.type === 'clamp' || e.type === 'forge') continue;
       if (e.type === 'soarer') {
         // M9 7.2: Kreisen = Schräglage zur Kreismitte; Sturz = Schwinge angelegt (Pfeilform, quer × 0,3); Taumeln = Rollen
         const dive = e.state === 'dive';
