@@ -4,9 +4,10 @@
  * Herd offen), Sieg ⇒ Erkalten ⇒ Epilog 2 mit Statistik; Flugraum −150 m an N; Speichern/Laden der Esse. T10: Wiederholung nach dem
  * Kapitelende ändert den Kampagnenstand nicht. Aufnahmen (M9_SHOTS=<Verzeichnis>) in m9-s5-shots.spec.ts.
  */
-import { test, expect, type Page } from '@playwright/test';
+import { test, expect, devices, type Page } from '@playwright/test';
 import { TUNING } from '../../src/config/tuning';
 import { type S, adv, advUntil, boot, call, log, st } from './m3-qa-helpers';
+import { overlap, type R } from './m6-helpers';
 
 const Q = '?test&webgl';
 const F = TUNING.enemies.forge, C2 = TUNING.campaign.chapter2;
@@ -132,4 +133,131 @@ test.describe('M9 Stufe 5: Mission 10 Die kalte Esse', () => {
     expect(s.heart.hp).toBeGreaterThanOrEqual(TUNING.missions.m10.checkpointHeartFloor * TUNING.heart.hp - 1e-6);
     expect(errors).toEqual([]);
   });
+
+  test('T9/A27 Wiederholung nach dem Kapitelende: „<Name> erneut“ an N, M, J und L–M; Kampagnenstand bleibt', async ({ page }) => {
+    test.setTimeout(300_000);
+    const errors = await boot(page, Q);
+    await startM10(page);
+    await call(page, 'setEnemyAI', false);
+    expect(await call(page, 'winMission', 'm10')).toBe(true);
+    expect(await call(page, 'chapter2End')).toBe(true);
+    expect(await advUntil(page, "s.hud.overlay === 'epilog2'", 60 * (C2.epilogDelay + 4), 30)).toBeGreaterThanOrEqual(0);
+    await page.locator('#panel .pn-btn').first().click();
+    await adv(page, 3);
+    let s: S = await st(page);
+    const doneAt = s.ember.campaign.doneAt;
+    expect(doneAt).toBeGreaterThan(0);
+    expect(s.ember.campaign.done).toBe(true);
+    const won = [...s.mission.missionsWon];
+    expect(won.length).toBe(10);
+    const replayAt = async (node: string, name: string, id: string) => {
+      expect(await call(page, 'mapOpen')).toBe(true);
+      await adv(page, 10);
+      expect(await call(page, 'mapTap', node)).toBe(true);
+      await adv(page, 10);
+      const ms: S = await call(page, 'mapState');
+      log(`A27 ${node}`, ms.info);
+      expect(ms.info.button).toBe(`${name} ${C2.replaySuffix}`);
+      expect(ms.info.canGo).toBe(true);
+      expect(await call(page, 'mapConfirm')).toBe('');
+      await adv(page, 10);
+      const r: S = await st(page);
+      expect(r.mission.id).toBe(id);
+      expect(r.ember.campaign.done).toBe(true);
+      expect(r.mission.missionsWon).toEqual(won);
+      return r;
+    };
+    // N: Die kalte Esse erneut; Sieg ⇒ Tafel erneut, doneAt unverändert
+    s = await replayAt('N', TUNING.missions.m10.name, 'm10');
+    expect(s.mission.phase).toBe('calm');
+    await call(page, 'startWave', 2, { skipWarning: true });
+    await adv(page, 4);
+    expect(await call(page, 'chapter2End')).toBe(true);
+    expect(await advUntil(page, "s.hud.overlay === 'epilog2'", 60 * (TUNING.enemies.forge.coolTime + TUNING.enemies.forge.crashTime + C2.epilogDelay + 6), 30)).toBeGreaterThanOrEqual(0);
+    await page.locator('#panel .pn-btn').first().click();
+    await adv(page, 3);
+    s = await st(page);
+    expect(s.ember.campaign.doneAt).toBe(doneAt);
+    expect(s.mission.missionsWon).toEqual(won);
+    // M: Kalte Siegel erneut
+    expect(await call(page, 'travelTo', 'M', { instant: true })).toBe('');
+    await adv(page, 4);
+    s = await st(page);
+    expect(s.mission.id).toBe('m10');
+    await replayAt('M', TUNING.missions.m9.name, 'm9');
+    expect(await call(page, 'winMission', 'm9')).toBe(true);
+    await adv(page, 4);
+    // L–M: Aschestrom erneut legt an L ab
+    expect(await call(page, 'travelTo', 'L', { instant: true })).toBe('');
+    await adv(page, 4);
+    s = await st(page);
+    expect(s.mission.id).toBe('m9');
+    s = await replayAt('M', TUNING.missions.m8.name, 'm8');
+    expect(s.voyage.trip).toBeTruthy();
+    expect(errors).toEqual([]);
+  });
 });
+
+/** Element überlappt keine Bedienelemente und liegt im Bild (wie M7 TT2) */
+async function noOverlap(page: Page, sel: string, label: string) {
+  const boxes = await page.evaluate((sel) => {
+    const box = (e: Element) => { const r = e.getBoundingClientRect(); return { x: r.x, y: r.y, w: r.width, h: r.height }; };
+    const me = document.querySelector(sel)!;
+    const others = ['#belt', '#belt .slot', '#energy-barwrap', '#heart-medal', '#prio', '#touch .tb', '#touch button', '#wave-line', '#time-display', '#wind-pennant', '#gust-touch', '#score-box', '.time-switch', '#drive-lever', '#switch']
+      .flatMap((q) => [...document.querySelectorAll(q)])
+      .filter((e) => e !== me && !me.contains(e) && !e.contains(me))
+      .filter((e) => { const cs = getComputedStyle(e); const r = e.getBoundingClientRect(); return cs.display !== 'none' && cs.visibility !== 'hidden' && Number(cs.opacity) > 0 && r.width > 0 && r.height > 0; })
+      .map((e) => ({ id: (e.id || e.className || e.tagName).toString().slice(0, 30), ...box(e) }));
+    return { me: box(me), others };
+  }, sel);
+  const vw = page.viewportSize()!;
+  expect(boxes.me.w, `${label}: ${sel} sichtbar`).toBeGreaterThan(0);
+  expect(boxes.me.x >= -0.5 && boxes.me.x + boxes.me.w <= vw.width + 0.5 && boxes.me.y >= -0.5 && boxes.me.y + boxes.me.h <= vw.height + 0.5, `${label}: ${sel} im Bild`).toBe(true);
+  for (const o of boxes.others) expect(overlap(boxes.me as R, o as R), `${label}: ${sel} überlappt ${o.id} ${JSON.stringify([boxes.me, o])}`).toBe(false);
+  return boxes.me;
+}
+
+const strip = <T extends object>(d: T) => { const { defaultBrowserType: _d, ...rest } = d as T & { defaultBrowserType?: string }; void _d; return rest; };
+const P7 = strip(devices['Pixel 7']);
+for (const [label, use] of [
+  ['pixel7-hoch', P7],
+  ['pixel7-quer', strip(devices['Pixel 7 landscape'] ?? { ...devices['Pixel 7'], viewport: { width: 863, height: 360 } })],
+  ['640x360', { ...P7, viewport: { width: 640, height: 360 } }],
+] as const) {
+  test.describe(`M9 Stufe 5 Touch ${label}`, () => {
+    test.use(use as object);
+    test(`TT2 ${label}: Esse-Leiste und Atem-Bogen überlappen nichts; Epilog-2-Knöpfe ≥ 48 px (A29, A27)`, async ({ page }) => {
+      test.setTimeout(240_000);
+      const errors = await boot(page, Q);
+      await expect(page.locator('#touch')).toHaveClass(/active/);
+      await startM10(page);
+      await toForge(page);
+      expect(await call(page, 'forgeBreathe')).toBe(true);
+      await adv(page, 30);
+      const bar = await noOverlap(page, '#threat', `${label} Esse-Leiste`);
+      const arc = await noOverlap(page, '#threat .br', `${label} Atem-Bogen`);
+      log(`TT2 ${label}`, { bar, arc });
+      expect(arc.w).toBeGreaterThan(20);
+      // Atem-Bogen dicht unter der Leiste, mittig
+      expect(arc.y).toBeGreaterThanOrEqual(bar.y + bar.h - 0.5);
+      expect(arc.y - (bar.y + bar.h)).toBeLessThanOrEqual(8);
+      expect(Math.abs(arc.x + arc.w / 2 - (bar.x + bar.w / 2))).toBeLessThanOrEqual(1);
+      await noOverlap(page, '#wave-line', `${label} Wellenzeile`);
+      // Hinweis „Die Esse atmet“ liegt nicht über Leiste und Atem-Bogen
+      const toast = await page.evaluate(() => { const e = document.querySelector('#toast')!; const r = e.getBoundingClientRect(); return { show: e.classList.contains('show'), x: r.x, y: r.y, w: r.width, h: r.height }; });
+      log(`TT2 ${label} Hinweis`, toast);
+      expect(toast.show).toBe(true);
+      expect(overlap(toast as R, bar as R) || overlap(toast as R, arc as R), `${label}: Hinweis über der Esse-Leiste`).toBe(false);
+      // Epilog 2: Knöpfe ≥ 48 px, im Bild
+      expect(await call(page, 'chapter2End')).toBe(true);
+      expect(await advUntil(page, "s.hud.overlay === 'epilog2'", 60 * (F.coolTime + F.crashTime + C2.epilogDelay + 6), 30)).toBeGreaterThanOrEqual(0);
+      await adv(page, 60);
+      const btns = await page.locator('#panel .pn-btn').evaluateAll((els) => els.map((e) => { const r = e.getBoundingClientRect(); return { x: r.x, y: r.y, w: r.width, h: r.height }; }));
+      const vw = page.viewportSize()!;
+      expect(btns.length).toBe(2);
+      for (const b of btns) { expect(b.h).toBeGreaterThanOrEqual(48); expect(b.y + b.h).toBeLessThanOrEqual(vw.height + 0.5); expect(b.x + b.w).toBeLessThanOrEqual(vw.width + 0.5); }
+      expect(overlap(btns[0] as R, btns[1] as R)).toBe(false);
+      expect(errors).toEqual([]);
+    });
+  });
+}

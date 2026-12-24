@@ -1794,6 +1794,8 @@ async function boot() {
         timeCtl.reserve = Math.min(timeCtl.reserveMax, timeCtl.reserve + TUNING.time.reserve.killBonus[e.type]);
         // M7 9: Abschüsse über die ganze Kampagne (Epilog-Statistik)
         sim.campaign.stats.kills = Math.min(TUNING.save.maxStat, sim.campaign.stats.kills + 1);
+        // M9 11: Abschüsse Kapitel 2 (davon Segler) – ab der Kapitel-Tafel bis zum Kapitelende, ohne Teile der Esse; Wiederholungen zählen nicht
+        { const c2 = sim.campaign.chapter2; if (c2.titleSeen && !c2.done && e.type !== 'forge') { c2.stats.kills = Math.min(TUNING.save.maxStat, c2.stats.kills + 1); if (e.type === 'soarer') c2.stats.soarers = Math.min(TUNING.save.maxStat, c2.stats.soarers + 1); } }
         const big = e.type !== 'swarmer';
         const sp = spatial(e.x, e.y, e.z);
         if (sp.dist <= TUNING.audio.explosionRange) sfx.explosion(sp.dist, sp.pan, big);
@@ -2557,6 +2559,38 @@ async function boot() {
   };
   /** M7 9: „Auge des Sturms erneut“ – Kampagne beendet, Insel an H, Mission 5 nicht im Kampf */
   const canReplayEye = () => sim.campaign.done && !voyage.trip && nodeDef(voyage.node).mission === 'm5' && isCarrierMission(mission.id) && (sim.mission.phase === 'won' || sim.mission.phase === 'calm') && !!sim.missionStart;
+  /**
+   * M9 11: nach dem Kapitelende „<Name> erneut“ an J, L, M, N (Mission 6, 7, 9, 10) – ab dem jetzigen Inselstand, der Kampagnenstand
+   * bleibt. Nur angelegt, nicht im Kampf (nach einem Sieg bzw. in der Ruhe derselben Mission).
+   */
+  const replayHere = (): MissionId | null => {
+    if (!sim.campaign.chapter2.done || voyage.trip) return null;
+    const d = nodeDef(voyage.node), id = d.mission as MissionId | undefined;
+    const order = TUNING.missions.order;
+    if (d.kind !== 'mission' || !id || order.indexOf(id) < order.indexOf('m6') || isPassageMission(id) || !sim.missionsWon.includes(id)) return null;
+    const ph = sim.mission.phase;
+    return ph === 'won' || (ph === 'calm' && mission.id === id) ? id : null;
+  };
+  /** M9 11: Mission 8 erneut – legt an L nach M ab (Passage), sonst wie replayHere */
+  const replayPassage = (to: NodeId): MissionId | null => {
+    if (!sim.campaign.chapter2.done || voyage.trip || sim.mission.phase !== 'won') return null;
+    const l = legBetween(voyage.node, to), id = l?.mission as MissionId | undefined;
+    return l && id && l.a === voyage.node && isPassageMission(id) && TUNING.missions.order.indexOf(id) >= TUNING.missions.order.indexOf('m6') && sim.missionsWon.includes(id) ? id : null;
+  };
+  const replayLabel = (id: MissionId) => `${missionName(id)} ${TUNING.campaign.chapter2.replaySuffix}`;
+  /** Wiederholung beginnen: Mission bzw. Passage neu, danach Kampagnenstand (Kapitel, Statistik, gewonnene Missionen) zurück */
+  const startReplay = (id: MissionId, to: NodeId | null) => {
+    const c = sim.campaign;
+    const keep: typeof c = { ...c, stats: { ...c.stats }, chapter2: { ...c.chapter2, stats: { ...c.chapter2.stats } } };
+    const won = [...sim.missionsWon];
+    closeMap();
+    if (to) departPassage(to, id); else startMission(id);
+    sim.campaign = keep;
+    sim.missionsWon.length = 0;
+    for (const m of won) sim.missionsWon.push(m);
+    hud.toast(`${replayLabel(id)} – Räuber in ${mss(sim.mission.timer)}`);
+    saveDirty = true;
+  };
   /** M9 5.3: Infozeile des festen Händlers */
   const STATION_LINE = `${TUNING.travel.trader.station.name} am Ankerplatz – Glut-Ankauf ${TUNING.travel.trader.station.sellGlut} E`;
   const mapInfo = (sel: NodeId | null): MapInfo | null => {
@@ -2576,6 +2610,8 @@ async function boot() {
     if (sel === voyage.node) {
       // M7 9: nach dem Kampagnenende lässt sich Mission 5 an H erneut beginnen (ab missionStart, Kampagnenstand bleibt)
       if (canReplayEye()) return { title, sub, lines: ['Hier liegt die Insel', 'Auge des Sturms erneut – ab dem Missionsbeginn, der Kampagnenstand bleibt'], warn: '', button: 'Auge des Sturms erneut', blocked: '', canGo: true };
+      const rp = replayHere();
+      if (rp) return { title, sub, lines: ['Hier liegt die Insel', `${replayLabel(rp)} – ${TUNING.campaign.chapter2.replayLine}`], warn: '', button: replayLabel(rp), blocked: '', canGo: true };
       const nh = nextHere();
       if (nh) return { title, sub, lines: ['Hier liegt die Insel', `${missionName(nh)} · ${missionWaves(nh).length} Wellen · Ruhe ${mss(missionCalm(nh, 0))}`], warn: '', button: 'Mission beginnen', blocked: '', canGo: true };
       return { title, sub, lines: ['Hier liegt die Insel', ...(d.station ? [STATION_LINE] : [])], warn: '', button: '', blocked: '', canGo: false };
@@ -2599,6 +2635,11 @@ async function boot() {
     }
     const gate = passageGate(sel);
     if (gate) return { title, sub, lines: [`${l.length} m`, `${reg?.label ?? ''}: ${reg?.hint ?? ''}`], warn: '', button: 'Ablegen', blocked: gate.endsWith('folgt') ? gate : `Gesperrt – ${gate}`, canGo: false };
+    const rpm = replayPassage(sel);
+    if (rpm) {
+      const blocked = blockReason();
+      return { title, sub: `${missionName(rpm)} · ${TUNING.missions.m8.list.length} Wellen · Krampen`, lines: [`${l.length} m`, `${replayLabel(rpm)} – ${TUNING.campaign.chapter2.replayLine}`, 'Die Mission beginnt mit dem Ablegen', ...(TUNING.travel.legs.some((q) => q.mission !== rpm && ((q.a === sel && q.b !== voyage.node) || (q.b === sel && q.a !== voyage.node))) ? ['Ruhige Fahrt: über einen anderen Weg'] : [])], warn: '', button: replayLabel(rpm), blocked, canGo: !blocked };
+    }
     const pm = passageMission(sel);
     if (pm) {
       // M5 9.1: Passage – die Mission beginnt mit dem Ablegen
@@ -2741,11 +2782,13 @@ async function boot() {
   const passageMission = (to: NodeId): MissionId | null => {
     const l = legBetween(voyage.node, to);
     const m = l?.mission;
-    return m && isPassageMission(m) && sim.mission.phase === 'won' && nextMission(mission.id) === m ? m as MissionId : null;
+    return m && isPassageMission(m) && sim.mission.phase === 'won' && nextMission(mission.id) === m && !sim.missionsWon.includes(m as MissionId) ? m as MissionId : null;
   };
   const mapGo = () => {
     const s = skyMap.selected;
     if (s && s === voyage.node && canReplayEye()) { closeMap(); restartMission(); return; }
+    if (s && s === voyage.node && replayHere()) { startReplay(replayHere()!, null); return; }
+    if (s && s !== voyage.node && replayPassage(s)) { if (blockReason()) { sfx.deny(); return; } startReplay(replayPassage(s)!, s); return; }
     if (s && s === voyage.node && nextHere()) { closeMap(); startMission(nextHere()!); return; }
     if (s) departTo(s); else sfx.deny();
   };
@@ -2901,8 +2944,9 @@ async function boot() {
   /** M9 8.2: Figur löst eine Krampe (Halten fertig) – Statistik, Rückmeldung */
   const freeClampAt = (socket: number) => {
     if (socket < 0 || !combat.freeClamp(socket)) return;
-    const st = sim.campaign.chapter2.stats;
-    st.clampsFreed = Math.min(TUNING.save.maxStat, st.clampsFreed + 1);
+    // M9 11: Statistik nur bis zum Kapitelende (Wiederholungen ändern den Kampagnenstand nicht)
+    const c2 = sim.campaign.chapter2, st = c2.stats;
+    if (!c2.done) st.clampsFreed = Math.min(TUNING.save.maxStat, st.clampsFreed + 1);
     if (input.usingGamepad) haptic('built');
     saveDirty = true;
   };
@@ -3295,7 +3339,8 @@ async function boot() {
         sfx.homecoming();
         saveDirty = true;
         const d = nodeDef(e.node);
-        if (d.kind === 'mission' && d.mission && sim.mission.phase === 'won' && nextMission(mission.id) === d.mission) {
+        // M9 11: nach einer Wiederholung beginnt die Ankunft keine schon gewonnene Mission
+        if (d.kind === 'mission' && d.mission && sim.mission.phase === 'won' && nextMission(mission.id) === d.mission && !sim.missionsWon.includes(d.mission)) {
           startMission(d.mission as MissionId);
           hud.toast(`${d.name} erreicht – Räuber in ${mss(sim.mission.timer)}`);
           // M9 6.4: Schlotfeuer – Einmal-Hinweis zur Flaute (mit Schlot-Relikt im Gürtel/in der Truhe: Bauhinweis)
@@ -5623,7 +5668,7 @@ async function boot() {
     mapEdgeTap: (id: string) => { if (!skyMap.isOpen || !skyMap.isEdge(id as NodeId)) return false; mapEdge(id as NodeId); return true; },
     mapNodeCenter: (id: string) => skyMap.nodeCenter(id as NodeId),
     /** „Ablegen“ wie der Knopf; Rückgabe: Sperrgrund ('' = abgelegt) */
-    mapConfirm: () => { const s = skyMap.selected; if (s && s === voyage.node && nextHere()) { mapGo(); return ''; } return s ? departTo(s) : 'nichts gewählt'; },
+    mapConfirm: () => { const s = skyMap.selected; if (s && ((s === voyage.node && (nextHere() || replayHere())) || (s !== voyage.node && replayPassage(s)))) { mapGo(); return ''; } return s ? departTo(s) : 'nichts gewählt'; },
     /** Fahrt starten (ohne Karte). instant: sofort ankommen (auch zu nicht benachbarten Wegpunkten – Tests); force: Sperre übergehen */
     travelTo: (id: string, opts: { instant?: boolean; force?: boolean; event?: string } = {}) => {
       if (!NODE_IDS.includes(id as NodeId) || nodeDef(id as NodeId).kind === 'locked') return 'unbekannt';
