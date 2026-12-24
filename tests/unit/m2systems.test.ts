@@ -3,7 +3,7 @@ import { TUNING } from '../../src/config/tuning';
 import { BaseSim } from '../../src/systems/base';
 import { Belt } from '../../src/systems/belt';
 import { applySave, loadFrom, migrateV1, saveTo, serialize, type KeyValueStore } from '../../src/systems/save';
-import { canPickup, edgeGap, neighborPlacement, onHomeIsland, pushOut, socketBlocked, socketReach } from '../../src/systems/geometry';
+import { canPickup, edgeGap, neighborPlacement, onHomeIsland, pushOut, socketBlockDistance, socketBlocked, socketReach } from '../../src/systems/geometry';
 import { InteractHold, interactKind, usesHold } from '../../src/systems/interact';
 import { BuildViewState, clockwiseOrder, cursorPick, fitView, fitViewHeight, fitViewPx, minPointGap, projectViewPx, initialSelection, projectView, socketMarks, stepSelection, stickPick, viewCameraPosition } from '../../src/systems/buildView';
 import { BuildingMenuState, menuHeader, menuRows } from '../../src/systems/buildingMenu';
@@ -240,9 +240,10 @@ describe('Geometrie', () => {
     expect(canPickup(1.4, 0, 0, 0, 0, 0)).toBe(false);
     expect(canPickup(0, 2.1, 0, 0, 0, 0)).toBe(false);
   });
-  it('B16: blockiert unter 2,15 m; Heimatinsel + 1 m Rand', () => {
+  it('B16: blockiert unter Sperrabstand (M10: 2,08 m); Heimatinsel + 1 m Rand', () => {
     expect(socketBlocked(1.5, 0, 0, 0)).toBe(true);
-    expect(socketBlocked(2.14, 0, 0, 0)).toBe(true);
+    expect(socketBlocked(socketBlockDistance() - 0.01, 0, 0, 0)).toBe(true);
+    expect(socketBlocked(socketBlockDistance() + 0.01, 0, 0, 0)).toBe(false);
     expect(socketBlocked(2.5, 0, 0, 0)).toBe(false);
     const edge = () => 20;
     expect(onHomeIsland(20.9, 0, edge)).toBe(true);

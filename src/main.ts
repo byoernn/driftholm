@@ -11,7 +11,7 @@ import type { Turret } from './turret/turret';
 import { dirFromAngles } from './turret/turretLogic';
 import { newAutoRuns, newAutoShot, stepAutoTurret, stepMannedTurret, type AutoTurretCtx, type AutoTurretRun } from './turret/autoTurret';
 import { hailPivot, newHailRuns, newHailShot, stepHail, type HailRun } from './turret/hailTower';
-import { CameraRig } from './camera/cameraRig';
+import { CameraRig, portraitFov } from './camera/cameraRig';
 import { angleDelta, DEG, Rng } from './core/math';
 import { Sig } from './core/sig';
 import { Targets } from './world/targets';
@@ -811,7 +811,7 @@ async function boot() {
       player.setPosition(t.exitPoint(island.heightAt));
       rig.yaw = t.state.aimYaw;
     }
-    rig.pitch = TUNING.camera.exitPitch;
+    rig.pitch = TUNING.camera.restPitch;
     player.mesh.visible = true;
     sfx.mount();
   };
@@ -912,7 +912,7 @@ async function boot() {
     if (vel) { player.state.vx = vel.x; player.state.vy = vel.y; player.state.vz = vel.z; }
     player.state.fuel = TUNING.jetpack.fuelMax;
     rig.yaw = at ? glider.f.yaw : glider.yawIn;
-    rig.pitch = TUNING.camera.exitPitch;
+    rig.pitch = TUNING.camera.restPitch;
     sfx.setGlider(false, 0);
   };
   /** Sofort aussteigen und Gleiter an den Steg (Niederlage, Neustart, Laden, Debug). */
@@ -2267,7 +2267,7 @@ async function boot() {
       if (mode === 'turret') exitTurret();
       forceDockGlider();
       player.setPosition(spawn);
-      rig.yaw = 0;
+      rig.yaw = 0; rig.pitch = TUNING.camera.restPitch;
       for (let i = 0; i < hpShow.length; i++) hpShow[i] = 0;
       if (store && saveEnabled) saveTo(store, sim, Date.now());
       hud.toast(`${missionName(mission.id)} – neu begonnen`);
@@ -2292,7 +2292,7 @@ async function boot() {
     if (mode === 'turret') exitTurret();
     forceDockGlider();
     player.setPosition(spawn);
-    rig.yaw = 0;
+    rig.yaw = 0; rig.pitch = TUNING.camera.restPitch;
     for (let i = 0; i < hpShow.length; i++) hpShow[i] = 0;
     prioHintShown = false; prioToasted.fill(false); heartReminded = false;
     benchToasted = false; benchSkipCalm = false;
@@ -3363,7 +3363,7 @@ async function boot() {
     const feetY = p.y - footOffset;
     const edgeDist = home ? island.edge(Math.atan2(p.z, p.x)) - Math.hypot(p.x, p.z) : 99;
     sfx.setWindPos(edgeDist, feetY - ground, mode === 'foot' && !s.grounded ? -s.vy : 0);
-    if (player.dead !== wasDead) { if (!player.dead) { sfx.reentry(); fallen = false; } wasDead = player.dead; }
+    if (player.dead !== wasDead) { if (!player.dead) { sfx.reentry(); fallen = false; rig.pitch = TUNING.camera.restPitch; } wasDead = player.dead; }
     if (mode === 'turret' && activeTurretObj) {
       const hot = activeTurretObj.isOverheated;
       if (hot !== turretHot) { if (hot) sfx.overheat(); else sfx.turretReady(); turretHot = hot; }
@@ -3946,7 +3946,7 @@ async function boot() {
       const cyaw = rig.yaw;
       defeatCam.x = Math.sin(cyaw) * M.defeatCamDistance; defeatCam.z = Math.cos(cyaw) * M.defeatCamDistance; defeatCam.y = heartBase + M.defeatCamHeight;
       const pitch = Math.atan2(defeatCam.y - heartView.center.y, M.defeatCamDistance) / DEG;
-      rig.apply(rig.viewPose(defeatCam, cyaw, pitch, TUNING.camera.fovFoot), dt);
+      rig.apply(rig.viewPose(defeatCam, cyaw, pitch, portraitFov(TUNING.camera.fovFoot, camera.aspect)), dt);
     } else if (view.open) {
       rig.apply(rig.viewPose(viewCam, viewYaw, V.pitchDeg, V.fov), dt);
     } else if (mode === 'glider') {

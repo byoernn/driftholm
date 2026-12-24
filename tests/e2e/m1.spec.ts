@@ -77,7 +77,7 @@ test.describe('M1 Abnahme (E2E)', () => {
     await page.screenshot({ path: `${SHOTS}/m1-zu-fuss.png` });
   });
 
-  test('A1: Laufgeschwindigkeit nach 0,5 s W = 5,2 ± 0,1 m/s (+ A16 diagonal)', async ({ page }) => {
+  test('A1: Laufgeschwindigkeit nach 0,5 s W = walkSpeed (M10: 3,6) ± 0,1 m/s (+ A16 diagonal)', async ({ page }) => {
     await boot(page);
     await press(page, 'KeyW');
     await adv(page, 24);
@@ -89,8 +89,8 @@ test.describe('M1 Abnahme (E2E)', () => {
     const vPos = Math.hypot(b.player.x - a.player.x, b.player.z - a.player.z) / (6 * DT);
     record('A1 v(state) m/s', +vState.toFixed(3));
     record('A1 v(Weg 0,4–0,5 s) m/s', +vPos.toFixed(3));
-    expect(Math.abs(vState - 5.2)).toBeLessThanOrEqual(0.1);
-    expect(Math.abs(vPos - 5.2)).toBeLessThanOrEqual(0.1);
+    expect(Math.abs(vState - TUNING.player.walkSpeed)).toBeLessThanOrEqual(0.1);
+    expect(Math.abs(vPos - TUNING.player.walkSpeed)).toBeLessThanOrEqual(0.1);
 
     // A16 (E2E-Ergänzung): W+D gleichzeitig
     await adv(page, 30);
@@ -99,7 +99,7 @@ test.describe('M1 Abnahme (E2E)', () => {
     for (let i = 0; i < 30; i++) { await adv(page, 1); const s = await st(page); maxDiag = Math.max(maxDiag, Math.hypot(s.player.vx, s.player.vz)); }
     await release(page, 'KeyW'); await release(page, 'KeyD');
     record('A16 v max diagonal m/s', +maxDiag.toFixed(3));
-    expect(maxDiag).toBeLessThanOrEqual(5.2 + 1e-6);
+    expect(maxDiag).toBeLessThanOrEqual(TUNING.player.walkSpeed + 1e-6);
 
     // A2 (E2E-Ergänzung): Sprint
     await adv(page, 30);
@@ -108,10 +108,10 @@ test.describe('M1 Abnahme (E2E)', () => {
     const c = await st(page);
     await release(page, 'KeyS'); await release(page, 'ShiftLeft');
     record('A2 v Sprint m/s', +Math.hypot(c.player.vx, c.player.vz).toFixed(3));
-    expect(Math.abs(Math.hypot(c.player.vx, c.player.vz) - 8.5)).toBeLessThanOrEqual(0.1);
+    expect(Math.abs(Math.hypot(c.player.vx, c.player.vz) - TUNING.player.sprintSpeed)).toBeLessThanOrEqual(0.1);
   });
 
-  test('A5: Sprunghöhe beim Tippen = 1,6 ± 0,15 m', async ({ page }) => {
+  test('A5: Sprunghöhe beim Tippen = jumpHeight (M10: 1,25) ± 0,15 m', async ({ page }) => {
     await boot(page);
     const y0 = (await st(page)).player.y;
     await tap(page, 'Space');
@@ -123,7 +123,7 @@ test.describe('M1 Abnahme (E2E)', () => {
     const h = Math.max(...ys) - y0;
     const s = await st(page);
     record('A5 Sprunghöhe m', +h.toFixed(3));
-    expect(Math.abs(h - 1.6)).toBeLessThanOrEqual(0.15);
+    expect(Math.abs(h - TUNING.player.jumpHeight)).toBeLessThanOrEqual(0.15);
     expect(s.player.grounded).toBe(true);
     expect(s.player.fuel).toBeCloseTo(1, 5); // Tippen verbraucht keinen Treibstoff
   });
@@ -151,7 +151,7 @@ test.describe('M1 Abnahme (E2E)', () => {
     record('A7 Treibstoff leer nach s', +((empty + 1) * DT).toFixed(3));
     record('A7 Gipfelhöhe über Start m', +peak.toFixed(2));
     expect(firstJet).toBeGreaterThan(0);
-    expect(peak).toBeGreaterThan(1.6 + 1);
+    expect(peak).toBeGreaterThan(TUNING.player.jumpHeight + 1);
     // Treibstoff sinkt monoton während aktiv
     for (let i = 1; i < all.length; i++) if (all[i].jet) expect(all[i].fuel).toBeLessThan(all[i - 1].fuel);
     expect(empty).toBeGreaterThan(firstJet);

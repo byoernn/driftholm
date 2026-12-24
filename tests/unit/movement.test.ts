@@ -28,16 +28,16 @@ class Sim {
 function settle(sim: Sim) { sim.run(none, 60); }
 
 describe('player/movement', () => {
-  it('A1: Laufgeschwindigkeit nach 0,5 s W = 5,2 m/s ± 0,1', () => {
+  it('A1: Laufgeschwindigkeit nach 0,5 s W = walkSpeed (M10: 3,6 m/s) ± 0,1', () => {
     const sim = new Sim(); settle(sim);
     sim.run(fwd, 30);
-    expect(Math.abs(sim.speed - 5.2)).toBeLessThanOrEqual(0.1);
+    expect(Math.abs(sim.speed - P.walkSpeed)).toBeLessThanOrEqual(0.1);
   });
 
-  it('A2: Sprintgeschwindigkeit = 8,5 m/s ± 0,1', () => {
+  it('A2: Sprintgeschwindigkeit = sprintSpeed (M10: 5,6 m/s) ± 0,1', () => {
     const sim = new Sim(); settle(sim);
     sim.run({ ...fwd, sprint: true }, 30);
-    expect(Math.abs(sim.speed - 8.5)).toBeLessThanOrEqual(0.1);
+    expect(Math.abs(sim.speed - P.sprintSpeed)).toBeLessThanOrEqual(0.1);
   });
 
   it('A3: Beschleunigung 0 → Laufgeschwindigkeit ≤ 0,15 s (auch Sprint)', () => {
@@ -60,13 +60,13 @@ describe('player/movement', () => {
     }
   });
 
-  it('A5: Sprunghöhe beim Tippen = 1,6 m ± 0,15', () => {
+  it('A5: Sprunghöhe beim Tippen = jumpHeight (M10: 1,25 m) ± 0,15', () => {
     const sim = new Sim(); settle(sim);
     sim.step({ ...none, jumpPressed: true, jumpHeld: true });
     sim.step(none);
     let maxY = sim.y;
     for (let i = 0; i < 120; i++) { sim.step(none); maxY = Math.max(maxY, sim.y); }
-    expect(Math.abs(maxY - 1.6)).toBeLessThanOrEqual(0.15);
+    expect(Math.abs(maxY - P.jumpHeight)).toBeLessThanOrEqual(0.15);
     expect(sim.grounded).toBe(true);
   });
 
