@@ -187,7 +187,7 @@ test.describe('M3 Gleiter (E2E)', () => {
     const rate = -(yaws[9] - yaws[0]) / (9 / 60) / DEG;
     log('C39 bank ° / Gierrate °/s', [s.glider.bankDeg.toFixed(2), rate.toFixed(2)]);
     expect(Math.abs(s.glider.bankDeg - 50)).toBeLessThanOrEqual(2);
-    expect(Math.abs(rate - 70)).toBeLessThanOrEqual(3);
+    expect(Math.abs(rate - G.yawRateDeg)).toBeLessThanOrEqual(3);
     await call(page, 'gliderPose', { x: 0, y: H0 + 40, z: 0, yaw: 0, pitch: 0, bank: 0, speed: G.speedCruise });
     await call(page, 'gliderInput', { steerY: 1 });
     const pitches = await sample(page, 's.glider.pitchDeg', 70);
@@ -284,9 +284,9 @@ test.describe('M3 Gleiter (E2E)', () => {
     await expect(page.locator('#hint')).toContainText('Autopilot');
     const n = await advUntil(page, "s.mode === 'foot'", 30 * 60);
     const s = await st(page);
-    log('C42 Landung nach s (Grenze)', [((n + 2) / 60).toFixed(2), (150 / 24 + 6).toFixed(2)]);
+    log('C42 Landung nach s (Grenze)', [((n + 2) / 60).toFixed(2), (150 / G.speedCruise + 6).toFixed(2)]);
     expect(n).toBeGreaterThan(0);
-    expect((n + 2) / 60).toBeLessThanOrEqual(150 / 24 + 6);
+    expect((n + 2) / 60).toBeLessThanOrEqual(150 / G.speedCruise + 6);
     // Abstand der Füße zur Steg-Strecke (Fuß → Spitze)
     const fx = s.player.x - P.foot.x, fz = s.player.z - P.foot.z;
     const along = Math.max(0, Math.min(G.padLength, fx * P.ux + fz * P.uz));
@@ -435,7 +435,7 @@ const padSet = (page: Page, o: { axes?: number[]; buttons?: Record<number, boole
 }, o);
 
 test.describe('M3 Gleiter Gamepad (E2E)', () => {
-  test('C47: linker Stick lenkt, rechter Stick y Schub ±10 m/s², L3 Boost, RT MG, LB/RB Kurve, B Autopilot, Y Abspringen', async ({ page }) => {
+  test('C47: linker Stick lenkt, rechter Stick y Schub ± throttleAccel, L3 Boost, RT MG, LB/RB Kurve, B Autopilot, Y Abspringen', async ({ page }) => {
     await fakePad(page);
     await boot(page);
     const H0 = (await st(page)).heart.y;
@@ -449,16 +449,16 @@ test.describe('M3 Gleiter Gamepad (E2E)', () => {
     expect(s.glider.input.steerX).toBeCloseTo(1, 3);
     expect(s.glider.input.steerY).toBeCloseTo(1, 3);
     expect(s.glider.bankDeg).toBeGreaterThan(5);
-    // rechter Stick hoch: Zielgeschwindigkeit +10 m/s² (0,5 s → +5)
+    // rechter Stick hoch: Zielgeschwindigkeit + throttleAccel m/s² (0,5 s → + throttleAccel/2)
     await call(page, 'gliderPose', { pitch: 0, bank: 0, targetSpeed: G.speedCruise });
     await padSet(page, { axes: [0, 0, 0, -1] });
     await adv(page, 30);
     s = await st(page);
     log('C47 Zielgeschwindigkeit nach 0,5 s', s.glider.targetSpeed.toFixed(3));
-    expect(Math.abs(s.glider.targetSpeed - 29)).toBeLessThanOrEqual(0.2);
+    expect(Math.abs(s.glider.targetSpeed - (G.speedCruise + G.throttleAccel / 2))).toBeLessThanOrEqual(0.2);
     await padSet(page, { axes: [0, 0, 0, 1] });
     await adv(page, 30);
-    expect(Math.abs((await st(page)).glider.targetSpeed - 24)).toBeLessThanOrEqual(0.2);
+    expect(Math.abs((await st(page)).glider.targetSpeed - G.speedCruise)).toBeLessThanOrEqual(0.2);
     // LB / RB
     await padSet(page, { buttons: { 4: true } });
     await adv(page, 2);
@@ -560,22 +560,22 @@ test.describe('M3 Gleiter Touch (E2E)', () => {
       await touch(cdp, 'touchEnd', []);
       await adv(page, 2);
       expect((await st(page)).glider.input.steerX).toBe(0);
-      // Bremse halten → Zielgeschwindigkeit 14
+      // Bremse halten → Zielgeschwindigkeit speedMin
       const br = r.brake;
       await touch(cdp, 'touchStart', [[br.x + br.w / 2, br.y + br.h / 2, 3]]);
       await adv(page, 10);
       s = await st(page);
-      expect(s.glider.targetSpeed).toBe(14);
+      expect(s.glider.targetSpeed).toBe(G.speedMin);
       // gleichzeitig Feuer halten (Multitouch)
       const fr = r.fire;
       await touch(cdp, 'touchMove', [[br.x + br.w / 2, br.y + br.h / 2, 3], [fr.x + fr.w / 2, fr.y + fr.h / 2, 4]]);
       await adv(page, 30);
       s = await st(page);
       expect(s.glider.shots).toBeGreaterThan(3);
-      expect(s.glider.targetSpeed).toBe(14);
+      expect(s.glider.targetSpeed).toBe(G.speedMin);
       await touch(cdp, 'touchEnd', []);
       await adv(page, 2);
-      expect((await st(page)).glider.targetSpeed).toBe(24);
+      expect((await st(page)).glider.targetSpeed).toBe(G.speedCruise);
       // Boost per Knopf
       const bo = r.boost;
       await touch(cdp, 'touchStart', [[bo.x + bo.w / 2, bo.y + bo.h / 2, 5]]);

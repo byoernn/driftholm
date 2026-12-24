@@ -31,7 +31,7 @@ describe('M9 Krampe: Werte (8.2)', () => {
     expect(K.hitRadius).toBe(1.0); expect(K.dps).toBe(3); expect(K.maxAttached).toBe(8);
     expect(K.rampDelay).toBe(25); expect(K.rampPerSec).toBe(0.6); expect(K.rampMax).toBe(8); expect(K.stackMul).toBe(0.25);
     expect(K.repelBoost).toBe(0.6); expect(K.hopMax).toBe(1);
-    expect(K.freeHold).toBe(0.8); expect(K.freeRange).toBe(2.6);
+    expect(K.freeHold).toBe(0.5); expect(K.freeRange).toBe(3.5);
     expect(K.targetOrder).toEqual(['vent', 'mannedTurret', 'pylon', 'generator', 'turret', 'windmill']);
     expect(K.spread).toBe(1.5);
     expect(TUNING.time.reserve.killBonus.clamp).toBe(0.25);

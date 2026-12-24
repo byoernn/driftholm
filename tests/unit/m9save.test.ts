@@ -4,6 +4,7 @@ import { BaseSim } from '../../src/systems/base';
 import { applySave, migrateV6, serialize } from '../../src/systems/save';
 import { cloudPlan, emberKindsValid, emberPlan, planStats, planValid, sheetUnlocked, stormPlan, voyagePlan } from '../../src/systems/voyage';
 import { SEAL_NODE } from '../../src/systems/seals';
+import { updraftTopTime } from '../../src/systems/travelEvents';
 
 /**
  * M9 15 Speicherstand Version 7 (Stufe 1: Gerüst, Migration v6, Härtung der Plan-Teile, Kapitel 2) und V19/A4 (Glut-Plan,
@@ -249,7 +250,7 @@ describe('M9 Speicher v7', () => {
       ['Kapitel 2 Unsinn', (d) => { d.campaign.chapter2 = { stats: { kills: -3, soarers: 'x' }, titleSeen: 'ja' }; }, (f) => { expect(f.campaign.chapter2.stats).toEqual({ kills: 0, soarers: 0, clampsFreed: 0 }); expect(f.campaign.chapter2.titleSeen).toBe(false); expect(f.campaign.chapter2.unlocked).toBe(true); }],
       ['Fahrt L–M (gesperrt)', (d) => { d.voyage.node = 'L'; d.voyage.trip = { leg: 'L-M', dist: 100, drawn: 0, status: 'sailing' }; }, (f) => expect(f.voyage.trip).toBeNull()],
       ['Fahrt H–I ohne Sieg M5', (d) => { d.missionsWon = ['m1', 'm2', 'm3', 'm4']; d.campaign.done = false; d.voyage.node = 'H'; d.voyage.trip = { leg: 'H-I', dist: 100, drawn: 0, status: 'sailing' }; }, (f) => expect(f.voyage.trip).toBeNull()],
-      ['Steigfund-Ereignis mit Unsinn', (d) => { d.voyage.node = 'H'; d.voyage.trip = { leg: 'H-I', dist: 300, drawn: 0, status: 'sailing', event: { kind: 'updraft', phase: 'active', t: 1e9, at: 0.3, seed: 4, taken: ['zz'], hooked: [7], gone: null } }; }, (f) => { const e = f.voyage.trip?.event; if (e) { expect(e.t).toBeLessThanOrEqual(64 + 1e-6); expect(e.taken).toEqual([]); expect(e.hooked).toEqual([]); } }],
+      ['Steigfund-Ereignis mit Unsinn', (d) => { d.voyage.node = 'H'; d.voyage.trip = { leg: 'H-I', dist: 300, drawn: 0, status: 'sailing', event: { kind: 'updraft', phase: 'active', t: 1e9, at: 0.3, seed: 4, taken: ['zz'], hooked: [7], gone: null } }; }, (f) => { const e = f.voyage.trip?.event; if (e) { expect(e.t).toBeLessThanOrEqual(updraftTopTime() + 1e-6); expect(e.taken).toEqual([]); expect(e.hooked).toEqual([]); } }],
     ];
     expect(cases.length).toBe(15);
     for (const [name, mod, check] of cases) {

@@ -208,24 +208,36 @@ export interface Scenario {
   m9MaxTime?: number;
 }
 /**
+ * M10: Die Bot-Annahmen unten (Flug- und Gangdauern) wurden bei Gehen 5,2 m/s, Jetpack in der Säule 6 + 4 m/s und Gleiter-Reise
+ * 24 m/s geschätzt. Die Anteile skalieren mit dem Tempo aus TUNING, der Rest (Zielen, Fanghaken, Landen, Halten) bleibt:
+ * Figur-Gang (Kern bergen) ≈ 30 % Laufen + 70 % Steigen in der Säule, Rettung eines abgeworfenen Kerns ≈ 60 % Laufen,
+ * Gleiterflug ≈ 80 % Strecke. Wächter und Wartezeiten bleiben. Mit dem alten Tempo ergeben sich genau die M9-Werte.
+ */
+const BOT_REF = { walk: 5.2, climb: 10, cruise: 24 };
+const walkK = BOT_REF.walk / TUNING.player.walkSpeed, climbK = BOT_REF.climb / (TUNING.jetpack.maxRiseSpeed + TUNING.ember.thermal.figure.lift);
+const glideK = BOT_REF.cruise / TUNING.glider.speedCruise;
+const mixK = (k: number, share: number) => 1 - share + share * k;
+export const BOT_K = { figure: 0.3 * walkK + 0.7 * climbK, rescue: mixK(walkK, 0.6), glide: mixK(glideK, 0.8) };
+/**
  * M9 Stufe 4b: Annahmen des Siegel-Bots (keine Spielwerte; Spec 9.2 „Ost ≈ 30 s, Süd ≈ 45 s (unten, Rückweg in der Säule), Nord ≈
  * 40–60 s (Stoß abwarten)“): Flugdauer je Siegel (s, ± jitter), Stoß-Wartezeit am Nordsiegel (gleichverteilt), Anteil bis zum Durchflug,
  * Wächter abschießen guardKill s je Wächter, Verlust des Gleiters je Flug (lossBase; mit Wächtern lossGuard), Flug im Kampf nur bei
  * höchstens calmEnemies lebenden Gegnern ohne Bomber ≤ bomberRange m; das letzte Siegel (es ruft die Schlusswelle) erst ab Herz ≥ lastSealHeart.
  */
-export const SEAL_BOT = { time: [30, 45, 40] as readonly number[], pulseWait: [0, 20] as readonly number[], jitter: 4, touchAt: 0.6, guardKill: 6, lossBase: 0.1, lossGuard: 0.3, calmEnemies: 4, bomberRange: 80, lastSealHeart: 0.6 };
+export const SEAL_BOT = { time: [30, 45, 40].map((t) => t * BOT_K.glide) as readonly number[], pulseWait: [0, 20] as readonly number[], jitter: 4, touchAt: 0.6, guardKill: 6, lossBase: 0.1, lossGuard: 0.3, calmEnemies: 4, bomberRange: 80, lastSealHeart: 0.6 };
 /**
  * M9 Stufe 4a: Annahmen des Lösen-Bots (keine Spielwerte; Spec 8.3 „Lösen kostet einschließlich Laufweg ≈ 4–7 s je Krampe“):
- * Reaktion react s, Aussteigen/Einsteigen exit s, Laufweg mit walk m/s zwischen Turm und Sockeln, je Krampe hold s (Halten) plus
+ * Reaktion react s, Aussteigen/Einsteigen exit s, Laufweg mit walk m/s zwischen Turm und Sockeln (M10: bis auf freeRange m heran),
+ * je Krampe freeHold s (Halten, M10: aus TUNING) plus
  * jitter (± s, Zielen, Kletterweg).
  */
-export const CLAMP_BOT = { react: 1.5, exit: 1, walk: 5.2, hold: 0.8, jitter: 1.5 };
+export const CLAMP_BOT = { react: 1.5, exit: 1, walk: TUNING.player.walkSpeed, jitter: 1.5 };
 /**
  * M9 Stufe 3: Annahmen des Bergungs-Bots (keine Spielwerte; Spec 7.3 „Figur mit Jetpack + Säule ≈ 25–40 s je Kern inklusive
  * Rückweg; Gleiter ≈ 20 s für 2 Kerne“): Dauer je Gang (s, ± jitter), Anteil des Gangs bis zur Berührung; Kampf: Gang nur bei
  * höchstens calmEnemies lebenden Gegnern und keinem Bomber ≤ bomberRange m; Rettung eines abgeworfenen Kerns rescue s.
  */
-export const CORE_BOT = { figure: 34, glider: 20, jitter: 4, touchAt: 0.55, calmEnemies: 4, bomberRange: 80, rescue: 18 };
+export const CORE_BOT = { figure: 34 * BOT_K.figure, glider: 20 * BOT_K.glide, jitter: 4, touchAt: 0.55, calmEnemies: 4, bomberRange: 80, rescue: 18 * BOT_K.rescue };
 /** M7 15.1: Schwellen der Ladungs-Regel rhythm (Anteile; keine Spielwerte) */
 export const RHYTHM_CHARGE = { stored: 0.5, heart: 0.6, bomberRange: 120 };
 
@@ -923,7 +935,7 @@ export async function runScenario(sc: Scenario): Promise<Result> {
         return;
       }
       const so = sim.sockets[nx];
-      walkT = Math.hypot(so.x - curX, so.z - curZ) / CB.walk + CB.hold + botRng.range(0, CB.jitter);
+      walkT = Math.max(0, Math.hypot(so.x - curX, so.z - curZ) - TUNING.enemies.clamp.freeRange) / CB.walk + TUNING.enemies.clamp.freeHold + botRng.range(0, CB.jitter);
       curX = so.x; curZ = so.z; target = nx;
     };
     let chapter2Freed = 0, heartMin8 = sim.heartHp, blockSec = 0, landedDome = 0, lostSec = 0, clampDestroyed = 0;
@@ -1053,7 +1065,7 @@ export async function runScenario(sc: Scenario): Promise<Result> {
       const nx = any();
       if (nx < 0) { back = true; walkT = Math.hypot(home.x - curX, home.z - curZ) / CB.walk + CB.exit; curX = home.x; curZ = home.z; return; }
       const so = sim.sockets[nx];
-      walkT = Math.hypot(so.x - curX, so.z - curZ) / CB.walk + CB.hold + botRng.range(0, CB.jitter);
+      walkT = Math.max(0, Math.hypot(so.x - curX, so.z - curZ) - TUNING.enemies.clamp.freeRange) / CB.walk + TUNING.enemies.clamp.freeHold + botRng.range(0, CB.jitter);
       curX = so.x; curZ = so.z; target = nx;
     };
     const maxM = (sc.m9MaxTime ?? 1800) / h;

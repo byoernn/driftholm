@@ -1162,8 +1162,9 @@ export const TUNING = {
      * (relativ zum Herzstein-Fuß) und steigt rise m/s, weg bei top m. Inhalt items Relikte verschiedener Arten aus pool; der erste
      * Steigfund eines Spielstands enthält firstKey, falls I1 noch nicht gefunden.
      */
+    /** M10: Bündel startet tiefer (−55 statt −40): der langsamere Gleiter kreist sonst ohne Säule auf Starthöhe, bis es vorbeisteigt (V21) */
     updraft: {
-      ahead: 220, lateral: [50, 80] as readonly number[], start: -40, rise: 2.5, top: 120, beamRange: 220, items: 2, firstKey: 'vent:crystal',
+      ahead: 220, lateral: [50, 80] as readonly number[], start: -55, rise: 2.5, top: 120, beamRange: 220, items: 2, firstKey: 'vent:crystal',
       pool: ['vent:glut', 'hangar:glut', 'generator:glut', 'pylon:glut', 'hailTower:glut', 'turret:glut', 'lightningRod:glut'] as readonly string[],
       toast: 'Steigfund voraus – ein Bündel steigt in der Glut', bobAmp: 0.3, bobFreq: 0.4,
     },
@@ -1363,8 +1364,11 @@ export const TUNING = {
         spread: 0.7, legFirst: 0.5, itopAbove: 2, homeEdgeEst: 30 },
       /** R4: Säule bzw. Glocke wirkt (Bombenfall, Segler) erst ab dieser Stärke (Klappe halb offen) */
       minStr: 0.5,
-      glider: { lift: 9, tau: 0.8, boostRegenMul: 3, maxClimb: 22 },
-      figure: { lift: 4, tau: 0.5, jetBurnMul: 0.35, topFade: 5 },
+      /** tau gilt für Segler (Gegner). M10: playerTau 2 für den Spieler-Gleiter (vorher wie tau 0,8) – der langsamere Gleiter (Reise
+       *  16 m/s) ist beim Durchflug länger im Kern; die trägere Antwort hält den Höhengewinn bei ≈ 13 m (V2 wie vorher), Kreisen 7–8 m/s */
+      glider: { lift: 9, tau: 0.8, playerTau: 2, boostRegenMul: 3, maxClimb: 22 },
+      /** M10: lift 5 (vorher 4) – Jetpack-Steigen in der Säule bleibt bei 10 m/s (maxRiseSpeed 5 + 5), obwohl das Jetpack ruhiger steigt */
+      figure: { lift: 5, tau: 0.5, jetBurnMul: 0.35, topFade: 5 },
       bombGravMul: 0.45,
     },
     /** 4.3 Steigstoß (Stufe 2 der Umsetzung) – Werte schon hier, wirkt erst mit Stufe 2 */
@@ -1589,7 +1593,8 @@ export const TUNING = {
      * 0,5) halten Krampen wieder; maxAttached 8 (statt 4: mit 4 „sättigt“ Ignorieren den Pool und schützt Pylon/Generator). Gelöst/abgefallen: fällt fallTime s in die Wolken (nur Bild). spawnDist m Anflug (Messreihe V11: 110 statt 170 – sonst landet kaum eine Krampe), Höhe cruise.
      */
     clamp: {
-      hp: 50, speed: 10, cluster: 3, spacing: 3, hitRadius: 1.0, dps: 3, tick: 0.5, maxAttached: 8, freeHold: 0.8, freeRange: 2.6,
+      /** M10: freeHold 0,5 / freeRange 3,5 (vorher 0,8 / 2,6) – gleicht die längeren Laufwege bei Gehen 3,6 m/s aus (M8 V11 Treiben sonst 1/10) */
+      hp: 50, speed: 10, cluster: 3, spacing: 3, hitRadius: 1.0, dps: 3, tick: 0.5, maxAttached: 8, freeHold: 0.5, freeRange: 3.5,
       repelBoost: 0.6, repelRange: 14, cruise: 16, descendAt: 22, descendRate: 6, latchRange: 1.4, hoverR: 7, hoverUp: 9, recheck: 1,
       sway: 0.8, swayHz: 0.6, turnDeg: 120, spawnDist: 110, gatherDist: 30, fallTime: 3, fallSpeed: 9,
       targetOrder: ['vent', 'mannedTurret', 'pylon', 'generator', 'turret', 'windmill'] as readonly string[],
@@ -1910,7 +1915,8 @@ export const TUNING = {
       name: 'Hohe Kerne',
       victoryTitle: 'Die Kerne glühen in Driftholm',
       calmFirst: 90,
-      calmBetween: 50,
+      /** M10: 55 (vorher 50) – Bergungsgänge dauern mit Gehen 3,6 m/s länger (V8 sonst 8/10, Herz Ø 39 %) */
+      calmBetween: 55,
       need: 3,
       cores: [{ id: 'c1', h: 20, deg: 20, r: 6, ripe: 0 }, { id: 'c2', h: 26, deg: 110, r: 6.5, ripe: 1 }, { id: 'c3', h: 32, deg: 200, r: 6, ripe: 2 }, { id: 'c4', h: 38, deg: 290, r: 6.5, ripe: 3 }] as readonly { id: string; h: number; deg: number; r: number; ripe: number }[],
       dormant: 100000, ripeDelay: 15, ripeSoarers: 2, ripeSoarerDepth: -32,
@@ -1967,7 +1973,8 @@ export const TUNING = {
     m9: {
       name: 'Kalte Siegel',
       victoryTitle: 'Die Glut weicht',
-      calmFirst: 90, calmBetween: 30, finalDelay: 12, repeatHpStep: 0.05,
+      /** M10: calmBetween 50 (vorher 30) – Siegelflüge dauern mit Reise 16 m/s ≈ 1,3 × so lange; sonst passt kein Flug mehr in die Ruhe (V14 1/10) */
+      calmFirst: 90, calmBetween: 50, finalDelay: 12, repeatHpStep: 0.05,
       /**
        * Korrekturrunde 4c (Abweichung, Lead entscheidet): In M9 ist die Figur bauartbedingt lange im Gleiter unterwegs – hier kein
        * Schadensanstieg und kein Sprung der Krampe (fester Grundschaden wie Stufe 4b), sonst V14 5–6/10 statt 10/10 (M9-Härte bleibt)

@@ -490,7 +490,7 @@ test.describe('QA M3 – Gleiter unter Zeitfaktoren', () => {
       const nr = await advUntil(page, "s.glider.state === 'docked'", Math.ceil((40 / factor) * 60), 5);
       expect(nr).toBeGreaterThan(0);
       await launch(page);
-      // Autopilot aus 150 m: Simulationszeit ≤ 150/24 + 6
+      // Autopilot aus 150 m: Simulationszeit ≤ 150/Reise + 6
       await call(page, 'gliderPose', { x: L.tip.x + ux * 150, y: L.deckY + 20, z: L.tip.z + uz * 150, yaw: Math.atan2(uz, -ux), pitch: 0, bank: 0, speed: GL.speedCruise });
       await call(page, 'gliderInput', null);
       await tap(page, 'KeyR');
@@ -498,9 +498,9 @@ test.describe('QA M3 – Gleiter unter Zeitfaktoren', () => {
       t0 = (await st(page)).time;
       const na = await advUntil(page, "s.mode === 'foot'", Math.ceil((14 / factor) * 60));
       s = await st(page);
-      log(`QA-7 ${step} Autopilot Sim-s (Grenze ${(150 / 24 + 6).toFixed(2)})`, (s.time - t0).toFixed(2));
+      log(`QA-7 ${step} Autopilot Sim-s (Grenze ${(150 / GL.speedCruise + 6).toFixed(2)})`, (s.time - t0).toFixed(2));
       expect(na).toBeGreaterThan(0);
-      expect(s.time - t0).toBeLessThanOrEqual(150 / 24 + 6);
+      expect(s.time - t0).toBeLessThanOrEqual(150 / GL.speedCruise + 6);
       const fx = s.player.x - L.foot.x, fz = s.player.z - L.foot.z;
       const along = Math.max(0, Math.min(L.length, fx * ux + fz * uz));
       expect(Math.hypot(fx - ux * along, fz - uz * along)).toBeLessThanOrEqual(3);

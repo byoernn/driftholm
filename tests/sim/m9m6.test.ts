@@ -1,6 +1,6 @@
 import { it } from 'vitest';
 import { TUNING } from '../../src/config/tuning';
-import { runScenario, type Result, type Scenario } from './harness';
+import { applyOverrides, runScenario, type Result, type Scenario } from './harness';
 import { M6, M6_ISLAND, M6_TWO_VENTS, M6_VENT } from './m7scenarios';
 
 /**
@@ -9,6 +9,7 @@ import { M6, M6_ISLAND, M6_TWO_VENTS, M6_VENT } from './m7scenarios';
  * Aktiver Bot an Turm 0 (wie M7 M5), Vorrang-Regel active, Zeitlupe-Bot. Lange Läufe – auf CI übersprungen.
  */
 const env = (globalThis as { process?: { env: Record<string, string | undefined> } }).process?.env ?? {};
+applyOverrides(env.OV);
 const CI = !!env.CI;
 const SEEDS = (env.SEEDS ?? '1,2,3,4,5,6,7,8,9,10').split(',').map(Number);
 const HP = TUNING.heart.hp;
