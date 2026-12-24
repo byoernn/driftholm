@@ -1008,8 +1008,9 @@ export class Mission {
       const M = TUNING.missions.m8;
       for (const r of M.victoryRewards) applyReward(this.sim, r, d.wavesDone);
       if (!this.sim.ownsType('vent')) applyReward(this.sim, { kind: 'relic', key: M.ventRelic }, d.wavesDone);
-      this.combat.releaseClamps('end');
     }
+    // Krampen fallen mit dem Sieg ab (M8 Ankunft; Korrekturrunde 4c: auch M9/M10)
+    if (d.phase !== 'won') this.combat.releaseClamps('end');
     // M9 9.2: Die Glut weicht – Wächter drehen ab
     if (isSealMission(d.id)) this.combat.releaseGuards(-1, true);
     d.phase = 'won'; d.timer = 0; d.carrier = null;

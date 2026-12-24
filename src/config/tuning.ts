@@ -1170,7 +1170,7 @@ export const TUNING = {
       buyPoolStorm: ['lightningRod:glut', 'turret:glut', 'pylon:glut', 'hailTower:glut'] as readonly string[],
       /** M9 5.3: Kauf-Angebot im Glutriff; Ankauf zusätzlich der Blitzfänger (Platz schaffen) */
       buyPoolEmber: ['vent:glut', 'hangar:glut', 'turret:glut', 'pylon:glut'] as readonly string[],
-      sellExtra: ['lightningRod:crystal', 'lightningRod:glut'] as readonly string[],
+      sellExtra: ['lightningRod:crystal', 'lightningRod:glut'] as readonly string[], sellExtraPrice: 35,
       /**
        * M9 5.3 (Teilkapitel L–M, Lead-Entscheidung Q4): fester Händler am Glimmhang (Wegpunkte mit station: true). Liegt, solange die
        * Insel dort ankert und kein Kampf läuft, als Floß an der Kante (Richtung = Ankerplatz + dirDeg). Glutriff-Angebot (buyPoolEmber,
@@ -1567,14 +1567,22 @@ export const TUNING = {
      * Gebäude blockiert (keine Erzeugung, kein Feuer, keine Kuppel, keine Ladung), dps HP/s Schaden (in Stücken je tick s, Kuppeln
      * dämpfen), höchstens maxAttached zugleich (weitere kreisen hoverR m über dem Ziel). Lösen: Figur ≤ freeRange m, E halten freeHold s.
      * Überladene Kuppel (boostEff ≥ repelBoost über dem Ziel): sie gleitet ab (kein Krallen) und sucht ein Ziel außerhalb; findet sie
-     * keins, kreist sie. Gelöst/abgefallen: fällt fallTime s in die Wolken (nur Bild). spawnDist m Anflug (Messreihe V11: 110 statt 170 – sonst landet kaum eine Krampe), Höhe cruise.
+     * keins, kreist sie. Korrekturrunde 4c (V13): repelBoost 0,6 – nur eine frische Überladung lässt abgleiten; ermüdet sie (M4 B1, Rest
+     * 0,5) halten Krampen wieder; maxAttached 8 (statt 4: mit 4 „sättigt“ Ignorieren den Pool und schützt Pylon/Generator). Gelöst/abgefallen: fällt fallTime s in die Wolken (nur Bild). spawnDist m Anflug (Messreihe V11: 110 statt 170 – sonst landet kaum eine Krampe), Höhe cruise.
      */
     clamp: {
-      hp: 50, speed: 10, cluster: 3, spacing: 3, hitRadius: 1.0, dps: 3, tick: 0.5, maxAttached: 4, freeHold: 0.8, freeRange: 2.6,
-      repelBoost: 0.5, repelRange: 14, cruise: 16, descendAt: 22, descendRate: 6, latchRange: 1.4, hoverR: 7, hoverUp: 9, recheck: 1,
+      hp: 50, speed: 10, cluster: 3, spacing: 3, hitRadius: 1.0, dps: 3, tick: 0.5, maxAttached: 8, freeHold: 0.8, freeRange: 2.6,
+      repelBoost: 0.6, repelRange: 14, cruise: 16, descendAt: 22, descendRate: 6, latchRange: 1.4, hoverR: 7, hoverUp: 9, recheck: 1,
       sway: 0.8, swayHz: 0.6, turnDeg: 120, spawnDist: 110, gatherDist: 30, fallTime: 3, fallSpeed: 9,
       targetOrder: ['vent', 'mannedTurret', 'pylon', 'generator', 'turret', 'windmill'] as readonly string[],
       spread: 1.5,
+      /**
+       * Korrekturrunde 4c (Lead, V11/V12): Schaden je Krallung dps × min(rampMax, 1 + rampPerSec × (Haltedauer − rampDelay)⁺) × (1 + stackMul × weitere
+       * Krampen am selben Gebäude) – gelöst nach ≈ 5 s kaum mehr als 3 HP/s, sitzen gelassen zerstört sie ihr Gebäude.
+       */
+      rampDelay: 25, rampPerSec: 0.6, rampMax: 8, stackMul: 0.25,
+      /** Krampe, die ihr Gebäude zerstört hat, fliegt das nächste Ziel an – höchstens hopMax-mal (danach fällt sie ab wie bisher) */
+      hopMax: 1,
       loot: 2, length: 1.4,
     },
     carrier: {
@@ -1942,13 +1950,18 @@ export const TUNING = {
       name: 'Kalte Siegel',
       victoryTitle: 'Die Glut weicht',
       calmFirst: 90, calmBetween: 30, finalDelay: 12, repeatHpStep: 0.05,
+      /**
+       * Korrekturrunde 4c (Abweichung, Lead entscheidet): In M9 ist die Figur bauartbedingt lange im Gleiter unterwegs – hier kein
+       * Schadensanstieg und kein Sprung der Krampe (fester Grundschaden wie Stufe 4b), sonst V14 5–6/10 statt 10/10 (M9-Härte bleibt)
+       */
+      clampRamp: false,
       hint: 'Drei Siegel: mit dem Gleiter von unten durch den Ring – die Glut trägt dich', hintTime: 7,
       seals: [
         { id: 'east', dist: 70, deg: 80, h: 10, core: 12, outer: 24, pulseOnly: false },
         { id: 'south', dist: 95, deg: 200, h: -40, core: 12, outer: 24, pulseOnly: false },
         { id: 'north', dist: 110, deg: 330, h: 55, core: 10, outer: 20, pulseOnly: true },
       ] as readonly { id: 'east' | 'south' | 'north'; dist: number; deg: number; h: number; core: number; outer: number; pulseOnly: boolean }[],
-      ringR: 6, minVy: 0.5, guardBlock: 2, guardMax: 2, column: { bottom: -140, topAbove: 14, pulseShort: 8 },
+      ringR: 6, minVy: 0.5, /** Korrekturrunde 4c (Review 6): Mindest-Steigwinkel des Durchflugs (°) */ minClimbDeg: 15, guardBlock: 2, guardMax: 2, column: { bottom: -140, topAbove: 14, pulseShort: 8 },
       sealEase: { swarmers: 2, hp: 0.05 },
       list: [
         { groups: [{ t: 0, dir: 60, swarmers: 10, bombers: 2 }, { t: 6, dir: 200, swarmers: 0, bombers: 0, soarers: 4, guards: 2 }], rewards: [{ kind: 'energy', amount: 40 }], hpMul: 1.6 },
@@ -2062,6 +2075,8 @@ export const TUNING = {
     },
     /** Gruppen-Pfeil der Vorwarnung zielt auf diese Höhe (m); Bedienelemente (Touch) für Marker so oft neu vermessen (s, Echtzeit) */
     groupMarkerHeight: 30,
+    /** Korrekturrunde 4c (QA M3): Siegel-Marker mit Höhenpfeil ▲/▼, wenn der Ring mehr als sealArrowDy m über/unter der Kamera liegt */
+    sealArrowDy: 4,
     markerBlockerInterval: 0.5,
     /** HP-Leiste so hoch über dem Bomber (m) */
     enemyBarLift: 3.2,
@@ -2382,7 +2397,16 @@ export const TUNING = {
   },
   render: {
     /** M9 12.5: Pools der Glut-Effekte (Glutpfeile) */
-    ember: { dartPool: 8, /** M9 8.2: gelöste Krampen fallen (nur Bild) */ clampFall: 8 },
+    ember: {
+      dartPool: 8, /** M9 8.2: gelöste Krampen fallen (nur Bild) */ clampFall: 8,
+      /**
+       * Korrekturrunde 4c – Siegelring als Steinruine: segments Steinsegmente (Fugen joint m, Höhe h, Tiefe d), Glut nur in den Fugen;
+       * Aufleuchten flashTime s mit flashBoost (bei „Blitze dämpfen“ calmBoost, ohne weißen Blitz); Glimmen pulse ± je s.
+       */
+      seal: { segments: 12, joint: 0.14, h: 1.0, d: 1.3, sag: 0.28, flashTime: 0.9, flashBoost: 1.5, calmBoost: 0.4, glow: 1.3, pulse: 0.3 },
+      /** Korrekturrunde 4c: festgekrallte Krampe steht auf Gelenkbeinen (Körper lift m über dem Dach, Beine reach m weit gespreizt) */
+      clampLegs: { lift: 0.6, reach: 0.85, knee: 0.5 },
+    },
     maxPixelRatio: 2,
     /** Smartphones: niedrigere Auflösung und Schattenkarte für flüssige Bildrate */
     maxPixelRatioTouch: 1.5,

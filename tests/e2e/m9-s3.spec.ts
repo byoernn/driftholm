@@ -169,13 +169,13 @@ test.describe('M9 Stufe 3 – Desktop 1280×720', () => {
   });
 });
 
-/** TT2 (M7): Wellenzeile auf Touch kurz („Kerne 0/3 · W1 1:30“), keine Überdeckung mit Bedienelementen */
+/** TT2 (M7): Wellenzeile auf Touch kurz („Kerne 0/3 · W1 · 1:30“), keine Überdeckung mit Bedienelementen */
 async function tt2(page: Page) {
   const errors = await boot(page, Q);
   await toBasalt(page);
   await adv(page, 10);
   const s: S = await st(page);
-  expect(s.hud.waveText).toMatch(/^Kerne 0\/3 · W1 \d:\d\d$/);
+  expect(s.hud.waveText).toMatch(/^Kerne 0\/3 · W1 · \d:\d\d$/);
   const wl = (await page.locator('#wave-line').boundingBox())!;
   for (const sel of ['.tbtn', '#belt', '#energy', '#heart-medal']) {
     for (const b of await page.locator(sel).all()) {

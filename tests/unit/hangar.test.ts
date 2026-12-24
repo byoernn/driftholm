@@ -62,7 +62,7 @@ describe('M9 Schwingenhalle: Wirkung (9.1, A14)', () => {
     run(sim, 0.7);
     expect(sim.glider.state).toBe('docked');
   });
-  it('Glut-Halle: Gleiter 150 HP; Flicken am Steg 20 HP/s; Krampe auf der Halle ⇒ wieder Grundwerte', () => {
+  it('Glut-Halle: Gleiter 150 HP; Flicken am Steg 20 HP/s; Krampe auf der Halle ⇒ Grundwerte für Nachbau/Flicken, HP bleiben', () => {
     const sim = setup('glut');
     sim.gliderAtPad = true;
     sim.glider = { state: 'docked', hp: 50, rebuildLeft: 0, held: false };
@@ -70,10 +70,13 @@ describe('M9 Schwingenhalle: Wirkung (9.1, A14)', () => {
     expect(sim.glider.hp).toBeGreaterThan(50 + 20 * 2 - 2);
     run(sim, 6);
     expect(sim.glider.hp).toBe(150);
+    // Review 1: Krampe auf der Halle ⇒ Nachbau/Flicken mit Grundwerten, Gleiter-HP bleiben (nicht dauerhaft gekürzt)
     sim.sockets[5].clamps = 1;
-    expect(sim.gliderShop().maxHp).toBe(GL.hp);
-    run(sim, H);
-    expect(sim.glider.hp).toBe(GL.hp);
+    expect(sim.gliderShop().maxHp).toBe(150);
+    expect(sim.gliderShop().rebuildTime).toBe(GL.rebuildTime);
+    expect(sim.gliderShop().patchRate).toBe(GL.dockRepairHpPerSec);
+    run(sim, 1);
+    expect(sim.glider.hp).toBe(150);
   });
   it('Speicher: Halle rund, zweite Halle wird zum Relikt; Glut-Halle erlaubt 150 Gleiter-HP', () => {
     const sim = setup('glut');

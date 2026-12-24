@@ -134,7 +134,8 @@ for (const [device, use] of [['desktop', {}], ['pixel7', strip(devices['Pixel 7 
         const socks: S[] = await call(page, 'sockets');
         const free = socks.findIndex((q) => q.state === 'empty');
         await call(page, 'build', free, 'hangar', 'glut', { instant: true, free: true });
-        await adv(page, 30);
+        // Bau-Aufdeckung (Stufen) abwarten
+        await adv(page, 60 * 8);
         const so: S = (await call(page, 'sockets'))[free];
         const l = Math.hypot(so.x, so.z);
         await call(page, 'photoCam', so.x + (so.x / l) * 9 + (so.z / l) * 4, so.y + 5, so.z + (so.z / l) * 9 - (so.x / l) * 4, so.x, so.y + 1.5, so.z);

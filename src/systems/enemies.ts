@@ -63,6 +63,8 @@ export interface Enemy {
   dx: number; dy: number; dz: number; core: number; repick: number;
   /** M9 9.2: Wächter am Siegelring i (−1 = kein Wächter) */
   guard: number;
+  /** Korrekturrunde 4c: Krampe – so oft schon von einem zerstörten Gebäude weitergesprungen */
+  hops: number;
 }
 
 export function newEnemy(id: number): Enemy {
@@ -71,7 +73,7 @@ export function newEnemy(id: number): Enemy {
     hp: 0, maxHp: 0, state: 'approach', target: 'heart', wave: 0, countedOut: false, lateral: 0,
     orbitR: 18, orbitUp: 6, orbitDir: 1, jink: 0, jinkTimer: 0, weavePhase: 0, weaveRate: 0, threat: 0, evadeCooldown: 0, fireTimer: 0, aggroTimer: 0, groundTimer: 0, groundMin: -Infinity,
     bombsLeft: 0, passBombs: 0, bombTimer: 0, overshoot: 0, flash: 0, bayGlow: 0, age: 0, carrierPart: null, dmgMul: 1,
-    col: -1, tipY: 0, noLift: 0, tumble: 0, tumbleLock: 0, st: 0, dx: 0, dy: 0, dz: 0, core: -1, repick: 0, guard: -1,
+    col: -1, tipY: 0, noLift: 0, tumble: 0, tumbleLock: 0, st: 0, dx: 0, dy: 0, dz: 0, core: -1, repick: 0, guard: -1, hops: 0,
   };
 }
 

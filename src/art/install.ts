@@ -9,6 +9,7 @@ import { artBuildingMats, artModelGeo, artScaffoldGeo, artSocketGeometry } from 
 import { heartArt, heartStoneMaterial } from './heartArt';
 import { carrierArt, enemyArt } from './enemyArt';
 import { clampArt } from './clampArt';
+import { sealArt } from './sealArt';
 import { lanternFrameArt } from './lanternArt';
 import { crateArt, traderRaftArt, wreckDecoArt } from './eventArt';
 import { playerArt } from './playerArt';
@@ -43,6 +44,7 @@ export function installArt() {
   artHooks.waterfall = waterfallArt;
   artHooks.enemies = enemyArt;
   artHooks.clamp = clampArt;
+  artHooks.seal = sealArt;
   artHooks.carrier = carrierArt;
   artHooks.lanternFrame = lanternFrameArt;
   artHooks.traderRaft = traderRaftArt;

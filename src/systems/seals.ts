@@ -55,7 +55,7 @@ export function sealWave(i: number, d: SealData | null | undefined): WaveDef {
 
 /**
  * Durchflug-Prüfung (9.2): Strecke (px,py,pz) → (x,y,z) des Gleiters (Welt-y relativ zum Herzstein-Fuß: yRel). Ergebnis:
- * 'pass' = von unten nach oben durch den Ring (waagrecht ≤ ringR beim Kreuzen, Steigen ≥ minVy), 'wrong' = von oben nach unten durch den
+ * 'pass' = von unten nach oben durch den Ring (waagrecht ≤ ringR beim Kreuzen, Steigen ≥ minVy, Steigwinkel ≥ minClimbDeg), 'wrong' = von oben nach unten durch den
  * Ring, '' = kein Durchgang.
  */
 export function ringCross(i: number, px: number, pyRel: number, pz: number, x: number, yRel: number, z: number, vy: number): '' | 'pass' | 'wrong' {
@@ -67,5 +67,7 @@ export function ringCross(i: number, px: number, pyRel: number, pz: number, x: n
   const rx = Math.cos(s.deg * DEG) * s.dist, rz = Math.sin(s.deg * DEG) * s.dist;
   if ((cx - rx) ** 2 + (cz - rz) ** 2 > M.ringR * M.ringR) return '';
   if (down) return 'wrong';
-  return vy >= M.minVy ? 'pass' : 'wrong';
+  // Korrekturrunde 4c (Review 6): nur im Steigflug – Steigen ≥ minVy und Steigwinkel der Strecke ≥ minClimbDeg (flach zählt nicht)
+  const dh = Math.hypot(x - px, z - pz);
+  return vy >= M.minVy && Math.atan2(dy, dh) >= M.minClimbDeg * DEG ? 'pass' : 'wrong';
 }

@@ -33,8 +33,17 @@ export function hangarArt(v: Variant, base: ModelGeo): ModelGeo {
   beam(k1, [-half - 0.25, 0.3 + top, 0], [half + 0.35, 0.3 + top, 0], 0.14, 0.14, 'wood', { tint: '#b49c86' });
   // Stufe 2: Segeltuch (Halbschale) über den hinteren drei Feldern, Flicken; Gleitschiene aus Messing vor dem Tor
   const k2 = new Kit(403);
-  const cloth = new THREE.CylinderGeometry(1, 1, len * 0.82, lo ? 9 : 14, 1, true, -Math.PI / 2, Math.PI);
-  k2.add(cloth, 'canvas', { pos: [-0.25, 0.3, 0], rot: [0, 0, Math.PI / 2], scale: [top * 0.97, 1, w * 0.97], tint: '#fff6e6' });
+  // Korrekturrunde 4c: Segeltuch in Bahnen über das Dach (θ 0..π), Fugen dazwischen, Bahnen leicht versetzt und getönt; Saumleisten
+  {
+    // Bahnen als geschlossene Tafeln je Bogenstück (von außen und innen sichtbar), auf den Spanten aufliegend
+    const n = 4, L = len * 0.82, gap = 0.08, bl = L / n - gap, seg = lo ? 5 : 8;
+    const arcR = (x: number, j: number, r: number): V3 => { const a = Math.PI - (j / seg) * Math.PI; return [x, 0.3 + Math.sin(a) * top * r, Math.cos(a) * w * r]; };
+    for (let i = 0; i < n; i++) {
+      const cx = -0.25 - L / 2 + (i + 0.5) * (L / n), r = i % 2 ? 1.1 : 1.07;
+      for (let j = 0; j < seg; j++) beam(k2, arcR(cx, j, r), arcR(cx, j + 1, r), bl, 0.035, 'canvas', { tint: i % 2 ? '#efe2c8' : '#fff6e6', vary: 0.06 }, true);
+      for (const sd of [-1, 1]) k2.add(chamferBox(bl, 0.06, 0.06, 0.01), 'rope', { pos: [cx, 0.36, sd * w * r], tint: '#c9b08a' });
+    }
+  }
   k2.add(chamferBox(0.5, 0.42, 0.03, 0.005), 'canvas', { pos: [-0.6, 1.25, w * 0.86], rot: [0.5, 0, 0], tint: '#c27a5a' });
   k2.add(chamferBox(0.38, 0.3, 0.03, 0.005), 'canvas', { pos: [0.45, 0.95, -w * 0.92], rot: [-0.35, 0, 0], tint: '#b88a5a' });
   for (const z of [-0.35, 0.35]) k2.add(chamferBox(1.7, 0.05, 0.07, 0.01), 'brass', { pos: [half + 0.55, 0.38, z] });

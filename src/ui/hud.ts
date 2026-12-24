@@ -153,7 +153,7 @@ export interface WorldLabel {
 }
 
 /** Richtungsmarker am Bildrand für Gegner außerhalb des Sichtfelds (Spezifikation 9). */
-export interface EdgeMarker { visible: boolean; x: number; y: number; angle: number; kind: 'swarm' | 'bomber' | 'group' | 'hatch' | 'carrier' | 'soarer' | 'core' | 'seal' }
+export interface EdgeMarker { visible: boolean; x: number; y: number; angle: number; kind: 'swarm' | 'bomber' | 'group' | 'hatch' | 'carrier' | 'soarer' | 'core' | 'seal' | 'seal up' | 'seal down' }
 /** Lebensleiste über einem Bomber in Bildschirmkoordinaten. */
 export interface EnemyBar { visible: boolean; x: number; y: number; ratio: number }
 
@@ -686,9 +686,9 @@ export class Hud {
       if (vis !== el.shown) { el.shown = vis; el.el.style.display = vis ? 'block' : 'none'; }
       if (!vis) continue;
       n++;
-      if (m.kind !== el.kind) { el.kind = m.kind; el.el.className = 'mk ' + m.kind; }
+      if (m.kind !== el.kind) { el.kind = m.kind; el.el.className = 'mk ' + m.kind; el.sig = ''; }
       const sig = `${Math.round(m.x)},${Math.round(m.y)},${Math.round(m.angle * 50)}`;
-      if (sig !== el.sig) { el.sig = sig; el.el.style.transform = `translate(${Math.round(m.x)}px, ${Math.round(m.y)}px) rotate(${m.angle.toFixed(2)}rad)`; }
+      if (sig !== el.sig) { el.sig = sig; el.el.style.transform = m.kind.startsWith('seal') ? `translate(${Math.round(m.x)}px, ${Math.round(m.y)}px)` : `translate(${Math.round(m.x)}px, ${Math.round(m.y)}px) rotate(${m.angle.toFixed(2)}rad)`; }
     }
     return n;
   }

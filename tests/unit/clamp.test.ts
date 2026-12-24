@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { TUNING } from '../../src/config/tuning';
 import { BaseSim } from '../../src/systems/base';
-import { CombatSim, type CombatEvent, type CombatWorld } from '../../src/systems/combat';
+import { CombatSim, clampDpsMul, type CombatEvent, type CombatWorld } from '../../src/systems/combat';
+import { applySave, serialize } from '../../src/systems/save';
 import { clampPhase } from '../../src/systems/clamp';
 
 /**
@@ -25,9 +26,11 @@ const run = (sim: BaseSim, combat: CombatSim, sec: number, each?: () => boolean 
 const events = (combat: CombatSim, kind: CombatEvent['kind']) => combat.events.filter((e) => e.kind === kind);
 
 describe('M9 Krampe: Werte (8.2)', () => {
-  it('HP 50, 10 m/s, Trauben zu 3 (3 m), Treffer 1,0, 3 HP/s, höchstens 4, Lösen 0,8 s / 2,6 m, Bonus 0,25 s', () => {
+  it('HP 50, 10 m/s, Trauben zu 3 (3 m), Treffer 1,0, 3 HP/s (Anstieg ab 25 s, +0,6/s bis 8×, +25 % je weitere), höchstens 8, Lösen 0,8 s / 2,6 m, Bonus 0,25 s', () => {
     expect(K.hp).toBe(50); expect(K.speed).toBe(10); expect(K.cluster).toBe(3); expect(K.spacing).toBe(3);
-    expect(K.hitRadius).toBe(1.0); expect(K.dps).toBe(3); expect(K.maxAttached).toBe(4);
+    expect(K.hitRadius).toBe(1.0); expect(K.dps).toBe(3); expect(K.maxAttached).toBe(8);
+    expect(K.rampDelay).toBe(25); expect(K.rampPerSec).toBe(0.6); expect(K.rampMax).toBe(8); expect(K.stackMul).toBe(0.25);
+    expect(K.repelBoost).toBe(0.6); expect(K.hopMax).toBe(1);
     expect(K.freeHold).toBe(0.8); expect(K.freeRange).toBe(2.6);
     expect(K.targetOrder).toEqual(['vent', 'mannedTurret', 'pylon', 'generator', 'turret', 'windmill']);
     expect(K.spread).toBe(1.5);
@@ -85,9 +88,10 @@ describe('M9 Krampe: Krallen und Blockade (8.2)', () => {
     const n = combat.latchedAt(4);
     const hp0 = sim.sockets[4].hp;
     run(sim, combat, 2);
-    // höchstens n × 3 HP/s (Kuppel fehlt hier – voller Schaden), in Stücken je tick s
-    expect(hp0 - sim.sockets[4].hp).toBeGreaterThan(n * K.dps * 2 * 0.7);
-    expect(hp0 - sim.sockets[4].hp).toBeLessThanOrEqual(n * K.dps * 2 + 1e-6 + n * K.dps * K.tick);
+    // n × 3 HP/s × Stapel-Faktor (vor dem Anstieg; Kuppel fehlt hier – voller Schaden), in Stücken je tick s
+    const m = clampDpsMul(0, n);
+    expect(hp0 - sim.sockets[4].hp).toBeGreaterThan(n * K.dps * m * 2 * 0.7);
+    expect(hp0 - sim.sockets[4].hp).toBeLessThanOrEqual(n * K.dps * m * 2 + 1e-6 + n * K.dps * m * K.tick);
   });
 
   it('Pylon mit Krampe: Kuppel aus (nicht versorgt) – Blitzfänger mit Krampe fängt und lädt nicht', () => {
@@ -120,7 +124,7 @@ describe('M9 Krampe: Krallen und Blockade (8.2)', () => {
     expect(combat.clampFalls.some((f) => f.alive)).toBe(true);
     expect(sim.stored).toBeCloseTo(stored, 6);
     expect(combat.freeClamp(4)).toBe(false);
-    // Gebäude zerstört ⇒ die Krampe fällt ab
+    // Gebäude zerstört (Bombe) ⇒ die Krampe fällt ab
     combat.spawn('clamp', sim.sockets[4].x + 2, 6, sim.sockets[4].z, { wave: 1, target: 4 });
     run(sim, combat, 20, () => combat.latchCount() > 0);
     combat.events.length = 0;
@@ -130,11 +134,75 @@ describe('M9 Krampe: Krallen und Blockade (8.2)', () => {
     expect(events(combat, 'clampFreed').some((e) => e.kind === 'clampFreed' && e.by === 'gone')).toBe(true);
   });
 
-  it('Höchstzahl: höchstens 4 festgekrallt, weitere kreisen über dem Ziel', () => {
+  it('Korrekturrunde 4c: Abriss lässt Krampen fallen (kein Sprung zum nächsten Ziel)', () => {
     const { sim, combat } = setup();
     sim.build(4, 'generator', 'crystal', { instant: true, free: true });
-    for (let i = 0; i < 7; i++) combat.spawn('clamp', sim.sockets[4].x + Math.cos(i) * 5, 8, sim.sockets[4].z + Math.sin(i) * 5, { wave: 1, target: 4 });
-    run(sim, combat, 10);
+    for (let i = 0; i < 2; i++) combat.spawn('clamp', sim.sockets[4].x + 2, 6 + i, sim.sockets[4].z, { wave: 1, target: 4 });
+    run(sim, combat, 20, () => combat.latchCount() >= 2);
+    combat.events.length = 0;
+    expect(sim.demolish(4)).toBeTruthy();
+    run(sim, combat, 0.5);
+    expect(combat.latchCount()).toBe(0);
+    expect(sim.sockets[4].clamps).toBe(0);
+    expect(events(combat, 'clampFreed').every((e) => e.kind === 'clampFreed' && e.by === 'gone')).toBe(true);
+    expect(combat.clampStats.hops).toBe(0);
+    expect(combat.enemies.some((e) => e.alive && e.type === 'clamp')).toBe(false);
+  });
+
+  it('Korrekturrunde 4c: sitzen gelassen steigt der Schaden – die Krampe zerstört ihr Gebäude und springt zum nächsten', () => {
+    expect(clampDpsMul(0, 1)).toBe(1);
+    expect(clampDpsMul(K.rampDelay, 1)).toBe(1);
+    expect(clampDpsMul(K.rampDelay + 5, 1)).toBeCloseTo(1 + 5 * K.rampPerSec, 9);
+    expect(clampDpsMul(1000, 1)).toBe(K.rampMax);
+    expect(clampDpsMul(0, 3)).toBeCloseTo(1 + 2 * K.stackMul, 9);
+    const { sim, combat } = setup();
+    sim.build(4, 'generator', 'crystal', { instant: true, free: true });
+    combat.spawn('clamp', sim.sockets[4].x + 2, 6, sim.sockets[4].z, { wave: 1, target: 4 });
+    run(sim, combat, 20, () => combat.latchCount() > 0);
+    combat.events.length = 0;
+    const gone = run(sim, combat, 120, () => sim.sockets[4].state !== 'ready');
+    expect(gone).toBe(true);
+    run(sim, combat, 0.1);
+    expect(events(combat, 'clampFreed').some((e) => e.kind === 'clampFreed' && e.by === 'hop')).toBe(true);
+    expect(combat.clampStats.hops).toBe(1);
+    // fliegt als Gegner weiter (zählt nicht neu als erschienen), krallt sich ans nächste Gebäude
+    expect(combat.enemies.some((e) => e.alive && e.type === 'clamp')).toBe(true);
+    expect(run(sim, combat, 30, () => combat.latchCount() > 0)).toBe(true);
+    expect(combat.latchedAt(4)).toBe(0);
+  });
+
+  it('Korrekturrunde 4c (Review 3): Speichern mit Krampen – Anzahl je Gebäude bleibt, Haltepunkte neu verteilt (kein Neulade-Trick)', () => {
+    const { sim, combat } = setup();
+    sim.build(4, 'generator', 'crystal', { instant: true, free: true });
+    for (let i = 0; i < 2; i++) combat.spawn('clamp', sim.sockets[4].x + 2, 6 + i, sim.sockets[4].z, { wave: 1, target: 4 });
+    run(sim, combat, 20, () => combat.latchCount() >= 2);
+    sim.mission.phase = 'calm';
+    const raw = JSON.parse(JSON.stringify(serialize(sim, 0)));
+    expect(raw.sockets[4].clamps).toBe(2);
+    const f = new BaseSim();
+    expect(applySave(f, raw)).toBe(true);
+    expect(f.sockets[4].clamps).toBe(2);
+    const c2 = new CombatSim(f, flat());
+    f.mission.phase = 'attack';
+    const inc = f.productionRate();
+    run(f, c2, 0.1);
+    expect(c2.latchedAt(4)).toBe(2);
+    expect(f.productionRate()).toBeLessThanOrEqual(inc + 1e-9);
+    // Deckel: mehr als maxAttached bzw. auf leerem Platz ⇒ gekappt bzw. verworfen
+    raw.sockets[4].clamps = 99;
+    const g = new BaseSim();
+    expect(applySave(g, raw)).toBe(true);
+    expect(g.sockets[4].clamps).toBe(K.maxAttached);
+  });
+
+  it('Höchstzahl: höchstens 8 festgekrallt, weitere kreisen über dem Ziel', () => {
+    const { sim, combat } = setup();
+    sim.build(4, 'generator', 'crystal', { instant: true, free: true });
+    for (let i = 0; i < K.maxAttached + 3; i++) combat.spawn('clamp', sim.sockets[4].x + Math.cos(i) * 5, 8, sim.sockets[4].z + Math.sin(i) * 5, { wave: 1, target: 4 });
+    // Gebäude-HP hoch, damit der gestapelte Schaden es im Test nicht zerstört
+    sim.sockets[4].hp = 1e6;
+    expect(run(sim, combat, 10, () => combat.latchCount() >= K.maxAttached)).toBe(true);
+    run(sim, combat, 1);
     expect(combat.latchCount()).toBe(K.maxAttached);
     const fly = combat.enemies.filter((e) => e.alive && e.type === 'clamp');
     expect(fly.length).toBe(3);
@@ -143,6 +211,13 @@ describe('M9 Krampe: Krallen und Blockade (8.2)', () => {
     combat.freeClamp(4);
     run(sim, combat, 5);
     expect(combat.latchCount()).toBe(K.maxAttached);
+  });
+
+  it('Korrekturrunde 4c (QA L6): Krampen zählen nicht als „entkommen“ (Abdrehen am Wellenende, Abflug)', () => {
+    const { combat } = setup();
+    combat.spawn('clamp', 60, 20, 0, { wave: 1 });
+    combat.spawn('swarmer', 80, 20, 0, { wave: 1 });
+    expect(combat.allLeave()).toBe(1);
   });
 
   it('Abschuss im Flug: Abschuss-Ereignis (Bonus 0,25 s im Spiel), keine Krallung', () => {

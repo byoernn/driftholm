@@ -55,6 +55,15 @@ describe('M9 Mission 9: Siegel (9.2, A22)', () => {
     expect(ringCross(0, p.x, p.y + 2, p.z, p.x, p.y - 1, p.z, -3)).toBe('wrong');
     expect(ringCross(0, p.x + 7, p.y - 1, p.z, p.x + 7, p.y + 1, p.z, 3)).toBe('');
     expect(ringCross(0, p.x, p.y - 1, p.z, p.x, p.y - 0.5, p.z, 3)).toBe('');
+    // Korrekturrunde 4c (Review 6): Mindest-Steigwinkel – flach durch den Ring zählt nicht (wie falsch herum), steil schon
+    const M = TUNING.missions.m9, DEGR = Math.PI / 180;
+    expect(M.minClimbDeg).toBe(15);
+    const flatH = 0.2 / Math.tan((M.minClimbDeg - 3) * DEGR), steepH = 0.2 / Math.tan((M.minClimbDeg + 3) * DEGR);
+    expect(ringCross(0, p.x - flatH / 2, p.y - 0.1, p.z, p.x + flatH / 2, p.y + 0.1, p.z, 3)).toBe('wrong');
+    expect(ringCross(0, p.x - steepH / 2, p.y - 0.1, p.z, p.x + steepH / 2, p.y + 0.1, p.z, 3)).toBe('pass');
+    // großer Schritt (Ruckler, 3× Zeit): Kreuzungspunkt wird auf der Ringebene interpoliert – Start und Ziel weit außerhalb des Rings
+    expect(ringCross(0, p.x - 8, p.y - 12, p.z, p.x + 8, p.y + 12, p.z, 20)).toBe('pass');
+    expect(ringCross(0, p.x - 2, p.y - 12, p.z, p.x + 30, p.y + 12, p.z, 20)).toBe('');
     const { sim, combat, mission } = setup();
     const ev: MissionEvent[] = [];
     sealSpot(1, p);

@@ -155,8 +155,10 @@ export function sellPay(price: number, stored: number, capacity: number): number
 }
 
 /** Verkaufspreis einer Relikt-Art (Kristall/Glut); station: fester Händler mit Glut-Ankauf (M9 5.3) */
-export function sellPrice(key: string, station = false): number {
+export function sellPrice(key: string, station = false, ember = station): number {
   const k = parseRelicKey(key), T = TUNING.travel.trader;
+  // M9 5.3 / Korrekturrunde 4c (QA L8): im Glutriff kauft der Händler Blitzfänger beider Varianten zu sellExtraPrice an
+  if (ember && T.sellExtra.includes(key)) return T.sellExtraPrice;
   return k?.variant === 'glut' ? (station ? T.station.sellGlut : T.sellGlut) : T.sellCrystal;
 }
 
@@ -190,6 +192,8 @@ export interface TraderCtx {
   leaveBlock?: string;
   /** M9 5.3: fester Händler (Glut-Ankauf, eigene Verkaufsgrenze, kein „Leb wohl“) */
   station?: boolean;
+  /** Korrekturrunde 4c: Händler im Glutriff (Blitzfänger-Ankauf zu sellExtraPrice) */
+  ember?: boolean;
 }
 
 /**
@@ -208,7 +212,7 @@ export function traderRows(c: TraderCtx): TraderRow[] {
   }
   const sellMax = c.station ? T.station.sellMax : T.sellMax;
   for (const r of c.relics) {
-    const price = sellPrice(r.key, c.station), pay = sellPay(price, c.stored, c.capacity);
+    const price = sellPrice(r.key, c.station, c.ember ?? c.station), pay = sellPay(price, c.stored, c.capacity);
     // QA F8: verkauft, solange Platz ist – ausgezahlt wird bis zur Speichergrenze; ohne Platz grau „Speicher voll“
     const reason = c.sold >= sellMax ? `Höchstens ${sellMax} je Besuch` : pay <= 0 ? 'Speicher voll' : '';
     const sub = pay > 0 && pay < price ? `verkaufen → +${pay} E (Speicher fast voll)` : `verkaufen → +${price} E`;

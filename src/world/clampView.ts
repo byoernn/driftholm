@@ -10,6 +10,7 @@ import { artHooks } from '../art/hooks';
  * Krampe (3 Funken je Krallung, glutorange flackernd, Dach → Sockel). Einfacher Stil: PartList; neuer Stil (`?art=neu`):
  * Bausatz aus art/clampArt.ts mit dem Gegner-Material. Keine Allokation je Bild.
  */
+const LIFT = TUNING.render.ember.clampLegs.lift;
 const SLATE = '#3b4a5c', SLATE_L = '#5e6f86', W = '#ffffff';
 
 function clampGeo() {
@@ -22,6 +23,20 @@ function clampGeo() {
     p.rod([c * 0.72, -0.35, s * 0.72], [c * 0.4, -0.62, s * 0.4], 0.07, SLATE, 4);
     const b = a + Math.PI / 3;
     p.rod([Math.cos(b) * 0.22, -0.1, Math.sin(b) * 0.22], [Math.cos(b) * 0.6, -0.78, Math.sin(b) * 0.6], 0.05, SLATE_L, 3);
+  }
+  return p.merge();
+}
+/** Korrekturrunde 4c: Gelenkbeine einer festgekrallten Krampe (Hüfte am Kern, Knie hoch und außen, Kralle auf dem Dach bei y = −lift) */
+function clampLegsGeo() {
+  const L = TUNING.render.ember.clampLegs, p = new PartList();
+  for (let i = 0; i < 4; i++) {
+    const a = (i / 4) * Math.PI * 2 + Math.PI / 4, c = Math.cos(a), s = Math.sin(a);
+    const hip: [number, number, number] = [c * 0.3, -0.05, s * 0.3], knee: [number, number, number] = [c * L.knee * 1.3, 0.3, s * L.knee * 1.3];
+    const foot: [number, number, number] = [c * L.reach, -L.lift, s * L.reach];
+    p.rod(hip, knee, 0.08, SLATE, 4);
+    p.add(new THREE.IcosahedronGeometry(0.09, 0), SLATE_L, knee);
+    p.rod(knee, foot, 0.065, SLATE, 4);
+    p.rod(foot, [c * (L.reach + 0.12), -L.lift - 0.08, s * (L.reach + 0.12)], 0.04, SLATE_L, 3);
   }
   return p.merge();
 }
@@ -40,6 +55,7 @@ export class ClampView {
   readonly body: THREE.InstancedMesh;
   private glow: THREE.InstancedMesh;
   private sparks: THREE.InstancedMesh;
+  private legs: THREE.InstancedMesh;
   private readonly m = new THREE.Matrix4();
   private readonly q = new THREE.Quaternion();
   private readonly e = new THREE.Euler();
@@ -68,6 +84,8 @@ export class ClampView {
     const std = new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 0.5, metalness: 0.45 });
     this.body = mk(art?.body ?? clampGeo(), art && material ? material : std, n);
     this.body.castShadow = true;
+    this.legs = mk(art?.legs ?? clampLegsGeo(), art && material ? material : std, TUNING.enemies.clamp.maxAttached);
+    this.legs.castShadow = true;
     this.glow = mk(art?.glow ?? clampGlowGeo(), new THREE.MeshBasicMaterial({ vertexColors: true }), n);
     for (let i = 0; i < n; i++) this.glow.setColorAt(i, this.cGlow);
     const sm = new THREE.MeshBasicMaterial({ color: '#ffffff', transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false });
@@ -102,10 +120,11 @@ export class ClampView {
       if (!l.alive) continue;
       const s = sockets[l.socket];
       if (!s) continue;
-      const x = s.x + l.ox, z = s.z + l.oz, y = l.y + 0.55;
-      // festgekrallt: Zangen ins Dach gesenkt, nach außen gekippt; Kern flackert zwischen Türkis und Glut
-      this.place(this.body, n, x, y, z, l.yaw, 0, 0.25);
-      this.place(this.glow, n, x, y, z, l.yaw, 0, 0.25);
+      const x = s.x + l.ox, z = s.z + l.oz, y = l.y + LIFT;
+      // festgekrallt (Korrekturrunde 4c): Körper aufrecht auf vier Gelenkbeinen über dem Dach, Krallen im Dach; Kern flackert
+      this.place(this.body, n, x, y, z, l.yaw, 0, 0.08, 0.85);
+      this.place(this.glow, n, x, y, z, l.yaw, 0, 0.08, 0.85);
+      this.place(this.legs, a, x, y, z, l.yaw + Math.PI / 4, 0, 0);
       const f = this.calmFlicker ? 0.75 + 0.1 * Math.sin(t * 2 + l.id) : 0.55 + 0.45 * Math.abs(Math.sin(t * 9.3 + l.id * 1.7) * Math.sin(t * 4.1 + l.id));
       this.glow.setColorAt(n, this.cTmp.copy(this.cGlow).lerp(this.cCold, f).multiplyScalar(0.6 + 0.4 * f));
       n++; a++;
@@ -133,6 +152,8 @@ export class ClampView {
     this.drawn.fall = fl;
     this.body.count = this.glow.count = n;
     this.sparks.count = k;
+    this.legs.count = a;
+    this.legs.instanceMatrix.needsUpdate = true;
     this.body.instanceMatrix.needsUpdate = this.glow.instanceMatrix.needsUpdate = this.sparks.instanceMatrix.needsUpdate = true;
     if (this.glow.instanceColor) this.glow.instanceColor.needsUpdate = true;
     if (this.sparks.instanceColor) this.sparks.instanceColor.needsUpdate = true;

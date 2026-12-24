@@ -32,8 +32,20 @@ export function hangarModel(v: Variant): ModelGeo {
   s1m.add(new THREE.BoxGeometry(len + 0.5, 0.12, 0.14), C.woodDark, [0.1, top + 0.27, 0]);
   // Stufe 2: Segeltuch über die hintere Hälfte und die Flanken, Flicken in Rostrot; Messing-Gleitschiene an der Stirn
   const s2m = new PartList(), s2x = new PartList();
-  const cloth = new THREE.CylinderGeometry(1, 1, len * 0.85, 12, 1, true, -Math.PI / 2, Math.PI);
-  s2m.add(cloth, C.canvas, [-0.2, 0.25, 0], [0, 0, Math.PI / 2], [top * 0.97, 1, w * 0.97]);
+  // Korrekturrunde 4c: Segeltuch in Bahnen (Fugen dazwischen, abwechselnd leicht versetzt) – Halbschale über das Dach (θ 0..π)
+  {
+    // Bahnen als geschlossene Tafeln je Bogenstück (von außen und innen sichtbar), auf den Spanten aufliegend
+    const n = 4, L = len * 0.85, gap = 0.1, bl = L / n - gap;
+    for (let i = 0; i < n; i++) {
+      const cx = -0.2 - L / 2 + (i + 0.5) * (L / n), r = i % 2 ? 1.08 : 1.05;
+      for (let j = 0; j < 6; j++) {
+        const a0 = Math.PI - (j / 6) * Math.PI, a1 = Math.PI - ((j + 1) / 6) * Math.PI;
+        const y0 = 0.25 + Math.sin(a0) * top * r, z0 = Math.cos(a0) * w * r, y1 = 0.25 + Math.sin(a1) * top * r, z1 = Math.cos(a1) * w * r;
+        const dy = y1 - y0, dz = z1 - z0;
+        s2m.add(new THREE.BoxGeometry(bl, Math.hypot(dy, dz) + 0.02, 0.03), i % 2 ? C.patch : C.canvas, [cx, (y0 + y1) / 2, (z0 + z1) / 2], [Math.atan2(dz, dy), 0, 0]);
+      }
+    }
+  }
   s2m.add(new THREE.BoxGeometry(0.5, 0.4, 0.03), C.patch, [-0.6, 1.2, w * 0.86], [0.5, 0, 0]);
   s2m.add(new THREE.BoxGeometry(0.4, 0.3, 0.03), C.patch, [0.5, 0.9, -w * 0.92], [-0.35, 0, 0]);
   for (const z of [-0.35, 0.35]) s2x.add(new THREE.BoxGeometry(1.6, 0.05, 0.07), C.brass, [half + 0.5, 0.34, z]);

@@ -426,6 +426,11 @@ export class Voyage {
   halted = false;
   /** Ereignisse für Darstellung/Ton/Speichern; Aufrufer leert die Liste */
   events: VoyageEvent[] = [];
+  /**
+   * M9 5.3 / Korrekturrunde 4c (QA L4): fester Händler – Zähler des laufenden Besuchs (Wegpunkt, Verkäufe, Kauf, Kniff-Rolle). Gespeichert,
+   * damit Neuladen die Grenze „höchstens sellMax je Besuch“ nicht zurücksetzt; neuer Wegpunkt ⇒ neuer Besuch.
+   */
+  station = { node: '' as NodeId | '', sold: 0, bought: false, part: false };
   /** Antrieb hält (Beidrehen bis zur Weiterfahrt, 5.3) */
   get held(): boolean { return !!this.trip && this.trip.status === 'event'; }
 
@@ -438,6 +443,7 @@ export class Voyage {
     this.wrecksSeen = 0;
     this.cargoSeen = 0;
     this.updraftSeen = 0;
+    this.station = { node: '', sold: 0, bought: false, part: false };
     this.drive = TUNING.travel.drive.default;
     this.driveUnlocked = false;
     this.trip = null;
@@ -447,7 +453,7 @@ export class Voyage {
   /** Zustand einer geprüften Reise übernehmen (Laden). */
   copyFrom(o: Voyage) {
     this.seed = o.seed; this.plan = o.plan; this.node = o.node; this.visited = o.visited; this.legsDone = o.legsDone;
-    this.wrecksSeen = o.wrecksSeen; this.cargoSeen = o.cargoSeen; this.updraftSeen = o.updraftSeen; this.drive = o.drive; this.driveUnlocked = o.driveUnlocked; this.trip = o.trip;
+    this.wrecksSeen = o.wrecksSeen; this.cargoSeen = o.cargoSeen; this.updraftSeen = o.updraftSeen; this.drive = o.drive; this.driveUnlocked = o.driveUnlocked; this.trip = o.trip; this.station = { ...o.station };
     this.events = [];
   }
 
@@ -745,6 +751,7 @@ export class Voyage {
       seed: this.seed, plan: JSON.parse(JSON.stringify(this.plan)) as VoyagePlan, node: this.node, visited: [...this.visited], legsDone: [...this.legsDone],
       wrecksSeen: this.wrecksSeen, cargoSeen: this.cargoSeen, updraftSeen: this.updraftSeen, drive: this.drive, driveUnlocked: this.driveUnlocked,
       trip: tr ? { leg: tr.leg, dir: tr.dir, dist: tr.dist, drawn: tr.drawn, status: tr.status, event: tr.event ? saveEvent(tr.event) : null, ...(tr.passage ? { passage: true, gate: tr.gate } : {}) } : null,
+      ...(this.station.node ? { station: { ...this.station } } : {}),
     };
   }
 
@@ -790,6 +797,11 @@ export class Voyage {
     this.driveUnlocked = v.driveUnlocked === true;
     // Fahrthebel erst ab Mission 3 (Etappe 3): vorher immer „Fahrt“
     if (!this.driveUnlocked) this.drive = TUNING.travel.drive.default;
+    // Korrekturrunde 4c: Händler-Besuch nur am selben Wegpunkt, Verkäufe ganzzahlig ≤ sellMax
+    const st = v.station as Record<string, unknown> | undefined;
+    if (st && typeof st === 'object' && st.node === node && !(v.trip && typeof v.trip === 'object')) {
+      this.station = { node, sold: num(st.sold) ? Math.max(0, Math.min(TUNING.travel.trader.station.sellMax, Math.floor(st.sold))) : 0, bought: st.bought === true, part: st.part === true };
+    }
     const t = v.trip as Record<string, unknown> | null | undefined;
     if (dropTrip || !t || typeof t !== 'object' || !isLegId(t.leg)) return;
     const l = legDef(t.leg);
@@ -920,6 +932,8 @@ export interface VoyageSave {
   updraftSeen?: number;
   drive: DriveStage;
   driveUnlocked: boolean;
+  /** Korrekturrunde 4c: Besuch am festen Händler */
+  station?: { node: NodeId | ''; sold: number; bought: boolean; part: boolean };
   trip: { leg: LegId; dir: 1 | -1; dist: number; drawn: number; status: TripStatus; event: TripEventSave | null; passage?: boolean; gate?: 0 | 1 | 2 } | null;
 }
 

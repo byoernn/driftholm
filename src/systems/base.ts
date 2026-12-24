@@ -1010,9 +1010,9 @@ export class BaseSim {
   stepEmber(h: number) {
     const c = this.emberCtx, m = this.mission;
     c.fighting = m.phase === 'warning' || m.phase === 'attack';
-    // M9 6.4: Schlotfeuer – Flaute je Welle, Schlusswelle Glutstufe 3 (nicht im Hinterhalt)
+    // M9 6.4: Schlotfeuer – Flaute je Welle, Schlusswelle Glutstufe 3 (nicht im Hinterhalt); M7/M9 (QA M5): Schlusswelle ebenso Stufe 3
     const m6 = isVentMission(m.id) && !m.side && m.phase !== 'won';
-    c.final = (m6 && c.fighting && m.wavesDone >= TUNING.missions.m6.finalWave) || (m.id === 'm7' && !m.side && c.fighting && !!m.cores?.final);
+    c.final = (m6 && c.fighting && m.wavesDone >= TUNING.missions.m6.finalWave) || (m.id === 'm7' && !m.side && c.fighting && !!m.cores?.final) || (m.id === 'm9' && !m.side && c.fighting && !!m.seals?.final);
     c.windMean = m6 ? m6WindMean(m.wavesDone) : undefined;
     c.seed = this.voyage.seed;
     c.wave = m.side ? TUNING.travel.ambush.wave : m.wavesDone;
@@ -1024,7 +1024,8 @@ export class BaseSim {
       s.flap = s.open ? Math.min(1, s.flap + h / V.toggleTime) : Math.max(0, s.flap - h / V.toggleTime);
       if (k >= VENT_SLOTS) continue;
       const vs = c.vents![k++], mul = s.variant === 'glut' ? G.pylonRadiusMul : 1;
-      vs.on = true; vs.x = s.x; vs.z = s.z; vs.core = V.column.core * mul; vs.outer = V.column.outer * mul; vs.bell = V.bell * mul; vs.str = s.flap;
+      // Korrekturrunde 4c (QA L1): eine festgekrallte Krampe legt auch Säule und Glocke still
+      vs.on = s.clamps === 0; vs.x = s.x; vs.z = s.z; vs.core = V.column.core * mul; vs.outer = V.column.outer * mul; vs.bell = V.bell * mul; vs.str = s.flap;
     }
     for (; k < VENT_SLOTS; k++) c.vents![k].on = false;
     this.ember.step(h, this.voyage, c);
@@ -1674,9 +1675,12 @@ export class BaseSim {
    * sonst die Werte aus `glider`. Ohne Allokation (je Schritt).
    */
   gliderShop(): GliderShop {
-    let v: Variant | null = null;
-    for (const s of this.sockets) if (s.state === 'ready' && s.type === 'hangar' && !(s.clamps > 0)) { v = s.variant; break; }
-    return gliderShop(v, this.shopBuf);
+    let v: Variant | null = null, held: Variant | null = null;
+    for (const s of this.sockets) if (s.state === 'ready' && s.type === 'hangar') { if (s.clamps > 0) held = s.variant; else v = s.variant; break; }
+    const out = gliderShop(v, this.shopBuf);
+    // Korrekturrunde 4c (Review 1): eine Krampe auf der Halle gibt Nachbau und Flicken die Grundwerte, kürzt aber nicht die Gleiter-HP
+    if (held === 'glut') out.maxHp = TUNING.glider.hp + TUNING.build.buildings.hangar.glutGliderHp;
+    return out;
   }
 
   /** M3.1 5: ausdrücklicher Gleiter-Auftrag (Halten am Steg): Nachbau bzw. Reparatur laufen sofort. false = nichts zu tun. */

@@ -348,7 +348,7 @@ export interface Result {
   /** M9 Mission 8: Sieg, Fahrzeit (s), Wellen begonnen/entfallen, Krampen-Statistik, Blockade-Zeit (Gebäude-Sekunden), Gänge der Figur */
   m8: {
     won: boolean; time: number; waves: number; skipped: number; heartMin: number;
-    spawned: number; landed: number; freed: number; repelled: number; kills: number; blockSec: number; damage: number; trips: number; away: number;
+    spawned: number; landed: number; freed: number; repelled: number; kills: number; blockSec: number; lostSec: number; destroyed: number; damage: number; trips: number; away: number;
     /** Landungen im Bereich einer Kuppel (Ziel von einem Pylon gedeckt) */ landedDome: number;
     byTarget: Record<string, number>;
     /** Abschüsse: Abstand vom Herz (m) und Quelle */ killR: number[]; killBy: Record<string, number>;
@@ -926,7 +926,8 @@ export async function runScenario(sc: Scenario): Promise<Result> {
       walkT = Math.hypot(so.x - curX, so.z - curZ) / CB.walk + CB.hold + botRng.range(0, CB.jitter);
       curX = so.x; curZ = so.z; target = nx;
     };
-    let chapter2Freed = 0, heartMin8 = sim.heartHp, blockSec = 0, landedDome = 0;
+    let chapter2Freed = 0, heartMin8 = sim.heartHp, blockSec = 0, landedDome = 0, lostSec = 0, clampDestroyed = 0;
+    const clampHad = sim.sockets.map(() => false), clampLost = sim.sockets.map(() => false);
     const byTarget: Record<string, number> = {};
     const L0 = combat.clampStats.latched;
     const maxP = (sc.passageMaxTime ?? 1500) / h;
@@ -948,7 +949,14 @@ export async function runScenario(sc: Scenario): Promise<Result> {
           if (sim.sockets.some((q) => q.type === 'pylon' && q.state === 'ready' && Math.hypot(q.x - so.x, q.z - so.z) <= TUNING.build.buildings.pylon.radius)) landedDome++;
         }
       }
-      for (const s of sim.sockets) if (s.clamps > 0) blockSec += h;
+      for (const s of sim.sockets) {
+        if (s.clamps > 0) blockSec += h;
+        // Korrekturrunde 4c: von Krampen zerstörte Gebäude zählen bis zum Wiederaufbau als Ausfall
+        if (clampHad[s.id] && s.state !== 'ready' && !clampLost[s.id]) { clampLost[s.id] = true; clampDestroyed++; }
+        else if (s.state === 'ready') clampLost[s.id] = false;
+        if (clampLost[s.id]) lostSec += h;
+        clampHad[s.id] = s.clamps > 0;
+      }
       heartMin8 = Math.min(heartMin8, sim.heartHp);
       if (tc && Math.abs(tc.reserveMax - sim.reserveMax) > 1e-9) tc.configureReserve(sim.reserveMax, sim.reserveRegen);
       if (mission.phase === 'won' || mission.phase === 'lost') break;
@@ -958,7 +966,7 @@ export async function runScenario(sc: Scenario): Promise<Result> {
     const cs = combat.clampStats;
     res.m8 = {
       won: mission.phase === 'won', time: mt, waves, skipped: sim.mission.passage?.skipped.length ?? 0, heartMin: heartMin8,
-      spawned: cs.spawned, landed: cs.latched - L0, freed: chapter2Freed, repelled: cs.repelled, kills: cs.kills, blockSec, damage: cs.damage, trips, away,
+      spawned: cs.spawned, landed: cs.latched - L0, freed: chapter2Freed, repelled: cs.repelled, kills: cs.kills, blockSec, lostSec, destroyed: clampDestroyed, damage: cs.damage, trips, away,
       landedDome, byTarget, killR: clampKillR, killBy: clampKillBy, waveTimes,
     };
     t = mt;

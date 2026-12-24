@@ -1,5 +1,6 @@
 import * as THREE from 'three/webgpu';
-import { Kit, chamferBox } from './kit';
+import { Kit, chamferBox, type V3 } from './kit';
+import { TUNING } from '../config/tuning';
 import { FOE, GlowParts, blade, finishFoe, spike } from './enemyArt';
 
 /**
@@ -24,6 +25,19 @@ export function clampBody(): THREE.BufferGeometry {
   return finishFoe(k, 'feind:krampe');
 }
 
+/** Korrekturrunde 4c: vier Gelenkbeine der festgekrallten Krampe (Hüfte am Kern, Knie hoch, Kralle bei y = −lift); ≤ 120 Dreiecke */
+export function clampLegs(): THREE.BufferGeometry {
+  const L = TUNING.render.ember.clampLegs, k = new Kit(332);
+  for (let i = 0; i < 4; i++) {
+    const a = (i / 4) * Math.PI * 2 + Math.PI / 4, c = Math.cos(a), s = Math.sin(a);
+    const knee: V3 = [c * L.knee * 1.3, 0.3, s * L.knee * 1.3], foot: V3 = [c * L.reach, -L.lift, s * L.reach];
+    spike(k, [c * 0.3, -0.05, s * 0.3], knee, 0.09, { sides: 4, tint: CLA.pincer });
+    spike(k, knee, foot, 0.08, { sides: 4, tint: CLA.pincerDark });
+    spike(k, foot, [c * (L.reach + 0.14), -L.lift - 0.1, s * (L.reach + 0.14)], 0.05, { sides: 3, tint: CLA.cap });
+  }
+  return finishFoe(k, 'feind:krampe-beine');
+}
+
 export function clampGlow(): THREE.BufferGeometry {
   const g = new GlowParts();
   // Kernkugel (Instanzfarbe: türkis, Aufblitzen, festgekrallt flackernd)
@@ -36,5 +50,5 @@ export function clampGlow(): THREE.BufferGeometry {
 }
 
 export function clampArt() {
-  return { body: clampBody(), glow: clampGlow() };
+  return { body: clampBody(), glow: clampGlow(), legs: clampLegs() };
 }

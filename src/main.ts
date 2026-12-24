@@ -46,7 +46,7 @@ import { EmberView, basaltMaterial, needleGeometry } from './world/emberView';
 import { CORE_NODE, coreSpots, needleSpots } from './systems/ember';
 import { CoreView } from './world/coreView';
 import { SealView } from './world/sealView';
-import { isSealMission, SEAL_IDS, sealsClosed, sealSpot } from './systems/seals';
+import { isSealMission, SEAL_IDS, sealsClosed, sealSpot, type SealId } from './systems/seals';
 import { carriesCore, soarerPhase } from './systems/soarer';
 import { clampPhase } from './systems/clamp';
 import { SkyMap, type MapInfo, type MapModel } from './ui/skyMap';
@@ -472,6 +472,8 @@ async function boot() {
   const combatView = new CombatView(scene, touchDevice);
   // M9 8.2: Krampen (fliegend, festgekrallt, fallend)
   const clampView = new ClampView(scene, combatView.bodyMaterial);
+  /** Nit 2: Unterkante je Sockel für die Funkenkette der Krampen (einmal angelegt, keine Closure je Bild) */
+  const clampBase = (id: number) => baseView.sockets[id].bottom.y;
   combatView.extraHulls.push(clampView.body);
   /** M7 8: Sturmträger (Darstellung; Logik in systems/carrier.ts) */
   const carrierView = new CarrierView(scene);
@@ -599,6 +601,14 @@ async function boot() {
     if (!store || !cp) return false;
     // Review R1: Missions-Startstand mitschreiben (sonst setzt „Mission neu beginnen“ nach Neuladen im Kampf auf Mission 1 zurück)
     try { store.setItem(TUNING.save.key, JSON.stringify({ ...cp, checkpoint: cp, missionStart: sim.missionStart ?? null })); return true; } catch { return false; }
+  };
+  /** Korrekturrunde 4c: geschlossenes Siegel in den Checkpoint nachtragen (Schlusswelle fällig, sobald alle drei zu sind) */
+  const sealToCheckpoint = (id: SealId) => {
+    const m = (sim.checkpoint as { mission?: { seals?: Record<string, unknown> } } | null)?.mission;
+    const d = m?.seals;
+    if (!d || typeof d !== 'object') return;
+    d[id] = true;
+    if (SEAL_IDS.every((k) => d[k] === true) && d.final !== true) d.finalDue = true;
   };
   const doLoad = () => {
     if (!store) return 'none';
@@ -835,8 +845,13 @@ async function boot() {
     for (const sv of baseView.sockets) {
       const s = sim.sockets[sv.id];
       if (s.clamps <= 0 || s.state !== 'ready' || !s.type) continue;
-      const d = Math.hypot(feet.x - sv.bottom.x, feet.z - sv.bottom.z) - buildingStats(s.type, s.variant!).collider.radius;
-      if (d <= C.freeRange && Math.abs(feet.y - sv.bottom.y) <= TUNING.turret.interactMaxHeight + TUNING.build.socketHeight && d < bestD) { bestD = d; best = sv.id; }
+      // Korrekturrunde 4c (QA L1): Abstand im Raum zum Gebäude-Zylinder – auch vom Dach, aus der Luft (Jetpack) und am Schlot
+      const col = TUNING.build.buildings[s.type].collider;
+      const dh = Math.max(0, Math.hypot(feet.x - sv.bottom.x, feet.z - sv.bottom.z) - buildingStats(s.type, s.variant!).collider.radius);
+      const y0 = sv.bottom.y, y1 = y0 + TUNING.build.socketHeight + col.height;
+      const dv = feet.y < y0 ? y0 - feet.y : feet.y > y1 ? feet.y - y1 : 0;
+      const d = Math.hypot(dh, dv);
+      if (d <= C.freeRange && d < bestD) { bestD = d; best = sv.id; }
     }
     return best;
   };
@@ -1725,7 +1740,7 @@ async function boot() {
         const s = sim.sockets[e.socket];
         if (s?.type) {
           const blocked = combat.latchedAt(e.socket) === 1;
-          if (blocked) hint(mode === 'turret' && activeTurret === e.socket ? `Krampe auf dem Turm – aussteigen und lösen` : `Krampe auf ${BUILDING_NAMES[s.type]} – ${input.usingTouch ? '„Lösen“ halten' : `${KL.kb('interact')} halten`} zum Lösen`, 4);
+          if (blocked) hint(mode === 'turret' && activeTurret === e.socket ? `Krampe auf dem Turm – aussteigen und lösen` : `Krampe auf ${BUILDING_NAMES[s.type]} – ${input.usingTouch ? '„Lösen“ halten' : `${kt('interact')} halten`} zum Lösen`, 4);
         }
         break;
       }
@@ -2078,7 +2093,10 @@ async function boot() {
         sealView.flash(e.seal, 'closed', gameTime);
         queueToast(left > 0 ? `Siegel geschlossen – die Glut weicht ein Stück (noch ${left})` : 'Alle Siegel kalt!', TUNING.ui.toastTime, true, { front: true });
         saveDirty = true;
-        if (store && saveEnabled) saveTo(store, sim, Date.now());
+        // Korrekturrunde 4c (QA M4/Review 4): ein geschlossenes Siegel bleibt – im Kampf in den Checkpoint nachtragen (Neuladen und
+        // „Welle wiederholen“ behalten es), in der Ruhe normal speichern
+        sealToCheckpoint(e.seal);
+        if (store && saveEnabled) { if (sim.checkpoint && sim.mission.phase !== 'calm' && sim.mission.phase !== 'won') saveCheckpoint(); else doSave(); }
         break;
       }
       case 'sealsAll':
@@ -2090,7 +2108,7 @@ async function boot() {
         break;
       case 'sealWrong':
         sealView.flash(e.seal, 'wrong', gameTime);
-        queueToast('Von unten, mit der Glut', TUNING.ui.toastTime, false, { tag: 'sealHint' });
+        queueToast('Steil von unten, mit der Glut', TUNING.ui.toastTime, false, { tag: 'sealHint' });
         break;
       case 'core': {
         // M9 7.3: Glutkerne – geborgen (Glasglocke, +40 E, Reserve), geraubt (Marker), abgeschossen (Schirm), verloren, nachgewachsen
@@ -2679,12 +2697,20 @@ async function boot() {
   let stationNode: NodeId | null = null;
   const stationOn = () => !voyage.trip && !!nodeDef(voyage.node).station && !sim.inCombat && sim.mission.phase !== 'warning' && sim.mission.phase !== 'attack' && sim.mission.phase !== 'lost';
   const stationVisit = () => {
-    if (!stationOn()) { if (voyage.trip) stationNode = null; return null; }
+    const vs = voyage.station;
+    if (!stationOn()) {
+      if (voyage.trip) { stationNode = null; if (vs.node) { vs.node = ''; vs.sold = 0; vs.bought = false; vs.part = false; } }
+      return null;
+    }
     if (stationNode !== voyage.node) {
       stationNode = voyage.node;
-      stationEv.sold = 0; stationEv.bought = false; stationEv.part = false;
+      // Korrekturrunde 4c (QA L4): gespeicherter Besuch am selben Wegpunkt behält seine Zähler
+      const same = vs.node === voyage.node;
+      stationEv.sold = same ? vs.sold : 0; stationEv.bought = same && vs.bought; stationEv.part = same && vs.part;
       stationEv.seed = (voyage.seed ^ Math.imul(voyage.legsDone.length + 1, 0x9e3779b1)) >>> 0;
     }
+    // Zähler in den Reisestand spiegeln (gespeichert mit dem nächsten Speichern)
+    vs.node = voyage.node; vs.sold = stationEv.sold; vs.bought = stationEv.bought; vs.part = stationEv.part;
     return stationEv;
   };
   /** Händler, an dem gerade gehandelt werden kann: Ereignis der Fahrt bzw. fester Händler */
@@ -2933,7 +2959,7 @@ async function boot() {
     traderRowsCache = traderRows({
       stored: sim.stored, capacity: sim.capacity, relics: traderRelics(), canStore: (k) => { const p = parseRelicKey(k); return !!p && sim.canStore(relicKey(p.type, p.variant)); },
       sold: ev.sold, bought: ev.bought, part: ev.part, buyKey: traderOffer(ev.seed, voyageRegion(voyage)), learned: sim.progress.learned, done: sim.progress.done,
-      giving: traderGiving, page: traderPage, leaveBlock: leave, station: traderIsStation(),
+      giving: traderGiving, page: traderPage, leaveBlock: leave, station: traderIsStation(), ember: voyageRegion(voyage) === 'ember',
     });
     menuRowsCache = traderRowsCache.map((r) => ({ id: r.kind === 'close' ? 'close' : r.kind, label: r.label, sub: r.sub, enabled: r.enabled, reason: r.reason, glutLoss: false, key: r.key }));
     if (menu.hovered >= menuRowsCache.length) menu.hovered = menuRowsCache.length - 1;
@@ -2959,7 +2985,7 @@ async function boot() {
         if (!k || ev.sold >= sellMax) { sfx.deny(); return; }
         const rk = relicKey(k.type, k.variant);
         // QA F8: ausgezahlt wird bis zur Speichergrenze; ohne Platz kein Verkauf (der Zähler sold bleibt über Neuladen erhalten)
-        const pay = sellPay(sellPrice(rk, station), sim.stored, sim.capacity);
+        const pay = sellPay(sellPrice(rk, station, voyageRegion(voyage) === 'ember'), sim.stored, sim.capacity);
         if (pay <= 0 || !sim.takeRelic(rk)) { sfx.deny(); return; }
         sim.credit(pay);
         ev.sold++;
@@ -3004,6 +3030,8 @@ async function boot() {
       default: return;
     }
     refreshTraderRows(true);
+    // Korrekturrunde 4c (QA L4): Zähler des festen Händlers vor dem Speichern in den Reisestand
+    if (ev === stationEv) stationVisit();
     saveDirty = true;
     doSave();
   };
@@ -3217,7 +3245,10 @@ async function boot() {
       for (let i = 0; i < SEAL_IDS.length && n < markerCand.length; i++) {
         if (SD[SEAL_IDS[i]]) continue;
         const c = markerCand[n++];
-        sealSpot(i, c); c.y += heartBase; c.kind = 'seal'; c.d = 0;
+        sealSpot(i, c); c.y += heartBase; c.d = 0;
+        // QA M3: Höhenpfeil – Ring deutlich über (▲) bzw. unter (▼) der Kamera
+        const dy = c.y - camera.position.y;
+        c.kind = dy > C.sealArrowDy ? 'seal up' : dy < -C.sealArrowDy ? 'seal down' : 'seal';
       }
     }
     // Bedienelemente (Touch) zwischenspeichern
@@ -3624,7 +3655,8 @@ async function boot() {
       if (clampHoldT >= 0) {
         if (mode !== 'foot' || player.dead || clampNear < 0 || !input.held('interact')) clampHoldT = -1;
         else {
-          clampHoldT += dt;
+          // Korrekturrunde 4c (Review 2): Halten in Spielzeit (Zeitlupe/3× wirken wie auf die Krampen)
+          clampHoldT += dt * timeCtl.current;
           if (clampHoldT >= TUNING.enemies.clamp.freeHold) { freeClampAt(clampNear); clampHoldT = clampNear >= 0 && sim.sockets[clampNear].clamps > 0 ? 0 : -1; }
         }
       }
@@ -3798,7 +3830,7 @@ async function boot() {
     }
     combatView.sync(combat, simDt, paused ? 0 : dt, camera);
     clampView.calmFlicker = dimFlashes;
-    clampView.sync(combat, sim.sockets, (id) => baseView.sockets[id].bottom.y, gameTime);
+    clampView.sync(combat, sim.sockets, clampBase, gameTime);
     // M9 8.2: blockiertes Gebäude in der Nähe stottert (alle stutterEvery s)
     if (combat.latchCount() > 0 && !paused) {
       clampStutterT -= dt;
@@ -4151,7 +4183,9 @@ async function boot() {
     }
     emberView.setBeam(beamDist >= 0, hiLeg ? hiLeg.heading : 0, beamDist, heartBase, realClock);
     coreView.update(mission.coreData ? mission.cores : null, carriedLeft, combat.darts, realClock, camera.quaternion, dimFlashes);
-    sealView.update(voyage.node === 'M' && !voyage.trip, mission.sealData, heartBase, gameTime);
+    sealView.calmFlash = dimFlashes;
+    // Nit 4: nach dem Sieg in Mission 9 bleiben alle Ringe kalt
+    sealView.update(voyage.node === 'M' && !voyage.trip, mission.sealData, heartBase, gameTime, sim.missionsWon.includes('m9'));
     // M9 7.2: Segelflattern des nächsten kreisenden Seglers (höchstens alle 1,6 s)
     sailT -= _realDt;
     if (sailT <= 0) {
@@ -4355,7 +4389,7 @@ async function boot() {
       const fin = L.final || L.finalDue;
       if (d.phase === 'calm') {
         const next = fin ? 'Schlusswelle' : input.usingTouch ? `W${d.wavesDone + 1}` : `Welle ${d.wavesDone + 1}`;
-        waveOut[0] = `${named}${lan} · ${next}${input.usingTouch ? ' ' : ' in '}${mss(d.timer)}`;
+        waveOut[0] = `${named}${lan} · ${next}${input.usingTouch ? ' · ' : ' in '}${mss(d.timer)}`;
         waveOut[1] = '';
       } else if (d.phase === 'warning') { waveOut[0] = `${L.final ? 'Schlusswelle' : 'Räuber im Anflug'} · ${mss(d.timer)} · ${lan}`; waveOut[1] = 'warn'; }
       else { const k = mission.enemiesLeft; waveOut[0] = `${L.final ? 'Schlusswelle' : `Welle ${d.wavesDone + 1}`} · ${k} Räuber · ${lan}`; waveOut[1] = ''; }
@@ -4363,12 +4397,12 @@ async function boot() {
     }
     const CD = mission.coreData;
     if (CD && !d.side && (d.phase === 'calm' || d.phase === 'warning' || d.phase === 'attack')) {
-      // M9 7.3: Hohe Kerne – „Hohe Kerne · Kerne 1/3 · Welle 2 in 0:30“ (Touch: „Kerne 1/3 · W2 0:30“)
+      // M9 7.3: Hohe Kerne – „Hohe Kerne · Kerne 1/3 · Welle 2 in 0:30“ (Touch, QA L7: „Kerne 1/3 · W2 · 0:30“)
       const kr = `Kerne ${CD.got.length}/${TUNING.missions.m7.need}`;
       const fin = CD.final || CD.finalDue;
       if (d.phase === 'calm') {
         const next = fin ? 'Schlusswelle' : input.usingTouch ? `W${d.wavesDone + 1}` : `Welle ${d.wavesDone + 1}`;
-        waveOut[0] = `${named}${kr} · ${next}${input.usingTouch ? ' ' : ' in '}${mss(d.timer)}`;
+        waveOut[0] = `${named}${kr} · ${next}${input.usingTouch ? ' · ' : ' in '}${mss(d.timer)}`;
         waveOut[1] = '';
       } else if (d.phase === 'warning') { waveOut[0] = `${CD.final ? 'Schlusswelle' : 'Räuber im Anflug'} · ${mss(d.timer)} · ${kr}`; waveOut[1] = 'warn'; }
       else { const k = mission.enemiesLeft; waveOut[0] = `${CD.final ? 'Schlusswelle' : input.usingTouch ? `W${d.wavesDone + 1}` : `Welle ${d.wavesDone + 1}`} · ${k} Räuber · ${kr}`; waveOut[1] = ''; }
@@ -4376,11 +4410,11 @@ async function boot() {
     }
     const SL = mission.sealData;
     if (SL && !d.side && (d.phase === 'calm' || d.phase === 'warning' || d.phase === 'attack')) {
-      // M9 9.2: Kalte Siegel – „Kalte Siegel · Siegel 1/3 · Welle 2 in 0:25“ (Touch: „Siegel 1/3 · W2 0:25“)
+      // M9 9.2: Kalte Siegel – „Kalte Siegel · Siegel 1/3 · Welle 2 in 0:25“ (Touch, QA L7: „Siegel 1/3 · W2 · 0:25“)
       const kr = `Siegel ${sealsClosed(SL)}/3`;
       const fin = SL.final || SL.finalDue;
       const wn = (k: number) => (input.usingTouch ? `W${k}` : `Welle ${k}`) + (SL.repeats > 0 && k >= TUNING.missions.m9.list.length ? '+' : '');
-      if (d.phase === 'calm') { waveOut[0] = `${named}${kr} · ${fin ? 'Schlusswelle' : wn(d.wavesDone + 1)}${input.usingTouch ? ' ' : ' in '}${mss(d.timer)}`; waveOut[1] = ''; }
+      if (d.phase === 'calm') { waveOut[0] = `${named}${kr} · ${fin ? 'Schlusswelle' : wn(d.wavesDone + 1)}${input.usingTouch ? ' · ' : ' in '}${mss(d.timer)}`; waveOut[1] = ''; }
       else if (d.phase === 'warning') { waveOut[0] = `${SL.final ? 'Schlusswelle' : 'Räuber im Anflug'} · ${mss(d.timer)} · ${kr}`; waveOut[1] = 'warn'; }
       else { waveOut[0] = `${SL.final ? 'Schlusswelle' : wn(d.wavesDone + 1)} · ${mission.enemiesLeft} Räuber · ${kr}`; waveOut[1] = ''; }
       return waveOut;
