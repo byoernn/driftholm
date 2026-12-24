@@ -57,7 +57,7 @@ export function blade(k: Kit, path: V3[], widths: number[], o: { flat?: number; 
 }
 
 /** Stachel/Dorn: Kegel von a nach b (Fuß a, Spitze b) */
-export function spike(k: Kit, a: V3, b: V3, r: number, o: { sides?: number; tint?: string; m?: THREE.Matrix4 } = {}) {
+export function spike(k: Kit, a: V3, b: V3, r: number, o: { sides?: number; tint?: string; m?: THREE.Matrix4; mat?: MatKey } = {}) {
   const va = new THREE.Vector3(...a), vb = new THREE.Vector3(...b);
   const len = va.distanceTo(vb);
   const g = new THREE.ConeGeometry(r, len, o.sides ?? 4);
@@ -65,7 +65,7 @@ export function spike(k: Kit, a: V3, b: V3, r: number, o: { sides?: number; tint
   const q = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), vb.clone().sub(va).normalize());
   const m = new THREE.Matrix4().compose(va, q, new THREE.Vector3(1, 1, 1));
   if (o.m) m.premultiply(o.m);
-  k.add(g, 'iron', { m, tint: o.tint ?? FOE.slateDark, uv: 'box', wear: 1 });
+  k.add(g, o.mat ?? 'iron', { m, tint: o.tint ?? FOE.slateDark, uv: 'box', wear: 1 });
 }
 
 /** gespannte Segelhaut (Fächer aus Punkten, erster Punkt = Mitte), doppelseitig durch zwei Lagen */
@@ -126,7 +126,8 @@ export class GlowParts {
 }
 
 /** Material der Feindkörper: Atlas mit kaltem Randglanz (Silhouette vor hellem Himmel und dunkler Insel) */
-export const foeMaterial = () => atlasMaterial({ rim: FOE.rim, rimPow: 4, rimK: 0.7, lift: 1.0, metal: 0.2 });
+// Runde 16: moss 0 – Gegnerteile aus Schiefer (Fels-Zelle, Krampe) sollen kein Moos ansetzen
+export const foeMaterial = () => atlasMaterial({ rim: FOE.rim, rimPow: 4, rimK: 0.7, lift: 1.0, metal: 0.2, moss: 0 });
 
 // ---------------------------------------------------------------------------------------------------------------
 // Schwärmer – „Sichelspindel“: schlanke Sechskant-Spindel mit zwei nach hinten geschwungenen Sichelklingen, Rückendorn

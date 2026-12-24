@@ -3,6 +3,7 @@ import { TUNING } from '../config/tuning';
 import type { BaseSim, SimEvent, SpawnPoint } from '../systems/base';
 import { parseRelicKey, type BuildingType, type RelicKey, type Variant } from '../systems/types';
 import { COLORS, symbolGeo } from './buildingModels';
+import { artHooks } from '../art/hooks';
 
 /**
  * Relikte (Spezifikation 4.3): facettierter Körper in einer Messing-Fassung mit Prägesymbol, wippt und dreht sich.
@@ -37,14 +38,16 @@ function getShared(): Shared {
   const beamMat = (c: string) => new THREE.MeshBasicMaterial({ color: c, vertexColors: true, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, fog: false });
   const glow = new THREE.SphereGeometry(0.55, 10, 8);
   const glowMat = (c: string) => new THREE.MeshBasicMaterial({ color: c, transparent: true, opacity: 0.22, blending: THREE.AdditiveBlending, depthWrite: false });
+  // Runde 17 (?art=neu): geschliffene Edelsteine mit Kristallglanz statt flacher Körper mit Drahtkanten
+  const fxa = artHooks.fx?.();
   shared = {
-    crystalBody, glutBody,
+    crystalBody: fxa ? fxa.gemGeometry(0.78, 0.3, 7) : crystalBody, glutBody: fxa ? fxa.gemGeometry(0.66, 0.32, 6) : glutBody,
     crystalEdges: new THREE.EdgesGeometry(crystalBody), glutEdges: new THREE.EdgesGeometry(glutBody),
     ring: new THREE.TorusGeometry(0.47, 0.045, 6, 20),
     cup: new THREE.CylinderGeometry(0.12, 0.2, 0.14, 8),
     beam, glow,
-    crystalMat: new THREE.MeshStandardMaterial({ color: COLORS.crystal, emissive: '#3f8fd0', emissiveIntensity: 0.55, flatShading: true, transparent: true, opacity: 0.82, roughness: 0.15 }),
-    glutMat: new THREE.MeshStandardMaterial({ color: '#6a2e1c', emissive: '#ff5a1c', emissiveIntensity: 0.35, flatShading: true, roughness: 0.7 }),
+    crystalMat: fxa ? fxa.crystalMaterial('#4a9cf0', 1.1) : new THREE.MeshStandardMaterial({ color: COLORS.crystal, emissive: '#3f8fd0', emissiveIntensity: 0.55, flatShading: true, transparent: true, opacity: 0.82, roughness: 0.15 }),
+    glutMat: fxa ? fxa.crystalMaterial('#ff7a2e', 1.2) : new THREE.MeshStandardMaterial({ color: '#6a2e1c', emissive: '#ff5a1c', emissiveIntensity: 0.35, flatShading: true, roughness: 0.7 }),
     crystalEdge: new THREE.LineBasicMaterial({ color: '#eaf7ff' }),
     glutEdge: new THREE.LineBasicMaterial({ color: '#ffb060' }),
     brass: new THREE.MeshStandardMaterial({ color: COLORS.brass, metalness: 0.65, roughness: 0.35, flatShading: true }),
@@ -69,7 +72,8 @@ function relicModel(type: BuildingType, variant: Variant, withBeam: boolean): { 
   sym.scale.setScalar(0.32);
   sym.position.y = -0.72;
   body.castShadow = true;
-  spin.add(body, edges, ring, cup, sym);
+  spin.add(body, ring, cup, sym);
+  if (!artHooks.fx) spin.add(edges);
   root.add(spin);
   let beam: THREE.Mesh | null = null;
   if (withBeam) {

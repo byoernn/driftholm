@@ -120,7 +120,7 @@ function bombGeo() {
 }
 
 /** pri: Verfall-Reihenfolge bei vollem Budget (0 Rauch, 1 Funken, 2 Feuer/Trümmer); grow: Rauch wächst statt zu schrumpfen */
-interface Particle { life: number; max: number; x: number; y: number; z: number; vx: number; vy: number; vz: number; size: number; g: number; r: number; gr: number; b: number; spin: number; pri: number; grow: boolean; hot: boolean }
+interface Particle { life: number; max: number; x: number; y: number; z: number; vx: number; vy: number; vz: number; size: number; g: number; r: number; gr: number; b: number; spin: number; pri: number; grow: boolean; hot: boolean; /** Runde 17 (?art=neu): −1 klassisch, 0–3 Bildtafel-Zelle (Rauch, Flamme, Funke, Staub), 4 Brocken, 5 Kristallsplitter */ cell: number }
 export type BurstKind = 'fire' | 'cold' | 'wood' | 'spark' | 'warm' | 'smoke' | 'brass' | 'plume' | 'debris' | 'dust' | 'hitTurret' | 'hitGlider' | 'coldSpark';
 /** Gepoolte Kurzzeit-Effekte (Ringe, Blitze, Sechseck-Raster, Scherben): Lage, Normale/Geschwindigkeit, Farbe */
 interface Fx { life: number; time: number; size: number; x: number; y: number; z: number; nx: number; ny: number; nz: number; r: number; g: number; b: number; spin: number }
@@ -193,6 +193,13 @@ export class CombatView {
   private cRing = new THREE.Color('#ffc870');
   private lastCount = new Map<THREE.InstancedMesh, number>();
   private particles: Particle[] = [];
+  /** Runde 17: Effekt-Bausatz des neuen Stils (null = klassisch), Instanz-Attribute der Bildtafeln und Brocken */
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  private fxa: any = null;
+  private pfx: THREE.InstancedBufferAttribute | null = null;
+  private ck: THREE.InstancedBufferAttribute | null = null;
+  private camR = new THREE.Vector3();
+  private camU = new THREE.Vector3();
   private maxParticles: number;
   private m = new THREE.Matrix4();
   private q = new THREE.Quaternion();
@@ -295,17 +302,35 @@ export class CombatView {
     this.bolts = mk(boltGeo(), glowFlat, C.maxEnemyShots);
     // M8 Runde 11 (?art=neu): Bombe beleuchtet aus dem Bausatz, Trümmer/Rauch als unregelmäßige, beleuchtete Brocken
     this.bombs = mk(art?.bomb ?? bombGeo(), art?.bomb ? art.bombMaterial ?? art.material : new THREE.MeshBasicMaterial({ vertexColors: true }), C.maxBombs);
-    this.shots = mk(new THREE.BoxGeometry(2.4, 0.12, 0.12), new THREE.MeshBasicMaterial({ color: '#ffe08a' }), C.maxPlayerShots);
-    this.hail = mk(new THREE.IcosahedronGeometry(0.28, 0), new THREE.MeshBasicMaterial({ color: '#ffc861' }), C.hail.maxShells);
+    // Runde 17 (?art=neu): Effekte ohne flache Grundformen – Leuchtspur statt Quader/Ikosaeder, Partikel als weiche Bildtafeln
+    //   (ein Atlas, eine Zeichnung), feste Brocken und Kristallsplitter in der zweiten Zeichnung (gleiche Anzahl Zeichnungen)
+    const fxa = artHooks.fx?.();
+    this.fxa = fxa ?? null;
+    if (fxa) {
+      this.bolts.geometry = fxa.tracerGeometry(1.8, 0.5, 0.22);
+      this.bolts.material = fxa.tracerMaterial(art?.accent.swarmer ?? '#5ef0e0');
+    }
+    this.shots = mk(fxa ? fxa.tracerGeometry(2.8, 0.5, 0.16) : new THREE.BoxGeometry(2.4, 0.12, 0.12), fxa ? fxa.tracerMaterial('#ffd27a') : new THREE.MeshBasicMaterial({ color: '#ffe08a' }), C.maxPlayerShots);
+    this.hail = mk(fxa ? fxa.tracerGeometry(1.6, 0.35, 0.3) : new THREE.IcosahedronGeometry(0.28, 0), fxa ? fxa.tracerMaterial('#ffb24a') : new THREE.MeshBasicMaterial({ color: '#ffc861' }), C.hail.maxShells);
     const partGeo = new THREE.TetrahedronGeometry(0.35, 0);
-    this.parts = mk(art ? chunkGeo() : partGeo, art ? new THREE.MeshStandardMaterial({ color: '#ffffff', flatShading: true, roughness: 0.9, metalness: 0 }) : new THREE.MeshBasicMaterial({ color: '#ffffff' }), this.maxParticles);
-    this.hotParts = mk(art ? chunkGeo() : partGeo, art ? hotChunkMaterial() : new THREE.MeshBasicMaterial({ color: '#ffffff', toneMapped: false }), this.maxParticles);
+    if (fxa) {
+      const sp = fxa.particleSprites(this.maxParticles), ch = fxa.chunkPieces(this.maxParticles);
+      this.parts = mk(sp.geometry, sp.material, this.maxParticles);
+      this.hotParts = mk(ch.geometry, ch.material, this.maxParticles);
+      this.parts.geometry.setAttribute('pfx', sp.attr);
+      this.hotParts.geometry.setAttribute('ck', ch.attr);
+      this.pfx = sp.attr; this.ck = ch.attr;
+      this.hotParts.castShadow = false;
+    } else {
+      this.parts = mk(art ? chunkGeo() : partGeo, art ? new THREE.MeshStandardMaterial({ color: '#ffffff', flatShading: true, roughness: 0.9, metalness: 0 }) : new THREE.MeshBasicMaterial({ color: '#ffffff' }), this.maxParticles);
+      this.hotParts = mk(art ? chunkGeo() : partGeo, art ? hotChunkMaterial() : new THREE.MeshBasicMaterial({ color: '#ffffff', toneMapped: false }), this.maxParticles);
+    }
     // Farben je Instanz (Treffer-Aufblitzen, Bombenschacht, Partikel)
     for (const im of [this.swarmerGlow, this.bomberGlow, this.soarerGlow, this.parts, this.hotParts]) {
       for (let i = 0; i < im.instanceMatrix.count; i++) im.setColorAt(i, im === this.bomberGlow ? this.cGlowB : this.cGlow);
     }
     this.bombers.castShadow = true;
-    for (let i = 0; i < this.maxParticles; i++) this.particles.push({ life: 0, max: 1, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, size: 1, g: 9, r: 1, gr: 1, b: 1, spin: 0, pri: 2, grow: false, hot: false });
+    for (let i = 0; i < this.maxParticles; i++) this.particles.push({ life: 0, max: 1, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, size: 1, g: 9, r: 1, gr: 1, b: 1, spin: 0, pri: 2, grow: false, hot: false, cell: -1 });
     // Lichtstreifen am Horizont (Vorwarnung): senkrechte, nach oben verblassende Bänder
     const sg = new THREE.PlaneGeometry(6, 70, 1, 4);
     sg.translate(0, 35, 0);
@@ -353,7 +378,8 @@ export class CombatView {
     this.hexes = mk(hex.merge(), new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide }), FX.shieldHex.pool);
     const tri = new THREE.BufferGeometry();
     tri.setAttribute('position', new THREE.Float32BufferAttribute([-0.5, -0.4, 0, 0.5, -0.4, 0, 0.05, 0.5, 0], 3));
-    this.shards = mk(tri, add(), FX.shards.pool);
+    // Runde 17 (?art=neu): Kuppelscherben als glänzende, dünne Glassplitter statt flacher Dreiecke
+    this.shards = this.fxa ? mk(this.fxa.shardGeometry(), this.fxa.crystalMaterial('#ffd9a0', 0.9), FX.shards.pool) : mk(tri, add(), FX.shards.pool);
     const wg = new THREE.RingGeometry(0.8, 1, 32);
     wg.rotateX(-Math.PI / 2);
     // ohne Nebel: das Signalrot bleibt auch in der Ferne rot
@@ -478,7 +504,53 @@ export class CombatView {
         case 'debris': { const c = Math.random() < 0.5 ? FX.debris.colorA : FX.debris.colorB; p.r = c[0]; p.gr = c[1]; p.b = c[2]; p.size = 0.5 + Math.random() * 0.4; p.g = 14; break; }
         case 'dust': { const t = Math.random(), D = FX.buildDust; p.r = D.color[0] + D.colorVar[0] * t; p.gr = D.color[1] + D.colorVar[1] * t; p.b = D.color[2] + D.colorVar[2] * t; p.size = FX.buildDust.size * (0.8 + Math.random() * 0.4); p.x += Math.cos(a) * FX.buildDust.spread; p.z += Math.sin(a) * FX.buildDust.spread; p.vy = Math.abs(p.vy) * 0.4; p.g = 2; p.grow = true; p.max = p.life = 0.7 + Math.random() * 0.3; break; }
       }
+      if (this.fxa) {
+        p.cell = kind === 'smoke' || kind === 'plume' ? 0 : kind === 'fire' ? 1 : kind === 'dust' ? 3 : kind === 'wood' || kind === 'debris' ? 4 : kind === 'cold' ? 5 : 2;
+        p.hot = p.cell >= 4;
+        if (kind === 'smoke') p.grow = true;
+      }
     }
+  }
+
+  /**
+   * Runde 17: Partikel als zur Kamera gedrehte Bildtafel. Rauch/Staub wachsen und blenden weich ein und aus (gedreht je Ballen),
+   * Flammen werden vom Gelb ins Rot kühler, Funken liegen als Strich in Flugrichtung (Bildschirmebene), Länge nach Tempo.
+   */
+  private artSprite(p: Particle, j: number, k: number) {
+    const A = this.fxa.cfg;
+    let sx: number, sy: number, roll: number, a: number, add: number, br = 1;
+    if (p.cell === 2) {
+      const vr = p.vx * this.camR.x + p.vy * this.camR.y + p.vz * this.camR.z, vu = p.vx * this.camU.x + p.vy * this.camU.y + p.vz * this.camU.z;
+      roll = Math.atan2(vu, vr);
+      sx = p.size * (A.sparkLen[0] + A.sparkLen[1] * Math.hypot(vr, vu)); sy = p.size * A.sparkWidth;
+      a = Math.min(1, k * 2.5); add = 1; br = A.sparkGain;
+    } else if (p.cell === 1) {
+      roll = p.spin + (1 - k) * 1.2;
+      sx = sy = p.size * A.fireScale * (0.55 + 0.45 * Math.sqrt(k));
+      a = Math.pow(k, 0.6); add = A.fireAdd; br = A.fireGain;
+    } else {
+      const g = p.grow ? FX.smoke.grow[0] + FX.smoke.grow[1] * (1 - k) : 0.7 + 0.8 * (1 - k);
+      roll = p.spin + (1 - k) * (p.spin > 3 ? 0.6 : -0.6);
+      sx = sy = p.size * g * A.smokeScale;
+      a = A.smokeAlpha * Math.min(1, (1 - k) * 8) * Math.min(1, k * 2.2); add = 0;
+    }
+    this.q2.setFromAxisAngle(this.zAxis, roll);
+    this.q.copy(this.camQ).multiply(this.q2);
+    this.m.compose(this.p.set(p.x, p.y, p.z), this.q, this.s.set(sx, sy, 1));
+    this.parts.setMatrixAt(j, this.m);
+    // Flamme kühlt ab: Grün/Blau nehmen mit der Restzeit ab
+    if (p.cell === 1) this.c.setRGB(p.r * br, p.gr * br * (0.35 + 0.65 * k), p.b * br * k);
+    else this.c.setRGB(p.r * br, p.gr * br, p.b * br);
+    this.parts.setColorAt(j, this.c);
+    this.pfx!.setXYZ(j, p.cell, a, add);
+  }
+
+  /** Runde 17: fester Brocken (Holz/Trümmer, matt) oder Kristallsplitter (glänzend) – bleibt voll groß, schrumpft erst am Ende */
+  private artChunk(p: Particle, j: number, k: number) {
+    const sc = Math.max(0.05, p.size * Math.min(1, k * 3) * (p.cell === 5 ? this.fxa.cfg.crystalScale : 1));
+    this.place(this.hotParts, j, p.x, p.y, p.z, p.spin * (1 - k) * 4, p.spin * (1 - k) * 3, p.spin, sc);
+    this.hotParts.setColorAt(j, this.c.setRGB(p.r, p.gr, p.b));
+    this.ck!.setX(j, p.cell === 5 ? 1 : 0);
   }
 
   private place(im: THREE.InstancedMesh, i: number, x: number, y: number, z: number, yaw: number, pitch: number, roll: number, scale = 1) {
@@ -554,12 +626,13 @@ export class CombatView {
     for (const s of c.shots) if (s.alive) this.placeDir(this.shots, n++, s.x, s.y, s.z, s.vx, s.vy, s.vz);
     this.shots.count = n;
     n = 0;
-    for (const h of c.hailShells) if (h.alive) this.place(this.hail, n++, h.x, h.y, h.z, 0, 0, 0);
+    for (const h of c.hailShells) if (h.alive) { if (this.fxa) this.placeDir(this.hail, n++, h.x, h.y, h.z, h.vx, h.vy, h.vz); else this.place(this.hail, n++, h.x, h.y, h.z, 0, 0, 0); }
     this.hail.count = n;
     // Partikel (näher als nearCull an der Kamera: nicht zeichnen – verdecken sonst Fadenkreuz und Figur)
     n = 0;
     let nh = 0;
     const near2 = FX.nearCull * FX.nearCull;
+    if (this.fxa) { this.camR.set(1, 0, 0).applyQuaternion(this.camQ); this.camU.set(0, 1, 0).applyQuaternion(this.camQ); }
     for (const p of this.particles) {
       if (p.life <= 0) continue;
       p.life -= simDt;
@@ -570,12 +643,15 @@ export class CombatView {
       if (this.cam.distanceToSquared(this.p.set(p.x, p.y, p.z)) < near2) continue;
       const k = p.life / p.max;
       const sc = p.grow ? p.size * (FX.smoke.grow[0] + FX.smoke.grow[1] * (1 - k)) * Math.min(1, k * 4) : p.size * k;
+      if (this.fxa) { if (p.hot) this.artChunk(p, nh++, k); else this.artSprite(p, n++, k); continue; }
       const im = p.hot ? this.hotParts : this.parts, j = p.hot ? nh++ : n++;
       this.place(im, j, p.x, p.y, p.z, p.spin * k * 4, p.spin * k * 3, 0, Math.max(0.05, sc));
       im.setColorAt(j, this.c.setRGB(p.r, p.gr, p.b));
     }
     this.parts.count = n;
     this.hotParts.count = nh;
+    if (this.pfx && n > 0) this.pfx.needsUpdate = true;
+    if (this.ck && nh > 0) this.ck.needsUpdate = true;
     this.syncFx(c, simDt, realDt);
     // Vorwarn-Streifen
     const want = this.streakDirs.length > 0 ? 1 : 0;
@@ -667,7 +743,7 @@ export class CombatView {
       f.ny -= TUNING.enemies.bomb.gravity * FX.shards.gravityMul * realDt;
       f.x += f.nx * realDt; f.y += f.ny * realDt; f.z += f.nz * realDt;
       const k = f.life / f.time;
-      this.place(this.shards, n, f.x, f.y, f.z, f.spin * (1 - k) * 3 + f.spin, f.spin * 2, (1 - k) * 4, f.size * (0.6 + 0.4 * k));
+      this.place(this.shards, n, f.x, f.y, f.z, f.spin * (1 - k) * 3 + f.spin, f.spin * 2, (1 - k) * 4, f.size * (this.fxa ? 1.6 * Math.min(1, k * 4) : 0.6 + 0.4 * k));
       this.shards.setColorAt(n++, this.c.copy(this.cShard).multiplyScalar(k * 0.8));
     }
     this.shards.count = n;

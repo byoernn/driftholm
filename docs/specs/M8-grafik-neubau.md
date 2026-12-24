@@ -1029,3 +1029,122 @@ Collage: `docs/qa/grafik-shots/iteration-collage-r14.jpg` (r13 | r14: Totale und
 - Den kalten Start messen, sobald die Maschine ohne Fremdlast ist.
 
 Collage: `docs/qa/grafik-shots/iteration-collage-r15.jpg` (r14 | r15: Heimat-Totale, Glutriff-Totale an L, Basaltnadeln nah).
+
+## 31. Runde 16: Boden und Figur bei weiterer Kamera, Glutriff-Feinschliff
+
+**Sichtung (Pixel 7 quer und hoch, M10-Kamera).**
+- *Boden:*
+  - Kacheln sind nicht zu sehen.
+  - Die Pinselstriche der Grastextur zeigten aber überall in dieselbe Richtung und wirkten wie Bewegungsunschärfe.
+  - Große Flächen waren gleichförmig.
+  - Im Hochformat ist das untere Bilddrittel naher Boden ohne Feinstruktur.
+- *Grasbüschel:* Auf dem Handy waren es zu wenige (Faktor 0,45).
+- *Figur:* Von hinten klein im Bild. Kessel und Hose hatten einen ähnlichen Helligkeitswert wie das Gras, beide Schalenden waren hinter den Kesseln verdeckt.
+- *LOD-Grenzen:* Keine sichtbaren Sprünge in den Aufnahmen.
+
+**Maßnahmen.**
+- *Wiesenmaterial (`terrainMaterial`):*
+  - Zwei Abtastungen der Grastextur, die zweite gedreht und skaliert, überblendet nach einem großräumigen Muster. Die Normale wird ebenso gemischt, mit zurückgedrehter Tangente.
+  - Großflecken trocken/satt aus derselben Textur weit vergrößert.
+  - Im Nahbereich (3–14 m) eine dritte, 3,7× dichtere Abtastung für Feinstruktur.
+  - Kein Rauschen im Shader, eine Pipeline wie zuvor.
+- *Grasbüschel:*
+  - Auf dem Handy 0,8 statt 0,45 (`ART.island.tuftTouch`).
+  - Drei Töne über die Instanzfarbe: satt, mittel, trocken.
+- *Figur:*
+  - Ein langes rotes Schalende über die rechte Schulter neben dem Kessel, sichtbar von hinten.
+  - Die Hose ist dunkler (Helligkeitsabstand zum Gras).
+- *Basaltnadeln:*
+  - Kühler getönt (Blaugrau statt Braungrau, weniger Wärme am Fuß).
+  - Rissnetz in zwei Ebenen: wenige große, stark verzerrte Hauptrisse mit wechselnder Stärke und stellenweise kleinere Zellen.
+- *Siegelring:*
+  - Behauene, verwitterte Blöcke statt glatter Fasenquader mit Mauerwerk-Textur. Sie sind gerundet, bauchig, mit Dellen und einer abgeschlagenen Ecke, je Block in Maß und Ton leicht verschieden, und bleiben in der alten Hülle (Fugen und Glut unverändert).
+  - Moos- und Aschepolster als flache Buckelgruppen, die über die Kante hängen.
+  - Neues Atlas-Uniform `moss` je Material: Ring 0,25, Gegner 0.
+- *Schwingenhalle:*
+  - Tuchbahnen als durchhängendes, beidseitiges Segel statt starrer Bretter.
+  - Abwechselnd gebleichtes Leinen und verwaschenes Blaugrau, 5 cm Überlappung (vorher 8 cm Spalt mit dunklen Streifen).
+  - Rostrote und ockerfarbene Flicken.
+- *Krampe:*
+  - Zangen und Beine aus Schiefer (Fels-Zelle, kühl getönt) statt rostig wirkendem Eisen.
+  - Abgewetzte Außenkante, Schuppenplatte und Messingniet am Zangenansatz, Kniegelenke.
+  - Vertex-Farben: Asche oben, angelaufene Krallenspitzen, Rost am Ansatz.
+  - Rumpf 290 Dreiecke, Beine 120 (Budget ≤ 300 / ≤ 120).
+
+**Budget Pixel 7** (Heimat, Spielsicht, SwiftShader):
+
+| Messung | r15 | r16 |
+|---|---|---|
+| Draw-Calls | 220 | 220 |
+| Dreiecke | 155 k | 161 k (Grasbüschel) |
+| Bildzeit ohne Drosselung | ≈ 9,5 ms | ≈ 11,3 ms |
+| Totale, CPU 4× | 40,7 ms | 44,4 ms |
+
+Die Mehrkosten kommen aus den zusätzlichen Texturzugriffen der Wiese. Auf echter GPU sind sie deutlich kleiner; unter SwiftShader rechnet die CPU jeden Bildpunkt.
+
+**Startzeit:** In dieser Runde kein neuer Hebel umgesetzt. Bewuchs ist seit r15 aus dem ersten Bild heraus.
+
+Collage: `docs/qa/grafik-shots/iteration-collage-r16.jpg` (r15 | r16: Spielsicht quer, Siegelring, Schwingenhalle, Krampe nah, Basaltnadeln nah; unten Hochformat r15, r15, r16, r16).
+
+## 32. Runde 17: Effekte, Partikel und Marker ohne flache Grundformen
+
+**Auftrag:** In der Krampen-Aufnahme (r16) waren noch „Vektor“-Reste zu sehen. Die Runde sucht systematisch alle Effekte, Partikel, Beute und Marker im neuen Stil, die noch als flache Grundformen gezeichnet werden, und ersetzt sie. Spielwerte, Collider und Anzahl der Zeichnungen bleiben gleich. Geändert wird nur `?art=neu`.
+
+**Die drei genannten Reste:**
+- (a) Die beige Raute vor der Krampe ist der Sockel-Marker in `baseView` (Messing-Oktaeder über freien Bauplätzen).
+- (b) Die hellblauen Brocken am Boden sind `burst('cold')`: Kristallsplitter von Krampe und Gegnern, als matte Ikosaeder gezeichnet.
+- (c) Die weißen Sechseck-Puffs sind Rauch und Rauchfahne als beleuchtete Ikosaeder.
+
+**Übersicht vorher (r16) → nachher (r17):**
+
+| Effekt / Teil | Quelle | r16 | r17 |
+|---|---|---|---|
+| Rauch, Rauchfahne (Explosion, Hagel, Gleiter, Fehlzündung) | combatView `parts` | graue, beleuchtete Ikosaeder | weiche Bildtafeln „Rauchballen“: Atlas-Zelle mit Feinstruktur, von oben beleuchtet; je Ballen gedreht, wächst, blendet ein und aus |
+| Baustaub | `parts` | braune Brocken | Staubballen (eigene Zelle, körniger) |
+| Feuer, Glut (Abschuss, Bombe) | `hotParts` | gelbe, leuchtende Ikosaeder | Flammen-Bildtafeln: heißer Kern, rote Ränder, Zungen; kühlen mit der Zeit vom Gelb ins Rot ab |
+| Treffer-, Kalt-, Messing-, Warmfunken | `parts` | winzige Brocken | Funkenstrich in Flugrichtung (Bildschirmebene), Länge nach Tempo, additiv |
+| Kristallsplitter `cold` | `parts` | matte, hellblaue Brocken | schlanke Splitter mit Kristallglanz |
+| Holz, Trümmer | `parts` | Brocken | feste Splitter in der Brocken-Zeichnung (matt, beleuchtet) |
+| Kuppelscherben | `shards` | flache, additive Dreiecke | dünne Glassplitter mit Kristallglanz, schrumpfen am Ende |
+| Spieler-/Geschützschüsse | `shots` | gelber Quader 2,4 × 0,12 | Leuchtspur: gekreuzte Bänder, Schweif läuft aus, heller Kopf |
+| Hagelgranaten | `hail` | gelber Ikosaeder | kurze, breite Leuchtspur in Flugrichtung |
+| Gegner-Bolzen | `bolts` | Oktaeder + Stab | Leuchtspur in Gegner-Akzentfarbe |
+| Sockel-Marker | baseView | Messing-Oktaeder | geschliffener Bernstein (Krone, Rundiste, Pavillon) mit Kristallglanz |
+| Relikte (Beute) | relicsView | Oktaeder/Dodekaeder + Drahtkanten | geschliffene Edelsteine (Kristall blau, Glut orange) mit Kristallglanz, ohne Drahtkanten |
+| Krampen-Funken | clampView | Oktaeder 0,09 | kleiner Lichtstern (drei gekreuzte, auslaufende Bänder) |
+| Sturm-Glutstücke | stormView | Oktaeder 0,28 | Lichtstern, additiv |
+
+Nicht geändert (geprüft):
+- Blitz und Feuerkern sind schon weiche Scheiben.
+- Schild-Sechseckraster ist absichtlich ein Raster.
+- Ringe, Bodenkreise und Vorwarn-Streifen sind Signale.
+- Wasserfall (Streifen und Gischt), Wolken und die Fallschirm-Fracht des Händlers (Kiste aus dem Bausatz).
+- Übungsziele (`targets.ts`) gibt es nur im Training, dort bleibt es beim alten Bild.
+- Glimmer und Stabmarke an Bauplätzen und die Lampen sind sehr klein. Sie stehen für eine spätere Runde auf der Liste.
+
+**Umsetzung** (`src/art/fxArt.ts`, Hook `artHooks.fx`, Werte in `ART.fx`):
+- *Partikel-Atlas:* 512 × 128, vier Zellen: Rauch, Flamme, Funkenstrich, Staub. Prozedural erzeugt (Ballenkreise + fbm). RGB ist die Schattierung (Rauch oben hell, unten im Eigenschatten; Flamme mit Farbverlauf), A die Dichte.
+- *Eine Zeichnung für alle weichen Partikel:*
+  - Vormultipliertes Alpha (One, OneMinusSrcAlpha) mit Instanz-Attribut `pfx` (Zelle, Deckkraft, Additiv-Anteil).
+  - Rauch mischt deckend, Funken rein additiv, Flammen zu 50 % additiv – alles in einer Zeichnung.
+  - Nah-Ausblenden im Shader: von `nearCull` bis `nearCull + 1,6 m`. Der harte Schnitt bei `nearCull` auf der CPU bleibt.
+- *Brocken und Kristallsplitter in der zweiten Zeichnung:*
+  - Instanz-Attribut `ck` (0 = Fels/Holz matt, 1 = Kristall).
+  - Kristallglanz nach dem Prinzip des Herzkristalls, aber billiger: Facetten verschieden hell, einzelne blitzen auf; Innenkern aus dem gebrochenen Blickstrahl; Fresnel-Rand vom Himmel gefärbt; dunkler Grundton.
+  - Derselbe Glanz (`crystalMaterial`) dient für Kuppelscherben, Sockel-Marker und Relikte.
+- *Leuchtspur:* Geometrie mit Vertex-Helligkeit und additiv. Ersetzt nur Geometrie und Material der bestehenden Instanz-Netze.
+- Keine Allokation je Bild. Partikelbudget, Verdrängung (Rauch vor Funken vor Feuer/Trümmer) und `fxState` sind unverändert.
+
+**Budget Pixel 7** (Heimat, Spielsicht, SwiftShader; „Effekte“ = Explosion, Rauchfahne, Kristallsplitter, Funken und Holz gleichzeitig, alle 10 Bilder neu):
+
+| Messung | r16 | r17 |
+|---|---|---|
+| Draw-Calls ruhig | 220 | 218 (Drahtkanten der Relikte entfallen) |
+| Draw-Calls mit Effekten | 225 | 224 |
+| Dreiecke ruhig / mit Effekten | 160,9 k / 162,3 k | 161,3 k / 161,9 k |
+| Bildzeit ruhig | ≈ 9,6 ms | ≈ 9,9 ms |
+| Bildzeit mit Effekten (inkl. Auslöse-Aufrufe) | ≈ 56 ms | ≈ 58 ms |
+
+Die Effektmessung schwankt zwischen Läufen um etwa ±3 ms. Der Unterschied liegt im Rauschen.
+
+Collage: `docs/qa/grafik-shots/iteration-collage-r17.jpg` (r16 | r17 je Effekt: Sockel-Marker, Kristallsplitter, Rauch, Rauchfahne, Explosion früh und spät, Glut, Funken, Kaltfunken, Messingfunken, Holz/Trümmer, Baustaub, Kuppelscherben, Relikt). Die Leuchtspur ist in Standbildern aus Spielentfernung kaum zu sehen; sie ist im Spiel in Bewegung zu prüfen.
