@@ -53,6 +53,8 @@ export class Player {
       this.flame = art.flame as THREE.Object3D;
       this.pose = art.pose;
       this.bodyMesh.position.y = -(P.halfHeight + P.radius);
+      // M10: gleichmäßig skaliert (Füße bei 0 → bleiben auf dem Kapselboden); Flamme und Gelenke skalieren mit
+      this.bodyMesh.scale.setScalar(P.modelScale);
       this.mesh.add(this.bodyMesh);
       return;
     }
@@ -79,6 +81,7 @@ export class Player {
     this.flame.position.set(0, 0.35, 0.36); this.flame.rotation.x = Math.PI;
     this.bodyMesh.add(legs, torso, head, cap, goggles, scarf, pack, n1, n2, this.flame);
     this.bodyMesh.position.y = -(P.halfHeight + P.radius);
+    this.bodyMesh.scale.setScalar(P.modelScale);
     this.bodyMesh.traverse((o) => { if ((o as THREE.Mesh).isMesh) o.castShadow = true; });
     this.mesh.add(this.bodyMesh);
   }

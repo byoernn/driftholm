@@ -400,11 +400,11 @@ export class GliderSim implements GliderTarget {
     }
   }
 
-  /** M9 4.2: Thermik – zusätzliches Steigen nähert sich liftTarget (τ), gedeckelt auf maxClimb; außerhalb klingt es ab */
+  /** M9 4.2: Thermik – zusätzliches Steigen nähert sich liftTarget (τ = playerTau, M10), gedeckelt auf maxClimb; außerhalb klingt es ab */
   private stepLift(h: number) {
     const T = TUNING.ember.thermal.glider;
     if (this.liftTarget === 0 && this.liftV === 0) return;
-    this.liftV += (Math.min(T.maxClimb, this.liftTarget) - this.liftV) * (1 - Math.exp(-h / T.tau));
+    this.liftV += (Math.min(T.maxClimb, this.liftTarget) - this.liftV) * (1 - Math.exp(-h / T.playerTau));
     if (this.liftTarget === 0 && Math.abs(this.liftV) < 1e-4) this.liftV = 0;
   }
 

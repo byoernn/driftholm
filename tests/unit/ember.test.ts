@@ -142,21 +142,22 @@ function flyer() {
 }
 
 describe('M9 Gleiter-Thermik (A7)', () => {
-  it('Kern: Steigrate nähert sich 9 m/s (τ 0,8 s), Geschwindigkeit unverändert; ohne Säule bitgleich', () => {
+  it('Kern: Steigrate nähert sich 9 m/s (τ playerTau, M10 2 s), Geschwindigkeit unverändert; ohne Säule bitgleich', () => {
     const a = flyer(), b = flyer();
     Object.assign(a.input, level()); Object.assign(b.input, level());
     let y0a = 0, y0b = 0;
-    for (let i = 0; i < 6 * 60; i++) {
+    const n = Math.round(Math.max(6, 6 * T.glider.playerTau) * 60);
+    for (let i = 0; i < n; i++) {
       a.liftTarget = T.glider.lift;
-      if (i === 6 * 60 - 1) { y0a = a.f.y; y0b = b.f.y; }
+      if (i === n - 1) { y0a = a.f.y; y0b = b.f.y; }
       a.step(H); b.step(H);
     }
     const climb = ((a.f.y - y0a) - (b.f.y - y0b)) / H;
     expect(Math.abs(climb - 9)).toBeLessThanOrEqual(0.1);
     expect(a.f.speed).toBe(b.f.speed);
-    // τ: nach 0,8 s ≈ 63 %
+    // τ: nach playerTau s ≈ 63 %
     const c = flyer(); Object.assign(c.input, level());
-    for (let i = 0; i < Math.round(0.8 / H); i++) { c.liftTarget = 9; c.step(H); }
+    for (let i = 0; i < Math.round(T.glider.playerTau / H); i++) { c.liftTarget = 9; c.step(H); }
     expect(c.liftV / 9).toBeGreaterThan(0.6);
     expect(c.liftV / 9).toBeLessThan(0.66);
     // Rand 0: kein Zusatz, bitgleich zum Flug ohne Glut
@@ -251,14 +252,15 @@ describe('M9 Steigfund (5.1, A17)', () => {
     }
     expect(hangar).toBeGreaterThan(0);
   });
-  it('steigt von −40 m mit 2,5 m/s, weg bei +120 m (64 s); Fanghaken, Abliefern, Rückweg', () => {
+  it('steigt von start (M10 −55 m) mit 2,5 m/s, weg bei +120 m (70 s); Fanghaken, Abliefern, Rückweg', () => {
     expect(updraftHeight(0)).toBe(U.start);
-    expect(updraftTopTime()).toBeCloseTo(64, 9);
+    expect(updraftTopTime()).toBeCloseTo((U.top - U.start) / U.rise, 9);
+    const top = updraftTopTime();
     const u = new UpdraftState();
     u.setup(1, updraftPart(1, false, 0, false), [], [], []);
     let t = 0, gone = false;
-    while (!gone && t < 70) { t += H; gone = u.step(H, 0, 60, t); }
-    expect(Math.abs(t - 64)).toBeLessThanOrEqual(H * 1.5);
+    while (!gone && t < top + 6) { t += H; gone = u.step(H, 0, 60, t); }
+    expect(Math.abs(t - top)).toBeLessThanOrEqual(H * 1.5);
     expect(u.gone).toEqual(['u0']);
     // Fanghaken
     const v = new UpdraftState();

@@ -177,11 +177,12 @@ describe('Bau (B7, B8, B26)', () => {
     expect(sim.build(3, 'pylon', 'crystal')).toBe(true);
     expect(sim.build(6, 'pylon', 'crystal', { instant: true })).toBe(true);
   });
-  it('B16: Figur < 2,15 m an der Sockelmitte blockiert den Bau', () => {
+  it('B16: Figur < Sperrabstand (M10: 1,6 + 0,28 + 0,2 = 2,08 m) an der Sockelmitte blockiert den Bau', () => {
     const sim = new BaseSim();
     const s = sim.sockets[2];
+    const block = TUNING.build.socketRadius + TUNING.player.radius + TUNING.build.view.playerBlockMargin;
     expect(sim.buildRefusal(2, 'windmill', 'crystal', { player: { x: s.x + 1.5, z: s.z } })).toBe('blocked');
-    expect(sim.buildRefusal(2, 'windmill', 'crystal', { player: { x: s.x + 2.1, z: s.z } })).toBe('blocked');
+    expect(sim.buildRefusal(2, 'windmill', 'crystal', { player: { x: s.x + block - 0.01, z: s.z } })).toBe('blocked');
     expect(sim.build(2, 'windmill', 'crystal', { player: { x: s.x + 2.5, z: s.z } })).toBe(true);
   });
   it('B26: Bauabbruch bei 50 % → Relikt zurück, +5 E (Windrad)', () => {

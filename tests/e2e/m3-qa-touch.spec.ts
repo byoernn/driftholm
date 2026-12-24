@@ -166,7 +166,7 @@ test.describe('QA M3 Touch – Kampf und Gleiter', () => {
       // 3) Gleiter im Angriff
       await launch(page);
       const H0 = (await st(page)).heart.y;
-      await call(page, 'gliderPose', { x: 0, y: H0 + 40, z: 20, yaw: 0, pitch: 0, bank: 0, speed: 24 });
+      await call(page, 'gliderPose', { x: 0, y: H0 + 40, z: 20, yaw: 0, pitch: 0, bank: 0, speed: TUNING.glider.speedCruise });
       await adv(page, 2);
       await call(page, 'killAllEnemies');
       await ringOfEnemies(page, 80);

@@ -753,7 +753,7 @@ test.describe('M2 Aufbau (E2E)', () => {
     await call(page, 'setReserve', 6);
     const j1 = await jump('normal', 90);
     const j3 = await jump('slow', 300);
-    expect(j1).toBeCloseTo(1.6, 0);
+    expect(j1).toBeCloseTo(TUNING.player.jumpHeight, 0);
     expect(Math.abs(j1 - j3)).toBeLessThan(0.1);
     // B48: look unabhängig vom Faktor; Toast 2,5 s Echtzeit
     const yawDelta = async (stp: string) => {

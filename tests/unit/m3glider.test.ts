@@ -96,14 +96,14 @@ describe('Gleiter-Flugmodell (6.2)', () => {
     expect(tf).toBeGreaterThan(9.9); expect(tf).toBeLessThan(10.1);
   });
 
-  it('C39: steerX = 1 → Lage 50 ± 2°, Gierrate 70 ± 3°/s (Kurve rechts = Gier nimmt ab); Nickrate 75 ± 3°/s', () => {
+  it('C39: steerX = 1 → Lage 50 ± 2°, Gierrate yawRateDeg (M10: 60) ± 3°/s (Kurve rechts = Gier nimmt ab); Nickrate 75 ± 3°/s', () => {
     const s = newFlight();
     for (let i = 0; i < steps(1.5); i++) stepFlight(s, { ...none(), steerX: 1 }, H, G.autoLevel, false);
     expect(s.bank / DEG).toBeCloseTo(50, 0);
     const y0 = s.yaw;
     stepFlight(s, { ...none(), steerX: 1 }, H, G.autoLevel, false);
     const rate = -(s.yaw - y0) / H / DEG;
-    expect(rate).toBeGreaterThan(67); expect(rate).toBeLessThan(73);
+    expect(rate).toBeGreaterThan(G.yawRateDeg - 3); expect(rate).toBeLessThan(G.yawRateDeg + 3);
     const p = newFlight();
     stepFlight(p, { ...none(), steerY: 1 }, H, G.autoLevel, false);
     expect(p.pitch / H / DEG).toBeCloseTo(75, 1);
@@ -123,7 +123,7 @@ describe('Gleiter-Flugmodell (6.2)', () => {
     expect(s.bank / DEG).toBeCloseTo(50, 0);
     const y0 = s.yaw;
     stepFlight(s, { ...none(), steerX: 1 }, H);
-    expect(-(s.yaw - y0) / H / DEG).toBeGreaterThan(67);
+    expect(-(s.yaw - y0) / H / DEG).toBeGreaterThan(G.yawRateDeg - 3);
   });
 
   it('Schwerkraft-Tausch: Sturzflug beschleunigt bis höchstens 34 m/s ohne Boost', () => {

@@ -248,9 +248,9 @@ export function stepSwarmer(e: Enemy, h: number, ctx: EnemyCtx) {
     const fx = Math.cos(e.facingYaw) * Math.cos(e.facingPitch), fy = Math.sin(e.facingPitch), fz = Math.sin(e.facingYaw) * Math.cos(e.facingPitch);
     const cos = dist > 1e-6 ? (fx * tx + fy * ty + fz * tz) / dist : 1;
     if (dist <= S.fireRange && cos >= Math.cos(S.fireConeDeg * DEG)) {
-      if (e.target === 'glider' && gl) aimAtGlider(e, gl, dist, ctx);
-      else ctx.fireBolt(e, tg.x, aimY, tg.z);
-      e.fireTimer += S.boltInterval;
+      // M10: auf den Gleiter mit eigenem Takt (gliderLead.interval) – der Gleiter fliegt in Reise nur noch so schnell wie Schwärmer
+      if (e.target === 'glider' && gl) { aimAtGlider(e, gl, dist, ctx); e.fireTimer += S.gliderLead.interval; }
+      else { ctx.fireBolt(e, tg.x, aimY, tg.z); e.fireTimer += S.boltInterval; }
     } else e.fireTimer = 0;
   }
 }

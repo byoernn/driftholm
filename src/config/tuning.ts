@@ -14,17 +14,22 @@ export const TUNING = {
     gravity: -24,
   },
   player: {
-    radius: 0.35,
-    halfHeight: 0.55,
-    walkSpeed: 5.2,
-    sprintSpeed: 8.5,
+    /** M10: Darstellungsmaßstab des Figurmodells (Modell 1,75 m × 0,8 = 1,40 m, gleichmäßig; Füße bleiben auf dem Kapselboden) */
+    modelScale: 0.8,
+    /** M10: Kapsel 1,40 m (vorher 0,35 / 0,55 = 1,80 m) */
+    radius: 0.28,
+    halfHeight: 0.42,
+    /** M10: Querung der Heimatinsel 15 s gehen / 10 s Sprint (vorher 5,2 / 8,5) */
+    walkSpeed: 3.6,
+    sprintSpeed: 5.6,
     /** Zeit von 0 auf Zielgeschwindigkeit am Boden */
     accelTime: 0.12,
     /** Zeit von voller Geschwindigkeit auf 0 am Boden */
     decelTime: 0.08,
     /** Anteil der Bodenkontrolle in der Luft (0..1) */
     airControl: 0.6,
-    jumpHeight: 1.6,
+    /** M10: 0,9 Figurhöhen wie bisher (vorher 1,6) */
+    jumpHeight: 1.25,
     coyoteTime: 0.1,
     jumpBuffer: 0.12,
     turnSpeedDeg: 720,
@@ -40,27 +45,30 @@ export const TUNING = {
     controller: {
       /** Hautabstand zur Geometrie */
       offset: 0.02,
-      autostepMaxHeight: 0.45,
+      /** M10: im Verhältnis der Figur, nicht unter 0,38 (Wurzeln, Plankenkanten) */
+      autostepMaxHeight: 0.38,
       autostepMinWidth: 0.25,
-      snapToGround: 0.35,
+      snapToGround: 0.3,
       maxSlopeClimbDeg: 50,
       minSlopeSlideDeg: 55,
       /** Bewegt sich der Spieler nach oben weniger als dieser Anteil der gewünschten Strecke, gilt die Decke als getroffen */
       ceilingHitRatio: 0.5,
     },
     /** Optik: Lauf-Wippen und Vorlage */
-    walkBobFreq: 2.2,
-    walkBobHeight: 0.06,
-    walkBobFullSpeed: 3,
-    leanPerSpeed: 0.015,
+    /** M10: Schrittweite × 0,8 (Frequenz je m ÷ 0,8, Wippen × 0,8), gleiche Sprint-Vorlage bei weniger Tempo */
+    walkBobFreq: 2.75,
+    walkBobHeight: 0.048,
+    walkBobFullSpeed: 2.2,
+    leanPerSpeed: 0.02,
     leanMax: 0.15,
   },
   jetpack: {
     /** Beschleunigung nach oben (zusätzlich zur Schwerkraft wird diese kompensiert) */
     thrust: 34,
-    maxRiseSpeed: 6,
+    /** M10: ruhigeres Steigen bei gleichem Steigweg (≈ 13 m: 5 m/s × 2,67 s; vorher 6 / 0,45) */
+    maxRiseSpeed: 5,
     fuelMax: 1,
-    burnPerSec: 0.45,
+    burnPerSec: 0.375,
     regenPerSec: 0.35,
     /** Verzögerung, bevor sich Treibstoff am Boden wieder auflädt */
     regenDelay: 0.4,
@@ -68,12 +76,22 @@ export const TUNING = {
     holdThreshold: 0.15,
   },
   camera: {
-    fovFoot: 62,
+    /** M10: 60° (vorher 62); im Hochformat siehe portrait */
+    fovFoot: 60,
     fovTurret: 55,
     fovTurretZoom: 30,
-    distance: 5.2,
-    height: 1.6,
-    shoulder: 0.6,
+    /** M10: weiter weg und etwas höher (Pivot 0,8 m über dem Kopf), Figur näher an der Bildmitte (vorher 5,2 / 1,6 / 0,6) */
+    distance: 7.6,
+    height: 1.5,
+    shoulder: 0.45,
+    /**
+     * M10: Hochformat (Seitenverhältnis < 1): vertikales FOV = max(Basis, 2·atan(tan(minHFov/2) / Seitenverhältnis)), aber
+     * höchstens maxVFov; gilt für Lauf- und Gleiterkamera (Basis fovFoot bzw. glider.fov). Abstand zu Fuß × distanceMul
+     * (Spezifikation 1,0; gemessen 8,8 % Bildanteil hochkant – 0,95 bringt A3 in 9–12 % bei ≥ 6,3 m Sichtbreite).
+     */
+    portrait: { minHFovDeg: 46, maxVFovDeg: 85, distanceMul: 0.95 },
+    /** M10: Neigung in Ruhestellung (Start, Respawn, Neubeginn, Aussteigen aus Turm und Gleiter; rad, ≈ −15°) */
+    restPitch: -0.26,
     minPitchDeg: -60,
     maxPitchDeg: 70,
     /** Federhärte der Kameraverfolgung (höher = straffer) */
@@ -85,8 +103,6 @@ export const TUNING = {
     /** Abstand zu Hindernissen beim Kamera-Raycast und Mindestabstand zur Figur */
     collisionPadding: 0.3,
     minDistance: 0.6,
-    /** Kamera-Neigung nach dem Aussteigen aus einem Turm (rad) */
-    exitPitch: -0.15,
     /** Kamera hinter/über dem Turm-Drehpunkt (m), normal und mit Zoom */
     turretOffsetUp: 2.0,
     turretOffsetBack: 6.0,
@@ -107,7 +123,7 @@ export const TUNING = {
      * oder Abstand zur Kamera < Radius + near (m). Ausblenden auf minOpacity in fadeTime s (Echtzeit), in Stufen
      * fadeLevels (vorab erzeugte Materialien, mobilgerät-tauglich). Sichtlinien-Ziel: Figurmitte + targetHeight (m, etwa Brust).
      */
-    crownFade: { margin: 0.35, near: 1.2, minOpacity: 0.22, fadeTime: 0.18, fadeLevels: [0.75, 0.5, 0.22] as readonly number[], targetHeight: 0.5 },
+    crownFade: { margin: 0.35, near: 1.2, minOpacity: 0.22, fadeTime: 0.18, fadeLevels: [0.75, 0.5, 0.22] as readonly number[], targetHeight: 0.4 },
   },
   turret: {
     /** Horizontale Reichweite zum Besetzen, gemessen vom Sockelrand (baseRadius) */
@@ -803,7 +819,7 @@ export const TUNING = {
     /** ferne Explosion: Verzögerung nach Schallgeschwindigkeit (m/s), höchstens maxDelay s, dumpfer (Tonhöhe × rate), leiser (dB) */
     farExplosion: { soundSpeed: 340, maxDelay: 0.4, rate: 0.7, db: -4 },
     /** Schritte: je stepLen m am Boden; Landung „hart“ ab landHardSpeed m/s Fallgeschwindigkeit, „weich“ ab landMinSpeed */
-    footsteps: { stepLen: 1.4, landHardSpeed: 7, landMinSpeed: 2.5, woodAbove: 0.25, rockEdge: 2.5, gain: 0.35 },
+    footsteps: { stepLen: 1.1, landHardSpeed: 7, landMinSpeed: 2.5, woodAbove: 0.25, rockEdge: 2.5, gain: 0.35 },
     /** Jetpack: Warnung unter lowFuel (Anteil) alle lowEvery s; „leer“-Stottern höchstens alle emptyEvery s; Blasebalg-Puls (Hz) */
     jetpack: { lowFuel: 0.2, lowEvery: 0.45, emptyEvery: 0.6, pulseHz: 7, pulseDepth: 0.35 },
     /** Kuppel fällt, wenn ihre Versorgung unter domeDown sinkt; wieder scharf ab domeUp */
@@ -1146,8 +1162,9 @@ export const TUNING = {
      * (relativ zum Herzstein-Fuß) und steigt rise m/s, weg bei top m. Inhalt items Relikte verschiedener Arten aus pool; der erste
      * Steigfund eines Spielstands enthält firstKey, falls I1 noch nicht gefunden.
      */
+    /** M10: Bündel startet tiefer (−55 statt −40): der langsamere Gleiter kreist sonst ohne Säule auf Starthöhe, bis es vorbeisteigt (V21) */
     updraft: {
-      ahead: 220, lateral: [50, 80] as readonly number[], start: -40, rise: 2.5, top: 120, beamRange: 220, items: 2, firstKey: 'vent:crystal',
+      ahead: 220, lateral: [50, 80] as readonly number[], start: -55, rise: 2.5, top: 120, beamRange: 220, items: 2, firstKey: 'vent:crystal',
       pool: ['vent:glut', 'hangar:glut', 'generator:glut', 'pylon:glut', 'hailTower:glut', 'turret:glut', 'lightningRod:glut'] as readonly string[],
       toast: 'Steigfund voraus – ein Bündel steigt in der Glut', bobAmp: 0.3, bobFreq: 0.4,
     },
@@ -1347,8 +1364,11 @@ export const TUNING = {
         spread: 0.7, legFirst: 0.5, itopAbove: 2, homeEdgeEst: 30 },
       /** R4: Säule bzw. Glocke wirkt (Bombenfall, Segler) erst ab dieser Stärke (Klappe halb offen) */
       minStr: 0.5,
-      glider: { lift: 9, tau: 0.8, boostRegenMul: 3, maxClimb: 22 },
-      figure: { lift: 4, tau: 0.5, jetBurnMul: 0.35, topFade: 5 },
+      /** tau gilt für Segler (Gegner). M10: playerTau 2 für den Spieler-Gleiter (vorher wie tau 0,8) – der langsamere Gleiter (Reise
+       *  16 m/s) ist beim Durchflug länger im Kern; die trägere Antwort hält den Höhengewinn bei ≈ 13 m (V2 wie vorher), Kreisen 7–8 m/s */
+      glider: { lift: 9, tau: 0.8, playerTau: 2, boostRegenMul: 3, maxClimb: 22 },
+      /** M10: lift 5 (vorher 4) – Jetpack-Steigen in der Säule bleibt bei 10 m/s (maxRiseSpeed 5 + 5), obwohl das Jetpack ruhiger steigt */
+      figure: { lift: 5, tau: 0.5, jetBurnMul: 0.35, topFade: 5 },
       bombGravMul: 0.45,
     },
     /** 4.3 Steigstoß (Stufe 2 der Umsetzung) – Werte schon hier, wirkt erst mit Stufe 2 */
@@ -1486,8 +1506,10 @@ export const TUNING = {
       /** Gleiter-Aggro: Reichweite (m), Wahrscheinlichkeit je Prüfung, Prüfabstand (s) */
       gliderAggroRange: 40, gliderAggroChance: 0.3, gliderAggroCheck: 3,
       /** Bolzen auf den Gleiter (Nachbesserung M3): Anteil des vollen Vorhalts, Zielfehler (Kegel, Grad) –
-       *  6 Verfolger zerstören einen geradeaus fliegenden Gleiter in ≈ 25–40 s, kurvend/boostend deutlich später */
-      gliderLead: { leadFactor: 0.7, scatterDeg: 4 },
+       *  6 Verfolger zerstören einen geradeaus fliegenden Gleiter in ≈ 25–40 s, mit vollem Schub deutlich später.
+       *  M10: eigener Feuertakt auf den Gleiter (s; sonst boltInterval). Der Gleiter fliegt in Reise (16 m/s) so schnell wie die
+       *  Schwärmer und schüttelt sie nicht mehr ab; mit 1,5 s fiel er in ≈ 15 s. 5 s hält 25–40 s, mit vollem Schub ≫ 60 s (Messung m3gliderBolts). */
+      gliderLead: { leadFactor: 0.7, scatterDeg: 4, interval: 5 },
       loot: 2,
       length: 2.2,
     },
@@ -1571,7 +1593,8 @@ export const TUNING = {
      * 0,5) halten Krampen wieder; maxAttached 8 (statt 4: mit 4 „sättigt“ Ignorieren den Pool und schützt Pylon/Generator). Gelöst/abgefallen: fällt fallTime s in die Wolken (nur Bild). spawnDist m Anflug (Messreihe V11: 110 statt 170 – sonst landet kaum eine Krampe), Höhe cruise.
      */
     clamp: {
-      hp: 50, speed: 10, cluster: 3, spacing: 3, hitRadius: 1.0, dps: 3, tick: 0.5, maxAttached: 8, freeHold: 0.8, freeRange: 2.6,
+      /** M10: freeHold 0,5 / freeRange 3,5 (vorher 0,8 / 2,6) – gleicht die längeren Laufwege bei Gehen 3,6 m/s aus (M8 V11 Treiben sonst 1/10) */
+      hp: 50, speed: 10, cluster: 3, spacing: 3, hitRadius: 1.0, dps: 3, tick: 0.5, maxAttached: 8, freeHold: 0.5, freeRange: 3.5,
       repelBoost: 0.6, repelRange: 14, cruise: 16, descendAt: 22, descendRate: 6, latchRange: 1.4, hoverR: 7, hoverUp: 9, recheck: 1,
       sway: 0.8, swayHz: 0.6, turnDeg: 120, spawnDist: 110, gatherDist: 30, fallTime: 3, fallSpeed: 9,
       targetOrder: ['vent', 'mannedTurret', 'pylon', 'generator', 'turret', 'windmill'] as readonly string[],
@@ -1892,7 +1915,8 @@ export const TUNING = {
       name: 'Hohe Kerne',
       victoryTitle: 'Die Kerne glühen in Driftholm',
       calmFirst: 90,
-      calmBetween: 50,
+      /** M10: 55 (vorher 50) – Bergungsgänge dauern mit Gehen 3,6 m/s länger (V8 sonst 8/10, Herz Ø 39 %) */
+      calmBetween: 55,
       need: 3,
       cores: [{ id: 'c1', h: 20, deg: 20, r: 6, ripe: 0 }, { id: 'c2', h: 26, deg: 110, r: 6.5, ripe: 1 }, { id: 'c3', h: 32, deg: 200, r: 6, ripe: 2 }, { id: 'c4', h: 38, deg: 290, r: 6.5, ripe: 3 }] as readonly { id: string; h: number; deg: number; r: number; ripe: number }[],
       dormant: 100000, ripeDelay: 15, ripeSoarers: 2, ripeSoarerDepth: -32,
@@ -1949,7 +1973,8 @@ export const TUNING = {
     m9: {
       name: 'Kalte Siegel',
       victoryTitle: 'Die Glut weicht',
-      calmFirst: 90, calmBetween: 30, finalDelay: 12, repeatHpStep: 0.05,
+      /** M10: calmBetween 50 (vorher 30) – Siegelflüge dauern mit Reise 16 m/s ≈ 1,3 × so lange; sonst passt kein Flug mehr in die Ruhe (V14 1/10) */
+      calmFirst: 90, calmBetween: 50, finalDelay: 12, repeatHpStep: 0.05,
       /**
        * Korrekturrunde 4c (Abweichung, Lead entscheidet): In M9 ist die Figur bauartbedingt lange im Gleiter unterwegs – hier kein
        * Schadensanstieg und kein Sprung der Krampe (fester Grundschaden wie Stufe 4b), sonst V14 5–6/10 statt 10/10 (M9-Härte bleibt)
@@ -2112,25 +2137,29 @@ export const TUNING = {
     launchPitchDeg: 10,
     launchPitchRateDeg: 40,
     /** Geschwindigkeiten (m/s) */
-    speedMin: 14,
-    speedCruise: 24,
-    speedMax: 34,
-    speedBoost: 46,
+    /** M10: × ≈ 0,67 (vorher 14 / 24 / 34 / 46): Heimat → Mooszahn 3,3 s, Rand der Flugzone 20 s */
+    speedMin: 10,
+    speedCruise: 16,
+    speedMax: 23,
+    speedBoost: 31,
     /** Zielgeschwindigkeit ändert sich mit throttle × throttleAccel (m/s²); v folgt mit speedFollow (m/s²), im Boost mit boostFollow */
-    throttleAccel: 10,
-    speedFollow: 8,
+    /** M10: gleiche Zeitkonstanten relativ zum Tempo (vorher 10 / 8 / 16 / 3) */
+    throttleAccel: 7,
+    speedFollow: 5.5,
     /** Ergänzung: Übergeschwindigkeit (nach Boost, Sturzflug über dem Ziel) baut sich nur mit speedDrag ab – sonst hebt
      *  speedFollow den Schwerkraft-Tausch fast auf und der Sturzflug beschleunigt kaum (m/s²) */
-    speedDrag: 3,
+    speedDrag: 2,
     /** Ergänzung: Boost zieht schneller an, damit er sich wie ein Schub anfühlt (Spezifikation nennt nur 8 m/s² allgemein) */
-    boostFollow: 16,
+    boostFollow: 11,
     /** Schwerkraft-Tausch v += −gravityExchange · sin(pitch) · h */
-    gravityExchange: 9,
+    /** M10: 6 (vorher 9) – Sturzflug gewinnt relativ gleich viel Tempo */
+    gravityExchange: 6,
     /** Nickrate bei voller Auslenkung, Nickgrenze; Kurvenlage-Ziel, Gierrate bei voller Lage; Zeitkonstante der Kurvenlage */
     pitchRateDeg: 75,
     pitchMaxDeg: 70,
     bankMaxDeg: 50,
-    yawRateDeg: 70,
+    /** M10: 60 (vorher 70) – Wenderadius bei Reise 15,3 m */
+    yawRateDeg: 60,
     bankTau: 0.15,
     /** Auto-Level ohne Eingabe: 'normal' | 'strong' | 'off'; Zeitkonstanten (s); bei 'off' geht nur die Lage mit offBankTau zurück */
     autoLevel: 'normal' as AutoLevel,
@@ -2181,7 +2210,7 @@ export const TUNING = {
     fov: 68,
     boostFovDeg: 8,
     /** Windlinien ab dieser Geschwindigkeit (m/s), Anzahl */
-    windLinesFrom: 30,
+    windLinesFrom: 20,
     windLines: 36,
     shakePerHit: 0.15,
     /** Bord-MG (Spezifikation 6.3) */

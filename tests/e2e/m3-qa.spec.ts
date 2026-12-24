@@ -125,7 +125,7 @@ test.describe('QA M3 – Ablauf Niederlage / Sieg / Checkpoint', () => {
     // a) im Gleiter
     await call(page, 'startWave', 2, { skipWarning: true });
     await launch(page);
-    await call(page, 'gliderPose', { x: 40, y: 60, z: -60, yaw: 0.3, pitch: 0, speed: 24 });
+    await call(page, 'gliderPose', { x: 40, y: 60, z: -60, yaw: 0.3, pitch: 0, speed: GL.speedCruise });
     await adv(page, 30);
     await call(page, 'setHeartHp', 0);
     await adv(page, 1);
@@ -195,7 +195,7 @@ test.describe('QA M3 – Ablauf Niederlage / Sieg / Checkpoint', () => {
     await adv(page, 2);
     await call(page, 'startWave', 5, { skipWarning: true });
     await launch(page);
-    await call(page, 'gliderPose', { x: 0, y: 70, z: 0, yaw: 0, pitch: 0, speed: 24 });
+    await call(page, 'gliderPose', { x: 0, y: 70, z: 0, yaw: 0, pitch: 0, speed: GL.speedCruise });
     await adv(page, 2);
     await finishWave(page);
     let s = await st(page);
@@ -478,10 +478,10 @@ test.describe('QA M3 – Gleiter unter Zeitfaktoren', () => {
       s = await st(page);
       log(`QA-7 ${step} Startlauf Sim-s / Echtzeit-s`, [(s.time - t0).toFixed(3), (nl / 60).toFixed(3)]);
       expect(nl).toBeGreaterThan(0);
-      expect(Math.abs(s.glider.speed - 24)).toBeLessThanOrEqual(1);
+      expect(Math.abs(s.glider.speed - GL.speedCruise)).toBeLessThanOrEqual(1);
       // Abspringen 12 m über der Insel → leerer Gleiter kehrt heim
       const H0 = s.heart.y;
-      await call(page, 'gliderPose', { x: 6, y: H0 + 12, z: 6, yaw: 0, pitch: 0, bank: 0, speed: 24 });
+      await call(page, 'gliderPose', { x: 6, y: H0 + 12, z: 6, yaw: 0, pitch: 0, bank: 0, speed: GL.speedCruise });
       await adv(page, 1);
       await tap(page, 'KeyE');
       s = await st(page);
@@ -490,17 +490,17 @@ test.describe('QA M3 – Gleiter unter Zeitfaktoren', () => {
       const nr = await advUntil(page, "s.glider.state === 'docked'", Math.ceil((40 / factor) * 60), 5);
       expect(nr).toBeGreaterThan(0);
       await launch(page);
-      // Autopilot aus 150 m: Simulationszeit ≤ 150/24 + 6
-      await call(page, 'gliderPose', { x: L.tip.x + ux * 150, y: L.deckY + 20, z: L.tip.z + uz * 150, yaw: Math.atan2(uz, -ux), pitch: 0, bank: 0, speed: 24 });
+      // Autopilot aus 150 m: Simulationszeit ≤ 150/Reise + 6
+      await call(page, 'gliderPose', { x: L.tip.x + ux * 150, y: L.deckY + 20, z: L.tip.z + uz * 150, yaw: Math.atan2(uz, -ux), pitch: 0, bank: 0, speed: GL.speedCruise });
       await call(page, 'gliderInput', null);
       await tap(page, 'KeyR');
       expect((await st(page)).glider.state).toBe('autopilot');
       t0 = (await st(page)).time;
       const na = await advUntil(page, "s.mode === 'foot'", Math.ceil((14 / factor) * 60));
       s = await st(page);
-      log(`QA-7 ${step} Autopilot Sim-s (Grenze ${(150 / 24 + 6).toFixed(2)})`, (s.time - t0).toFixed(2));
+      log(`QA-7 ${step} Autopilot Sim-s (Grenze ${(150 / GL.speedCruise + 6).toFixed(2)})`, (s.time - t0).toFixed(2));
       expect(na).toBeGreaterThan(0);
-      expect(s.time - t0).toBeLessThanOrEqual(150 / 24 + 6);
+      expect(s.time - t0).toBeLessThanOrEqual(150 / GL.speedCruise + 6);
       const fx = s.player.x - L.foot.x, fz = s.player.z - L.foot.z;
       const along = Math.max(0, Math.min(L.length, fx * ux + fz * uz));
       expect(Math.hypot(fx - ux * along, fz - uz * along)).toBeLessThanOrEqual(3);
@@ -510,7 +510,7 @@ test.describe('QA M3 – Gleiter unter Zeitfaktoren', () => {
       await call(page, 'setEnergy', 100);
       await launch(page);
       const H0b = (await st(page)).heart.y;
-      await call(page, 'gliderPose', { x: 6, y: H0b + 12, z: 6, yaw: 0, pitch: 0, bank: 0, speed: 24 });
+      await call(page, 'gliderPose', { x: 6, y: H0b + 12, z: 6, yaw: 0, pitch: 0, bank: 0, speed: GL.speedCruise });
       await call(page, 'gliderDamage', 999);
       await adv(page, 1);
       s = await st(page);
@@ -538,14 +538,14 @@ test.describe('QA M3 – Gleiter unter Zeitfaktoren', () => {
     const L = (await st(page)).launchPad;
     // 1. Flug: Abspringen, leerer Gleiter landet am Steg (Phase endet in „turn“)
     await launch(page);
-    await call(page, 'gliderPose', { x: 6, y: H0 + 12, z: 6, yaw: 0, pitch: 0, bank: 0, speed: 24 });
+    await call(page, 'gliderPose', { x: 6, y: H0 + 12, z: 6, yaw: 0, pitch: 0, bank: 0, speed: GL.speedCruise });
     await adv(page, 1);
     await tap(page, 'KeyE');
     expect((await st(page)).glider.state).toBe('returning');
     expect(await advUntil(page, "s.glider.state === 'docked'", 60 * 60, 5)).toBeGreaterThan(0);
     // 2. Flug: wieder abspringen
     await launch(page);
-    await call(page, 'gliderPose', { x: 6, y: H0 + 12, z: 6, yaw: 0, pitch: 0, bank: 0, speed: 24 });
+    await call(page, 'gliderPose', { x: 6, y: H0 + 12, z: 6, yaw: 0, pitch: 0, bank: 0, speed: GL.speedCruise });
     await adv(page, 1);
     await tap(page, 'KeyE');
     await adv(page, 2);
@@ -567,7 +567,7 @@ test.describe('QA M3 – Gleiter unter Zeitfaktoren', () => {
     const H0 = (await st(page)).heart.y;
     await call(page, 'resumeMission');
     await launch(page);
-    await call(page, 'gliderPose', { x: 0, y: H0 + 40, z: 0, yaw: 0, pitch: 0, bank: 0, speed: 24 });
+    await call(page, 'gliderPose', { x: 0, y: H0 + 40, z: 0, yaw: 0, pitch: 0, bank: 0, speed: GL.speedCruise });
     await tap(page, 'KeyG');
     expect((await st(page)).timeScale.step).toBe('fast');
     await call(page, 'setMissionPhase', 'calm', 1);
@@ -602,7 +602,7 @@ test.describe('QA M3 – Gleiter unter Zeitfaktoren', () => {
     await call(page, 'gliderInput', null);
     // weit draußen über dem Abgrund zerstört → Figur fällt, Respawn wie M1, keine Fehler
     await call(page, 'killAllEnemies');
-    await call(page, 'gliderPose', { x: 200, y: H0 - 20, z: 0, yaw: 0, pitch: 0, speed: 24 });
+    await call(page, 'gliderPose', { x: 200, y: H0 - 20, z: 0, yaw: 0, pitch: 0, speed: GL.speedCruise });
     await call(page, 'gliderDamage', 999);
     await adv(page, 1);
     s = await st(page);
@@ -880,7 +880,7 @@ test.describe('QA M3 – Leistung und Pool-Grenzen (headless, nur grober Indikat
     expect(s.enemies.length).toBe(18);
     for (const t of [0, 1, 5]) await call(page, 'setTurretAuto', t, true);
     await launch(page);
-    await call(page, 'gliderPose', { x: 40, y: s.heart.y + 35, z: 40, yaw: 0.8, pitch: 0, bank: 0, speed: 24 });
+    await call(page, 'gliderPose', { x: 40, y: s.heart.y + 35, z: 40, yaw: 0.8, pitch: 0, bank: 0, speed: GL.speedCruise });
     await call(page, 'gliderInput', { steerX: 0.35, fire: true });
     // a) CPU-Kosten je Frame mit Zeichnen (advance(1) misst Simulation + Render in SwiftShader)
     const cost = await page.evaluate(() => {

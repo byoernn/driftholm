@@ -1,6 +1,6 @@
 import { it } from 'vitest';
 import { TUNING } from '../../src/config/tuning';
-import { runScenario, type Result, type Scenario } from './harness';
+import { applyOverrides, runScenario, type Result, type Scenario } from './harness';
 import { M7 } from './m7scenarios';
 
 /**
@@ -10,6 +10,7 @@ import { M7 } from './m7scenarios';
  * übersprungen.
  */
 const env = (globalThis as { process?: { env: Record<string, string | undefined> } }).process?.env ?? {};
+applyOverrides(env.OV);
 const CI = !!env.CI;
 const SEEDS = (env.SEEDS ?? '1,2,3,4,5,6,7,8,9,10').split(',').map(Number);
 const HP = TUNING.heart.hp;

@@ -36,10 +36,10 @@ const step = (sim: BaseSim, combat: CombatSim, mission: Mission, ev: MissionEven
 const p = { x: 0, y: 0, z: 0 };
 
 describe('M9 Mission 9: Werte (9.2)', () => {
-  it('drei Siegel (Ost 70 m/80°/+10, Süd 95 m/200°/−40, Nord 110 m/330°/+55 nur im Stoß), Ring 6 m, Ruhe 90/30 s, 4 Wellen + Schluss', () => {
+  it('drei Siegel (Ost 70 m/80°/+10, Süd 95 m/200°/−40, Nord 110 m/330°/+55 nur im Stoß), Ring 6 m, Ruhe 90/50 s (M10), 4 Wellen + Schluss', () => {
     expect(M9.seals.map((s) => [s.id, s.dist, s.deg, s.h, s.pulseOnly])).toEqual([['east', 70, 80, 10, false], ['south', 95, 200, -40, false], ['north', 110, 330, 55, true]]);
     expect(M9.ringR).toBe(6);
-    expect([M9.calmFirst, M9.calmBetween, M9.finalDelay]).toEqual([90, 30, 12]);
+    expect([M9.calmFirst, M9.calmBetween, M9.finalDelay]).toEqual([90, 50, 12]);
     expect(missionWaves('m9').length).toBe(4);
     expect(M9.sealEase).toEqual({ swarmers: 2, hp: 0.05 });
     expect(TUNING.missions.order).toContain('m9');

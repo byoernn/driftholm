@@ -703,7 +703,7 @@ test.describe('QA M3.1 – Randfälle', () => {
     expect(s.enemies.length).toBe(18);
     for (const t of [0, 1, 5]) await call(page, 'setTurretAuto', t, true);
     await launch(page);
-    await call(page, 'gliderPose', { x: 40, y: s.heart.y + 35, z: 40, yaw: 0.8, pitch: 0, bank: 0, speed: 24 });
+    await call(page, 'gliderPose', { x: 40, y: s.heart.y + 35, z: 40, yaw: 0.8, pitch: 0, bank: 0, speed: TUNING.glider.speedCruise });
     await call(page, 'gliderInput', { steerX: 0.35, fire: true });
     const cost = await page.evaluate(() => {
       const d = (window as any).__driftholm;

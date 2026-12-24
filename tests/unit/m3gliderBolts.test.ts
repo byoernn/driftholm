@@ -12,6 +12,9 @@ import { GliderSim, yawToward, type CastHit, type GliderWorld, type PadGeo } fro
  *  - „geradeaus“: Patrouille über der Insel – geradeaus mit Reisegeschwindigkeit, erst 120 m von der Mitte voll wenden
  *  - „kurvend“: dieselbe Patrouille, auf den Geraden alle 1,5 s Kurvenwechsel (steerX ±0,8)
  *  - „kurvend + Boost“: zusätzlich Boost, wann immer Vorrat da ist
+ *  - „voll“ (M10): geradeaus wie oben, aber mit vollem Schub (speedMax 23 m/s, schneller als Schwärmer mit 16 m/s)
+ * M10: In Reise (16 m/s) fliegt der Gleiter so schnell wie die Schwärmer – Kurven schütteln Verfolger nicht mehr ab, nur Schub
+ * (voll/Boost) schafft Abstand. Gegenseitig ausgeglichen über den eigenen Feuertakt auf den Gleiter (gliderLead.interval).
  */
 const H = 1 / 60, G = TUNING.glider;
 const world: GliderWorld = {
@@ -22,7 +25,7 @@ const world: GliderWorld = {
   },
 };
 const PAD: PadGeo = { fx: 27, fz: 0, deckY: 0.25, ux: 1, uz: 0, length: G.padLength };
-type Profile = 'straight' | 'weave' | 'weaveBoost';
+type Profile = 'straight' | 'weave' | 'weaveBoost' | 'full';
 
 function timeToKill(profile: Profile, seed: number, maxT = 180): number {
   const sim = new BaseSim();
@@ -45,14 +48,14 @@ function timeToKill(profile: Profile, seed: number, maxT = 180): number {
   let t = 0, turning = false;
   while (t < maxT && g.present) {
     const inp = g.input, f = g.f;
-    inp.steerX = 0; inp.boost = profile === 'weaveBoost';
+    inp.steerX = 0; inp.boost = profile === 'weaveBoost'; inp.throttle = profile === 'full' ? 1 : 0;
     let e = yawToward(-f.x, -f.z) - f.yaw;
     while (e > Math.PI) e -= 2 * Math.PI;
     while (e < -Math.PI) e += 2 * Math.PI;
     if (Math.hypot(f.x, f.z) > 120 && Math.abs(e) > 0.2) turning = true;
     if (turning && Math.abs(e) < 0.15) turning = false;
     if (turning) inp.steerX = e > 0 ? -1 : 1;
-    else if (profile !== 'straight') inp.steerX = Math.sin((2 * Math.PI * t) / 3) > 0 ? 0.8 : -0.8;
+    else if (profile === 'weave' || profile === 'weaveBoost') inp.steerX = Math.sin((2 * Math.PI * t) / 3) > 0 ? 0.8 : -0.8;
     inp.steerY = Math.max(-1, Math.min(1, (40 - f.y) * 0.05 - f.pitch * 2)); // Höhe halten
     g.step(H); combat.step(H);
     combat.events.length = 0; g.events.length = 0;
@@ -64,19 +67,22 @@ const median = (a: number[]) => { const s = [...a].sort((x, y) => x - y); return
 const SEEDS = Array.from({ length: 20 }, (_, i) => i + 1);
 
 describe('Nachbesserung M3: Schwärmer-Bolzen mit Vorhalt auf den Gleiter', () => {
-  it('6 Verfolger: geradeaus ≈ 25–40 s (Median), kurvend bzw. kurvend + Boost deutlich länger', () => {
+  it('6 Verfolger: geradeaus ≈ 25–40 s (Median), mit vollem Schub deutlich länger; Kurven ohne Schub kaum (M10)', () => {
     const straight = SEEDS.map((s) => timeToKill('straight', s));
     const weave = SEEDS.map((s) => timeToKill('weave', s));
     const weaveBoost = SEEDS.map((s) => timeToKill('weaveBoost', s));
-    const m = { straight: median(straight), weave: median(weave), weaveBoost: median(weaveBoost) };
+    const full = SEEDS.map((s) => timeToKill('full', s));
+    const m = { straight: median(straight), weave: median(weave), weaveBoost: median(weaveBoost), full: median(full) };
     console.log('[Gleiter-TTK] Median s', JSON.stringify(m), 'geradeaus', straight.map((x) => x.toFixed(0)).join(','));
     expect(m.straight).toBeGreaterThanOrEqual(25);
     expect(m.straight).toBeLessThanOrEqual(40);
     expect(straight.filter((x) => x >= 20 && x <= 45).length).toBeGreaterThanOrEqual(18);
-    expect(m.weave).toBeGreaterThanOrEqual(1.5 * m.straight);
-    expect(m.weaveBoost).toBeGreaterThanOrEqual(1.5 * m.straight);
+    // M10: Kurven allein schütteln gleich schnelle Verfolger nicht ab (vorher ≥ 1,5 ×), Schub schon
+    expect(m.weave).toBeGreaterThanOrEqual(0.8 * m.straight);
+    expect(m.weaveBoost).toBeGreaterThanOrEqual(0.9 * m.straight);
+    expect(m.full).toBeGreaterThanOrEqual(1.5 * m.straight);
   });
-  it('querender Gleiter (24 m/s, 25 m): Bolzen ohne Vorhalt verfehlt, mit vollem Vorhalt trifft', () => {
+  it('querender Gleiter (Reise, 25 m): Bolzen ohne Vorhalt verfehlt, mit vollem Vorhalt trifft', () => {
     const L = TUNING.enemies.swarmer.gliderLead as { leadFactor: number; scatterDeg: number };
     const keep = { ...L };
     const hitWith = (lf: number) => {

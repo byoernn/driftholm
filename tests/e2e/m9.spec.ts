@@ -141,8 +141,9 @@ async function t2(page: Page, label: string) {
   // A7: Gleiter im Kern – Steigrate nähert sich 9 m/s, Geschwindigkeit unverändert
   await launch(page);
   const sp = TUNING.glider.speedMin;
-  for (let k = 0; k < 12; k++) {
-    // im Kern halten: alle 0,5 s zurücksetzen (Flug nach −z, 7 m je 0,5 s; Höhe und Steigen bleiben)
+  // M10: 6 s, mindestens 6 τ (playerTau) – sonst ist die Steigrate noch nicht angekommen
+  for (let k = 0; k < Math.ceil(12 * Math.max(1, E.thermal.glider.playerTau)); k++) {
+    // im Kern halten: alle 0,5 s zurücksetzen (Flug nach −z, 5 m je 0,5 s; Höhe und Steigen bleiben)
     const y = (await st(page)).glider.y;
     await call(page, 'gliderPose', { x: col.x, z: col.z + 3.5, y, yaw: 0, pitch: 0, bank: 0, speed: sp, targetSpeed: sp });
     await adv(page, 30);
@@ -155,7 +156,7 @@ async function t2(page: Page, label: string) {
   await page.screenshot({ path: `${SHOTS}/m9-saeule-gleiter-${label}.png` });
   await call(page, 'gliderExit');
   await adv(page, 10);
-  // A8: Figur in der Luft im Kern – +4 m/s, Jetpack-Verbrauch × 0,35
+  // A8: Figur in der Luft im Kern – + figure.lift m/s, Jetpack-Verbrauch × 0,35
   await call(page, 'teleport', col.x, base + 20, col.z);
   await adv(page, 180);
   s = await st(page);
@@ -243,12 +244,14 @@ async function t4(page: Page, label: string) {
   await call(page, 'setYaw', Math.atan2(-(r.x - sx), -(r.z - sz)));
   await press(page, 'Space');
   let got = false;
-  // Jetpack bis knapp unter die Nadelspitze, dann loslassen (die Säule trägt weiter, +4 m/s) und hinübersteuern
+  // Jetpack bis knapp unter die Nadelspitze, dann loslassen (die Säule trägt weiter, + figure.lift m/s) und hinübersteuern;
+  // M10: Loslasshöhe aus Auftrieb und Gehtempo (5,5 m hinüber, während die Säule weiter hebt)
+  const releaseBelow = 1 + E.thermal.figure.lift * 5.5 / TUNING.player.walkSpeed;
   let over = false;
   for (let i = 0; i < 80 && !got; i++) {
     await adv(page, 8);
     s = await st(page);
-    if (!over && s.player.y > r.y - 6) { over = true; await release(page, 'Space'); await press(page, 'KeyW'); }
+    if (!over && s.player.y > r.y - releaseBelow) { over = true; await release(page, 'Space'); await press(page, 'KeyW'); }
     got = (await call(page, 'relics')).find((q: S) => q.id === 'I2').collected;
   }
   await release(page, 'Space'); await release(page, 'KeyW');

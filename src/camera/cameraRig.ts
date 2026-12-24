@@ -4,6 +4,22 @@ import { clamp, damp, DEG, easeInOutCubic } from '../core/math';
 
 export interface CamPose { pos: THREE.Vector3; quat: THREE.Quaternion; fov: number }
 
+/**
+ * M10: vertikales FOV (Grad) für ein Seitenverhältnis. Querformat: Basis unverändert. Hochformat (aspect < 1): so groß, dass das
+ * waagrechte Sichtfeld mindestens minHFovDeg erreicht, höchstens maxVFovDeg (nie unter der Basis). Rein, ohne Allokation.
+ */
+export function portraitFov(baseDeg: number, aspect: number): number {
+  const P = TUNING.camera.portrait;
+  if (!(aspect > 0) || aspect >= 1) return baseDeg;
+  const need = 2 * Math.atan(Math.tan((P.minHFovDeg * DEG) / 2) / aspect) / DEG;
+  return Math.max(baseDeg, Math.min(need, P.maxVFovDeg));
+}
+/** M10: Kameraabstand zu Fuß für ein Seitenverhältnis (Hochformat × portrait.distanceMul). */
+export function footDistance(aspect: number): number {
+  const C = TUNING.camera;
+  return aspect > 0 && aspect < 1 ? C.distance * C.portrait.distanceMul : C.distance;
+}
+
 const newPose = (): CamPose => ({ pos: new THREE.Vector3(), quat: new THREE.Quaternion(), fov: 0 });
 
 /**
@@ -13,7 +29,7 @@ const newPose = (): CamPose => ({ pos: new THREE.Vector3(), quat: new THREE.Quat
  */
 export class CameraRig {
   yaw = 0;
-  pitch: number = TUNING.camera.exitPitch;
+  pitch: number = TUNING.camera.restPitch;
   private from = newPose();
   private hasFrom = false;
   private t = 1;
@@ -72,7 +88,8 @@ export class CameraRig {
     this.right.set(Math.cos(this.yaw), 0, -Math.sin(this.yaw));
     pivot.addScaledVector(this.right, C.shoulder);
     const back = this.back.set(Math.sin(this.yaw) * Math.cos(this.pitch), -Math.sin(this.pitch), Math.cos(this.yaw) * Math.cos(this.pitch));
-    const dist = Math.min(C.distance, castDistance(pivot, back, C.distance + C.collisionPadding) - C.collisionPadding);
+    const aspect = this.camera.aspect, maxDist = footDistance(aspect);
+    const dist = Math.min(maxDist, castDistance(pivot, back, maxDist + C.collisionPadding) - C.collisionPadding);
     const want = this.want.copy(pivot).addScaledVector(back, Math.max(C.minDistance, dist));
     if (!this.hasSmooth) { this.smoothPos.copy(want); this.hasSmooth = true; }
     else this.smoothPos.lerp(want, damp(C.followSharpness, dt));
@@ -81,7 +98,7 @@ export class CameraRig {
     this.euler.set(this.pitch, this.yaw, 0, 'YXZ');
     this.pose.quat.setFromEuler(this.euler);
     this.pose.pos.copy(this.smoothPos);
-    this.pose.fov = this.fovFoot;
+    this.pose.fov = portraitFov(this.fovFoot, aspect);
     return this.pose;
   }
 
@@ -129,7 +146,7 @@ export class CameraRig {
     this.gMat.lookAt(this.pose.pos, this.gLook, this.gUp);
     this.pose.quat.setFromRotationMatrix(this.gMat);
     this.pose.quat.multiply(this.gRoll.setFromAxisAngle(this.gAxis, -bank * G.camRoll * this.rollMul));
-    this.pose.fov = G.fov + G.boostFovDeg * this.boostFovMul * clamp(boost01, 0, 1);
+    this.pose.fov = portraitFov(G.fov, this.camera.aspect) + G.boostFovDeg * this.boostFovMul * clamp(boost01, 0, 1);
     this.hasSmooth = false;
     return this.pose;
   }

@@ -79,7 +79,7 @@ async function airborne(page: Page, pose: Record<string, number>, input: Record<
 }
 
 test.describe('M3 Gleiter (E2E)', () => {
-  test('C34, C35: Startsteg 345°, Besteigen ≤ 3 m mit E, Kamerawechsel 0,35 s, Startlauf 1,5 s → 24 m/s', async ({ page }) => {
+  test('C34, C35: Startsteg 345°, Besteigen ≤ 3 m mit E, Kamerawechsel 0,35 s, Startlauf 1,5 s → Reisetempo', async ({ page }) => {
     const errors = await boot(page);
     let s = await st(page);
     const L = s.launchPad;
@@ -121,7 +121,7 @@ test.describe('M3 Gleiter (E2E)', () => {
     const total = (cam + 1) + n; // Besteigen-Frame + Kamera + Startlauf
     log('C35 Frames bis flying (inkl. 0,35 s Kamerawechsel)', total);
     expect(Math.abs(total - (G.boardCamTime + G.launchTime) * 60)).toBeLessThanOrEqual(1);
-    expect(Math.abs(s.glider.speed - 24)).toBeLessThanOrEqual(1);
+    expect(Math.abs(s.glider.speed - G.speedCruise)).toBeLessThanOrEqual(1);
     expect(s.glider.bank).toBe(0);
     expect(s.glider.shots).toBe(0);
     expect(s.glider.boost).toBe(G.boostTime);
@@ -139,47 +139,47 @@ test.describe('M3 Gleiter (E2E)', () => {
     await call(page, 'gliderInvertPitch', false);
     const H0 = (await st(page)).heart.y;
     // C36
-    await airborne(page, { x: 0, y: H0 + 60, z: 0, yaw: 0, pitch: 30 * DEG, bank: 50 * DEG, speed: 24 });
+    await airborne(page, { x: 0, y: H0 + 60, z: 0, yaw: 0, pitch: 30 * DEG, bank: 50 * DEG, speed: G.speedCruise });
     await adv(page, 108);
     let s = await st(page);
     log('C36 normal bank/pitch °', [s.glider.bankDeg.toFixed(2), s.glider.pitchDeg.toFixed(2)]);
     expect(Math.abs(s.glider.bankDeg)).toBeLessThan(3);
     expect(Math.abs(s.glider.pitchDeg)).toBeLessThan(2);
     await call(page, 'gliderAutoLevel', 'off');
-    await call(page, 'gliderPose', { x: 0, y: H0 + 60, z: 0, yaw: 0, pitch: 30 * DEG, bank: 50 * DEG, speed: 24 });
+    await call(page, 'gliderPose', { x: 0, y: H0 + 60, z: 0, yaw: 0, pitch: 30 * DEG, bank: 50 * DEG, speed: G.speedCruise });
     await adv(page, 108);
     s = await st(page);
     expect(Math.abs(s.glider.pitchDeg - 30)).toBeLessThanOrEqual(1);
     await call(page, 'gliderAutoLevel', 'normal');
     // C37: 20 s Vollsteigen bei Schub −1
-    await call(page, 'gliderPose', { x: 0, y: H0 + 30, z: 0, yaw: 0, pitch: 0, bank: 0, speed: 24 });
+    await call(page, 'gliderPose', { x: 0, y: H0 + 30, z: 0, yaw: 0, pitch: 0, bank: 0, speed: G.speedCruise });
     await call(page, 'gliderInput', { steerY: 1, throttle: -1 });
     const sp = await sample(page, 's.glider.speed', 20 * 60);
     const minV = Math.min(...sp);
     log('C37 min speed', minV.toFixed(3));
-    expect(minV).toBeGreaterThanOrEqual(14);
+    expect(minV).toBeGreaterThanOrEqual(G.speedMin);
     expect(['flying']).toContain((await st(page)).glider.state);
     // C38: Schub +1 waagerecht → 34
-    await call(page, 'gliderPose', { x: 0, y: H0 + 60, z: 0, yaw: 0, pitch: 0, bank: 0, speed: 24, targetSpeed: 24 });
+    await call(page, 'gliderPose', { x: 0, y: H0 + 60, z: 0, yaw: 0, pitch: 0, bank: 0, speed: G.speedCruise, targetSpeed: G.speedCruise });
     await call(page, 'gliderInput', { throttle: 1 });
     await adv(page, 5 * 60);
     s = await st(page);
     log('C38 max speed', s.glider.speed.toFixed(3));
-    expect(Math.abs(s.glider.speed - 34)).toBeLessThanOrEqual(0.5);
+    expect(Math.abs(s.glider.speed - G.speedMax)).toBeLessThanOrEqual(0.5);
     const fov0 = s.camera.fov;
     await call(page, 'gliderInput', { boost: true });
     const empty = await advUntil(page, 's.glider.boost <= 0', 400);
     s = await st(page);
     log('C38 Boost leer nach s / v / FOV', [(empty / 60).toFixed(3), s.glider.speed.toFixed(2), s.camera.fov.toFixed(2)]);
     expect(Math.abs(empty / 60 - 3)).toBeLessThanOrEqual(0.1);
-    expect(Math.abs(s.glider.speed - 46)).toBeLessThanOrEqual(0.5);
+    expect(Math.abs(s.glider.speed - G.speedBoost)).toBeLessThanOrEqual(0.5);
     expect(Math.abs(s.camera.fov - fov0 - 8)).toBeLessThanOrEqual(0.5);
     await call(page, 'gliderInput', {});
     const full = await advUntil(page, `s.glider.boost >= ${G.boostTime - 1e-6}`, 800);
     log('C38 Boost voll nach s', (full / 60).toFixed(3));
     expect(Math.abs(full / 60 - 10)).toBeLessThanOrEqual(0.15);
     // C39: Kurve und Nicken
-    await call(page, 'gliderPose', { x: 0, y: H0 + 60, z: 0, yaw: 0, pitch: 0, bank: 0, speed: 24 });
+    await call(page, 'gliderPose', { x: 0, y: H0 + 60, z: 0, yaw: 0, pitch: 0, bank: 0, speed: G.speedCruise });
     await call(page, 'gliderInput', { steerX: 1 });
     await adv(page, 90);
     s = await st(page);
@@ -187,8 +187,8 @@ test.describe('M3 Gleiter (E2E)', () => {
     const rate = -(yaws[9] - yaws[0]) / (9 / 60) / DEG;
     log('C39 bank ° / Gierrate °/s', [s.glider.bankDeg.toFixed(2), rate.toFixed(2)]);
     expect(Math.abs(s.glider.bankDeg - 50)).toBeLessThanOrEqual(2);
-    expect(Math.abs(rate - 70)).toBeLessThanOrEqual(3);
-    await call(page, 'gliderPose', { x: 0, y: H0 + 40, z: 0, yaw: 0, pitch: 0, bank: 0, speed: 24 });
+    expect(Math.abs(rate - G.yawRateDeg)).toBeLessThanOrEqual(3);
+    await call(page, 'gliderPose', { x: 0, y: H0 + 40, z: 0, yaw: 0, pitch: 0, bank: 0, speed: G.speedCruise });
     await call(page, 'gliderInput', { steerY: 1 });
     const pitches = await sample(page, 's.glider.pitchDeg', 70);
     const prate = (pitches[30] - pitches[0]) / (30 / 60);
@@ -202,7 +202,7 @@ test.describe('M3 Gleiter (E2E)', () => {
     await boot(page);
     const H0 = (await st(page)).heart.y;
     // 8 m unter der Inseloberkante, 60 m südlich, Kurs auf die Inselmitte (−Z)
-    await airborne(page, { x: 0, y: H0 - 8, z: 60, yaw: 0, pitch: 0, bank: 0, speed: 24 });
+    await airborne(page, { x: 0, y: H0 - 8, z: 60, yaw: 0, pitch: 0, bank: 0, speed: G.speedCruise });
     const res = await page.evaluate(() => {
       const d = (window as any).__driftholm;
       let minClear = Infinity, hpAfter = -1, firstHit = -1;
@@ -277,16 +277,16 @@ test.describe('M3 Gleiter (E2E)', () => {
     const P = await pad(page);
     // 150 m vor dem Steg, Kurs quer zur Achse
     const x = P.tip.x + P.ux * 150, z = P.tip.z + P.uz * 150;
-    await airborne(page, { x, y: P.deckY + 20, z, yaw: Math.atan2(-P.sx, -P.sz), pitch: 0, bank: 0, speed: 24 });
+    await airborne(page, { x, y: P.deckY + 20, z, yaw: Math.atan2(-P.sx, -P.sz), pitch: 0, bank: 0, speed: G.speedCruise });
     await call(page, 'gliderInput', null);
     await tap(page, 'KeyR');
     expect((await st(page)).glider.state).toBe('autopilot');
     await expect(page.locator('#hint')).toContainText('Autopilot');
     const n = await advUntil(page, "s.mode === 'foot'", 30 * 60);
     const s = await st(page);
-    log('C42 Landung nach s (Grenze)', [((n + 2) / 60).toFixed(2), (150 / 24 + 6).toFixed(2)]);
+    log('C42 Landung nach s (Grenze)', [((n + 2) / 60).toFixed(2), (150 / G.speedCruise + 6).toFixed(2)]);
     expect(n).toBeGreaterThan(0);
-    expect((n + 2) / 60).toBeLessThanOrEqual(150 / 24 + 6);
+    expect((n + 2) / 60).toBeLessThanOrEqual(150 / G.speedCruise + 6);
     // Abstand der Füße zur Steg-Strecke (Fuß → Spitze)
     const fx = s.player.x - P.foot.x, fz = s.player.z - P.foot.z;
     const along = Math.max(0, Math.min(G.padLength, fx * P.ux + fz * P.uz));
@@ -314,7 +314,7 @@ test.describe('M3 Gleiter (E2E)', () => {
     test.skip(!!(globalThis as { process?: { env: Record<string, string | undefined> } }).process?.env.CI, 'Lange Simulation – läuft lokal vor jedem Merge (CI-Runner zu langsam)');
     await boot(page);
     const H0 = (await st(page)).heart.y;
-    await airborne(page, { x: 8, y: H0 + 30, z: 4, yaw: 0, pitch: 0, bank: 0, speed: 24 }, {});
+    await airborne(page, { x: 8, y: H0 + 30, z: 4, yaw: 0, pitch: 0, bank: 0, speed: G.speedCruise }, {});
     await tap(page, 'KeyE');
     let s = await st(page);
     expect(s.mode).toBe('glider');
@@ -341,7 +341,7 @@ test.describe('M3 Gleiter (E2E)', () => {
     const H0 = (await st(page)).heart.y;
     await call(page, 'setWind', 0);
     await call(page, 'setEnergy', 90);
-    await airborne(page, { x: 6, y: H0 + 12, z: 6, yaw: 0, pitch: 0, bank: 0, speed: 24 });
+    await airborne(page, { x: 6, y: H0 + 12, z: 6, yaw: 0, pitch: 0, bank: 0, speed: G.speedCruise });
     await call(page, 'gliderDamage', 120);
     await adv(page, 1);
     let s = await st(page);
@@ -375,7 +375,7 @@ test.describe('M3 Gleiter (E2E)', () => {
     await call(page, 'gliderInvertPitch', false);
     const H0 = (await st(page)).heart.y;
     const a = 30 * DEG;
-    await airborne(page, { x: Math.cos(a) * 330, y: H0 + 40, z: Math.sin(a) * 330, yaw: Math.atan2(-Math.cos(a), -Math.sin(a)), pitch: 0, bank: 0, speed: 24 });
+    await airborne(page, { x: Math.cos(a) * 330, y: H0 + 40, z: Math.sin(a) * 330, yaw: Math.atan2(-Math.cos(a), -Math.sin(a)), pitch: 0, bank: 0, speed: G.speedCruise });
     let s = await st(page);
     await adv(page, 1);
     expect((await st(page)).glider.inBounds).toBe(false);
@@ -435,13 +435,13 @@ const padSet = (page: Page, o: { axes?: number[]; buttons?: Record<number, boole
 }, o);
 
 test.describe('M3 Gleiter Gamepad (E2E)', () => {
-  test('C47: linker Stick lenkt, rechter Stick y Schub ±10 m/s², L3 Boost, RT MG, LB/RB Kurve, B Autopilot, Y Abspringen', async ({ page }) => {
+  test('C47: linker Stick lenkt, rechter Stick y Schub ± throttleAccel, L3 Boost, RT MG, LB/RB Kurve, B Autopilot, Y Abspringen', async ({ page }) => {
     await fakePad(page);
     await boot(page);
     const H0 = (await st(page)).heart.y;
     await launch(page);
     await call(page, 'gliderInput', null);
-    await call(page, 'gliderPose', { x: 0, y: H0 + 60, z: 0, yaw: 0, pitch: 0, bank: 0, speed: 24, targetSpeed: 24 });
+    await call(page, 'gliderPose', { x: 0, y: H0 + 60, z: 0, yaw: 0, pitch: 0, bank: 0, speed: G.speedCruise, targetSpeed: G.speedCruise });
     // linker Stick rechts/oben
     await padSet(page, { axes: [1, -1, 0, 0] });
     await adv(page, 2);
@@ -449,16 +449,16 @@ test.describe('M3 Gleiter Gamepad (E2E)', () => {
     expect(s.glider.input.steerX).toBeCloseTo(1, 3);
     expect(s.glider.input.steerY).toBeCloseTo(1, 3);
     expect(s.glider.bankDeg).toBeGreaterThan(5);
-    // rechter Stick hoch: Zielgeschwindigkeit +10 m/s² (0,5 s → +5)
-    await call(page, 'gliderPose', { pitch: 0, bank: 0, targetSpeed: 24 });
+    // rechter Stick hoch: Zielgeschwindigkeit + throttleAccel m/s² (0,5 s → + throttleAccel/2)
+    await call(page, 'gliderPose', { pitch: 0, bank: 0, targetSpeed: G.speedCruise });
     await padSet(page, { axes: [0, 0, 0, -1] });
     await adv(page, 30);
     s = await st(page);
     log('C47 Zielgeschwindigkeit nach 0,5 s', s.glider.targetSpeed.toFixed(3));
-    expect(Math.abs(s.glider.targetSpeed - 29)).toBeLessThanOrEqual(0.2);
+    expect(Math.abs(s.glider.targetSpeed - (G.speedCruise + G.throttleAccel / 2))).toBeLessThanOrEqual(0.2);
     await padSet(page, { axes: [0, 0, 0, 1] });
     await adv(page, 30);
-    expect(Math.abs((await st(page)).glider.targetSpeed - 24)).toBeLessThanOrEqual(0.2);
+    expect(Math.abs((await st(page)).glider.targetSpeed - G.speedCruise)).toBeLessThanOrEqual(0.2);
     // LB / RB
     await padSet(page, { buttons: { 4: true } });
     await adv(page, 2);
@@ -560,22 +560,22 @@ test.describe('M3 Gleiter Touch (E2E)', () => {
       await touch(cdp, 'touchEnd', []);
       await adv(page, 2);
       expect((await st(page)).glider.input.steerX).toBe(0);
-      // Bremse halten → Zielgeschwindigkeit 14
+      // Bremse halten → Zielgeschwindigkeit speedMin
       const br = r.brake;
       await touch(cdp, 'touchStart', [[br.x + br.w / 2, br.y + br.h / 2, 3]]);
       await adv(page, 10);
       s = await st(page);
-      expect(s.glider.targetSpeed).toBe(14);
+      expect(s.glider.targetSpeed).toBe(G.speedMin);
       // gleichzeitig Feuer halten (Multitouch)
       const fr = r.fire;
       await touch(cdp, 'touchMove', [[br.x + br.w / 2, br.y + br.h / 2, 3], [fr.x + fr.w / 2, fr.y + fr.h / 2, 4]]);
       await adv(page, 30);
       s = await st(page);
       expect(s.glider.shots).toBeGreaterThan(3);
-      expect(s.glider.targetSpeed).toBe(14);
+      expect(s.glider.targetSpeed).toBe(G.speedMin);
       await touch(cdp, 'touchEnd', []);
       await adv(page, 2);
-      expect((await st(page)).glider.targetSpeed).toBe(24);
+      expect((await st(page)).glider.targetSpeed).toBe(G.speedCruise);
       // Boost per Knopf
       const bo = r.boost;
       await touch(cdp, 'touchStart', [[bo.x + bo.w / 2, bo.y + bo.h / 2, 5]]);
@@ -603,7 +603,7 @@ test.describe('M3 Gleiter Touch (E2E)', () => {
     await boot(page);
     const H0 = (await st(page)).heart.y;
     await launch(page);
-    await call(page, 'gliderPose', { x: 0, y: H0 + 40, z: 0, yaw: 0, pitch: 0, bank: 0, speed: 24 });
+    await call(page, 'gliderPose', { x: 0, y: H0 + 40, z: 0, yaw: 0, pitch: 0, bank: 0, speed: G.speedCruise });
     await call(page, 'setEnemyAI', false);
     // Gegner rundum (hinter, neben, unter der Kamera)
     for (let i = 0; i < 8; i++) {
