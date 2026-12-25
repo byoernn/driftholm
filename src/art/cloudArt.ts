@@ -50,7 +50,7 @@ export function cloudArt(sunDir?: THREE.Vector3) {
     if (!c) { c = [0, 4, 8, 12].map((o) => instancedBufferAttribute(new THREE.InterleavedBufferAttribute(im as any, 4, o) as any)); colCache.set(im, c); }
     return c[k];
   };
-  const tint = uniform(new THREE.Color(1, 1, 1)), tintK = uniform(0);
+  const tint = uniform(new THREE.Color(1, 1, 1)), tintK = uniform(0), banks = uniform(0);
   const sun = uniform(new THREE.Vector3().copy(sunDir ?? new THREE.Vector3(-0.55, 0.42, -0.72)).normalize());
   m.positionNode = Fn((_: unknown, b: any) => col(b, 3).xyz)();
   const idx = float(instanceIndex);
@@ -88,7 +88,11 @@ export function cloudArt(sunDir?: THREE.Vector3) {
   const core = float(1).sub(back.mul(smoothstep(float(0.0), float(1.0), tx.b)).mul(C.backCore));
   const silver = vec3(1.0, 0.9, 0.75).mul(back.mul(thin.mul(thin)).mul(tx.a).mul(C.silver));
   // Tönung (Himmel/Region, z. B. warmes Glutriff): setTint(Farbe, Anteil)
-  m.colorNode = base.mul(core).add(silver).mul(mix(vec3(1, 1, 1), tint, tintK));
+  // Grundstimmung: dunklere Wolkenbänke (großräumig nach Puffmitte, zum Rand hin mehr), dazwischen helle Lücken; banks = 0 aus
+  const cw = varying(Fn((_: unknown, b: any) => modelWorldMatrix.mul(vec4(col(b, 3).xyz, 1)).xz)());
+  const bn = sin((cw as any).x.mul(0.011).add(1.3)).mul(sin((cw as any).y.mul(0.013).add(0.4)));
+  const dark = max(smoothstep(float(0.05), float(0.55), bn), smoothstep(float(380), float(780), (cw as any).length())).mul(banks);
+  m.colorNode = base.mul(core).add(silver).mul(mix(vec3(1, 1, 1), tint, tintK)).mul(float(1).sub(dark.mul(0.55)));
   // nahe Puffs sanft ausblenden (Abstand Kamera – Puffmitte, je Puff gleichmäßig)
   const dist = varying(Fn((_: unknown, b: any) => modelWorldMatrix.mul(vec4(col(b, 3).xyz, 1)).xyz.sub(cameraPosition).length())());
   // Ausblend-Strecke als Uniform: Regionen (M9 Glutriff) dürfen sie verlängern – nahe Bänke verdecken dort sonst das Motiv
@@ -105,5 +109,7 @@ export function cloudArt(sunDir?: THREE.Vector3) {
     const w = Math.max(0, Math.min(1, k)), a0 = C.nearFade[0], b0 = C.nearFade[1];
     nearA.value = a0 + (a - a0) * w; nearB.value = Math.max(nearA.value + 1, b0 + (b - b0) * w);
   };
-  return { geometry: g, material: m, setTint, setNearFade };
+  /** Grundstimmung: Anteil dunkler Wolkenbänke 0 … 1 */
+  const setBanks = (k: number) => { banks.value = Math.max(0, Math.min(1, k)); };
+  return { geometry: g, material: m, setTint, setNearFade, setBanks };
 }

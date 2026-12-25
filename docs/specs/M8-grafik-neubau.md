@@ -1208,6 +1208,8 @@ Lampen, Glimmer und Stabmarke sind nicht in der Collage. Sie sind klein und brau
 
 ## 34. Stilproben „Düster als Grundton“ (Schritt 1)
 
+> **Verworfen (PO 25.12.2026):** A, B und C waren nur Tageszeiten, keine Stile. Gewählt wurde „Verwittert + raues Wetter“ (§35). Von hier bleiben die Haken (`mood.ts`, `sky.parts`, `setMoodBase`, `setVisibleFor`).
+
 Vorgabe des Product Owners (25.12.2026): Die Grundstimmung wird düsterer. Stimmungsreferenz ist das eigene, KI-generierte Titelbild (Nacht/blaue Stunde, kühler Nebel, warmes Licht nur vom Herzstein). Die Modelle bleiben. Schritt 1 baut nur Proben, der Standard bleibt unverändert.
 
 ### Umsetzung
@@ -1242,3 +1244,53 @@ Die Bildzeit streut um ±0,6 ms. Ein Unterschied zwischen den Stimmungen ist nic
 Befund: Die Gegner sind im Original dunkle Formen vor hellem Himmel. In B sind Himmel und Gegner gleich dunkel. B braucht deshalb vor der Übernahme eine Lesbarkeits-Korrektur: Randlicht oder Eigenleuchten an Gegnern, Randlicht an der Figur.
 
 Collage: `docs/qa/grafik-shots/stilproben-mood.jpg` (Zeilen = Motive, Spalten = jetzt | A | B | C).
+
+## 35. Grundstimmung „Verwittert + raues Wetter“
+
+Entscheidung des Product Owners (25.12.2026): Der Grundstil verbindet die Vorlage v1 „Verwittert“ mit v3 „Raues Wetter“. Beide Vorlagen sind von Astra (ChatGPT) übermalte Spielbilder. Sie liegen nicht im Repo. Die Modelle bleiben unverändert. Zusatzdetails aus den Übermalungen (z. B. der Leuchtkorb am Turm) übernehmen wir nicht.
+
+Gemerkt, nicht gebaut: v2 „Ascheschleier“ (fast schwarzweiß, Aschefall) als mögliche Stimmung für ein einzelnes Level.
+
+### Abgleich mit dem Original
+
+- Das Vorbild hat einen eher düsteren Grundton mit warmen Inseln vor einem kühlen Himmel. Diese Stimmung übernehmen wir.
+- Farbwerte, Himmel und Texturen des Vorbilds übernehmen wir nicht. Unsere Werte kommen aus den eigenen Vorlagen v1/v3.
+- Wie das Vorbild Wetter technisch löst, ist nicht bekannt.
+
+### Umsetzung
+
+| Teil | Umsetzung | Ort |
+| --- | --- | --- |
+| Himmel | helle, graublaue Wolkendecke, keine Sonnenscheibe, schwacher heller Hof | `ART.mood.grund.sky`, `mood.ts` |
+| Licht | Sonne neutral 1,55, Schattenstärke 0,62 (weichere Schatten), Himmelslicht 1,5 | `sun`, `hemi` |
+| Wolken | Tönung `#c8d0da`; dunkle Bänke großräumig und zum Rand hin (bis 55 % dunkler), dazwischen helle Lücken | `cloudArt.ts` `setBanks` |
+| Farbe | eigene Tonabbildung: ACES, dann Sättigung 0,68, Grün → Oliv 0,6, Schatten leicht kühl; warme, helle Töne (Herzstein, Kristalle, Glut) bleiben satt | `mood.ts` `installGrade` |
+| Nässe | Stein und Fels 14 % dunkler und 30 % glatter, Wiese 8 % dunkler (nur neuer Stil) | `materials.ts`, `atlas.ts` |
+| Figur | Fülllicht 0,08 statt 0,24: dunkle Silhouette vor hellerem Himmel und Gras | `figureLift` |
+| Glutriff | Nebel `#7a6454` → `#66513f`, Himmel oben braungrau, Wolken als Rauch warm getönt, Sättigung 0,92: warm und rauchig, kein Rosa | `ember` |
+
+- Gilt ohne `?mood` in beiden Stilen. Der einfache Stil bekommt Himmel, Licht, Nebel, Wolkenfarbe und Farbabstufung. Die Nässe gibt es nur im neuen Stil.
+- `?mood=alt` zeigt die Stimmung vor dem Umbau, nur für Vergleichsbilder.
+- Sturm, Blitz und Glutriff bauen auf den neuen Grundwerten auf (`sky.rebase`). Die Nebelstrecke in Ruhe bleibt 180–1300 m.
+- Die Farbabstufung kostet keinen eigenen Bilddurchgang. Sie hängt als eigene Tonabbildung (`CustomToneMapping`) an jedem Material. Materialien mit `toneMapped: false` (Glühen, Funken) bleiben unberührt.
+- Nicht gebaut:
+  - Regenschauer (optional, kein Budget-Nachweis unter 0,5 ms);
+  - Pfützenschimmer;
+  - Lichtstrahlen durch Wolkenlücken.
+
+### Messung (Pixel 7, WebGL2 unter SwiftShader)
+
+Kontrast: WCAG-Verhältnis der mittleren Leuchtdichte des Objekts gegen den Hintergrund an denselben Pixeln (Bilddifferenz mit/ohne Objekt).
+
+| Motiv | vorher (`?mood=alt`) | neu | Ziel |
+| --- | --- | --- | --- |
+| Gegner gegen Himmel (Kampf) | 3,28 | **3,39** | ≥ 2,5 |
+| Figur zu Fuß, quer | 2,00 | **2,38** | ≥ 2 |
+| Figur, hoch | 1,89 | **2,18** | ≥ 2 |
+| Figur im Glutriff L | 1,07 | 1,15 | ≥ 2 (offen) |
+| Bildzeit Median ms (5 Läufe, zu Fuß) | 3,19 | 3,33 | – |
+
+- Die Bildzeit streut um ±0,7 ms. Die Farbabstufung kostet nicht messbar mehr.
+- Offen: Im Glutriff steht die Figur dunkel auf dunklem Grund. Das war vorher auch so. Ein warmer Randglanz der Figur nur im Glutriff wäre der nächste Schritt.
+
+Collage: `docs/qa/grafik-shots/stil-grund.jpg` (Spalten: Referenz jetzt | v1 | v3 | neu im Spiel).

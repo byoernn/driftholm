@@ -3,8 +3,10 @@
  * Budgets siehe docs/specs/M8-grafik-neubau.md, Abschnitt „Budgets“.
  */
 export interface MoodPreset {
-  label: string; sky: string[]; fog: [string, number, number]; sun: [string, number]; disc: [string, number]; halo: [string, number];
-  hemi: [string, string, number]; exposure: number; clouds: [string, number]; emberFog: number; emberSun: number; emberSky: number; emberGrey: number; heart: [string, number, number];
+  label: string; sky: string[]; fog: string; sun: [string, number, number]; disc: [string, number]; halo: [string, number];
+  hemi: [string, string, number]; exposure: number; clouds: [string, number, number];
+  grade: { sat: number; olive: number; shadow: string }; wet: { dark: number; rough: number }; figureLift: number;
+  ember: { fog: string[]; sky: string[]; clouds: string; sat: number };
 }
 
 export const ART = {
@@ -42,29 +44,23 @@ export const ART = {
     /** Runde 18: Schlackenbrocken – Größe (× Brocken), Glut-/Rauchpartikel je s der Flugspur */
     slagScale: 4.2, slagFire: 14, slagSmoke: 5 },
   /**
-   * Stilproben „Düster als Grundton“ (PO 25.12.2026), URL ?mood=a|b|c. Je Stimmung: Himmelskuppel (Zenit, Mitte, Horizont, unter dem
-   * Horizont, Abgrund), Nebel (Farbe, near, far m), Sonne (Farbe, Stärke, Scheibe/Hof: Farbe, Deckkraft 0 = aus), Himmelslicht
-   * (oben, Boden, Stärke), Belichtung, Wolken-Tönung (Farbe, Anteil), Glutriff (Nebelfarbe × emberFog, Sonne × emberSun,
-   * Himmel × emberSky, Rauch: Anteil Entsättigung emberGrey), warmes Herzlicht (Farbe, Stärke, Reichweite m; 0 = aus).
+   * Grundstimmung „Verwittert + raues Wetter“ (PO 25.12.2026, Vorlagen v1 und v3): Tag unter heller, graublauer Wolkendecke, weiches
+   * Licht, dunklere Wolkenbänke am Rand, entsättigte Farben, feuchte Böden; warm nur Herzstein, Kristalle, Glut. Gilt in beiden
+   * Stilen (ohne ?mood). `?mood=alt` zeigt die Stimmung vor diesem Umbau (Vergleichsbilder).
+   * Je Stimmung: Himmelskuppel (Zenit, Mitte, Horizont, unter dem Horizont, Abgrund), Nebelfarbe, Sonne (Farbe, Stärke,
+   * Schattenstärke 0..1), Sonnenscheibe und Hof (Farbe, Deckkraft; 0 = aus), Himmelslicht (oben, Boden, Stärke), Belichtung,
+   * Wolken (Tönung, Anteil, dunkle Bänke 0..1), Farbabstufung (Sättigung, Oliv-Verschiebung des Grüns, Tönung der Schatten),
+   * Nässe (Abdunklung Boden/Stein, Faktor Rauigkeit Stein), Fülllicht der Spielfigur (dunkler als bisher 0,24: die Figur hebt sich dunkel vom helleren Himmel und Gras ab), Glutriff (Nebelfarbe und Himmel oben je Stufe 1..3, Wolken-Tönung: Rauch von unten warm beleuchtet, Sättigung der Abstufung –
+   * Glut und Glutlicht im Rauch bleiben warm).
    */
   mood: {
-    a: {
-      label: 'Dämmerung',
-      sky: ['#2c3f66', '#6d7f9e', '#d79a72', '#8a6f78', '#2d3550'], fog: ['#8d8597', 150, 1050],
-      sun: ['#ffbe86', 2.1], disc: ['#ffcf9a', 0.85], halo: ['#ff9f6a', 0.22], hemi: ['#8ea6cf', '#7a6458', 0.85],
-      exposure: 0.92, clouds: ['#c4a6a6', 0.75], emberFog: 0.8, emberSun: 0.8, emberSky: 0.8, emberGrey: 0.2, heart: ['#ffb060', 0, 0],
-    },
-    b: {
-      label: 'Blaue Stunde',
-      sky: ['#0d1526', '#1f3150', '#4a5f80', '#2b3a55', '#0c1220'], fog: ['#34435c', 110, 820],
-      sun: ['#a9bde6', 1.05], disc: ['#dfe8ff', 0.55], halo: ['#9fb4e0', 0.1], hemi: ['#7690c2', '#40404e', 1.0],
-      exposure: 1.0, clouds: ['#4e5e80', 1], emberFog: 0.62, emberSun: 0.65, emberSky: 0.6, emberGrey: 0.3, heart: ['#ff9a4a', 40, 38],
-    },
-    c: {
-      label: 'Sturmgrau',
-      sky: ['#3b434f', '#69727e', '#8f949a', '#6e747c', '#3a3f48'], fog: ['#7c838c', 120, 900],
-      sun: ['#d9dde4', 1.35], disc: ['#e8ecf2', 0], halo: ['#ffffff', 0], hemi: ['#9aa6b6', '#5f5f60', 1.0],
-      exposure: 0.95, clouds: ['#868d97', 0.95], emberFog: 0.6, emberSun: 0.7, emberSky: 0.65, emberGrey: 0.5, heart: ['#ffb060', 0, 0],
+    grund: {
+      label: 'Verwittert',
+      sky: ['#6d86a2', '#95a8ba', '#bac4cc', '#a3adb6', '#5f6a76'], fog: '#a8b3bd',
+      sun: ['#eef0f0', 1.55, 0.62], disc: ['#ffffff', 0], halo: ['#f4f6f8', 0.12], hemi: ['#c6cfd8', '#7a7462', 1.5],
+      exposure: 1.0, clouds: ['#c8d0da', 1, 0.85],
+      grade: { sat: 0.68, olive: 0.6, shadow: '#eef3fb' }, wet: { dark: 0.86, rough: 0.7 }, figureLift: 0.08,
+      ember: { fog: ['#7a6454', '#66513f', '#66513f'], sky: ['#55504b', '#48423d', '#48423d'], clouds: '#9c7a64', sat: 0.92 },
     },
   } as Record<string, MoodPreset>,
   /** helle, abgegriffene Kanten (Anteil Aufhellung) */

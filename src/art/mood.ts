@@ -1,30 +1,63 @@
 import * as THREE from 'three/webgpu';
+import { Fn, acesFilmicToneMapping, float, max, mix, smoothstep, uniform, vec3 } from 'three/tsl';
 import { ART, type MoodPreset } from './config';
 
 /**
- * Stilproben „Düster als Grundton“ (PO 25.12.2026): Licht-, Himmel-, Nebel- und Belichtungs-Stimmung per URL ?mood=a|b|c.
- * Modelle bleiben unverändert; geändert werden nur Himmelskuppel (Vertex-Farben neu), Nebel, Sonne mit Scheibe und Hof, Himmelslicht,
- * Belichtung, Wolken-Tönung, Glutriff-Abdunklung und ein warmes Herzlicht (nur „Blaue Stunde“). Danach muss sky.rebase() laufen.
+ * Grundstimmung (PO 25.12.2026, „Verwittert + raues Wetter“): Licht, Himmel, Nebel, Wolken, Farbabstufung und Nässe aus ART.mood.
+ * Gilt in beiden Stilen; die Modelle bleiben unverändert. `?mood=alt` = Stimmung vor dem Umbau (nur Vergleichsbilder).
+ * Die Farbabstufung hängt an der Tonabbildung jedes Materials (eigene Tonabbildung statt ACES allein): kein zusätzlicher
+ * Bilddurchgang, nur einige Rechenschritte je Bildpunkt.
  */
+
+/** Farbabstufung: Sättigung, Oliv-Verschiebung des Grüns, Tönung der Schatten (neutral: 1, 0, weiß) */
+export const gradeSat = uniform(1), gradeOlive = uniform(0), gradeShadow = uniform(new THREE.Color(1, 1, 1));
+/** Nässe (nur neuer Stil, Materialien in materials.ts/atlas.ts): Abdunklung Boden/Stein, Faktor Rauigkeit Stein (neutral 1, 1) */
+export const wetDark = uniform(1), wetRough = uniform(1);
+
+const LUM = vec3(0.2126, 0.7152, 0.0722);
+/**
+ * ACES wie bisher, danach die Abstufung: entsättigen (warme, helle Töne – Herzstein, Kristalle, Glut – bleiben satt), Grün Richtung
+ * Oliv, Schatten leicht kühl.
+ */
+const gradedAces = Fn(([color, exposure]: [any, any]) => {
+  const c = acesFilmicToneMapping(color, exposure) as any;
+  const lum = c.dot(LUM);
+  const warm = smoothstep(float(0.06), float(0.3), c.r.sub(c.b)).mul(smoothstep(float(0.3), float(0.75), max(c.r, c.g)));
+  const g = mix(vec3(lum, lum, lum), c, mix(gradeSat, float(1), warm)) as any;
+  const gd = g.g.sub(max(g.r, g.b)).max(0);
+  const o = vec3(g.r.add(gd.mul(gradeOlive)), g.g.sub(gd.mul(gradeOlive).mul(0.15)), g.b.sub(gd.mul(gradeOlive).mul(0.3)));
+  return o.mul(mix(vec3(gradeShadow as any), vec3(1, 1, 1), smoothstep(float(0.02), float(0.5), lum))).clamp(0, 1);
+}, { color: 'vec3', exposure: 'float', return: 'vec3' } as any);
+
+/** Eigene Tonabbildung anmelden (einmal je Renderer) und einschalten */
+export function installGrade(renderer: THREE.WebGPURenderer) {
+  const lib = (renderer as unknown as { library: { addToneMapping(fn: unknown, t: number): void; getToneMappingFunction(t: number): unknown } }).library;
+  if (!lib.getToneMappingFunction(THREE.CustomToneMapping)) lib.addToneMapping(gradedAces, THREE.CustomToneMapping);
+  renderer.toneMapping = THREE.CustomToneMapping;
+}
+
 export interface MoodSky {
   sun: THREE.DirectionalLight;
   parts: { dome: THREE.Mesh; sunDisc: THREE.Mesh; halo: THREE.Mesh; hemi: THREE.HemisphereLight; fog: THREE.Fog };
-  setMoodBase(near: number, far: number, ember: { fog: number; sun: number; sky: number; grey: number }, clouds?: [string, number]): void;
+  setMoodBase(o: { clouds: [string, number, number]; emberFog: string[]; emberSky: string[]; emberClouds: string; sat: number; emberSat: number }): void;
 }
 
+/** `?mood=…`: ohne Angabe die Grundstimmung, `alt` = vor dem Umbau (null) */
 export function moodPreset(id: string | null): MoodPreset | null {
-  return id && id in ART.mood ? ART.mood[id] : null;
+  if (id === 'alt') return null;
+  return ART.mood[id && id in ART.mood ? id : 'grund'];
 }
 
-/** Stimmung anwenden; gibt das Herzlicht zurück (an den Herzstein hängen) oder null */
-export function applyMood(id: string, sky: MoodSky, renderer: { toneMappingExposure: number }): THREE.PointLight | null {
+/** Stimmung anwenden (vor sky.rebase()); null = alte Stimmung, nichts geändert */
+export function applyMood(id: string | null, sky: MoodSky, renderer: { toneMappingExposure: number }): MoodPreset | null {
   const M = moodPreset(id);
   if (!M) return null;
   const { dome, sunDisc, halo, hemi, fog } = sky.parts;
   // Himmelskuppel: gleicher Verlauf wie sky.ts, neue Farben
   const [zen, mid, hor, below, abyss] = M.sky.map((c) => new THREE.Color(c));
   const g = dome.geometry as THREE.BufferGeometry, p = g.attributes.position, col = g.attributes.color as THREE.BufferAttribute, c = new THREE.Color();
-  const R = (g.boundingSphere ?? (g.computeBoundingSphere(), g.boundingSphere!)).radius;
+  if (!g.boundingSphere) g.computeBoundingSphere();
+  const R = g.boundingSphere!.radius;
   for (let i = 0; i < p.count; i++) {
     const y = p.getY(i) / R;
     if (y > 0.35) c.copy(mid).lerp(zen, (y - 0.35) / 0.65);
@@ -34,17 +67,26 @@ export function applyMood(id: string, sky: MoodSky, renderer: { toneMappingExpos
     col.setXYZ(i, c.r, c.g, c.b);
   }
   col.needsUpdate = true;
-  fog.color.set(M.fog[0]); fog.near = M.fog[1]; fog.far = M.fog[2];
+  fog.color.set(M.fog);
   sky.sun.color.set(M.sun[0]); sky.sun.intensity = M.sun[1];
+  (sky.sun.shadow as THREE.LightShadow & { intensity: number }).intensity = M.sun[2];
   const dm = sunDisc.material as THREE.MeshBasicMaterial, hm = halo.material as THREE.MeshBasicMaterial;
-  dm.color.set(M.disc[0]); dm.transparent = true; dm.opacity = M.disc[1]; sunDisc.visible = M.disc[1] > 0;
+  dm.color.set(M.disc[0]); sunDisc.visible = M.disc[1] > 0;
   hm.color.set(M.halo[0]); hm.opacity = M.halo[1]; halo.visible = M.halo[1] > 0;
   hemi.color.set(M.hemi[0]); hemi.groundColor.set(M.hemi[1]); hemi.intensity = M.hemi[2];
   renderer.toneMappingExposure = M.exposure;
-  sky.setMoodBase(M.fog[1], M.fog[2], { fog: M.emberFog, sun: M.emberSun, sky: M.emberSky, grey: M.emberGrey }, M.clouds);
-  if (M.heart[1] <= 0) return null;
-  const l = new THREE.PointLight(M.heart[0], M.heart[1], M.heart[2], 1.6);
-  l.position.set(0, 3.2, 0);
-  l.name = 'mood:herzlicht';
-  return l;
+  gradeSat.value = M.grade.sat; gradeOlive.value = M.grade.olive; (gradeShadow.value as THREE.Color).set(M.grade.shadow);
+  wetDark.value = M.wet.dark; wetRough.value = M.wet.rough;
+  sky.setMoodBase({ clouds: M.clouds, emberFog: M.ember.fog, emberSky: M.ember.sky, emberClouds: M.ember.clouds, sat: M.grade.sat, emberSat: M.ember.sat });
+  return M;
+}
+
+/** Fülllicht der Spielfigur (Lesbarkeit auf dunklerem, nassem Boden): Atlas-Materialien der Figur */
+export function moodFigure(M: MoodPreset | null, figure: THREE.Object3D) {
+  if (!M) return;
+  figure.traverse((o) => {
+    const m = (o as THREE.Mesh).material as THREE.Material | undefined;
+    const a = m?.userData?.atlas as { lift: number } | undefined;
+    if (a) a.lift = M.figureLift;
+  });
 }

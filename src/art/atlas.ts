@@ -1,4 +1,5 @@
 import * as THREE from 'three/webgpu';
+import { wetDark, wetRough } from './mood';
 import { attribute, dFdx, dFdy, float, floor, fract, mix, normalMap, normalView, normalWorld, positionViewDirection, positionWorld, pow, sin, smoothstep, step, texture, uniform, uv, vec2, vec3, vertexColor } from 'three/tsl';
 import { ART } from './config';
 import { onTexLand, tex, type TexKey } from './textures';
@@ -119,7 +120,9 @@ function atlasGraph(): AtlasGraph {
   const uMoss = uniform(1).onObjectUpdate(({ material }) => ((material?.userData.atlas as AtlasParams | undefined) ?? NO_PARAMS).moss);
   const moss = up.mul(smoothstep(float(0.35), float(0.65), patch).mul(0.8).add(smoothstep(float(0.5), float(0.28), lum).mul(0.6))).min(0.9).mul(isStone).mul(uMoss);
   const mossC = mix(vec3(0.22, 0.34, 0.1), vec3(0.38, 0.48, 0.16), patch);
-  const base = mix(mix(alb.rgb, weathered, isWood), mossC, moss);
+  // Grundstimmung: Stein nass (dunkler, glänzender; mood.ts – neutral 1)
+  const wetS = isStone.mul(float(1).sub(moss));
+  const base = mix(mix(alb.rgb, weathered, isWood), mossC, moss).mul(mix(float(1), wetDark, wetS));
   const colorNode = mix(base, vec3(1, 1, 1), flat);
   // Werte je Objekt (aus dem Material des gerade gezeichneten Objekts)
   const P = (m: THREE.Material | null) => (m?.userData.atlas as AtlasParams | undefined) ?? NO_PARAMS;
@@ -141,7 +144,7 @@ function atlasGraph(): AtlasGraph {
   graph = {
     colorNode,
     normalNode: normalMap(mix(texture(atlas.normal, auv).grad(gx, gy).rgb, vec3(0.5, 0.5, 1), flat)),
-    roughnessNode: mix(mix(orm.g, float(1), moss), mix(float(0.35), float(0.62), plain), flat),
+    roughnessNode: mix(mix(orm.g.mul(mix(float(1), wetRough, wetS)), float(1), moss), mix(float(0.35), float(0.62), plain), flat),
     // ohne Umgebungsbild wirken volle Metalle im Schatten schwarz – Messing/Eisen bleiben halb matt
     metalnessNode: orm.b.mul(float(1).sub(flat)).mul(U.metal),
     aoNode: mix(orm.r, float(1), flat),

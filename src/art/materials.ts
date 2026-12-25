@@ -1,6 +1,7 @@
 import * as THREE from 'three/webgpu';
 import { positionWorld, mix, normalWorld, smoothstep, texture, uv, vec2, vec3, float, positionLocal, attribute, time, sin, cos, fract, hash, floor, uniform, abs, normalMap, cameraPosition } from 'three/tsl';
 import { ART } from './config';
+import { wetDark, wetRough } from './mood';
 import { tex, type TexKey } from './textures';
 import type { MatKey } from './kit';
 
@@ -36,7 +37,7 @@ function rockMaterial(debris = false) {
   const moss = up.mul(debris ? float(1).sub(attribute('rocky', 'float')) : float(1));
   const rockC = texture(r.map, uv());
   const grassC = texture(g.map, positionLocal.xz.mul(1 / 3.2)).rgb.mul(mix(vec3(0.62, 0.82, 0.5), vec3(0.85, 0.95, 0.7), patch));
-  m.colorNode = mix(rockC.rgb, grassC, moss);
+  m.colorNode = mix(rockC.rgb, grassC, moss).mul(wetDark);
   m.normalMap = r.normal;
   m.roughnessMap = r.orm;
   m.aoMap = r.orm;
@@ -71,7 +72,9 @@ function terrainMaterial() {
   const rockSide = texture(r.map, vec2(p.x.add(p.z).mul(1 / ART.tile.rock), p.y.mul(1 / ART.tile.rock))).rgb;
   const rockTop = texture(r.map, p.xz.mul(1 / ART.tile.rock)).rgb;
   const rockC = mix(rockSide, rockTop, smoothstep(float(0.7), float(0.92), normalWorld.y)).mul(vec3(0.98, 0.9, 0.8));
-  m.colorNode = mix(grassC, rockC, steep);
+  // Grundstimmung: nasser Boden (Wiese etwas, Fels deutlicher dunkler; Fels glänzt; mood.ts – neutral 1)
+  m.colorNode = mix(grassC.mul(wetDark.add(0.06).min(1)), rockC.mul(wetDark), steep);
+  m.roughnessNode = texture(g.orm, u0).g.mul(mix(float(1), wetRough, steep));
   // Normale ebenso aus beiden Abtastungen (die gedrehte zurück in den Tangentenraum der ersten gedreht)
   const nA = texture(g.normal, u0).xyz.mul(2).sub(1), nB0 = texture(g.normal, u1).xyz.mul(2).sub(1);
   const nB = vec3(nB0.x.mul(0.62).add(nB0.y.mul(0.79)), nB0.x.mul(-0.79).add(nB0.y.mul(0.62)), nB0.z);
