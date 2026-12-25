@@ -8,6 +8,8 @@ Rollen liegen in `.claude/agents/`. Ablauf pro Feature: game-designer (Spezifika
 ## Regeln
 - **Abgleich mit dem Original:** Jede Spezifikation enthält den Abschnitt „Abgleich mit dem Original“: Wie löst das Vorbild (Project Nomads, 2002) diese Mechanik? Was übernehmen wir als Mechanik, was ändern wir und warum? Unbekanntes als unbekannt markieren. Übernommen werden nur Spielmechaniken und Spielgefühl – nie Namen, Figuren, Grafik, Sound, Levels oder UI-Gestaltung.
 - **IP:** Driftholm ist ein eigenes Spiel. Nichts aus bestehenden Spielen übernehmen (Namen, Figuren, Orte, Levels, Modelle, Texturen, Musik, Sounds, Look). Siehe `docs/ESSENCE.md` 6.5.
+- **Grafik mit Astra (ChatGPT):** Jede Überarbeitung von Grafik oder Szenen läuft mit Astra über einen Auftrag im Repo `byoernn/ki-bruecke`: Vorschläge vorher, Prüfung der Spielbilder nachher (Product Owner, 25.12.2026). Regeln dort in `AGENTS.md`, Vorlage `bilder/vorlage-grafikauftrag.md`.
+- **Grundstil:** düster durch Verwitterung, nicht durch Tageszeit – v1 „Verwittert“ mit nassen Materialien aus v3 (`ki-bruecke/bilder/driftholm/stil/`). Warm nur Heimat, Herzstein, Glut. v2 „Ascheschleier“ ist für ein einzelnes Level vorgemerkt.
 - Spielwerte nur in `src/config/tuning.ts`.
 - Eingaben nur über Aktionen in `src/input` – Maus/Tastatur und Gamepad gleichwertig.
 - Bewegung immer mit `dt`; Physik im festen 60-Hz-Schritt.
