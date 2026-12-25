@@ -86,7 +86,7 @@ function styleRows(store: SettingsStore, hooks: SettingsMenuHooks): RowDef[] {
   const a = hooks.artStyle?.();
   if (!a) return out;
   if (a.url) out.push({ id: 'styleUrl', kind: 'text', text: T.styleUrlNote(T.values.style[a.running]), cls: 'st-note' });
-  if (artStyleOf(store.s.graphics) !== a.running) {
+  if (artStyleOf(store.s.graphics, store.env.artDefault) !== a.running) {
     out.push({ id: 'styleNote', kind: 'text', text: T.styleReloadNote, cls: 'st-note' }, { id: 'styleReload', kind: 'button', text: T.styleReload });
   }
   return out;
@@ -431,7 +431,7 @@ export class SettingsMenu {
     if (path === 'graphics.fx') return T.values.fx[String(v)];
     if (path === 'graphics.fpsCap') return v === 0 ? T.off : String(v);
     if (path === 'graphics.style') {
-      const eff = T.values.style[artStyleOf(this.store.s.graphics)];
+      const eff = T.values.style[artStyleOf(this.store.s.graphics, this.store.env.artDefault)];
       return v === 'auto' ? `${eff} (${T.styleDefault})` : eff;
     }
     if (path === 'controls.padCurve') return T.values.padCurve[String(v)];

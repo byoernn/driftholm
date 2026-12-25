@@ -2403,10 +2403,10 @@ export const TUNING = {
     trigger: 0.3, triggerRelease: 0.2, triggerButtons: [6, 7] as readonly number[],
   },
   /** M6 10.4: Grafikstufen. scale = Anteil von maxPixelRatio(Touch), shadow = Kantenlänge der Schattenkarte (0 = aus), fx = Effektdichte */
-  /** M8 Runde 10 – Grafikstil: Standard (bis der Product Owner umstellt „einfach“) und Rückfall bei zu langsamem Start */
+  /** M8 Runde 10 – Grafikstil: Standard „neu“ (Product Owner, 25.12.2026) und Rückfall auf „einfach“ bei zu langsamem Start */
   art: {
     /** Standard für Einstellung „Grafikstil = Standard“ (nicht ausdrücklich gewählt): 'neu' oder 'einfach' */
-    defaultStyle: 'einfach' as 'neu' | 'einfach',
+    defaultStyle: 'neu' as 'neu' | 'einfach',
     /** Rückfall auf „Einfach“, wenn der Start mit neuem Stil (Paket laden, Texturen backen, Welt bauen; artInfo().worldMs) länger dauert (ms) */
     fallbackMs: 15000,
   },

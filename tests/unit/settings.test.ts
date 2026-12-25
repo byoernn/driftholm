@@ -5,7 +5,7 @@
 import { BINDABLE } from '../../src/input/bindings';
 import { describe, expect, it } from 'vitest';
 import { TUNING } from '../../src/config/tuning';
-import { FIELDS, SettingsStore, artStyleFromUrl, artStyleOf, defaultSettings, hardenSettings, peekArtStyle, stepValue, type SettingsEnv } from '../../src/systems/settings';
+import { FIELDS, SettingsStore, artDefaultStyle, artStyleFromUrl, artStyleOf, defaultSettings, hardenSettings, peekArtStyle, stepValue, type SettingsEnv } from '../../src/systems/settings';
 import { ShakeLimiter } from '../../src/systems/feedback';
 import { AutoScaler } from '../../src/systems/graphics';
 
@@ -339,6 +339,21 @@ describe('M8 Runde 10 – Grafikstil', () => {
     expect(artStyleOf({ style: 'auto', styleFallback: true })).toBe('einfach');
     expect(artStyleOf({ style: 'neu', styleFallback: true })).toBe('neu');
     expect(artStyleOf({ style: 'einfach', styleFallback: false })).toBe('einfach');
+  });
+  it('Standard „Neu“ (PO 25.12.2026); Testmodus-Standard „Einfach“ gilt gleich für Start, Anzeige und Schritt', () => {
+    expect(TUNING.art.defaultStyle).toBe('neu');
+    expect(artDefaultStyle(false)).toBe('neu');
+    expect(artDefaultStyle(true)).toBe('einfach');
+    expect(artStyleOf({ style: 'auto', styleFallback: false }, 'einfach')).toBe('einfach');
+    expect(artStyleOf({ style: 'neu', styleFallback: false }, 'einfach')).toBe('neu');
+    const m = new Mem();
+    expect(peekArtStyle(m, '')).toEqual({ style: 'neu', source: 'default' });
+    expect(peekArtStyle(m, '?test', true).style).toBe(artStyleOf(defaultSettings(desk).graphics, artDefaultStyle(true)));
+    // Testmodus: erster Schritt wählt „Neu“ (weg vom laufenden „Einfach“)
+    const st = new SettingsStore(m, { ...desk, artDefault: artDefaultStyle(true) });
+    st.load();
+    expect(st.step('graphics.style', 1)).toBe(true);
+    expect(st.s.graphics.style).toBe('neu');
   });
   it('Schritt wechselt zwischen Neu und Einfach (wirksamer Stil), speichert und härtet', () => {
     const m = new Mem();

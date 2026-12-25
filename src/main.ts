@@ -54,7 +54,7 @@ import { clampPhase } from './systems/clamp';
 import { SkyMap, type MapInfo, type MapModel } from './ui/skyMap';
 import { SettingsMenu, TABS, type TabId } from './ui/settingsMenu';
 import { TEXT } from './ui/texts';
-import { SettingsStore, peekArtStyle, resolvePreset, type SettingsEnv } from './systems/settings';
+import { SettingsStore, artDefaultStyle, peekArtStyle, resolvePreset, type SettingsEnv } from './systems/settings';
 import { Haptics, ShakeLimiter, type HapticEvent } from './systems/feedback';
 import { KeyLabels } from './ui/keyLabels';
 import { padFamilyFromId, setKeyboardLayout, setKeyboardLocale } from './input/glyphs';
@@ -171,6 +171,8 @@ async function boot() {
   const settingsEnv: SettingsEnv = {
     touch: touchDevice, webgpu: backendName === 'WebGPU',
     reducedMotion: typeof matchMedia !== 'undefined' && matchMedia('(prefers-reduced-motion: reduce)').matches,
+    // Menü „Grafikstil (Standard)“ zeigt denselben Standard wie peekArtStyle (Testmodus: Einfach)
+    artDefault: artDefaultStyle(testMode),
   };
   const settings = new SettingsStore((() => { try { return window.localStorage; } catch { return null; } })(), settingsEnv, (m) => console.warn(m));
   settings.load();

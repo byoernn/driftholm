@@ -1,6 +1,7 @@
 /**
- * M8 Runde 10 – Einstellung „Grafikstil“ (Neu/Einfach): Standard „Einfach“ (TUNING.art.defaultStyle), Wechsel mit Tastatur,
- * Hinweis + „Jetzt neu laden“, Neuladen startet im gewählten Stil; ?art=… hat Vorrang; Testmodus ohne Parameter = alter Stil.
+ * M8 Runde 10 – Einstellung „Grafikstil“ (Neu/Einfach): Standard „Neu“ (TUNING.art.defaultStyle, PO 25.12.2026), Wechsel mit Tastatur,
+ * Hinweis + „Jetzt neu laden“, Neuladen startet im gewählten Stil; ?art=… hat Vorrang; Testmodus ohne Parameter = alter Stil
+ * (Menü zeigt dort „Einfach (Standard)“, passend zum laufenden Stil). Frischer Start ohne ?test (leerer Speicher) = neuer Stil.
  * Touch (Pixel 7 quer): Zeile und Knopf im Bild, Tippen schaltet. Screenshots nach `docs/qa/grafik-shots/r10-stil-*.jpg` nur mit SHOTS=1, sonst nach test-results/.
  */
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -19,14 +20,15 @@ const waitBoot = async (page: Page) => {
 };
 
 test.describe('M8 Runde 10 – Grafikstil (Desktop)', () => {
-  test('Standard Einfach, Wechsel per Tastatur, Hinweis und Neuladen in den neuen Stil, ?art=alt hat Vorrang', async ({ page }) => {
+  test('Testmodus: Standard Einfach, Wechsel per Tastatur, Hinweis und Neuladen in den neuen Stil, ?art=alt hat Vorrang', async ({ page }) => {
     test.setTimeout(240_000);
     const errors = await boot(page);
-    expect(TUNING.art.defaultStyle).toBe('einfach');
+    expect(TUNING.art.defaultStyle).toBe('neu');
     expect((await call(page, 'artInfo')).art).toBe('alt');
     expect(await call(page, 'settingsOpen', 'graphics')).toBe(true);
     await adv(page, 2);
     await expect(page.locator(rowSel)).toBeVisible();
+    // Testmodus: Standard ist „Einfach“ (läuft auch so) → kein Neuladen nötig
     await expect(page.locator(`${rowSel} .st-choice`)).toHaveText('Einfach (Standard)');
     await expect(page.locator('#settings [data-id="styleReload"]')).toHaveCount(0);
     // Tastatur: Fokus auf die Zeile, Pfeil rechts schaltet auf „Neu“ → Hinweis + Knopf
@@ -169,3 +171,26 @@ test.describe('M8 Runde 11 – Startprofil', () => {
     log('M8 r11 Etappen alt (4×)', { boot: j.boot, worldMs: j.worldMs });
   });
 });
+
+/** Echter Start ohne ?test, leerer Speicher: neuer Stil, Menü „Neu (Standard)“ ohne Neuladen-Knopf */
+for (const [name, dev] of [['Desktop', null], ['Pixel 7 quer', devices['Pixel 7 landscape'] ?? { ...devices['Pixel 7'], viewport: { width: 863, height: 360 } }]] as const) {
+  test.describe(`M8 Grafikstil – frischer Start ohne ?test (${name})`, () => {
+    if (dev) test.use(strip(dev));
+    test('Standard „Neu“ läuft und wird so angezeigt', async ({ page }) => {
+      test.setTimeout(180_000);
+      const errors: string[] = [];
+      page.on('pageerror', (e) => errors.push('pageerror: ' + String(e)));
+      page.on('console', (m) => { if (m.type() === 'error') errors.push('console.error: ' + m.text()); });
+      await page.goto('/?webgl');
+      await waitBoot(page);
+      const info = await call(page, 'artInfo');
+      log(`M8 Standardstil frisch (${name})`, { art: info.art, styleSource: info.styleSource, worldMs: info.worldMs, styleFallback: info.styleFallback });
+      expect(info).toMatchObject({ art: 'neu', styleSource: 'default' });
+      expect(await call(page, 'settingsOpen', 'graphics')).toBe(true);
+      await adv(page, 2);
+      await expect(page.locator(`${rowSel} .st-choice`)).toHaveText('Neu (Standard)');
+      await expect(page.locator('#settings [data-id="styleReload"]')).toHaveCount(0);
+      expect(errors).toEqual([]);
+    });
+  });
+}

@@ -45,7 +45,11 @@ export type SettingsGroup = 'audio' | 'controls' | 'camera' | 'graphics' | 'comf
 export const SETTINGS_GROUPS: readonly SettingsGroup[] = ['audio', 'controls', 'camera', 'graphics', 'comfort', 'touch'];
 
 /** Gerätelage, aus der sich Standardwerte ableiten (Touch → Grafik Mittel + 60 FPS; prefers-reduced-motion → Wackeln 0) */
-export interface SettingsEnv { touch: boolean; webgpu: boolean; reducedMotion: boolean }
+export interface SettingsEnv {
+  touch: boolean; webgpu: boolean; reducedMotion: boolean;
+  /** M8 Runde 10: Standard für „Grafikstil = Standard“, falls abweichend von TUNING.art.defaultStyle (Testmodus ?test: 'einfach') */
+  artDefault?: ArtStyle;
+}
 
 export type Field =
   | { kind: 'int'; min: number; max: number; step: number }
@@ -171,9 +175,16 @@ function applyPreset(s: Settings, pre: PresetLevel) {
 }
 
 // ---------- M8 Runde 10: Grafikstil ----------
-/** Wirksamer Stil aus der Einstellung (ohne URL): ausdrücklich gewählt, sonst Standard – nach einem Rückfall „Einfach“ */
-export function artStyleOf(g: Pick<Settings['graphics'], 'style' | 'styleFallback'>): ArtStyle {
-  return g.style !== 'auto' ? g.style : g.styleFallback ? 'einfach' : TUNING.art.defaultStyle;
+/** Standard-Stil für „Grafikstil = Standard“: TUNING.art.defaultStyle, im Testmodus (?test) immer „Einfach“ */
+export function artDefaultStyle(testMode: boolean): ArtStyle {
+  return testMode ? 'einfach' : TUNING.art.defaultStyle;
+}
+/**
+ * Wirksamer Stil aus der Einstellung (ohne URL): ausdrücklich gewählt, sonst Standard – nach einem Rückfall „Einfach“.
+ * `def` = Standard dieses Aufrufs (SettingsEnv.artDefault; ohne Angabe TUNING.art.defaultStyle).
+ */
+export function artStyleOf(g: Pick<Settings['graphics'], 'style' | 'styleFallback'>, def: ArtStyle = TUNING.art.defaultStyle): ArtStyle {
+  return g.style !== 'auto' ? g.style : g.styleFallback ? 'einfach' : def;
 }
 /** URL-Vorrang für Tests: ?art=neu / ?art=alt; sonst null */
 export function artStyleFromUrl(search: string): ArtStyle | null {
@@ -193,7 +204,7 @@ export function peekArtStyle(store: KeyValueStore | null, search: string, testMo
     const text = store?.getItem(S.key);
     if (text) g = hardenSettings(JSON.parse(text), { touch: false, webgpu: false, reducedMotion: false }).graphics;
   } catch { /* unlesbar → Standard */ }
-  if (g.style === 'auto') return { style: testMode ? 'einfach' : artStyleOf(g), source: 'default' };
+  if (g.style === 'auto') return { style: artStyleOf(g, artDefaultStyle(testMode)), source: 'default' };
   return { style: g.style, source: 'setting' };
 }
 
@@ -283,7 +294,7 @@ export class SettingsStore {
 
   step(path: string, dir: number): boolean {
     // Grafikstil: die Zeile zeigt nur „Neu“/„Einfach“ – jeder Schritt wählt ausdrücklich den anderen wirksamen Stil
-    if (path === 'graphics.style') return this.set(path, artStyleOf(this.s.graphics) === 'neu' ? 'einfach' : 'neu');
+    if (path === 'graphics.style') return this.set(path, artStyleOf(this.s.graphics, this.env.artDefault) === 'neu' ? 'einfach' : 'neu');
     const f = FIELDS[path];
     return !!f && this.set(path, stepValue(f, getPath(this.s, path), dir));
   }
