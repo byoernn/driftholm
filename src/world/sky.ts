@@ -180,15 +180,20 @@ export function createSky(scene: THREE.Scene, shadowMapSize = 2048) {
   const hemiSky0 = hemi.color.clone(), hemiGround0 = hemi.groundColor.clone(), hemiGroundStorm = new THREE.Color('#7f8a8e');
   const zenith0 = zenith.clone();
   const underC = new THREE.Color(TUNING.ember.underColor), warmC = new THREE.Color(TUNING.ember.sunWarm), skyE = new THREE.Color();
+  /** Stilproben (?mood): Nebel-Strecke in Ruhe und Glutriff-Abdunklung (Nebel, Sonne, Himmel); Standard unverändert */
+  let near0 = 180, far0 = 1300, emFog = 1, emSun = 1, emSky = 1, emGrey = 0, moodK = 0;
+  const moodC = new THREE.Color('#ffffff'), greyC = new THREE.Color();
   const lookOf = (lv: number, out: Look): Look => {
     out.em = 0; out.sr = 1; out.sg = 1; out.sb = 1; out.under = 0;
-    if (lv <= 0) { out.near = 180; out.far = 1300; out.r = fog0.r; out.g = fog0.g; out.b = fog0.b; out.sun = 1; out.cool = 0; return out; }
+    if (lv <= 0) { out.near = near0; out.far = far0; out.r = fog0.r; out.g = fog0.g; out.b = fog0.b; out.sun = 1; out.cool = 0; return out; }
     if (lv > 10) {
       // Glutriff (10 + Glutstufe): Aschrosé-Nebel, wärmere schwächere Sonne, Dämmerviolett oben, Licht von unten
       const E = TUNING.ember.fog[Math.min(3, lv - 10) as 1 | 2 | 3];
       tmpC.set(E.color); skyE.set(E.sky);
-      out.near = E.near; out.far = E.far; out.r = tmpC.r; out.g = tmpC.g; out.b = tmpC.b; out.sun = E.sun; out.cool = 0;
-      out.em = 1; out.sr = skyE.r / zenith0.r; out.sg = skyE.g / zenith0.g; out.sb = skyE.b / zenith0.b; out.under = E.under;
+      // Stilproben: rauchiger (Richtung Grau gleicher Helligkeit); Standard emGrey = 0
+      if (emGrey > 0) { const yC = tmpC.r * 0.2126 + tmpC.g * 0.7152 + tmpC.b * 0.0722, yS = skyE.r * 0.2126 + skyE.g * 0.7152 + skyE.b * 0.0722; tmpC.lerp(greyC.setRGB(yC, yC, yC), emGrey); skyE.lerp(greyC.setRGB(yS, yS, yS), emGrey); }
+      out.near = E.near; out.far = E.far; out.r = tmpC.r * emFog; out.g = tmpC.g * emFog; out.b = tmpC.b * emFog; out.sun = E.sun * emSun; out.cool = 0;
+      out.em = 1; out.sr = skyE.r / zenith0.r * emSky; out.sg = skyE.g / zenith0.g * emSky; out.sb = skyE.b / zenith0.b * emSky; out.under = E.under;
       return out;
     }
     const F = TUNING.storm.fog[Math.min(3, lv) as 1 | 2 | 3];
@@ -210,6 +215,13 @@ export function createSky(scene: THREE.Scene, shadowMapSize = 2048) {
 
   return {
     sun,
+    /** Stilproben (?mood): Teile des Himmels zum Umfärben (Kuppel mit Vertex-Farben, Sonnenscheibe, Hof, Himmelslicht, Nebel) */
+    parts: { dome: sky, sunDisc, halo, hemi, fog },
+    /** Stilproben (?mood): Nebel-Strecke in Ruhe und Glutriff-Faktoren setzen (danach rebase) */
+    setMoodBase(near: number, far: number, ember: { fog: number; sun: number; sky: number; grey: number }, clouds?: [string, number]) {
+      near0 = near; far0 = far; emFog = ember.fog; emSun = ember.sun; emSky = ember.sky; emGrey = ember.grey;
+      if (clouds) { moodC.set(clouds[0]); moodK = clouds[1]; artClouds?.setTint?.(moodC, moodK); }
+    },
     /** M7: aktuelle Sicht (Debug state().storm.fog) */
     fogState: cur,
     /** M7 4.4: Sturmstufe setzen (Wechsel überblendet in storm.blendTime s Simulationszeit); dt = Simulationszeit dieses Bilds */
@@ -222,7 +234,7 @@ export function createSky(scene: THREE.Scene, shadowMapSize = 2048) {
         lookOf(level, to);
         blend = 0;
       }
-      if (blend >= 1 && level === 0 && cur.near === 180 && cur.em === 0 && flash <= 0 && gloom <= 0) return;
+      if (blend >= 1 && level === 0 && cur.near === near0 && cur.em === 0 && flash <= 0 && gloom <= 0) return;
       blend = Math.min(1, blend + dt / TUNING.storm.blendTime);
       const k = blend;
       cur.near = from.near + (to.near - from.near) * k; cur.far = from.far + (to.far - from.far) * k;
@@ -247,7 +259,8 @@ export function createSky(scene: THREE.Scene, shadowMapSize = 2048) {
           puffStd.color.copy(puffCol0!).lerp(tintC, w); puffStd.emissive.copy(puffEm0!).lerp(tintC, w);
         }
         // neuer Stil (M8 Runde 13): Tönung über die Wolken-Schnittstelle (multiplikativ, eigener Anteil)
-        artClouds?.setTint?.(tintArt, cur.em * TUNING.ember.view.cloudTintArtMix);
+        if (cur.em > 0 || moodK === 0) artClouds?.setTint?.(tintArt, cur.em * TUNING.ember.view.cloudTintArtMix);
+        else artClouds?.setTint?.(moodC, moodK);
         artClouds?.setNearFade?.(TUNING.ember.view.cloudNearFade[0], TUNING.ember.view.cloudNearFade[1], cur.em);
       }
       if (cur.em > 0) {

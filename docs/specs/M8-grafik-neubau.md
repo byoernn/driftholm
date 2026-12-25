@@ -1205,3 +1205,40 @@ Collage: `docs/qa/grafik-shots/iteration-collage-r18.jpg` zeigt r17 | r18 für f
 - Übungsziel, Wasserfall-Gischt.
 
 Lampen, Glimmer und Stabmarke sind nicht in der Collage. Sie sind klein und brauchen eigene Spielstände.
+
+## 34. Stilproben „Düster als Grundton“ (Schritt 1)
+
+Vorgabe des Product Owners (25.12.2026): Die Grundstimmung wird düsterer. Stimmungsreferenz ist das eigene, KI-generierte Titelbild (Nacht/blaue Stunde, kühler Nebel, warmes Licht nur vom Herzstein). Die Modelle bleiben. Schritt 1 baut nur Proben, der Standard bleibt unverändert.
+
+### Umsetzung
+
+- URL `?mood=a|b|c` (nur neuer Stil). Ohne `?mood` ändert sich nichts.
+- Werte: `ART.mood` in `src/art/config.ts`. Code: `src/art/mood.ts` (`applyMood`), Haken in `src/world/sky.ts` (`parts`, `setMoodBase`).
+- Je Stimmung: Himmelskuppel (5 Farben), Nebel (Farbe, Strecke), Sonne (Farbe, Stärke), Sonnenscheibe und Hof, Himmelslicht, Belichtung, Wolken-Tönung, Glutriff-Abdunklung (Nebel, Sonne, Himmel, Entsättigung „Rauch“), warmes Herzlicht (nur B).
+- Sturm, Blitz und Glutriff überblenden weiter von den neuen Grundwerten aus (`rebase`).
+- Debug: `setVisibleFor('player'|'combat', an)` zeichnet sofort neu. Damit misst die Probe den Kontrast über eine Bilddifferenz.
+
+| | A Dämmerung | B Blaue Stunde | C Sturmgrau |
+| --- | --- | --- | --- |
+| Himmel | Abendrot am Horizont, Rest-Blau oben | Nachtblau, heller Horizontstreifen | bedeckt, Grau |
+| Sonne | warm, 2,1 | kühles Mondlicht, 1,05 | grau-weiß, 1,35, keine Scheibe |
+| Nebel | violettgrau, 150–1050 m | blaugrau, 110–820 m | grau, 120–900 m |
+| warmes Licht | Sonne | nur Herzstein (Punktlicht), Kristalle, Glut | Kristalle, Glut |
+
+### Messung (Pixel 7, WebGL2 unter SwiftShader)
+
+Kontrast: WCAG-Verhältnis der mittleren Leuchtdichte des Objekts gegen den Hintergrund an denselben Pixeln.
+
+| Motiv | jetzt | A | B | C |
+| --- | --- | --- | --- | --- |
+| Figur zu Fuß, quer | 2,0 | 1,85 | 1,79 | 1,78 |
+| Figur, hoch | 1,89 | 1,69 | 1,62 | 1,60 |
+| Figur im Glutriff L | 1,09 | 1,7 | 1,38 | 1,96 |
+| Gegner gegen Himmel | 3,28 | 2,29 | **1,53** | 1,99 |
+| Bildzeit Median ms (3 Läufe) | 2,97 | 3,45 | 3,32 | 3,00 |
+
+Die Bildzeit streut um ±0,6 ms. Ein Unterschied zwischen den Stimmungen ist nicht messbar.
+
+Befund: Die Gegner sind im Original dunkle Formen vor hellem Himmel. In B sind Himmel und Gegner gleich dunkel. B braucht deshalb vor der Übernahme eine Lesbarkeits-Korrektur: Randlicht oder Eigenleuchten an Gegnern, Randlicht an der Figur.
+
+Collage: `docs/qa/grafik-shots/stilproben-mood.jpg` (Zeilen = Motive, Spalten = jetzt | A | B | C).

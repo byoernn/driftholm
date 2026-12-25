@@ -191,7 +191,9 @@ async function boot() {
   const camera = new THREE.PerspectiveCamera(settings.s.camera.fovFoot, innerWidth / innerHeight, 0.1, 4000);
   const sky = createSky(scene, shadowApplied || (touchDevice ? TUNING.render.shadowMapSizeTouch : TUNING.render.shadowMapSize));
   sky.sun.castShadow = shadowApplied > 0;
-  if (art) { art.tuneArtScene(scene, sky.sun); art.shareShadowNodes(renderer); sky.rebase(); }
+  // Stilproben „Düster als Grundton“ (PO 25.12.2026): ?mood=a|b|c – Licht, Himmel, Nebel, Belichtung (nur neuer Stil)
+  let moodLight: THREE.PointLight | null = null;
+  if (art) { art.tuneArtScene(scene, sky.sun); art.shareShadowNodes(renderer); const mood = params.get('mood'); if (mood) moodLight = art.applyMood(mood, sky, renderer); sky.rebase(); }
 
   // Physik
   const world = new RAPIER.World({ x: 0, y: TUNING.physics.gravity, z: 0 });
@@ -431,6 +433,7 @@ async function boot() {
   const baseView = new BaseView(scene, RAPIER, world, island.heightAt);
   const relicsView = new RelicsView(scene, spawnPoints);
   const heartView = new HeartView(scene, heartBase);
+  if (moodLight) heartView.group.add(moodLight);
   const launchPad = createLaunchPad(scene, RAPIER, world, island.edge, island.heightAt);
 
   // ---------- Kampf (M3) ----------
@@ -5525,6 +5528,8 @@ async function boot() {
     /** M8: feste Fotokamera (Position, Ziel); ohne Werte wieder Spielkamera */
     photoCam: (...v: number[]) => { photoCam = v.length >= 6 ? v.slice(0, 6) : null; },
     /** M8 Runde 15: Weltlagen der Szenenobjekte, deren Name mit `prefix` beginnt (Aufnahmen) */
+    /** Stilproben: Spielfigur bzw. Kampf-Darstellung (Gegner, Effekte) ein-/ausblenden – Kontrastmessung über Bilddifferenz */
+    setVisibleFor: (kind: 'player' | 'combat', on: boolean) => { (kind === 'player' ? player.mesh : combatView.group).visible = on; renderer.render(scene, camera); },
     objPos: (prefix: string) => { const out: { name: string; x: number; y: number; z: number }[] = []; const v = new THREE.Vector3(); scene.traverse((o) => { if (o.name.startsWith(prefix)) { o.getWorldPosition(v); out.push({ name: o.name, x: v.x, y: v.y, z: v.z }); } }); return out; },
     /** M8: Zeichenaufrufe und Dreiecke des letzten Bilds */
     /** M8: Stil-Info (art = neu|alt, Backzeit der Texturen, Zeit für Stil + Welt bis zur Debug-API in ms) */

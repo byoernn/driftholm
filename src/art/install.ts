@@ -22,6 +22,7 @@ import { ART_RUNTIME, ART_STATS } from './config';
 import { emberGlow, glutRockNeedle } from './materials';
 import { geoHits, geoMisses } from './geoCache';
 export { createReveal } from './reveal';
+export { applyMood } from './mood';
 import { isTouchDevice } from '../input/touch';
 import { bakeDone, bakeFull, bakeFullMs, bakeEach, bakeMode, bakeMs, cacheHits, prebakeTextures } from './textures';
 
