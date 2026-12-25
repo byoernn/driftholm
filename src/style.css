@@ -826,3 +826,26 @@ body.touch-mode #chapter { top: 57%; }
 #panel.epilog .ep-glow { animation: ep-glow 2s ease-in forwards; }
 @keyframes ep-glow { from { color: inherit; } to { color: #ff8a3c; text-shadow: 0 0 8px #ff8a3c88; } }
 #panel.epilog .ep-new { display: block; font-size: 12px; margin-top: 6px; color: #ffc98e; }
+
+/* ---------- Titelbild „Nacht über dem Abgrund“ (nur Startbildschirm, nie in der Pause) ---------- */
+/* Ebene unter #start (z 20): dunkler Grundton sofort, das Bild blendet nach dem Laden ein; beim ersten Spielstart weich aus */
+#title-art { position: fixed; inset: 0; z-index: 19; display: block; background: #0b1322; pointer-events: none;
+  transition: opacity .9s ease-in-out, visibility 0s linear .9s; }
+#title-art img { display: block; width: 100%; height: 100%; object-fit: cover; object-position: 100% 50%; opacity: 0; transition: opacity .5s ease-out; }
+#title-art.loaded img { opacity: 1; }
+body:not(.at-start) #title-art { opacity: 0; visibility: hidden; }
+/* Pause während des Ausblendens: sofort weg; Vorschau des Touch-Layouts zeigt das Spiel */
+body:not(.at-start):has(#start:not(.hidden)) #title-art, body.touch-previewing #title-art { visibility: hidden; transition: none; }
+@media (prefers-reduced-motion: reduce) { #title-art, #title-art img { transition: none; } }
+body.reduce-motion #title-art, body.reduce-motion #title-art img { transition: none; }
+/* Querformat: Menü als Spalte links über dem dunklen Himmel, die Insel bleibt rechts frei */
+body.at-start #start { background: linear-gradient(90deg, #050a14eb 0%, #050a14cc 30%, #050a1488 46%, #050a1400 62%); }
+@media (orientation: landscape) {
+  body.at-start #start { padding-right: 54vw; }
+}
+/* Hochformat: Menü oben, Insel mit Figur, Windrad und Herzstein in der unteren Hälfte */
+@media (orientation: portrait) {
+  #title-art img { object-position: 25% 100%; }
+  body.at-start #start { justify-content: flex-start; padding-top: calc(env(safe-area-inset-top) + 4vh);
+    background: linear-gradient(180deg, #050a14e0 0%, #050a14b0 34%, #050a1455 48%, #050a1400 58%); }
+}

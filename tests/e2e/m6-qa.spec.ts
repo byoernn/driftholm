@@ -288,7 +288,13 @@ test.describe('QA M6 – Deutsches Tastaturlayout', () => {
     log('QA6-5 Hilfezeile im Pausebildschirm', help);
     expect(help).toContain('F Benutzen');
     expect(help).not.toContain('E Benutzen');
-    expect(await page.locator('#start > p').first().innerText()).toContain('Prototyp M6');
+    // Untertitel ohne Meilensteinnummer (Titelbild): Insel-Abenteuer mit Version
+    const sub = await page.locator('#start > p').first().innerText();
+    expect(sub).toContain('Insel-Abenteuer');
+    expect(sub).toMatch(/Version \d+\.\d+/);
+    expect(sub).not.toMatch(/Prototyp|M\d/);
+    // Pause zeigt das Titelbild nie (?test: das Bild ist gar nicht erst im Dokument)
+    expect(await page.evaluate(() => { const a = document.getElementById('title-art'); return !a || getComputedStyle(a).visibility === 'hidden'; })).toBe(true);
     expect(errors).toEqual([]);
   });
 });
