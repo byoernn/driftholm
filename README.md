@@ -17,3 +17,7 @@ Cloudflare Workers Builds ist direkt mit diesem Repo verbunden (statische Assets
 - Deploy command: `npx wrangler deploy`
 
 Jeder Push auf `main` geht live. GitHub Actions prüft parallel Typen, Unit- und E2E-Tests.
+
+## Lizenz
+
+© 2026 byoernn. Der Code und die eigenen Inhalte stehen unter der [GNU General Public License 3.0](LICENSE). Bibliotheken wie Three.js und Rapier behalten ihre eigenen Lizenzen.

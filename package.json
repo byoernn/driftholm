@@ -12,7 +12,7 @@
     "balance": "vitest run --config tests/sim/vitest.config.ts --silent=false"
   },
   "author": "",
-  "license": "ISC",
+  "license": "GPL-3.0-only",
   "dependencies": {
     "@dimforge/rapier3d-compat": "^0.21.0",
     "three": "^0.187.0",
