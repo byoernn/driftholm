@@ -59,9 +59,15 @@
   <div id="backend"></div>
   <div id="fps"></div>
 </div>
+<!-- Titelbild „Nacht über dem Abgrund“ (docs/CREDITS.md): nur auf dem Startbildschirm (body.at-start), nie in der Pause.
+     Hochformat: eigener Ausschnitt mit der Insel unten, Querformat: Insel rechts, Menü links über dem Himmel. -->
+<picture id="title-art" aria-hidden="true">
+  <source media="(orientation: portrait)" type="image/webp" srcset="/src/assets/titel-hoch-720.webp 720w, /src/assets/titel-hoch-1080.webp 1080w" sizes="100vw" />
+  <img src="/src/assets/titel-quer-1600.webp" srcset="/src/assets/titel-quer-1024.webp 1024w, /src/assets/titel-quer-1600.webp 1600w" sizes="100vw" width="1600" height="900" alt="" decoding="async" fetchpriority="high" onload="this.parentNode.classList.add('loaded')" />
+</picture>
 <div id="start">
   <h1>Driftholm</h1>
-  <p>Prototyp M6 – Klang &amp; Einstellungen: Musik, Klangwelt, Tastenbelegung, Touch-Layout und Effekte</p>
+  <p id="start-sub">Ein Insel-Abenteuer über dem Abgrund<span id="start-ver"></span></p>
   <button id="start-go"><span class="desk">Klicken zum Spielen</span><span class="mob">Tippen zum Spielen</span></button>
   <p class="small desk" id="start-keys">1–5 / B Bauen · E Benutzen (halten: Gebäude) · T Zeitlupe · G Schnell · V Energie-Vorrang<br>Gamepad: Start oder A · Esc gibt die Maus frei · P / Start pausiert</p>
   <p class="small mob">Links: Stick zum Laufen (ganz raus = Sprint) · Rechts: wischen zum Umschauen<br>Sprung halten = Jetpack</p>

@@ -20,4 +20,4 @@ Jeder Push auf `main` geht live. GitHub Actions prüft parallel Typen, Unit- und
 
 ## Lizenz
 
-© 2026 byoernn. Der Code und die eigenen Inhalte stehen unter der [GNU General Public License 3.0](LICENSE). Bibliotheken wie Three.js und Rapier behalten ihre eigenen Lizenzen.
+© 2026 byoernn. Der Code und die eigenen Inhalte stehen unter der [GNU General Public License 3.0](LICENSE). Bibliotheken wie Three.js und Rapier behalten ihre eigenen Lizenzen. Herkunft der Bilder: [docs/CREDITS.md](docs/CREDITS.md).

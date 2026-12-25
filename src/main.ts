@@ -94,6 +94,10 @@ async function boot() {
   const testMode = params.has('test');
   // M7 11: Startbildschirm sofort kennzeichnen (vor dem Aufbau des HUD); ?test überspringt ihn – die Klasse bleibt dann nie stehen
   document.body.classList.toggle('at-start', !testMode);
+  // Titelbild nur für den Startbildschirm: ?test überspringt ihn, das Bild wird gar nicht erst geladen
+  if (testMode) document.getElementById('title-art')?.remove();
+  const startVer = document.getElementById('start-ver');
+  if (startVer) startVer.textContent = ` · Version ${(typeof __BUILD__ !== 'undefined' ? __BUILD__ : 'dev').split(' · ')[0]}`;
   const saveEnabled = !testMode || params.has('save');
   // M8 Grafik-Neubau: ?art=neu lädt den neuen Stil nach (eigenes Paket) und backt seine Texturen in Workern, während Physik
   // und Renderer starten; eingehängt wird er vor dem Bau der Welt
@@ -5011,6 +5015,7 @@ async function boot() {
     // M6 12.3 (Stufe 4): Effektdichte wirkt sofort auf Partikel-Budget, Partikel je Ausbruch und Windlinien
     combatView.fx = s.graphics.fx; streaks.density = s.graphics.fx; stormView.fx = s.graphics.fx;
     dimFlashes = s.comfort.dimFlashes; reduceMotion = rm;
+    document.body.classList.toggle('reduce-motion', rm);
     fpsEl.classList.toggle('on', s.comfort.showFps);
     if (s.comfort.showFps && !all && path === 'comfort.showFps') fpsLabelT = 0;
     if (all || path.startsWith('graphics.')) {

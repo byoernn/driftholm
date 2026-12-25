@@ -106,16 +106,31 @@ export async function startScreen(page: Page, label: string, touch: boolean) {
   expect(hits.h1In, `${label}: h1-Mitte liegt in #start`).toBe(true);
   // Gürtel ist gemessen (Layout läuft weiter) und seine Mitte trifft den Startbildschirm, nicht das HUD
   expect(hits.beltIn, `${label}: Gürtel-Mitte liegt in #start`).toBe(true);
-  // M7 Stufe 2 (Lead-Punkt 3): Untertitel und Hilfezeilen mit Rand, zentriert (Hochformat klebte am linken Rand)
-  const pad = await page.evaluate(() => [...document.querySelectorAll('#start p')].filter((e) => getComputedStyle(e).display !== 'none').map((e) => {
-    const rg = document.createRange(); rg.selectNodeContents(e); const r = rg.getBoundingClientRect();
-    return { t: (e.textContent ?? '').slice(0, 20), l: r.left, r: window.innerWidth - r.right };
-  }));
+  // M7 Stufe 2 (Lead-Punkt 3): Untertitel und Hilfezeilen mit Rand, zentriert (Hochformat klebte am linken Rand).
+  // Titelbild: im Querformat steht das Menü als Spalte links (Insel rechts frei) – zentriert in der Inhaltsbox von #start
+  const pad = await page.evaluate(() => {
+    const st = document.getElementById('start')!, cs = getComputedStyle(st), sr = st.getBoundingClientRect();
+    const boxL = sr.left + parseFloat(cs.paddingLeft), boxR = sr.right - parseFloat(cs.paddingRight);
+    return [...document.querySelectorAll('#start p')].filter((e) => getComputedStyle(e).display !== 'none').map((e) => {
+      const rg = document.createRange(); rg.selectNodeContents(e); const r = rg.getBoundingClientRect();
+      // Rand zum Bildschirm (l, r) und Lage in der Menüspalte (cl, cr)
+      return { t: (e.textContent ?? '').slice(0, 20), l: r.left, r: window.innerWidth - r.right, cl: r.left - boxL, cr: boxR - r.right };
+    });
+  });
   for (const q of pad) {
     expect(q.l, `${label}: „${q.t}“ links mit Rand`).toBeGreaterThanOrEqual(12);
     expect(q.r, `${label}: „${q.t}“ rechts mit Rand`).toBeGreaterThanOrEqual(12);
-    expect(Math.abs(q.l - q.r), `${label}: „${q.t}“ zentriert`).toBeLessThanOrEqual(24);
+    expect(Math.abs(q.cl - q.cr), `${label}: „${q.t}“ zentriert in der Menüspalte`).toBeLessThanOrEqual(24);
   }
+  // Titelbild sichtbar, Menü links über dem Himmel (Querformat) bzw. oben (Hochformat)
+  const art = await page.evaluate(() => {
+    const a = document.getElementById('title-art')!, img = a.querySelector('img')!, go = document.getElementById('start-go')!.getBoundingClientRect();
+    return { vis: getComputedStyle(a).visibility, src: img.currentSrc, goX: go.left + go.width / 2, goY: go.top + go.height / 2, w: innerWidth, h: innerHeight };
+  });
+  expect(art.vis, `${label}: Titelbild sichtbar`).toBe('visible');
+  expect(art.src, `${label}: Titelbild als WebP`).toMatch(/titel-(quer|hoch)-\d+.*\.webp$/);
+  if (art.w > art.h) expect(art.goX, `${label}: Menü links`).toBeLessThan(art.w / 2);
+  else expect(art.goY, `${label}: Menü oben`).toBeLessThan(art.h / 2);
   await page.screenshot({ path: `${SHOTS}/m7-start-${label}.png` });
   // A3: Einstellungen vom Startbildschirm geöffnet und geschlossen – HUD bleibt verborgen
   if (touch) await tapEl(page, '#opt-settings'); else { await page.click('#opt-settings'); await adv(page, 2); }
@@ -135,6 +150,8 @@ export async function startScreen(page: Page, label: string, touch: boolean) {
   }
   s = await st(page);
   expect(s.startScreen).toEqual({ visible: false, hudHidden: false });
+  // Titelbild nach dem Start ausgeblendet (weich, Ende der Überblendung abwarten)
+  await expect.poll(() => page.evaluate(() => getComputedStyle(document.getElementById('title-art')!).visibility), { timeout: 10_000 }).toBe('hidden');
   expect(await page.evaluate(() => getComputedStyle(document.getElementById('belt')!).visibility)).toBe('visible');
   expect(errors).toEqual([]);
 }
