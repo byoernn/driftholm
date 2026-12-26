@@ -206,7 +206,7 @@ test.describe('Diagnose: Versand an /api/v1/diag', () => {
     expect(attr(res, 'service.name')).toBe('driftholm');
     expect(attr(res, 'truegames.run')).toBe(run);
     expect(String(attr(res, 'service.version'))).toMatch(/^1\.0\.0\+/);
-    expect(attr(res, 'truegames.core.version')).toBe('0.8.1');
+    expect(attr(res, 'truegames.core.version')).toBe('0.13.1');
     expect(first.body.resourceLogs[0].scopeLogs[0].scope).toEqual({ name: 'truegames.diag', version: '1' });
     expect(events(first.body)).toEqual(expect.arrayContaining(['diag.start', 'render.backend', 'metric']));
     expect(await diagState(page)).toMatchObject({ active: true, remote: 'on' });
