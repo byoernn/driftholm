@@ -61,7 +61,7 @@ import { padFamilyFromId, setKeyboardLayout, setKeyboardLocale } from './input/g
 import { BIND_GROUPS, bindGroupsFor, mapSheetStep, type Device } from './input/bindings';
 import { AutoScaler, FrameCap } from './systems/graphics';
 import { artHooks } from './art/hooks';
-import { applyMood, installGrade, moodFigure } from './art/mood';
+import { applyMood, heartPos, installGrade, moodFigure } from './art/mood';
 import { TimeControl, fixedSteps, type TimeStep } from './systems/time';
 import {
   BuildViewState, clockwiseOrder, cursorPick, fitView, fitViewPx, initialSelection, markReason, marksSignature, nearestPoint,
@@ -436,6 +436,7 @@ async function boot() {
   const baseView = new BaseView(scene, RAPIER, world, island.heightAt);
   const relicsView = new RelicsView(scene, spawnPoints);
   const heartView = new HeartView(scene, heartBase);
+  heartPos.value.copy(heartView.group.position);
   const launchPad = createLaunchPad(scene, RAPIER, world, island.edge, island.heightAt);
 
   // ---------- Kampf (M3) ----------

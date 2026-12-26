@@ -3,9 +3,11 @@
  * Budgets siehe docs/specs/M8-grafik-neubau.md, Abschnitt „Budgets“.
  */
 export interface MoodPreset {
-  label: string; sky: string[]; fog: string; sun: [string, number, number]; disc: [string, number]; halo: [string, number];
+  label: string; sky: string[]; skyBands: [string, number]; fog: string; sun: [string, number, number]; disc: [string, number]; halo: [string, number];
   hemi: [string, string, number]; exposure: number; clouds: [string, number, number];
-  grade: { sat: number; olive: number; shadow: string }; wet: { dark: number; rough: number }; figureLift: number;
+  grade: { sat: number; olive: number; shadow: string; lift: number };
+  wet: { dark: number; rough: number; roughDry: number; roughWet: number; sheen: [string, number]; amber: [string, number] }; figureLift: number;
+  figureEmber: { rim: string; rimK: number; rimPow: number; lift: number };
   ember: { fog: string[]; sky: string[]; clouds: string; sat: number };
 }
 
@@ -50,16 +52,21 @@ export const ART = {
    * Je Stimmung: Himmelskuppel (Zenit, Mitte, Horizont, unter dem Horizont, Abgrund), Nebelfarbe, Sonne (Farbe, Stärke,
    * Schattenstärke 0..1), Sonnenscheibe und Hof (Farbe, Deckkraft; 0 = aus), Himmelslicht (oben, Boden, Stärke), Belichtung,
    * Wolken (Tönung, Anteil, dunkle Bänke 0..1), Farbabstufung (Sättigung, Oliv-Verschiebung des Grüns, Tönung der Schatten),
-   * Nässe (Abdunklung Boden/Stein, Faktor Rauigkeit Stein), Fülllicht der Spielfigur (dunkler als bisher 0,24: die Figur hebt sich dunkel vom helleren Himmel und Gras ab), Glutriff (Nebelfarbe und Himmel oben je Stufe 1..3, Wolken-Tönung: Rauch von unten warm beleuchtet, Sättigung der Abstufung –
+   * Nässe (Abdunklung Boden/Stein, Faktor Rauigkeit Stein), Fülllicht der Spielfigur (dunkler als bisher 0,24: die Figur hebt sich dunkel vom helleren Himmel und Gras ab),
+   * Runde 21: Bänder der Kuppel (Farbe, Anteil), Anhebung dunkler Töne (grade.lift, linear), fleckige Nässe auf waagerechtem Stein
+   * (Rauheit trocken/nass, Fake-Spiegelung des Himmels: Farbe, Stärke; Bernstein-Reflex am Herzstein: Farbe, Stärke), Figur im
+   * Glutriff (warmer Fresnel-Rand: Farbe, Stärke, Schärfe; Fülllicht), Glutriff (Nebelfarbe und Himmel oben je Stufe 1..3, Wolken-Tönung: Rauch von unten warm beleuchtet, Sättigung der Abstufung –
    * Glut und Glutlicht im Rauch bleiben warm).
    */
   mood: {
     grund: {
       label: 'Verwittert',
-      sky: ['#6d86a2', '#95a8ba', '#bac4cc', '#a3adb6', '#5f6a76'], fog: '#a8b3bd',
-      sun: ['#eef0f0', 1.55, 0.62], disc: ['#ffffff', 0], halo: ['#f4f6f8', 0.12], hemi: ['#c6cfd8', '#7a7462', 1.5],
+      sky: ['#8496a7', '#a8b5c1', '#c4cfd8', '#a9b3bc', '#5f6a76'], skyBands: ['#6c7b8b', 0.45], fog: '#b0bac3',
+      sun: ['#eef0f0', 1.55, 0.5], disc: ['#ffffff', 0], halo: ['#f4f6f8', 0.12], hemi: ['#c6cfd8', '#8f8874', 1.8],
       exposure: 1.0, clouds: ['#c8d0da', 1, 0.85],
-      grade: { sat: 0.68, olive: 0.6, shadow: '#eef3fb' }, wet: { dark: 0.86, rough: 0.7 }, figureLift: 0.08,
+      grade: { sat: 0.68, olive: 0.6, shadow: '#eef3fb', lift: 0.022 },
+      wet: { dark: 0.86, rough: 0.7, roughDry: 0.75, roughWet: 0.3, sheen: ['#c4cfd8', 0.55], amber: ['#ffa040', 1.0] }, figureLift: 0.08,
+      figureEmber: { rim: '#ffe2ac', rimK: 3.0, rimPow: 4, lift: 1.1 },
       ember: { fog: ['#7a6454', '#66513f', '#66513f'], sky: ['#55504b', '#48423d', '#48423d'], clouds: '#9c7a64', sat: 0.92 },
     },
   } as Record<string, MoodPreset>,

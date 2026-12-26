@@ -1,5 +1,5 @@
 import * as THREE from 'three/webgpu';
-import { wetDark, wetRough } from './mood';
+import { wetDark, wetOn, wetRoughDry, wetRoughWet, wetSheen, wetSheenK, heartPos, amberC, amberK } from './mood';
 import { attribute, dFdx, dFdy, float, floor, fract, mix, normalMap, normalView, normalWorld, positionViewDirection, positionWorld, pow, sin, smoothstep, step, texture, uniform, uv, vec2, vec3, vertexColor } from 'three/tsl';
 import { ART } from './config';
 import { onTexLand, tex, type TexKey } from './textures';
@@ -122,7 +122,10 @@ function atlasGraph(): AtlasGraph {
   const mossC = mix(vec3(0.22, 0.34, 0.1), vec3(0.38, 0.48, 0.16), patch);
   // Grundstimmung: Stein nass (dunkler, glänzender; mood.ts – neutral 1)
   const wetS = isStone.mul(float(1).sub(moss));
-  const base = mix(mix(alb.rgb, weathered, isWood), mossC, moss).mul(mix(float(1), wetDark, wetS));
+  // Runde 21: Nässe fleckig auf waagerechten Steinflächen (Rauschmaske aus der Weltlage) – unterbrochene Glanzreflexe wie v3
+  const nz = sin(pw.x.mul(0.8).add(sin(pw.z.mul(0.53)).mul(2.1))).mul(sin(pw.z.mul(0.71).add(sin(pw.x.mul(0.37)).mul(1.7)))).add(sin(pw.x.mul(2.9).add(pw.z.mul(2.3))).mul(0.3));
+  const wetM = smoothstep(float(0.75), float(0.95), normalWorld.y).mul(smoothstep(float(0.0), float(0.3), nz)).mul(isStone).mul(wetOn);
+  const base = mix(mix(alb.rgb, weathered, isWood), mossC, moss).mul(mix(float(1), wetDark, wetS)).mul(float(1).sub(wetM.mul(0.18)));
   const colorNode = mix(base, vec3(1, 1, 1), flat);
   // Werte je Objekt (aus dem Material des gerade gezeichneten Objekts)
   const P = (m: THREE.Material | null) => (m?.userData.atlas as AtlasParams | undefined) ?? NO_PARAMS;
@@ -141,10 +144,17 @@ function atlasGraph(): AtlasGraph {
   em = em.add(colorNode.mul(vertexColor().rgb).mul(U.lift));
   // M7 4.4 Sturm-Glanz der Gegner (sonst 0)
   em = em.add(U.storm.mul(ndv.mul(ndv).mul(1.4).add(0.6)));
+  // Runde 21: Fake-Spiegelung der Wolkendecke auf nassen Flecken (streifender Blick), am Herzstein ein bernsteinfarbener Reflex (kein Punktlicht)
+  const graze = pow(ndv, float(3));
+  em = em.add(vec3(wetSheen as any).mul(wetM.mul(graze).mul(wetSheenK)));
+  const dH = positionWorld.xz.sub(vec2(heartPos.x, heartPos.z)).length();
+  em = em.add(vec3(amberC as any).mul(wetM.mul(smoothstep(float(4.5), float(1.0), dH)).mul(graze.mul(0.7).add(0.3)).mul(amberK)));
   graph = {
     colorNode,
     normalNode: normalMap(mix(texture(atlas.normal, auv).grad(gx, gy).rgb, vec3(0.5, 0.5, 1), flat)),
-    roughnessNode: mix(mix(orm.g.mul(mix(float(1), wetRough, wetS)), float(1), moss), mix(float(0.35), float(0.62), plain), flat),
+    // Stein: trocken wetRoughDry, nasse Flecken wetRoughWet (+0,1 Streuung); neutral (wetOn 0) = Atlas-Rauheit
+    // (Moos auf nassen Flecken glänzt mit, etwas weniger)
+    roughnessNode: mix(mix(mix(orm.g, mix(wetRoughDry, wetRoughWet.add(nz.mul(0.05).add(0.05)), wetM.div(isStone.mul(wetOn).max(1e-3)).min(1)), isStone.mul(wetOn)), mix(float(1), float(0.5), wetM), moss), mix(float(0.35), float(0.62), plain), flat),
     // ohne Umgebungsbild wirken volle Metalle im Schatten schwarz – Messing/Eisen bleiben halb matt
     metalnessNode: orm.b.mul(float(1).sub(flat)).mul(U.metal),
     aoNode: mix(orm.r, float(1), flat),

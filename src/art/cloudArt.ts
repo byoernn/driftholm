@@ -90,7 +90,8 @@ export function cloudArt(sunDir?: THREE.Vector3) {
   // Tönung (Himmel/Region, z. B. warmes Glutriff): setTint(Farbe, Anteil)
   // Grundstimmung: dunklere Wolkenbänke (großräumig nach Puffmitte, zum Rand hin mehr), dazwischen helle Lücken; banks = 0 aus
   const cw = varying(Fn((_: unknown, b: any) => modelWorldMatrix.mul(vec4(col(b, 3).xyz, 1)).xz)());
-  const bn = sin((cw as any).x.mul(0.011).add(1.3)).mul(sin((cw as any).y.mul(0.013).add(0.4)));
+  // Runde 21: wenige breite Bänke (größere Wellenlänge)
+  const bn = sin((cw as any).x.mul(0.0065).add(1.3)).mul(sin((cw as any).y.mul(0.0075).add(0.4)));
   const dark = max(smoothstep(float(0.05), float(0.55), bn), smoothstep(float(380), float(780), (cw as any).length())).mul(banks);
   m.colorNode = base.mul(core).add(silver).mul(mix(vec3(1, 1, 1), tint, tintK)).mul(float(1).sub(dark.mul(0.55)));
   // nahe Puffs sanft ausblenden (Abstand Kamera – Puffmitte, je Puff gleichmäßig)

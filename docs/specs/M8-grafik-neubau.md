@@ -1294,3 +1294,38 @@ Kontrast: WCAG-Verhältnis der mittleren Leuchtdichte des Objekts gegen den Hint
 - Offen: Im Glutriff steht die Figur dunkel auf dunklem Grund. Das war vorher auch so. Ein warmer Randglanz der Figur nur im Glutriff wäre der nächste Schritt.
 
 Collage: `docs/qa/grafik-shots/stil-grund.jpg` (Spalten: Referenz jetzt | v1 | v3 | neu im Spiel).
+
+## 36. Runde 21: Korrekturen nach der Prüfung durch Astra
+
+Befund zu r20: Olivgras und bedecktes Licht treffen v1. Im Fußbild verschwinden Holzmaserung und Steinfugen im Schwarz. Von v3 fehlen die unterbrochenen Lichtreflexe auf nassen Flächen.
+
+| Punkt | Umsetzung |
+| --- | --- |
+| Schatten | Stärke 62 → 50 %; Himmelslicht 1,7 → 1,8, Boden heller (`#8f8874`); dunkle Töne in der Tonabbildung angehoben (`grade.lift` 0,022 linear, wirkt unter ~40 % Helligkeit). Sättigung bleibt 0,68. |
+| Nässe | Auf waagerechtem Stein fleckig nach einer Rauschmaske aus der Weltlage. Rauheit trocken 0,75, nass 0,30–0,40. Moos glänzt auf nassen Flecken mit (Rauheit 0,5). Nasse Flecken sind 18 % dunkler. Dazu eine Fake-Spiegelung der Wolkendecke `#c4cfd8` bei streifendem Blick. |
+| Herzstein | Bernsteinfarbener Reflex `#ffa040` auf nassem Stein im Umkreis von 4,5 m (Emission, kein Punktlicht). Wirkt nur auf dem Steinsockel, denn um den Herzstein liegt Wiese, kein Pflaster. |
+| Himmel | Zenit `#8496a7`, Horizont `#c4cfd8` (heller Streifen hinter den Gegnern). Breite, dunklere Bänder in der Kuppel (`skyBands`), Wolkenbänke mit größerer Wellenlänge. |
+| Glutriff | Nur dort an der Figur: warmer Fresnel-Rand `#ffe2ac` (Stärke 3, Schärfe 4) und aufgehellter Rumpf (Fülllicht 1,1). Überblendet mit dem Glutriff-Gewicht (`setFigureEmber`). |
+
+### Messung (Pixel 7, WebGL2 unter SwiftShader)
+
+| Motiv | r20 | r21 | Ziel |
+| --- | --- | --- | --- |
+| Gegner gegen Himmel | 3,39 | 3,18 | ≥ 2,5 |
+| Figur zu Fuß, quer | 2,38 | 2,21 | ≥ 2 |
+| Figur, hoch | 2,18 | 2,04 | ≥ 2 |
+| Figur im Glutriff L | 1,15 | **2,27** | ≥ 2 |
+| Figur im Glutriff, Blick zur Säule | – | **2,07** | ≥ 2 |
+| Turmsockel, dunkelste 10 % (sRGB 0–255) | 6 | 43 | Maserung lesbar |
+| Bildzeit Median ms (5 Läufe, zu Fuß; Vergleich `?mood=alt`) | 3,33 (alt 3,19) | 3,33 (alt 3,79) | – |
+
+Die Bildzeit streut um ±0,7 ms. Die Nässe und die Bänder kosten nicht messbar mehr.
+
+Eigene Beurteilung:
+- Die Schatten tragen jetzt Zeichnung: Steinfugen und Maserung sind lesbar.
+- Die nassen Flecken glänzen auf Pflaster und Steinoberseiten. Sie wirken eher milchig als spiegelnd, weil es kein Umgebungsbild gibt.
+- Der Himmel bleibt flacher als v1: Die Kuppel hat zu wenige Punkte für feine Wolkenstruktur.
+- Im Blick zur Säule steht die Figur vor Gras, nicht direkt vor der hellen Säule. Die Messung gegen die Säule selbst ist offen.
+- Kontraste von Figur und Gegner sinken leicht, weil die Schatten heller sind. Alle Ziele bleiben erfüllt.
+
+Collage: `docs/qa/grafik-shots/stil-r21.jpg` (Spalten v1 | v3 | r20 | r21).

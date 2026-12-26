@@ -3,7 +3,7 @@ import { rng } from '../core/math';
 import { createIsland } from './island';
 import { artHooks } from '../art/hooks';
 import { TUNING } from '../config/tuning';
-import { gradeSat } from '../art/mood';
+import { gradeSat, setFigureEmber } from '../art/mood';
 
 /** Warmer Spätnachmittagshimmel: Farbverlauf, Sonnenscheibe, Wolkenbänke, ferne Inseln. */
 export function createSky(scene: THREE.Scene, shadowMapSize = 2048) {
@@ -275,6 +275,7 @@ export function createSky(scene: THREE.Scene, shadowMapSize = 2048) {
         const ke = cur.em * TUNING.ember.view.cloudTintArtMix;
         if (moodK === 0) artClouds?.setTint?.(tintArt, ke);
         else { artClouds?.setTint?.(cloudMix.copy(moodC).lerp(emCloudC, cur.em), moodK); gradeSat.value = sat0 + (satEm - sat0) * cur.em; }
+        setFigureEmber(cur.em);
         artClouds?.setNearFade?.(TUNING.ember.view.cloudNearFade[0], TUNING.ember.view.cloudNearFade[1], cur.em);
       }
       if (cur.em > 0) {
