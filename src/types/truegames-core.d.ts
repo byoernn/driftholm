@@ -1,5 +1,5 @@
 /**
- * Typen für die genutzten Teile von truegames-core (JavaScript ohne eigene Typen), Stand v0.8.1.
+ * Typen für die genutzten Teile von truegames-core (JavaScript ohne eigene Typen), Stand v0.13.1.
  * Quelle: github.com/byoernn/truegames-core – src/shared/diag.js (Export ./diag), src/client/files.js (Export ./files), CORE_VERSION aus src/shared/engine.js (Export ./shared) und handleDiag aus src/server/worker.js (Export ./server).
  */
 declare module 'truegames-core/diag' {
@@ -43,6 +43,17 @@ declare module 'truegames-core/files' {
   export function appBridge(win?: unknown): TrueGamesBridge | null;
   export function safeName(name: string): string;
   export function saveFile(file: { name: string; mime?: string; data: string | Uint8Array | ArrayBuffer }, opts?: { win?: unknown; timers?: unknown }): Promise<SaveResult>;
+}
+
+/** Zurück-Taste und Verlauf (truegames-core docs/architektur.md Kap. 8.12) */
+declare module 'truegames-core/navigation' {
+  export interface Navigation {
+    go(hash: string): void; up(): void; sync(): void;
+    open(onBack: () => void): () => void;
+    watch(element: Element, opts: { onBack: () => void; isOpen?: () => boolean }): () => void;
+    readonly layers: number;
+  }
+  export function createNavigation(cfg?: { home?: string; parent?: (hash: string) => string; links?: string | null }): Navigation;
 }
 
 /** Server-Teil (src/server/index.js), nur handleDiag für worker/index.ts (truegames-core docs/diagnose.md Kap. 6.1) */

@@ -1,4 +1,5 @@
 import * as THREE from 'three/webgpu';
+import { createNavigation } from 'truegames-core/navigation';
 import RAPIER from '@dimforge/rapier3d-compat';
 import { TUNING, type CarrierPart, type ForgePart, type EnergyCircle, type MissionId, type LegId, type NodeId, type SheetId, type WaveReward } from './config/tuning';
 import { isTouchDevice, TOUCH_CODES, type TouchContext } from './input/touch';
@@ -3721,6 +3722,14 @@ async function boot() {
     }
   };
 
+  // Zurück-Taste (truegames-core docs/architektur.md 8.12): Spiel, Himmelskarte und Einstellungen liegen als Stapel über der Pause.
+  // „Zurück“ schließt das oberste, im Spiel öffnet es die Pause. Dort ist der Stapel leer, das nächste „Zurück“ verlässt das Spiel.
+  const nav = createNavigation({ home: '', links: null });
+  const backChecks = [
+    nav.watch(overlay, { isOpen: () => !paused && !testMode, onBack: () => { showPause(); if (document.pointerLockElement) document.exitPointerLock(); } }),
+    nav.watch(overlay, { isOpen: () => skyMap.isOpen && !testMode, onBack: () => closeMap() }),
+    nav.watch(overlay, { isOpen: () => settingsMenu.isOpen && !testMode, onBack: () => settingsMenu.close(false) }),
+  ];
   const tick = (dt: number, draw = true) => {
     realClock += dt;
     syncViewport();
@@ -3736,6 +3745,7 @@ async function boot() {
     if (input.padActive) sfx.unlock();
     if (paused) refreshStartKeys();
     const toggled = handlePause(dt);
+    for (const check of backChecks) check();
     if (paused || toggled) jumpEdge = false;
     // Kontext zu Beginn des Bilds: Eingaben eines frisch geöffneten Kontexts erst ab dem nächsten Bild
     const viewWasOpen = view.open, menuWasOpen = menu.open, mapWasOpen = skyMap.isOpen;
