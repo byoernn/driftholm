@@ -6,8 +6,8 @@ export interface MoodPreset {
   label: string; sky: string[]; skyBands: [string, number]; fog: string; sun: [string, number, number]; disc: [string, number]; halo: [string, number];
   hemi: [string, string, number]; exposure: number; clouds: [string, number, number];
   grade: { sat: number; olive: number; shadow: string; lift: number };
-  wet: { dark: number; rough: number; roughDry: number; roughWet: number; sheen: [string, number]; amber: [string, number] }; figureLift: number;
-  figureEmber: { rim: string; rimK: number; rimPow: number; lift: number };
+  wet: { dark: number; rough: number; roughDry: number; roughWet: number; dim: number; sheen: [string, number, number]; amber: [string, number] }; figureLift: number;
+  figureEmber: { rim: string; rimK: number; rimPow: number; lift: number; edge: number };
   ember: { fog: string[]; sky: string[]; clouds: string; sat: number };
 }
 
@@ -54,7 +54,7 @@ export const ART = {
    * Wolken (Tönung, Anteil, dunkle Bänke 0..1), Farbabstufung (Sättigung, Oliv-Verschiebung des Grüns, Tönung der Schatten),
    * Nässe (Abdunklung Boden/Stein, Faktor Rauigkeit Stein), Fülllicht der Spielfigur (dunkler als bisher 0,24: die Figur hebt sich dunkel vom helleren Himmel und Gras ab),
    * Runde 21: Bänder der Kuppel (Farbe, Anteil), Anhebung dunkler Töne (grade.lift, linear), fleckige Nässe auf waagerechtem Stein
-   * (Rauheit trocken/nass, Fake-Spiegelung des Himmels: Farbe, Stärke; Bernstein-Reflex am Herzstein: Farbe, Stärke), Figur im
+   * (Rauheit trocken/nass, Abdunklung nasser Flecken; Fake-Spiegelung des Himmels: Farbe, Stärke, Fresnel-Schärfe; Bernstein-Reflex am Herzstein: Farbe, Stärke), Figur im
    * Glutriff (warmer Fresnel-Rand: Farbe, Stärke, Schärfe; Fülllicht), Glutriff (Nebelfarbe und Himmel oben je Stufe 1..3, Wolken-Tönung: Rauch von unten warm beleuchtet, Sättigung der Abstufung –
    * Glut und Glutlicht im Rauch bleiben warm).
    */
@@ -65,8 +65,8 @@ export const ART = {
       sun: ['#eef0f0', 1.55, 0.5], disc: ['#ffffff', 0], halo: ['#f4f6f8', 0.12], hemi: ['#c6cfd8', '#8f8874', 1.8],
       exposure: 1.0, clouds: ['#c8d0da', 1, 0.85],
       grade: { sat: 0.68, olive: 0.6, shadow: '#eef3fb', lift: 0.022 },
-      wet: { dark: 0.86, rough: 0.7, roughDry: 0.75, roughWet: 0.3, sheen: ['#c4cfd8', 0.55], amber: ['#ffa040', 1.0] }, figureLift: 0.08,
-      figureEmber: { rim: '#ffe2ac', rimK: 3.0, rimPow: 4, lift: 1.1 },
+      wet: { dark: 0.86, rough: 0.7, roughDry: 0.75, roughWet: 0.3, dim: 0.13, sheen: ['#c4cfd8', 0.83, 6], amber: ['#ffa040', 1.0] }, figureLift: 0.08,
+      figureEmber: { rim: '#ffe2ac', rimK: 3.0, rimPow: 4, lift: 1.1, edge: 0 },
       ember: { fog: ['#7a6454', '#66513f', '#66513f'], sky: ['#55504b', '#48423d', '#48423d'], clouds: '#9c7a64', sat: 0.92 },
     },
   } as Record<string, MoodPreset>,

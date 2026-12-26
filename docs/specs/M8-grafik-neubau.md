@@ -1329,3 +1329,37 @@ Eigene Beurteilung:
 - Kontraste von Figur und Gegner sinken leicht, weil die Schatten heller sind. Alle Ziele bleiben erfüllt.
 
 Collage: `docs/qa/grafik-shots/stil-r21.jpg` (Spalten v1 | v3 | r20 | r21).
+
+## 37. Runde 22: Figur vor der Säule, Nässe am Pflaster
+
+Auftrag: ChatGPT hat r21 geprüft (PR #6) und den Grundstil als abnahmebereit bewertet. Zwei Punkte waren noch offen.
+
+### Figur vor der Säule
+- Neuer Messaufbau: Die Figur steht am Inselrand im Glutriff (Level L). Die Kamera sieht über die Figur auf die nächste aktive Riff-Säule. Die hellste Lichtbahn der Säule liegt direkt hinter der Figur. Gemessen wird quer und hoch (Pixel 7), im Stand und in 4 Bildern beim Laufen (Abstand je 8 Schritte).
+- Maske: Das Rechteck der Figur auf dem Bildschirm kommt aus der Debug-Funktion `playerBox()`. Gemessen wird der Pixelunterschied mit und ohne Figur innerhalb dieses Rechtecks.
+- Getestete Wege:
+  1. Dunkle Außenkante (Fresnel-Band ganz außen dunkelt Albedo, Fülllicht und Randglanz ab, Parameter `edge`): Der Kontrast sank auf 1,6–1,8. Der Grund: Die Figur ist vor dem dunklen Abendhimmel heller als der Hintergrund, und eine dunkle Kante nimmt ihr Helligkeit. Der Weg ist eingebaut, steht aber auf 0 (`figureEmber.edge`).
+  2. Säulen-Dunst hinter der Figur ausdünnen: Der Dunst der Säule wird in einem kleinen Kreis um die Figur auf dem Bildschirm schwächer (Restdeckkraft 15 %, weicher Übergang von 6 % bis 20 % der Bildhöhe, `TUNING.ember.view.hazeClear`). Ist die Figur verdeckt oder hinter der Kamera, wirkt nichts. Dieser Weg ist aktiv.
+
+| Säule, Kontrast Figur | r21 | r22 |
+|---|---|---|
+| quer Stand | 1,96 | 2,71 |
+| hoch Stand | 2,39 | 2,98 |
+| quer Laufen (4 Bilder) | 1,96 / 2,26 / 1,13 / 1,56 | 2,72 / 2,82 / 2,21 / 2,58 |
+| hoch Laufen (4 Bilder) | 2,46 / 1,75 / 2,27 / 1,53 | 2,92 / 2,89 / 2,93 / 2,57 |
+
+Alle Bilder erreichen das Ziel von mindestens 2:1. Der Kontrast am Rand (3 px innen gegen 3 px außen) liegt bei 1,8–2,7.
+
+### Nässe am Pflaster
+- Die Spiegelung der Wolken folgt einer steileren Fresnel-Kurve: `pow(ndv, 6)` statt `pow(ndv, 3)`, Stärke 0,83 statt 0,55. Frontal ist sie etwa halb so stark, bei flachem Blick stärker.
+- Die Spiegelung zerfällt in kurze, schräge Glanzstreifen (gestreckte Wellen), Restanteil 25 %.
+- Nasse Flecken sind 13 % dunkler (`wet.dim`, vorher fest 18 % mit milchigem Reflex darüber).
+- Fugen bleiben matt und trocken: Die Nässe wird mit dem Verdeckungs-Kanal des ORM-Atlas (`orm.r` unter 0,55) ausgeblendet.
+- Der Himmel ist unverändert.
+- Pflaster im Fußblick (Ausschnitt, sRGB-Grauwert): Mittel 77,6 → 73,2, hellste 5 % 142,7 → 119,3. Der milchige Schleier ist weg.
+
+### Weitere Messwerte
+- Kontraste unverändert: Fuß quer 2,21, hoch 2,04, Gegner 3,18, Glutriff quer 2,27, Säulenblick (alt) 2,09.
+- Bildzeit (Pixel 7, SwiftShader): Säulenblick 1,95 ms (quer) und 2,59 ms (hoch); Fußblick quer 4,4 ms, hoch 2,9 ms. Das liegt im Rauschen der früheren Runden.
+
+Collage: `docs/qa/grafik-shots/stil-r22.jpg` (Spalten v3 | r21 | r22; zu Fuß quer, Herzstein nah, Kampf, Figur vor Säule quer und hoch, auch beim Laufen).

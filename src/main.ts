@@ -62,6 +62,7 @@ import { BIND_GROUPS, bindGroupsFor, mapSheetStep, type Device } from './input/b
 import { AutoScaler, FrameCap } from './systems/graphics';
 import { artHooks } from './art/hooks';
 import { applyMood, heartPos, installGrade, moodFigure } from './art/mood';
+import { hazeFocus } from './world/emberShaders';
 import { TimeControl, fixedSteps, type TimeStep } from './systems/time';
 import {
   BuildViewState, clockwiseOrder, cursorPick, fitView, fitViewPx, initialSelection, markReason, marksSignature, nearestPoint,
@@ -505,6 +506,7 @@ async function boot() {
   const player = new Player(RAPIER, world, spawn);
   scene.add(player.mesh);
   moodFigure(mood, player.mesh);
+  hazeFocus.obj = player.mesh;
   castExclude = player.collider;
 
   const input = new Input(renderer.domElement);
@@ -5533,6 +5535,17 @@ async function boot() {
     photoCam: (...v: number[]) => { photoCam = v.length >= 6 ? v.slice(0, 6) : null; },
     /** M8 Runde 15: Weltlagen der Szenenobjekte, deren Name mit `prefix` beginnt (Aufnahmen) */
     /** Stilproben: Spielfigur bzw. Kampf-Darstellung (Gegner, Effekte) ein-/ausblenden – Kontrastmessung über Bilddifferenz */
+    /** Runde 22: Bildschirm-Rechteck der Spielfigur (Anteile 0..1, oben links 0,0) – Maske für die Kontrastmessung */
+    playerBox: () => {
+      const bb = new THREE.Box3().setFromObject(player.mesh), v = new THREE.Vector3();
+      let x0 = 1, x1 = 0, y0 = 1, y1 = 0;
+      for (let i = 0; i < 8; i++) {
+        v.set(i & 1 ? bb.max.x : bb.min.x, i & 2 ? bb.max.y : bb.min.y, i & 4 ? bb.max.z : bb.min.z).project(camera);
+        const x = (v.x + 1) / 2, y = (1 - v.y) / 2;
+        x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y);
+      }
+      return { x0, x1, y0, y1 };
+    },
     setVisibleFor: (kind: 'player' | 'combat', on: boolean) => { (kind === 'player' ? player.mesh : combatView.group).visible = on; renderer.render(scene, camera); },
     objPos: (prefix: string) => { const out: { name: string; x: number; y: number; z: number }[] = []; const v = new THREE.Vector3(); scene.traverse((o) => { if (o.name.startsWith(prefix)) { o.getWorldPosition(v); out.push({ name: o.name, x: v.x, y: v.y, z: v.z }); } }); return out; },
     /** M8: Zeichenaufrufe und Dreiecke des letzten Bilds */

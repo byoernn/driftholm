@@ -1,5 +1,5 @@
 import * as THREE from 'three/webgpu';
-import { wetDark, wetOn, wetRoughDry, wetRoughWet, wetSheen, wetSheenK, heartPos, amberC, amberK } from './mood';
+import { wetDark, wetDim, wetOn, wetRoughDry, wetRoughWet, wetSheen, wetSheenK, wetSheenPow, heartPos, amberC, amberK } from './mood';
 import { attribute, dFdx, dFdy, float, floor, fract, mix, normalMap, normalView, normalWorld, positionViewDirection, positionWorld, pow, sin, smoothstep, step, texture, uniform, uv, vec2, vec3, vertexColor } from 'three/tsl';
 import { ART } from './config';
 import { onTexLand, tex, type TexKey } from './textures';
@@ -82,7 +82,8 @@ function buildAtlas() {
 const mats = new Map<string, THREE.MeshStandardNodeMaterial>();
 
 /** Werte je Atlas-Material (Randglanz, Fülllicht, Metall, Sturm-Glanz); der Shader liest sie je Objekt aus `material.userData.atlas` */
-export interface AtlasParams { rim: THREE.Color; rimPow: number; rimK: number; lift: number; metal: number; storm: THREE.Color; moss: number }
+/** edge (Runde 22): dunkle Außenkante 0..1 (nur Silhouette, z. B. Figur im Glutriff vor heller Säule); 0 = aus */
+export interface AtlasParams { rim: THREE.Color; rimPow: number; rimK: number; lift: number; metal: number; storm: THREE.Color; moss: number; edge: number }
 type AtlasGraph = Pick<THREE.MeshStandardNodeMaterial, 'colorNode' | 'normalNode' | 'roughnessNode' | 'metalnessNode' | 'aoNode' | 'emissiveNode'>;
 let graph: AtlasGraph | null = null;
 
@@ -124,8 +125,9 @@ function atlasGraph(): AtlasGraph {
   const wetS = isStone.mul(float(1).sub(moss));
   // Runde 21: Nässe fleckig auf waagerechten Steinflächen (Rauschmaske aus der Weltlage) – unterbrochene Glanzreflexe wie v3
   const nz = sin(pw.x.mul(0.8).add(sin(pw.z.mul(0.53)).mul(2.1))).mul(sin(pw.z.mul(0.71).add(sin(pw.x.mul(0.37)).mul(1.7)))).add(sin(pw.x.mul(2.9).add(pw.z.mul(2.3))).mul(0.3));
-  const wetM = smoothstep(float(0.75), float(0.95), normalWorld.y).mul(smoothstep(float(0.0), float(0.3), nz)).mul(isStone).mul(wetOn);
-  const base = mix(mix(alb.rgb, weathered, isWood), mossC, moss).mul(mix(float(1), wetDark, wetS)).mul(float(1).sub(wetM.mul(0.18)));
+  // Runde 22: Fugen (wenig Verdeckungs-Licht im ORM-Atlas) bleiben matt und trocken
+  const wetM = smoothstep(float(0.75), float(0.95), normalWorld.y).mul(smoothstep(float(0.0), float(0.3), nz)).mul(smoothstep(float(0.55), float(0.8), orm.r)).mul(isStone).mul(wetOn);
+  const base = mix(mix(alb.rgb, weathered, isWood), mossC, moss).mul(mix(float(1), wetDark, wetS)).mul(float(1).sub(wetM.mul(wetDim)));
   const colorNode = mix(base, vec3(1, 1, 1), flat);
   // Werte je Objekt (aus dem Material des gerade gezeichneten Objekts)
   const P = (m: THREE.Material | null) => (m?.userData.atlas as AtlasParams | undefined) ?? NO_PARAMS;
@@ -136,21 +138,26 @@ function atlasGraph(): AtlasGraph {
     lift: uniform(0).onObjectUpdate(({ material }) => P(material).lift),
     metal: uniform(0.55).onObjectUpdate(({ material }) => P(material).metal),
     storm: uniform(new THREE.Color()).onObjectUpdate(({ material }) => P(material).storm),
+    edge: uniform(0).onObjectUpdate(({ material }) => P(material).edge ?? 0),
   };
   const ndv = float(1).sub(normalView.dot(positionViewDirection).abs());
+  // Runde 22: dunkle Außenkante (Silhouette, Fresnel-Band ganz außen) – dunkelt Albedo, Fülllicht und Randglanz ab (der warme Rand liegt dann innen)
+  const edgeF = float(1).sub(smoothstep(float(0.8), float(0.96), ndv).mul(U.edge));
   let em = vertexColor().rgb.mul(glow).mul(1.3);
-  em = em.add(U.rim.mul(pow(ndv, U.rimPow).mul(U.rimK)));
+  em = em.add(U.rim.mul(pow(ndv, U.rimPow).mul(U.rimK)).mul(edgeF));
   // Runde 7: Fülllicht (Eigenhelligkeit aus der Albedo) – Figur bleibt im Gegenlicht lesbar
-  em = em.add(colorNode.mul(vertexColor().rgb).mul(U.lift));
+  em = em.add(colorNode.mul(vertexColor().rgb).mul(U.lift).mul(edgeF));
   // M7 4.4 Sturm-Glanz der Gegner (sonst 0)
   em = em.add(U.storm.mul(ndv.mul(ndv).mul(1.4).add(0.6)));
   // Runde 21: Fake-Spiegelung der Wolkendecke auf nassen Flecken (streifender Blick), am Herzstein ein bernsteinfarbener Reflex (kein Punktlicht)
   const graze = pow(ndv, float(3));
-  em = em.add(vec3(wetSheen as any).mul(wetM.mul(graze).mul(wetSheenK)));
+  // Runde 22: steilere Fresnel-Kurve (frontal halb so stark, flach stärker), in kurze Glanzstreifen zerteilt (gestreckte Wellen)
+  const streak = smoothstep(float(0.35), float(0.95), sin(pw.x.mul(1.9).add(pw.z.mul(0.45)).add(sin(pw.z.mul(2.6).add(pw.x.mul(0.3))).mul(1.3))));
+  em = em.add(vec3(wetSheen as any).mul(wetM.mul(pow(ndv, wetSheenPow)).mul(streak.mul(0.75).add(0.25)).mul(wetSheenK)));
   const dH = positionWorld.xz.sub(vec2(heartPos.x, heartPos.z)).length();
   em = em.add(vec3(amberC as any).mul(wetM.mul(smoothstep(float(4.5), float(1.0), dH)).mul(graze.mul(0.7).add(0.3)).mul(amberK)));
   graph = {
-    colorNode,
+    colorNode: colorNode.mul(edgeF),
     normalNode: normalMap(mix(texture(atlas.normal, auv).grad(gx, gy).rgb, vec3(0.5, 0.5, 1), flat)),
     // Stein: trocken wetRoughDry, nasse Flecken wetRoughWet (+0,1 Streuung); neutral (wetOn 0) = Atlas-Rauheit
     // (Moos auf nassen Flecken glänzt mit, etwas weniger)
@@ -162,7 +169,7 @@ function atlasGraph(): AtlasGraph {
   };
   return graph;
 }
-const NO_PARAMS: AtlasParams = { rim: new THREE.Color(0, 0, 0), rimPow: 5, rimK: 0, lift: 0, metal: 0.55, storm: new THREE.Color(0, 0, 0), moss: 1 };
+const NO_PARAMS: AtlasParams = { rim: new THREE.Color(0, 0, 0), rimPow: 5, rimK: 0, lift: 0, metal: 0.55, storm: new THREE.Color(0, 0, 0), moss: 1, edge: 0 };
 
 /**
  * Das eine Material aller Bauwerke (Stufen, Sockel, Gerüst, Steg, Herz-Fassung, Figur). `rim` (Runde 5): kalter Randglanz für die
@@ -177,7 +184,7 @@ export function atlasMaterial(o: { rim?: string; side?: THREE.Side; rimPow?: num
   Object.assign(m, g);
   const params: AtlasParams = {
     rim: new THREE.Color(o.rim ?? '#000000'), rimPow: o.rimPow ?? 5, rimK: o.rim ? o.rimK ?? 0.6 : 0,
-    lift: o.lift ?? 0, metal: o.metal ?? 0.55, storm: new THREE.Color(0, 0, 0), moss: o.moss ?? 1,
+    lift: o.lift ?? 0, metal: o.metal ?? 0.55, storm: new THREE.Color(0, 0, 0), moss: o.moss ?? 1, edge: 0,
   };
   m.userData.atlas = params;
   m.name = 'art:atlas' + (o.rim ? ':rim' : '');

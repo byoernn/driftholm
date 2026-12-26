@@ -1432,6 +1432,11 @@ export const TUNING = {
        */
       cloudTintArt: '#d9826a', cloudTintArtMix: 0.7, cloudNearFade: [45, 120] as readonly number[],
       /**
+       * Runde 22 (Lesbarkeit): Säulen-Dunst hinter der Spielfigur abschwächen – Abstand zur Figur auf dem Bildschirm (Anteil der
+       * Bildhöhe) innen/außen und Restdeckkraft innen. Die Figur hebt sich so auch vor der hellsten Lichtbahn ab.
+       */
+      hazeClear: [0.06, 0.2, 0.15] as readonly number[],
+      /**
        * Glutgrund (Shader, beide Stile; m bzw. Farben linear 0..1): Fließrichtung flowAngle (rad), Drift flowSpeed m/s, Streckung längs
        * stretch; Verzerrung warp m auf warpScale m; Schollen als Zellen plateBig m, verzerrt um cellWarp m durch Rauschen auf plateMid m (Fugenbreite
        * crackWidth in Zelleinheiten), dort zerfallend in Bruchstücke plateSmall m (nicht Touch); Strömungsbänder alle bandSpacing m, glühend nur oberhalb hotBand;

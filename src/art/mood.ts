@@ -18,6 +18,8 @@ export const wetDark = uniform(1), wetRough = uniform(1);
  * Stärke), bernsteinfarbener Reflex am Herzstein (Lage, Farbe, Stärke). Neutral: wetOn 0, amberK 0.
  */
 export const wetOn = uniform(0), wetRoughDry = uniform(0.75), wetRoughWet = uniform(0.3), wetSheen = uniform(new THREE.Color(0, 0, 0)), wetSheenK = uniform(0);
+/** Runde 22: Abdunklung nasser Flecken (Anteil), Schärfe der Fresnel-Kurve der Spiegelung */
+export const wetDim = uniform(0.18), wetSheenPow = uniform(3);
 export const heartPos = uniform(new THREE.Vector3(0, -1e4, 0)), amberC = uniform(new THREE.Color(1, 0.6, 0.25)), amberK = uniform(0);
 /** Runde 21: Anhebung der dunklen Töne (linear, wirkt unterhalb ~40 % Helligkeit; neutral 0) */
 export const gradeLift = uniform(0);
@@ -93,15 +95,15 @@ export function applyMood(id: string | null, sky: MoodSky, renderer: { toneMappi
   gradeSat.value = M.grade.sat; gradeOlive.value = M.grade.olive; (gradeShadow.value as THREE.Color).set(M.grade.shadow);
   wetDark.value = M.wet.dark; wetRough.value = M.wet.rough;
   wetOn.value = 1; wetRoughDry.value = M.wet.roughDry; wetRoughWet.value = M.wet.roughWet;
-  (wetSheen.value as THREE.Color).set(M.wet.sheen[0]); wetSheenK.value = M.wet.sheen[1];
+  (wetSheen.value as THREE.Color).set(M.wet.sheen[0]); wetSheenK.value = M.wet.sheen[1]; wetSheenPow.value = M.wet.sheen[2]; wetDim.value = M.wet.dim;
   (amberC.value as THREE.Color).set(M.wet.amber[0]); amberK.value = M.wet.amber[1];
   gradeLift.value = M.grade.lift;
   sky.setMoodBase({ clouds: M.clouds, emberFog: M.ember.fog, emberSky: M.ember.sky, emberClouds: M.ember.clouds, sat: M.grade.sat, emberSat: M.ember.sat });
   return M;
 }
 
-const figParams: { rim: THREE.Color; rimPow: number; rimK: number; lift: number }[] = [];
-const figBase: { rim: THREE.Color; rimPow: number; rimK: number; lift: number }[] = [];
+const figParams: { rim: THREE.Color; rimPow: number; rimK: number; lift: number; edge: number }[] = [];
+const figBase: { rim: THREE.Color; rimPow: number; rimK: number; lift: number; edge: number }[] = [];
 let figEmber: MoodPreset['figureEmber'] | null = null;
 const tmpRim = new THREE.Color();
 /** Runde 21: Glutriff-Gewicht 0..1 (von sky.ts bei Änderung): warmer Fresnel-Rand und aufgehellter Rumpf nur im Glutriff */
@@ -111,7 +113,7 @@ export function setFigureEmber(em: number) {
   for (let i = 0; i < figParams.length; i++) {
     const p = figParams[i], b = figBase[i];
     p.rim.copy(b.rim).lerp(tmpRim.set(E.rim), em);
-    p.rimK = b.rimK + (E.rimK - b.rimK) * em; p.rimPow = b.rimPow + (E.rimPow - b.rimPow) * em; p.lift = b.lift + (E.lift - b.lift) * em;
+    p.rimK = b.rimK + (E.rimK - b.rimK) * em; p.rimPow = b.rimPow + (E.rimPow - b.rimPow) * em; p.lift = b.lift + (E.lift - b.lift) * em; p.edge = b.edge + (E.edge - b.edge) * em;
   }
 }
 
@@ -121,10 +123,10 @@ export function moodFigure(M: MoodPreset | null, figure: THREE.Object3D) {
   figEmber = M.figureEmber;
   figure.traverse((o) => {
     const m = (o as THREE.Mesh).material as THREE.Material | undefined;
-    const a = m?.userData?.atlas as { rim: THREE.Color; rimPow: number; rimK: number; lift: number } | undefined;
+    const a = m?.userData?.atlas as { rim: THREE.Color; rimPow: number; rimK: number; lift: number; edge: number } | undefined;
     if (a && !figParams.includes(a)) {
       a.lift = M.figureLift;
-      figParams.push(a); figBase.push({ rim: a.rim.clone(), rimPow: a.rimPow, rimK: a.rimK, lift: a.lift });
+      figParams.push(a); figBase.push({ rim: a.rim.clone(), rimPow: a.rimPow, rimK: a.rimK, lift: a.lift, edge: a.edge ?? 0 });
     }
   });
 }

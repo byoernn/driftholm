@@ -1,5 +1,5 @@
 import * as THREE from 'three/webgpu';
-import { Fn, abs, float, floor, fract, instancedBufferAttribute, length, max, min, modelWorldMatrix, select, vec2, vec4, varying, mix, mx_noise_float, normalView, positionView, positionWorld, cameraPosition, pow, sin, smoothstep, time, uniform, uv, vec3 } from 'three/tsl';
+import { Fn, screenUV, abs, float, floor, fract, instancedBufferAttribute, length, max, min, modelWorldMatrix, select, vec2, vec4, varying, mix, mx_noise_float, normalView, positionView, positionWorld, cameraPosition, pow, sin, smoothstep, time, uniform, uv, vec3 } from 'three/tsl';
 import { TUNING } from '../config/tuning';
 
 /**
@@ -12,6 +12,10 @@ import { TUNING } from '../config/tuning';
  * Flimmern (heiße Luft), oben ausfransend; nahe der Kamera ausgeblendet (Kamera in der Säule, Totale über der Schlotsäule).
  * Instanzfarbe = Helligkeit je Säule (Vorwarnung, Stoß, Klappe). detail 0 = Touch (ohne Flimmern).
  */
+/** Runde 22: Figur, hinter der der Säulen-Dunst ausgedünnt wird (main setzt sie); null = aus */
+export const hazeFocus: { obj: THREE.Object3D | null } = { obj: null };
+const hzV = new THREE.Vector3();
+
 export function columnHazeMaterial(opacity: number, detail: 0 | 1 = 1): THREE.Material {
   const n = new THREE.MeshBasicNodeMaterial({ transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending, fog: false });
   const u = uv(), t = time;
@@ -31,7 +35,19 @@ export function columnHazeMaterial(opacity: number, detail: 0 | 1 = 1): THREE.Ma
   // nahe der Kamera aus (10 m) bis voll (70 m)
   const near = smoothstep(float(10), float(70), length(positionView));
   n.colorNode = mix(vec3(1.0, 0.42, 0.16), vec3(1.0, 0.78, 0.5), wisps);
-  n.opacityNode = soft.mul(ends).mul(near).mul(wisps.mul(0.7).add(0.3)).mul(shimmer.mul(0.3).add(0.7)).mul(float(opacity));
+  // Runde 22: hinter der Spielfigur ausdünnen (Bildschirm-Abstand, Seitenverhältnis berücksichtigt; Figur verdeckt → aus)
+  const HC = TUNING.ember.view.hazeClear;
+  const focus = uniform(new THREE.Vector3(-9, -9, 1)).onRenderUpdate(({ camera }: any, self: any) => {
+    const v = self.value as THREE.Vector3;
+    if (!hazeFocus.obj || !camera) return v.set(-9, -9, 1);
+    hazeFocus.obj.getWorldPosition(hzV); hzV.y += 0.9; hzV.project(camera);
+    if (hzV.z > 1) return v.set(-9, -9, 1);
+    const asp = (camera as THREE.PerspectiveCamera).aspect ?? 1;
+    return v.set((hzV.x + 1) / 2, (1 - hzV.y) / 2, asp);
+  });
+  const sd = vec2(screenUV.x.sub(focus.x).mul(focus.z), screenUV.y.sub(focus.y)).length();
+  const clear = mix(float(HC[2]), float(1), smoothstep(float(HC[0]), float(HC[1]), sd));
+  n.opacityNode = soft.mul(ends).mul(near).mul(wisps.mul(0.7).add(0.3)).mul(shimmer.mul(0.3).add(0.7)).mul(float(opacity)).mul(clear);
   n.name = 'ember:columnHaze';
   return n;
 }
