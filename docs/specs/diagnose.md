@@ -2,7 +2,7 @@
 
 **Ziel:** Bei Fehlern oder Ruckeln kann eine Person freiwillig technische Einträge sammeln und als Datei weitergeben, damit eine
 Cloud-Session sie auswerten kann. Grundlage ist der gemeinsame Standard aller TrueGames-Spiele: `docs/diagnose.md` im Repo
-`byoernn/truegames-core` (Stand Kern v0.8.1, 23.12.2026). Der Standard hat Vorrang; Abweichungen stehen in Abschnitt 8.
+`byoernn/truegames-core` (Stand Kern v0.14.2, 28.12.2026). Der Standard hat Vorrang; Abweichungen stehen in Abschnitt 8.
 
 **Entscheidung des Product Owners (23.12.2026):** Versand an den TrueGames-Diagnosedienst `truegames-diag` ist freigegeben
 (frühere Fassung: ohne Versand). Bei laufender Diagnose gehen die Einträge an `/api/v1/diag` des eigenen Workers und von dort per
@@ -13,7 +13,7 @@ Service Binding an `truegames-diag` (Standard Kap. 2, 5.3, 6). Datei-Export und 
 
 ## 1. Einbindung
 
-- `truegames-core` als npm-Abhängigkeit per Git-Tag: `"truegames-core": "github:byoernn/truegames-core#v0.8.1"`. Das Lockfile
+- `truegames-core` als npm-Abhängigkeit per Git-Tag: `"truegames-core": "github:byoernn/truegames-core#v0.14.2"`. Das Lockfile
   hält den Commit (`19a68e2…`). npm lädt das öffentliche Repo als Tarball über HTTPS (geprüft: `npm ci` ohne SSH und ohne `git`
   im PATH), also auch in GitHub CI und Cloudflare Workers Builds. Das Paket hat kein `prepare`-Skript; es wird nichts gebaut.
 - Genutzt werden im Browser nur die reinen Module `truegames-core/diag` (Format, `redact()`, erlaubte Attribute, Lauf-ID),

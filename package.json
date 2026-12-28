@@ -16,7 +16,7 @@
   "dependencies": {
     "@dimforge/rapier3d-compat": "^0.21.0",
     "three": "^0.187.0",
-    "truegames-core": "github:byoernn/truegames-core#v0.13.1"
+    "truegames-core": "github:byoernn/truegames-core#v0.14.2"
   },
   "devDependencies": {
     "@playwright/test": "^1.66.1",

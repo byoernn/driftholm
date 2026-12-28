@@ -1,5 +1,5 @@
 /**
- * Typen für die genutzten Teile von truegames-core (JavaScript ohne eigene Typen), Stand v0.13.1.
+ * Typen für die genutzten Teile von truegames-core (JavaScript ohne eigene Typen), Stand v0.14.2.
  * Quelle: github.com/byoernn/truegames-core – src/shared/diag.js (Export ./diag), src/client/files.js (Export ./files), CORE_VERSION aus src/shared/engine.js (Export ./shared) und handleDiag aus src/server/worker.js (Export ./server).
  */
 declare module 'truegames-core/diag' {

@@ -1,7 +1,7 @@
 import { DIAG_LIMITS, isRun, makeRecord, makeRequest, newRun, type ExportLogsServiceRequest, type LogRecord } from 'truegames-core/diag';
 
 /**
- * Diagnosemodus, DOM-frei (docs/specs/diagnose.md; Standard: truegames-core docs/diagnose.md, Kern v0.8.1).
+ * Diagnosemodus, DOM-frei (docs/specs/diagnose.md; Standard: truegames-core docs/diagnose.md, Kern v0.14.2).
  * Format, Schwärzung und erlaubte Attribute kommen unverändert aus truegames-core/diag (makeRecord/makeRequest/redact).
  * Hier nur: Lauf-Zustand, Ringpuffer in localStorage, Auto-Aus nach 24 h, Teilen für die App und Takt (≤ 10 Nachrichten/s),
  * Versand an /api/v1/diag (Teilen in Sendungen, Wiederholen, Abbruch; DiagSender).
