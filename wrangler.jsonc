@@ -17,6 +17,11 @@
   "services": [
     { "binding": "DIAG", "service": "truegames-diag", "entrypoint": "DiagService" }
   ],
+  // Testadressen für Branches (Workers Builds ruft dort "wrangler preview" auf). Ohne DIAG: Testfassungen senden keine Diagnose,
+  // die Route antwortet 404 diag_disabled, „Datei speichern“ geht weiter.
+  "previews": {
+    "observability": { "enabled": false }
+  },
   // Keine Workers Logs für diesen Worker: keine Request-Metadaten (IP-Adresse) der Diagnose-Anfragen speichern (Datenschutztext)
   "observability": { "enabled": false }
 }
