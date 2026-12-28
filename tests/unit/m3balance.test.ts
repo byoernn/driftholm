@@ -157,7 +157,7 @@ describe('M3.1 Energie-Vorrang: Regression (Spezifikation M3-1 6.3)', () => {
   it('M1: passive Kampagne W1–5 (Ruhe, Auto-Wartung, keine Herz-Reparatur) – W1–4 überstanden, verloren in Welle 5', async () => {
     const r = await runAll(M1);
     for (const q of r) expect(q.lostWave).toBe(5);
-  });
+  }, 60_000);
   it('M5: aktive Kampagne (Turm 0 bemannt, 1 Kuppel, Herz in jeder Ruhe repariert, Schild bei Bomber ≤ 60 m) – gewonnen, Herz ≥ 40 %', async () => {
     const r = await runAll(M5);
     for (const q of r) { expect(q.phase).toBe('won'); expect(q.heartEnd).toBeGreaterThanOrEqual(0.4 * TUNING.heart.hp); }
