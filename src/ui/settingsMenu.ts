@@ -523,6 +523,14 @@ export class SettingsMenu {
     const end = (e: PointerEvent) => { if (this.drag?.id === e.pointerId) this.drag = null; };
     el.addEventListener('pointerup', end);
     el.addEventListener('pointercancel', end);
+    // Der Browser deutet einen schnellen Wisch sonst als eigene Geste und verschluckt den nächsten Tipp, zum Beispiel auf einen Reiter.
+    // Die erste Bewegung entscheidet: waagerecht gehört dem Regler, senkrecht scrollt der Browser die Liste.
+    let start: Touch | null = null, own = false;
+    el.addEventListener('touchstart', (e) => { start = e.touches.length === 1 ? e.touches[0] : null; own = false; }, { passive: true });
+    el.addEventListener('touchmove', (e) => {
+      if (start) { const t = e.touches[0]; own = Math.abs(t.clientX - start.clientX) > Math.abs(t.clientY - start.clientY); start = null; }
+      if (own && e.cancelable) e.preventDefault();
+    }, { passive: false });
   }
 
   private repeat(r: { dir: number; t: number }, dir: number, dt: number): boolean {
