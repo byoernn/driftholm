@@ -1,5 +1,5 @@
 import * as THREE from 'three/webgpu';
-import { positionWorld, mix, normalWorld, smoothstep, texture, uv, vec2, vec3, float, positionLocal, attribute, time, sin, cos, fract, hash, floor, uniform, abs, normalMap, cameraPosition, normalLocal, transformNormalToView, vertexColor, pow } from 'three/tsl';
+import { positionWorld, mix, normalWorld, smoothstep, texture, uv, vec2, vec3, float, positionLocal, attribute, time, sin, cos, fract, hash, floor, uniform, abs, normalMap, cameraPosition, normalLocal, transformNormalToView, vertexColor, pow, normalFlat } from 'three/tsl';
 import { ART } from './config';
 import { wetDark, wetRough } from './mood';
 import { tex, usesPainted, type TexKey } from './textures';
@@ -35,10 +35,13 @@ function standard(key: TexKey, o: { metal?: boolean; side?: THREE.Side; normalSc
  * Kachel liegen waagerecht wie gemalt.
  */
 function triRock(r: ReturnType<typeof tex>, nrm = true) {
-  const p = positionLocal.mul(1 / ART.tile.rock), n = normalLocal;
+  const RK = ART.painted.rock;
+  const p = positionLocal.mul(1 / RK.scale), n = normalLocal;
   const w0 = pow(abs(n), vec3(4, 4, 4)), w = w0.div(w0.x.add(w0.y).add(w0.z));
   const ux = p.zy, uy = p.xz, uz = p.xy;
-  const c = texture(r.map, ux).rgb.mul(w.x).add(texture(r.map, uy).rgb.mul(w.y)).add(texture(r.map, uz).rgb.mul(w.z));
+  // Runde 24c: feine Kachelstreifen zurücknehmen (Kontrast um den Kachelmittelwert), die groben Lagen kommen aus den Schichtfarben
+  const c0 = texture(r.map, ux).rgb.mul(w.x).add(texture(r.map, uy).rgb.mul(w.y)).add(texture(r.map, uz).rgb.mul(w.z));
+  const c = mix(vec3(0.171, 0.142, 0.122), c0, RK.fine);
   if (!nrm) return { c, n: null, orm: null };
   const t = (u: typeof ux) => texture(r.normal, u).xyz.mul(2).sub(1);
   const tx = t(ux), ty = t(uy), tz = t(uz);
@@ -46,7 +49,8 @@ function triRock(r: ReturnType<typeof tex>, nrm = true) {
   const k = ART.painted.rock.normal;
   const d = vec3(0, tx.y, tx.x).mul(w.x).add(vec3(ty.x, 0, ty.y).mul(w.y)).add(vec3(tz.x, tz.y, 0).mul(w.z)).mul(k);
   const orm = texture(r.orm, ux).rgb.mul(w.x).add(texture(r.orm, uy).rgb.mul(w.y)).add(texture(r.orm, uz).rgb.mul(w.z));
-  return { c, n: transformNormalToView(n.add(d).normalize()), orm };
+  // Runde 24c: Bruchflächen – Anteil der Flächennormale der Geometrie (Facetten der Schichtblöcke lesbar)
+  return { c, n: mix(transformNormalToView(n.add(d).normalize()), normalFlat, RK.facet).normalize(), orm };
 }
 
 /**
@@ -127,8 +131,9 @@ function terrainMaterial() {
   const dist = positionWorld.sub(cameraPosition).length();
   const near = smoothstep(float(NR.fade[1]), float(NR.fade[0]), dist);
   const un = u0.mul(ART.tile.grass / ART.tile.grassNear);
-  const dC = texture(gn.map, un).rgb.div(vec3(NR.mean[0], NR.mean[1], NR.mean[2]));
-  const detail = mix(vec3(1, 1, 1), mix(vec3(1, 1, 1), dC, NR.k), near);
+  const NM = usesPainted('grassNear') ? NR.mean : NR.meanProc;
+  const dC = texture(gn.map, un).rgb.div(vec3(NM[0], NM[1], NM[2]));
+  const detail = mix(vec3(1, 1, 1), mix(vec3(1, 1, 1), dC, NR.k).max(0.2), near);
   const grassC = grassC0.mul(mix(mix(vec3(1, 1, 1), dryC, dry), lushC, lush)).mul(detail).mul(pg ? vec3(GT[0], GT[1], GT[2]) : vec3(1, 1, 1));
   const p = positionLocal;
   let rockC;

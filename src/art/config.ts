@@ -33,7 +33,7 @@ export const ART = {
   texPreview: 4,
   anisotropy: 4,
   /** Kachelgröße je Material in m (eine Texturwiederholung) */
-  tile: { grass: 4.5, rock: 5, soil: 1.6, wood: 1.3, stone: 1.4, brass: 0.6, iron: 0.6, canvas: 0.7, rope: 0.25, bark: 1.2, leaves: 1.6, stoneBlock: 1.0, grassNear: 1.0 },
+  tile: { grass: 4.5, rock: 5, soil: 1.6, wood: 1.3, stone: 1.4, brass: 0.6, iron: 0.6, canvas: 0.7, rope: 0.25, bark: 1.2, leaves: 1.6, stoneBlock: 0.8, grassNear: 0.8 },
   island: {
     /** Auflösung der Oberseite (Ringe × Segmente) und der Unterseite (Unterteilung je Collider-Segment/-Schicht) */
     rings: 26, segs: 120, underSub: 4, underLayerSub: 3,
@@ -108,9 +108,10 @@ export const ART = {
      * Runde 24b – Atlaszellen: [ref, level] je Werkstoff. ref = Median der Vertex-Helligkeit (linear) der Zelle im Spiel
      * (gemessen: Holz 0,28, Stein 0,43, Messing 0,84, Fels 0,35); level = Helligkeit der Kachel bei dieser Vertex-Farbe.
      * lumK: Stauchung der Vertex-Helligkeit (Tönung × Verdeckung × Abrieb) um ref. Dritter Wert (optional): eigener Farbton-Anteil
-     * der Vertex-Farbe (Messing 0: neutraler Test ohne alte Tints).
+     * der Vertex-Farbe (Messing 0: neutraler Test ohne alte Tints). Runde 24c: Einzelstein level 0,62 (die Kachel ist hell und beige,
+     * sRGB ≈ 149/137/126), Laub außerhalb des Atlas (Faktor level/ref auf die fast neutrale Kronentönung × Kronenschattierung).
      */
-    cells: { wood: [0.28, 0.7], stone: [0.43, 0.72], brass: [0.84, 0.9, 0], rock: [0.35, 0.75], canvas: [0.6, 0.85], block: [0.55, 0.8] } as Record<string, readonly number[]>,
+    cells: { wood: [0.28, 0.7], stone: [0.43, 0.72], brass: [0.84, 0.9, 0], rock: [0.35, 0.75], canvas: [0.6, 0.85], block: [0.55, 0.62], leaves: [0.85, 1.5] } as Record<string, readonly number[]>,
     lumK: 0.75,
     /**
      * Runde 24b: Moosflecken auf waagerechten Stein-/Felsflächen bei gemalten Zellen (alt 0,8): Pixel-7-hoch zeigte vollständig
@@ -125,14 +126,17 @@ export const ART = {
      * Runde 24b – Fels (Inselunterseite, Fels im Gelände): dreiseitige Projektion statt Zylinder-UVs. Schichtfarbe der Vertex-Farben:
      * Farbton-Anteil tintKeep, Helligkeit relativ zu ref (Median der Schicht-Vertex-Farben) mit Exponent lumK; normal: Stärke der
      * Kachel-Normalen (kleinteilig gedämpft); lip: Aufhellung der Lagenkanten (helle Bruchkanten); top: Fels im Gelände.
+     * Runde 24c (Klippen: grobe Bruchflächen und Schichtung vor feinen Streifen): scale = Kachelmaß der Projektion in m (statt
+     * ART.tile.rock 5), fine = Kontrast der Kachel um ihren Mittelwert, facet = Anteil der Flächennormale (Bruchflächen),
+     * lumK 1 statt 0,75 (Schichtfarben voll).
      */
-    rock: { tintKeep: 0.5, ref: 0.36, lumK: 0.75, normal: 0.5, lip: 0.4, top: 1.0 },
+    rock: { tintKeep: 0.5, ref: 0.36, lumK: 1.0, normal: 0.5, lip: 0.4, top: 1.0, scale: 7, fine: 0.7, facet: 0.35 },
     /**
      * Runde 24b – Nahbereichs-Gras (Slot `grassNear`): fade = voll sichtbar bis [0] m, ausgeblendet bei [1] m; k = Stärke der
-     * Farbmodulation; mean = mittlere Albedo der Nahkachel (linear; beim Einsetzen von `gras-nah` neu messen, Test prüft es);
-     * normal = Anteil der Halm-Normalen.
+     * Farbmodulation; mean = mittlere Albedo der Kachel `gras-nah` (linear, Runde 24c), meanProc = des prozeduralen Rückfalls
+     * (Tests prüfen beide); normal = Anteil der Halm-Normalen.
      */
-    near: { fade: [8, 18] as readonly number[], k: 0.75, mean: [0.109, 0.109, 0.037] as readonly number[], normal: 0.6 },
+    near: { fade: [8, 18] as readonly number[], k: 1.3, mean: [0.262, 0.230, 0.081] as readonly number[], meanProc: [0.109, 0.109, 0.037] as readonly number[], normal: 0.9 },
   },
 } as const;
 

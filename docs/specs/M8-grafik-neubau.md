@@ -1560,3 +1560,75 @@ Die Fels-Projektion kostet 9 statt 3 Texturzugriffe auf der Unterseite. Die Bild
 - **Messing:** Die Patina ist als matte Flecken zu sehen. Ob die Weltlagen-Maske auf kleinen Teilen zu gleichmäßig wirkt, muss Astra beurteilen.
 
 Collage: `docs/qa/grafik-shots/stil-r24b.jpg` (Spalten R24 tag | R24b tag; Gras nah flach und steil, Laub am Windrad, Herzstein-Sockel, Turm nah, Heimat-Totale, Glutriff von außen, Glutriff-Insel nah, zu Fuß quer, Pixel 7 hoch; außer „zu Fuß“ ohne HUD).
+
+## 41. Runde 24c: Zweite Kachellieferung (gras-nah, laub, stein-einzel)
+
+Auftrag: Astra hat drei weitere Kacheln geliefert (ki-bruecke PR #14, Commit dbdee10, Kommentar 8283025756). Der PO hat sie freigegeben. Alle drei Kacheln sind 1024² RGB und nahtlos. Verwendet werden nur die Master, nicht die Versatz- und 3×3-Bilder. Licht und Wetter bleiben unverändert.
+
+### Abgleich mit dem Original
+Wie §39 und §40. Es sind eigene Kacheln, aus dem Vorbild wurde nichts übernommen.
+
+### Einbau
+- **Build-Vorstufe:** `scripts/materialkacheln.py` kennt jetzt neun Kacheln: `gras-nah` → `grassNear` 512², `laub` → `leaves` 256², `stein-einzel` → `block` 256².
+  - Alle drei sind als WebP gespeichert (PSNR 40,3–42,9 dB).
+  - Das Manifest enthält zusätzlich die mittlere Albedo (linear) je Kachel.
+  - Die Ladegröße steigt von 170 KB auf 266 KB.
+  - `PAINTED_VERSION` steht jetzt auf `k014-dbdee10-d3`, damit der Cache der alten Fassung verfällt.
+- **gras-nah** liegt im Slot `grassNear` und wirkt als Nahdetail über `gras.png`, nicht als Ersatz.
+  - Kachelmaß 0,8 m, Stärke der Farbmodulation 1,3, Halm-Normalen 0,9.
+  - Bezug der Modulation ist die gemessene Kachel-Mitte (`near.mean`). Ein Test gleicht sie mit dem Manifest ab.
+  - Der prozedurale Halmgenerator bleibt als Rückfall (`?mat=proc` oder Laden fehlgeschlagen), mit eigenem Bezug `meanProc`.
+  - Normalen und ORM kommen aus dem Hochpass: Lücken liegen tiefer, die Oberfläche ist matt.
+- **laub** liegt im Slot `leaves`.
+  - Die Kachel hat kein Alpha. Darum werden die dunklen Lücken zwischen den Blattbüscheln durchsichtig (Maske aus lokaler Dunkelheit, etwa 11 %). So bleiben die Kronen durchbrochen.
+  - Die Kronentönung ist fast neutral (je Krone grünlich, warm, kühl oder etwas dunkler). Die Helligkeit kommt aus `cells.leaves` (Faktor 1,5 / 0,85), nicht aus einem abdunkelnden Grundton.
+  - Jede der zwölf Kronenvarianten hat eine eigene UV-Phase.
+  - Rauheit 0,95, Normalen 0,5.
+  - Im prozeduralen Modus gelten weiter die Tönungen aus Runde 24b. Der Geometrie-Cache-Schlüssel enthält den Modus.
+- **Kronen im Fernbild fast schwarz: Ursache gefunden.** Die Kronen empfingen Schatten und verschatteten sich selbst durch ihre alpha-getesteten Büschel. Jetzt werfen sie Schatten, empfangen aber keinen. Licht und Tiefe kommen aus der Kronenschattierung (Vertex-Farben).
+- **stein-einzel** liegt im Slot `stoneBlock` (Atlas-Zelle 9).
+  - Kachelmaß 0,8 m, passend zu Blöcken von 0,4–0,9 m.
+  - Die Kachel ist hell und beige (sRGB ≈ 149/137/126). Darum ist die Zielhelligkeit level 0,62 statt 0,8.
+  - Normalen aus den Pinselfacetten (Stärke 2,5), Haarrisse als feine Rillen. Keine Fugen, keine Blockränder. Die Kantenabnutzung kommt aus den Meshkanten.
+  - Die Ableitung aus der Steinkachel (Runde 24b) entfällt.
+- **Klippen:** Die groben Bruchflächen und Schichten sind betont, feine Streifen gedämpft (`ART.painted.rock`):
+  - Kachelmaß der Projektion 7 m statt 5 m.
+  - Kontrast der Kachel um ihre Mitte 0,7.
+  - 35 % Flächennormale: Die Facetten der Schichtblöcke werden als Bruchflächen lesbar.
+  - Schichtfarben voll (lumK 1).
+
+### Messwerte (Pixel 7, SwiftShader, gleiche Kameras und gleiches Licht)
+
+| Kontrast | R24b | R24c | Ziel |
+|---|---|---|---|
+| Figur zu Fuß quer | 2,21 | 2,20 | ≥ 2 |
+| Figur zu Fuß hoch | 2,08 | 2,08 | ≥ 2 |
+| Glutriff quer | 2,17 | 2,17 | ≥ 2 |
+
+Gegner und Säule wurden nicht neu gemessen. Am Himmel und an den Säulen hat sich nichts geändert.
+
+| Nahbereich Gras (Hochfrequenz) | R24 | R24b (Platzhalter) | R24c (gras-nah) |
+|---|---|---|---|
+| flacher Blick | 0,0146 | 0,0342 | 0,0216 |
+| steiler Blick | 0,0115 | 0,0338 | 0,0183 |
+| Pixel 7 hoch, unten | 0,0354 | 0,0455 | 0,0377 |
+
+| Budget | R24b | R24c | Grenze |
+|---|---|---|---|
+| Ladegröße Texturen | 170 KB | 266 KB | +1,5 MB |
+| Texturspeicher (GPU) | ≈ 19 MB | ≈ 22 MB (Halmkachel 512² statt 256²: +3,1 MB; Laub gleich groß, Einzelstein im Atlas) | 24 MB |
+| Start kalt, CPU 1× / 4× (Median aus 3, beide Stände direkt nacheinander gemessen) | 3,60 s / 6,41 s | 3,39 s / 6,39 s | +0,5 s |
+| Start warm, CPU 1× / 4× | 3,04 s / 6,07 s | 3,23 s / 6,29 s | +0,5 s |
+| Worker: gras-nah / Laub / Einzelstein | – | 176 / 29 / 34 ms | – |
+| Bildzeit Fuß / Glutriff / hoch (je 3 Läufe im Wechsel) | 3,5–3,8 / 2,6–3,1 / 2,2–2,7 ms | 2,9–3,9 / 2,8–3,0 / 2,5–2,9 ms | – |
+
+- Der Rechner war in dieser Runde stärker ausgelastet als in R24b. Darum sind alle Zeiten höher. Der Vergleich gilt nur zwischen den direkt nacheinander gemessenen Ständen.
+- Im Rückfall `?mat=proc` backt der Halmgenerator jetzt 512² statt 256² (etwa 1,6 s im Worker, parallel zum Start).
+
+### Selbstkritik
+- **Gras:** Die gemalten Halmgruppen sind weicher und natürlicher als der Platzhalter. Die kreuzweise Gleichförmigkeit ist weg. Dafür ist der Nahbereich weniger scharf als in R24b (Hochfrequenz etwa −40 %), aber noch schärfer als in R24. Bei 3–10 m und flachem Blick wirkt die Wiese wieder leicht verwischt. Stärker modulieren wäre möglich. Ich habe darauf verzichtet, weil es wie ein Schärfefilter wirken würde.
+- **Laub:** Die Kronen in der Nähe zeigen jetzt gemalte Blattbüschel. Im Fernbild sind sie oliv statt fast schwarz, im Gegenlicht aber weiter dunkel. Aus der Nähe wirken die Lücken (dunkles Kroneninneres) etwas fleckig wie Tarnmuster. Die polygonale Kronenform bleibt. Die kann erst ein Modellpass lösen.
+- **Sockel:** Die Steine sind graubraun mit Pinselfacetten und Haarrissen, weniger glatt und weniger beige. In der Spielkamera sind die Haarrisse kaum zu sehen.
+- **Klippen:** gröber und facettiert, die feinen Streifen treten zurück. Im Glutriff gut zu sehen, in der Heimat-Totale nur gering. Die flächigen Facetten zeigen an manchen Stellen die Dreiecke der Geometrie.
+
+Collage: `docs/qa/grafik-shots/stil-r24c.jpg` (Spalten R24b tag | R24c tag; Gras nah flach und steil, Laub am Windrad, Bäume im Fernbild, Herzstein-Sockel, Turm nah, Heimat-Totale, Glutriff von außen, zu Fuß quer, Pixel 7 hoch).

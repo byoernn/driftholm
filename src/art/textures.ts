@@ -26,8 +26,10 @@ const PAINT_URL: Partial<Record<TexKey, string>> = {
   stone: new URL('./material/stone.webp', import.meta.url).href,
   brass: new URL('./material/brass.webp', import.meta.url).href,
   canvas: new URL('./material/canvas.webp', import.meta.url).href,
-  // Runde 24b: Einzelstein vorerst aus der Steinkachel abgeleitet (Fugen gefüllt); später `stein-einzel`
-  block: new URL('./material/stone.webp', import.meta.url).href,
+  // Runde 24c: zweite Lieferung (Einzelstein, Nahbereichs-Gras, Laub)
+  block: new URL('./material/block.webp', import.meta.url).href,
+  grassNear: new URL('./material/grassNear.webp', import.meta.url).href,
+  leaves: new URL('./material/leaves.webp', import.meta.url).href,
 };
 /** Runde 24b: `?aniso=n` (Debug, Messung der Unschärfe) überschreibt die anisotrope Filterung */
 export const anisoLevel = () => (typeof location === 'undefined' ? 0 : Number(new URLSearchParams(location.search).get('aniso'))) || ART.anisotropy;

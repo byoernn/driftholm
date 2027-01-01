@@ -7,6 +7,7 @@ import { ART, ART_RUNTIME, ART_STATS, tris } from './config';
 import { Kit, chamferBox, taperTube, type MatKey } from './kit';
 import { artMaterial, artMaterials, glutRockMaterial, glutTerrainMaterial, streamMaterial } from './materials';
 import { hash2, mixn, smooth } from './noise';
+import { usesPainted } from './textures';
 
 
 /**
@@ -896,7 +897,14 @@ function underY(data: IslandData, a: number, d: number): number {
  * zurückgenommen (der helle Ton etwas grüner), gedämpft statt grellgrün.
  * Jede Krone bekommt einen der Töne; kein globaler Graufilter.
  */
-const LEAF_TINTS = ['#6c7561', '#9ea186', '#cdc4a0', '#888d76'];
+const LEAF_TINTS_PROC = ['#6c7561', '#9ea186', '#cdc4a0', '#888d76'];
+/**
+ * Runde 24c: gemalte Laubkachel – die Eigenfarbe steckt in der Kachel. Die Tönung ist fast neutral (kein abdunkelnder Grundton,
+ * Astra: Kronen im Fernbild sonst fast schwarz), nur leicht je Krone verschoben (grünlich, warm, kühl, etwas dunkler) als
+ * Makrovariation; Helligkeit über ART.painted.cells.leaves.
+ */
+const LEAF_TINTS_PAINT = ['#ffffff', '#eef4e4', '#fff4e0', '#e4e9dc'];
+const leafTints = () => (usesPainted('leaves') ? LEAF_TINTS_PAINT : LEAF_TINTS_PROC);
 let shared: { trunks: THREE.BufferGeometry[]; crowns: Map<string, THREE.BufferGeometry>; rocks: { geometry: THREE.BufferGeometry; keys: MatKey[] }[]; tuft: THREE.BufferGeometry; tuftMat: THREE.Material } | null = null;
 
 function treeShape(k: number) {
@@ -949,10 +957,13 @@ function treeShape(k: number) {
   return { trunk, blobs, blobGeo };
 }
 
-function crownGeo(shape: ReturnType<typeof treeShape>, tint: string): THREE.BufferGeometry {
+function crownGeo(shape: ReturnType<typeof treeShape>, tint: string, phase = 0): THREE.BufferGeometry {
   const kit = new Kit(3);
   shape.blobs.forEach(([x, y, z, s], i) => kit.add(shape.blobGeo(i * 3.1, ART_RUNTIME.touch ? 0 : 1), 'leaves', { pos: [x, y, z], scale: [s, s, s], tint, vary: 0.14, occlude: false }));
   const { geometry } = kit.finish({ ground: null, aoScale: 0.6 });
+  // Runde 24c: jede Krone eine eigene UV-Phase (gegen die Wiederholung der Blattbüschel)
+  const UV = geometry.attributes.uv;
+  if (UV && phase) for (let i = 0; i < UV.count; i++) UV.setXY(i, UV.getX(i) + phase * 0.37, UV.getY(i) + phase * 0.61);
   // Licht wie bei einer Wolke: Normalen zur Kronenmitte hin gemittelt (weiche Rundung), oben heller/wärmer, innen dunkler
   geometry.computeBoundingBox();
   const bb = geometry.boundingBox!;
@@ -1016,11 +1027,12 @@ function tuftGeo() {
 function getShared(): NonNullable<typeof shared> {
   if (shared) return shared;
   // Runde 15: Stämme, Kronen und Grasbüschel aus dem Geometrie-Cache (Formen hängen nur vom Code und der Touch-Stufe ab)
+  const LEAF_TINTS = leafTints();
   const names = ['t0', 't1', 't2', ...[0, 1, 2].flatMap((k) => LEAF_TINTS.map((_, c) => `c${k}:${c}`)), 'tuft'] as const;
-  const G = cachedGeos(geoKey('bewuchs', ART_RUNTIME.touch), names as readonly string[], () => {
+  const G = cachedGeos(geoKey('bewuchs', ART_RUNTIME.touch, LEAF_TINTS[0]), names as readonly string[], () => {
     const shapes = [0, 1, 2].map(treeShape);
     const out: Record<string, THREE.BufferGeometry> = { tuft: tuftGeo() };
-    shapes.forEach((s, k) => { out[`t${k}`] = s.trunk; LEAF_TINTS.forEach((t, c) => { out[`c${k}:${c}`] = crownGeo(s, t); }); });
+    shapes.forEach((s, k) => { out[`t${k}`] = s.trunk; LEAF_TINTS.forEach((t, c) => { out[`c${k}:${c}`] = crownGeo(s, t, k * 4 + c + 1); }); });
     return out;
   });
   const crowns = new Map<string, THREE.BufferGeometry>();
@@ -1054,7 +1066,7 @@ export function artDecorate(data: IslandData, seed: number, avoid: { x: number; 
     if (r() < 0.7) {
       const tree = new THREE.Group();
       const s = 0.6 + r() * 0.6;
-      const ci = Math.floor(r() * LEAF_TINTS.length);
+      const ci = Math.floor(r() * LEAF_TINTS_PROC.length);
       const crownRot = r() * 6;
       const shape = Math.floor(Math.abs(Math.sin(x * 12.9898 + z * 78.233)) * 43758.5453) % 3;
       const trunk = new THREE.Mesh(D.trunks[shape], barkMat);
@@ -1064,7 +1076,9 @@ export function artDecorate(data: IslandData, seed: number, avoid: { x: number; 
       tree.add(trunk, crown);
       opts.crowns?.push(crown);
       tree.scale.setScalar(s); tree.position.set(x, y - 0.05, z); tree.rotation.y = r() * 6;
-      trunk.castShadow = crown.castShadow = true; trunk.receiveShadow = crown.receiveShadow = true;
+      // Runde 24c: Kronen empfangen keinen Schatten – die Selbstverschattung durch die eigenen Blattbüschel (Alpha-Test) legte
+      // die Krone fast ganz in den Schatten (Fernbild fast schwarz); Licht und Tiefe kommen aus der Kronenschattierung (Vertex-Farben)
+      trunk.castShadow = crown.castShadow = true; trunk.receiveShadow = true; crown.receiveShadow = false;
       data.group.add(tree);
     } else {
       const k = Math.floor(Math.abs(Math.sin(x * 4.1 + z * 7.3)) * 1000) % 3;
@@ -1121,7 +1135,7 @@ export function artDecorate(data: IslandData, seed: number, avoid: { x: number; 
       for (let k = 0; k < 5; k++) {
         if (r() < 0.55) continue;
         const p = path[k], s = (0.13 + r() * 0.13) * (1 - k * 0.1);
-        kit.add(new THREE.IcosahedronGeometry(s, 0), 'leaves', { pos: [p.x + ox * s * 0.4, p.y - s * 0.3, p.z + oz * s * 0.4], scale: [1, 1.3, 1], tint: LEAF_TINTS[i % 4], occlude: false, wear: 0, vary: 0.2 });
+        kit.add(new THREE.IcosahedronGeometry(s, 0), 'leaves', { pos: [p.x + ox * s * 0.4, p.y - s * 0.3, p.z + oz * s * 0.4], scale: [1, 1.3, 1], tint: leafTints()[i % 4], occlude: false, wear: 0, vary: 0.2 });
       }
     }
   }

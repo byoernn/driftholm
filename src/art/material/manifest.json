@@ -9,7 +9,12 @@
    "bytes": 65692,
    "png": 419174,
    "webp": 65692,
-   "psnr": 41.5
+   "psnr": 41.5,
+   "mittelLinear": [
+    0.2973,
+    0.2503,
+    0.0984
+   ]
   },
   "rock": {
    "datei": "rock.webp",
@@ -19,7 +24,12 @@
    "bytes": 57150,
    "png": 389411,
    "webp": 57150,
-   "psnr": 41.0
+   "psnr": 41.0,
+   "mittelLinear": [
+    0.1711,
+    0.1416,
+    0.122
+   ]
   },
   "wood": {
    "datei": "wood.webp",
@@ -29,7 +39,12 @@
    "bytes": 12848,
    "png": 83829,
    "webp": 12848,
-   "psnr": 42.0
+   "psnr": 42.0,
+   "mittelLinear": [
+    0.2833,
+    0.2258,
+    0.1804
+   ]
   },
   "stone": {
    "datei": "stone.webp",
@@ -39,7 +54,12 @@
    "bytes": 13498,
    "png": 94990,
    "webp": 13498,
-   "psnr": 41.5
+   "psnr": 41.5,
+   "mittelLinear": [
+    0.2848,
+    0.2344,
+    0.196
+   ]
   },
   "brass": {
    "datei": "brass.webp",
@@ -49,7 +69,12 @@
    "bytes": 10834,
    "png": 88114,
    "webp": 10834,
-   "psnr": 40.9
+   "psnr": 40.9,
+   "mittelLinear": [
+    0.2146,
+    0.1163,
+    0.0337
+   ]
   },
   "canvas": {
    "datei": "canvas.webp",
@@ -59,8 +84,58 @@
    "bytes": 10400,
    "png": 91854,
    "webp": 10400,
-   "psnr": 42.2
+   "psnr": 42.2,
+   "mittelLinear": [
+    0.5133,
+    0.4399,
+    0.338
+   ]
+  },
+  "grassNear": {
+   "datei": "grassNear.webp",
+   "quelle": "gras-nah.png",
+   "sha256": "dbcafe5f0b2db971",
+   "px": 512,
+   "bytes": 75000,
+   "png": 455368,
+   "webp": 75000,
+   "psnr": 40.3,
+   "mittelLinear": [
+    0.2618,
+    0.2297,
+    0.0807
+   ]
+  },
+  "leaves": {
+   "datei": "leaves.webp",
+   "quelle": "laub.png",
+   "sha256": "8c1898405608f3c4",
+   "px": 256,
+   "bytes": 13430,
+   "png": 89392,
+   "webp": 13430,
+   "psnr": 41.0,
+   "mittelLinear": [
+    0.1214,
+    0.122,
+    0.0499
+   ]
+  },
+  "block": {
+   "datei": "block.webp",
+   "quelle": "stein-einzel.png",
+   "sha256": "49641400b7a34d50",
+   "px": 256,
+   "bytes": 7478,
+   "png": 80994,
+   "webp": 7478,
+   "psnr": 42.9,
+   "mittelLinear": [
+    0.3035,
+    0.2492,
+    0.2096
+   ]
   }
  },
- "summe": 170422
+ "summe": 266330
 }
