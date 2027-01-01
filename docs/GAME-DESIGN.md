@@ -41,6 +41,22 @@ Spielgefühl der frühen 2000er Insel-Action-Spiele. Eigene Welt, eigene Figuren
 | **Spielfigur** | Handwaffe + Spezialfähigkeit, Jetpack mit Treibstoff (von Anfang an verfügbar). |
 | **Reisen** | Insel fährt entlang von Wegpunkten auf der Himmelskarte; unterwegs Zufallsereignisse (Wrack, Händler, Hinterhalt). |
 
+### Herzstein-Stufen und Bauschulen (Entscheidung Product Owner, 1.1.2027)
+
+- **Schule aus den Relikten:** Der Spieler wählt keine Schule. Der Herzstein wächst in der Schule, aus der die meisten eingesetzten Relikte stammen. Bei Gleichstand bleibt die bisherige Schule. Zuerst gibt es zwei Schulen, passend zu den Relikt-Varianten: Glut → Glutschmiede, Kristall → Kristallweber. Weitere Schulen (Wurzelbinder, Sturmrufer, Runenformer) kommen erst mit neuen Relikt-Varianten.
+- **Stufen wirken spielerisch, maßvoll:**
+
+| Stufe | Wann | Wirkung |
+|---|---|---|
+| I Keim | Start | 800 Lebenspunkte (wie bisher) |
+| II | nach Mission 3 | +15 % Lebenspunkte |
+| III | nach Kapitel 1 (Mission 5) | +15 % Lebenspunkte, +0,2 Energie/s |
+| IV | vor dem Finale (Mission 9) | +15 % Lebenspunkte, +0,2 Energie/s; Schutzimpuls vorgemerkt |
+
+- Die Werte stehen später nur in `src/config/tuning.ts`. Nach dem Einbau prüft die Balance-Simulation alle Missionen; wird es zu leicht, werden die Gegner angepasst.
+- Abgleich mit dem Original: Dort hängt die Inselgesundheit an einem zentralen Gebäude (eine Fan-Quelle). Ob es wächst, ist **unbekannt**. Wachstum und Schulen sind eigene Mechanik.
+- Grafik der Stufen: Tafel von Astra in ki-bruecke PR #7; die Zuordnung dort ist nur ein Beispiel. Einbau nach den Materialkacheln (Auftrag 014).
+
 ### Feinde (Himmelsräuber)
 - **Schwärmer** – kleine schnelle Gleiter, Ziel: Türme.
 - **Bomber** – langsam, zielen auf den Herzstein. Priorität!
