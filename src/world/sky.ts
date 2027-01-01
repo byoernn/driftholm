@@ -187,6 +187,8 @@ export function createSky(scene: THREE.Scene, shadowMapSize = 2048) {
   const moodC = new THREE.Color('#ffffff'), cloudMix = new THREE.Color();
   let emFogC: string[] | null = null, emSkyC: string[] | null = null, sat0 = 1, satEm = 1;
   const emCloudC = new THREE.Color();
+  /** Runde 23: Kuppel im Glutriff (Grundfarben, Glutriff-Farben; null = Kuppel nur getönt) und Sonnenfarbe im Glutriff */
+  let domeBase: Float32Array | null = null, domeEm: Float32Array | null = null, emSun: THREE.Color | null = null;
   const lookOf = (lv: number, out: Look): Look => {
     out.em = 0; out.sr = 1; out.sg = 1; out.sb = 1; out.under = 0;
     if (lv <= 0) { out.near = 180; out.far = 1300; out.r = fog0.r; out.g = fog0.g; out.b = fog0.b; out.sun = 1; out.cool = 0; return out; }
@@ -221,13 +223,20 @@ export function createSky(scene: THREE.Scene, shadowMapSize = 2048) {
     /** Stilproben (?mood): Teile des Himmels zum Umfärben (Kuppel mit Vertex-Farben, Sonnenscheibe, Hof, Himmelslicht, Nebel) */
     parts: { dome: sky, sunDisc, halo, hemi, fog },
     /** Stilproben (?mood): Nebel-Strecke in Ruhe und Glutriff-Faktoren setzen (danach rebase) */
-    setMoodBase(o: { clouds: [string, number, number]; emberFog: string[]; emberSky: string[]; emberClouds: string; sat: number; emberSat: number }) {
+    setMoodBase(o: { emberDome: Float32Array | null; emberSun: string | null; clouds: [string, number, number] | null; emberFog: string[]; emberSky: string[]; emberClouds: string; sat: number; emberSat: number }) {
       emFogC = o.emberFog; emSkyC = o.emberSky; emCloudC.set(o.emberClouds); sat0 = o.sat; satEm = o.emberSat;
       // Himmel oben der neuen Kuppel (Glutriff-Tönung rechnet als Faktor auf die Kuppel)
       const cc = (sky.geometry as THREE.BufferGeometry).attributes.color as THREE.BufferAttribute;
       let top = 0;
       for (let i = 1; i < cc.count; i++) if ((sky.geometry as THREE.BufferGeometry).attributes.position.getY(i) > (sky.geometry as THREE.BufferGeometry).attributes.position.getY(top)) top = i;
       zenith0.setRGB(cc.getX(top), cc.getY(top), cc.getZ(top));
+      if (o.emberDome) {
+        domeBase = (cc.array as Float32Array).slice(); domeEm = o.emberDome;
+        zenith0.setRGB(domeEm[top * 3], domeEm[top * 3 + 1], domeEm[top * 3 + 2]);
+      }
+      emSun = o.emberSun ? new THREE.Color(o.emberSun) : null;
+      // Runde 23: ohne eigene Wolken (Stimmung `tag`) bleiben die Wolken ungetönt; nur der Glutriff tönt sie (weiß → emberClouds)
+      if (!o.clouds) { moodC.set('#ffffff'); moodK = 1; return; }
       moodC.set(o.clouds[0]); moodK = o.clouds[1];
       artClouds?.setTint?.(moodC, moodK);
       artClouds?.setBanks?.(o.clouds[2]);
@@ -276,12 +285,19 @@ export function createSky(scene: THREE.Scene, shadowMapSize = 2048) {
         if (moodK === 0) artClouds?.setTint?.(tintArt, ke);
         else { artClouds?.setTint?.(cloudMix.copy(moodC).lerp(emCloudC, cur.em), moodK); gradeSat.value = sat0 + (satEm - sat0) * cur.em; }
         setFigureEmber(cur.em);
+        if (domeEm && domeBase) {
+          const ca = (sky.geometry as THREE.BufferGeometry).attributes.color as THREE.BufferAttribute, a = ca.array as Float32Array, w = cur.em;
+          for (let i = 0; i < a.length; i++) a[i] = domeBase[i] + (domeEm[i] - domeBase[i]) * w;
+          ca.needsUpdate = true;
+        }
         artClouds?.setNearFade?.(TUNING.ember.view.cloudNearFade[0], TUNING.ember.view.cloudNearFade[1], cur.em);
       }
       if (cur.em > 0) {
         // Glutriff: Kuppel getönt (oben Dämmerviolett), Sonne wärmer, Halbkugel-Boden glüht (Licht von unten)
         skyMat.color.setRGB(cur.sr, cur.sg, cur.sb);
-        sun.color.copy(sunColor0).lerp(warmC, cur.em * 0.6);
+        sun.color.copy(sunColor0);
+        if (emSun) sun.color.lerp(emSun, cur.em);
+        sun.color.lerp(warmC, cur.em * 0.6);
         hemi.color.lerp(skyE.set('#8a8ab8'), cur.em * 0.35);
         const u = cur.under + underPulse;
         hemi.groundColor.copy(hemiGround0).lerp(underC, Math.min(1, cur.em));

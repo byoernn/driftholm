@@ -196,7 +196,7 @@ async function boot() {
   const sky = createSky(scene, shadowApplied || (touchDevice ? TUNING.render.shadowMapSizeTouch : TUNING.render.shadowMapSize));
   sky.sun.castShadow = shadowApplied > 0;
   if (art) { art.tuneArtScene(scene, sky.sun); art.shareShadowNodes(renderer); }
-  // Grundstimmung „Verwittert + raues Wetter“ (PO 25.12.2026) in beiden Stilen; ?mood=alt = Stimmung vor dem Umbau
+  // Stimmung (art/mood.ts) in beiden Stilen: Standard `tag` (Runde 23), `?mood=nass` = Runde 22, `?mood=alt` = vor Runde 19
   installGrade(renderer);
   const mood = applyMood(params.get('mood'), sky, renderer);
   sky.rebase();

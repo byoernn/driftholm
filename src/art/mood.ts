@@ -3,8 +3,11 @@ import { Fn, acesFilmicToneMapping, float, max, mix, smoothstep, uniform, vec3 }
 import { ART, type MoodPreset } from './config';
 
 /**
- * Grundstimmung (PO 25.12.2026, „Verwittert + raues Wetter“): Licht, Himmel, Nebel, Wolken, Farbabstufung und Nässe aus ART.mood.
- * Gilt in beiden Stilen; die Modelle bleiben unverändert. `?mood=alt` = Stimmung vor dem Umbau (nur Vergleichsbilder).
+ * Stimmung (Licht, Himmel, Nebel, Wolken, Farbabstufung, Nässe) aus ART.mood – getrennt vom Stil (Materialien, Eigenfarben, Texturen).
+ * Runde 23 (PO 1.1.2027): Standard ist `tag` – Tageslicht und Himmel wie vor Runde 19, keine Nässe, keine Entsättigung; behalten
+ * werden Lesbarkeit (angehobene Tiefen, Figur im Glutriff) und der warm-rauchige Glutriff. `?mood=nass` = Runde 22 (raues Wetter,
+ * später für Sturm oder ein einzelnes Level), `?mood=alt` = Stand vor Runde 19 ohne jede Anpassung (nur Vergleichsbilder).
+ * Gilt in beiden Stilen.
  * Die Farbabstufung hängt an der Tonabbildung jedes Materials (eigene Tonabbildung statt ACES allein): kein zusätzlicher
  * Bilddurchgang, nur einige Rechenschritte je Bildpunkt.
  */
@@ -50,39 +53,20 @@ export function installGrade(renderer: THREE.WebGPURenderer) {
 export interface MoodSky {
   sun: THREE.DirectionalLight;
   parts: { dome: THREE.Mesh; sunDisc: THREE.Mesh; halo: THREE.Mesh; hemi: THREE.HemisphereLight; fog: THREE.Fog };
-  setMoodBase(o: { clouds: [string, number, number]; emberFog: string[]; emberSky: string[]; emberClouds: string; sat: number; emberSat: number }): void;
+  setMoodBase(o: { emberDome: Float32Array | null; emberSun: string | null; clouds: [string, number, number] | null; emberFog: string[]; emberSky: string[]; emberClouds: string; sat: number; emberSat: number }): void;
 }
 
-/** `?mood=…`: ohne Angabe die Grundstimmung, `alt` = vor dem Umbau (null) */
+/** `?mood=…`: ohne Angabe `tag`, `alt` = vor Runde 19 (null) */
 export function moodPreset(id: string | null): MoodPreset | null {
   if (id === 'alt') return null;
-  return ART.mood[id && id in ART.mood ? id : 'grund'];
+  return ART.mood[id && id in ART.mood ? id : 'tag'];
 }
 
-/** Stimmung anwenden (vor sky.rebase()); null = alte Stimmung, nichts geändert */
-export function applyMood(id: string | null, sky: MoodSky, renderer: { toneMappingExposure: number }): MoodPreset | null {
-  const M = moodPreset(id);
-  if (!M) return null;
+/** Licht und Himmel einer Stimmung (fehlt bei `tag`: Tageslicht aus sky.ts bleibt) */
+function applyLight(M: NonNullable<MoodPreset['light']>, sky: MoodSky, renderer: { toneMappingExposure: number }) {
   const { dome, sunDisc, halo, hemi, fog } = sky.parts;
-  // Himmelskuppel: gleicher Verlauf wie sky.ts, neue Farben
-  const [zen, mid, hor, below, abyss] = M.sky.map((c) => new THREE.Color(c));
-  const g = dome.geometry as THREE.BufferGeometry, p = g.attributes.position, col = g.attributes.color as THREE.BufferAttribute, c = new THREE.Color();
-  if (!g.boundingSphere) g.computeBoundingSphere();
-  const R = g.boundingSphere!.radius, bandC = new THREE.Color(M.skyBands[0]);
-  for (let i = 0; i < p.count; i++) {
-    const y = p.getY(i) / R;
-    if (y > 0.35) c.copy(mid).lerp(zen, (y - 0.35) / 0.65);
-    else if (y > 0) c.copy(hor).lerp(mid, Math.pow(y / 0.35, 0.7));
-    else if (y > -0.25) c.copy(hor).lerp(below, -y / 0.25);
-    else c.copy(below).lerp(abyss, Math.min(1, (-y - 0.25) / 0.5));
-    // Runde 21: wenige breite, dunklere Wolkenbänke in der Kuppel (nach Höhe und Richtung), der Horizont bleibt hell
-    if (M.skyBands[1] > 0 && y > 0.12) {
-      const az = Math.atan2(p.getZ(i), p.getX(i));
-      const k = Math.min(1, (y - 0.12) / 0.3) * Math.max(0, Math.sin(az * 2 + y * 7 + 0.6) * 0.6 + Math.sin(az * 3 - y * 4 + 2.1) * 0.4);
-      c.lerp(bandC, k * M.skyBands[1]);
-    }
-    col.setXYZ(i, c.r, c.g, c.b);
-  }
+  const col = (dome.geometry as THREE.BufferGeometry).attributes.color as THREE.BufferAttribute;
+  domeColors(dome, M.sky, M.skyBands, col.array as Float32Array);
   col.needsUpdate = true;
   fog.color.set(M.fog);
   sky.sun.color.set(M.sun[0]); sky.sun.intensity = M.sun[1];
@@ -92,13 +76,52 @@ export function applyMood(id: string | null, sky: MoodSky, renderer: { toneMappi
   hm.color.set(M.halo[0]); hm.opacity = M.halo[1]; halo.visible = M.halo[1] > 0;
   hemi.color.set(M.hemi[0]); hemi.groundColor.set(M.hemi[1]); hemi.intensity = M.hemi[2];
   renderer.toneMappingExposure = M.exposure;
+}
+
+/** Farben der Himmelskuppel (gleicher Verlauf wie sky.ts): Zenit, Mitte, Horizont, unter dem Horizont, Abgrund; Bänder (Farbe, Anteil) */
+function domeColors(dome: THREE.Mesh, sky: string[], bands: [string, number], out: Float32Array) {
+  const [zen, mid, hor, below, abyss] = sky.map((c) => new THREE.Color(c));
+  const g = dome.geometry as THREE.BufferGeometry, p = g.attributes.position, c = new THREE.Color();
+  if (!g.boundingSphere) g.computeBoundingSphere();
+  const R = g.boundingSphere!.radius, bandC = new THREE.Color(bands[0]);
+  for (let i = 0; i < p.count; i++) {
+    const y = p.getY(i) / R;
+    if (y > 0.35) c.copy(mid).lerp(zen, (y - 0.35) / 0.65);
+    else if (y > 0) c.copy(hor).lerp(mid, Math.pow(y / 0.35, 0.7));
+    else if (y > -0.25) c.copy(hor).lerp(below, -y / 0.25);
+    else c.copy(below).lerp(abyss, Math.min(1, (-y - 0.25) / 0.5));
+    // Runde 21: wenige breite, dunklere Wolkenbänke in der Kuppel (nach Höhe und Richtung), der Horizont bleibt hell
+    if (bands[1] > 0 && y > 0.12) {
+      const az = Math.atan2(p.getZ(i), p.getX(i));
+      const k = Math.min(1, (y - 0.12) / 0.3) * Math.max(0, Math.sin(az * 2 + y * 7 + 0.6) * 0.6 + Math.sin(az * 3 - y * 4 + 2.1) * 0.4);
+      c.lerp(bandC, k * bands[1]);
+    }
+    out[i * 3] = c.r; out[i * 3 + 1] = c.g; out[i * 3 + 2] = c.b;
+  }
+}
+
+/** Stimmung anwenden (vor sky.rebase()); null = alte Stimmung, nichts geändert */
+export function applyMood(id: string | null, sky: MoodSky, renderer: { toneMappingExposure: number }): MoodPreset | null {
+  const M = moodPreset(id);
+  if (!M) return null;
+  if (M.light) applyLight(M.light, sky, renderer);
   gradeSat.value = M.grade.sat; gradeOlive.value = M.grade.olive; (gradeShadow.value as THREE.Color).set(M.grade.shadow);
-  wetDark.value = M.wet.dark; wetRough.value = M.wet.rough;
-  wetOn.value = 1; wetRoughDry.value = M.wet.roughDry; wetRoughWet.value = M.wet.roughWet;
-  (wetSheen.value as THREE.Color).set(M.wet.sheen[0]); wetSheenK.value = M.wet.sheen[1]; wetSheenPow.value = M.wet.sheen[2]; wetDim.value = M.wet.dim;
-  (amberC.value as THREE.Color).set(M.wet.amber[0]); amberK.value = M.wet.amber[1];
   gradeLift.value = M.grade.lift;
-  sky.setMoodBase({ clouds: M.clouds, emberFog: M.ember.fog, emberSky: M.ember.sky, emberClouds: M.ember.clouds, sat: M.grade.sat, emberSat: M.ember.sat });
+  const W = M.wet;
+  if (W) {
+    wetDark.value = W.dark; wetRough.value = W.rough;
+    wetOn.value = 1; wetRoughDry.value = W.roughDry; wetRoughWet.value = W.roughWet;
+    (wetSheen.value as THREE.Color).set(W.sheen[0]); wetSheenK.value = W.sheen[1]; wetSheenPow.value = W.sheen[2]; wetDim.value = W.dim;
+    (amberC.value as THREE.Color).set(W.amber[0]); amberK.value = W.amber[1];
+  }
+  // Runde 23: eigene Kuppel im Glutriff (warm-rauchig auch bei hellem Tageshimmel), Überblendung in sky.ts
+  let emberDome: Float32Array | null = null;
+  if (M.ember.dome) {
+    const n = ((sky.parts.dome.geometry as THREE.BufferGeometry).attributes.color as THREE.BufferAttribute).count;
+    emberDome = new Float32Array(n * 3);
+    domeColors(sky.parts.dome, M.ember.dome.sky, M.ember.dome.bands, emberDome);
+  }
+  sky.setMoodBase({ emberDome, emberSun: M.ember.sun ?? null, clouds: M.light?.clouds ?? null, emberFog: M.ember.fog, emberSky: M.ember.sky, emberClouds: M.ember.clouds, sat: M.grade.sat, emberSat: M.ember.sat });
   return M;
 }
 
@@ -125,7 +148,7 @@ export function moodFigure(M: MoodPreset | null, figure: THREE.Object3D) {
     const m = (o as THREE.Mesh).material as THREE.Material | undefined;
     const a = m?.userData?.atlas as { rim: THREE.Color; rimPow: number; rimK: number; lift: number; edge: number } | undefined;
     if (a && !figParams.includes(a)) {
-      a.lift = M.figureLift;
+      if (M.figureLift !== undefined) a.lift = M.figureLift;
       figParams.push(a); figBase.push({ rim: a.rim.clone(), rimPow: a.rimPow, rimK: a.rimK, lift: a.lift, edge: a.edge ?? 0 });
     }
   });
