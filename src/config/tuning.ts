@@ -707,6 +707,8 @@ export const TUNING = {
   ui: {
     /** QA N3: Spielzeit Kapitel 2 in Echtzeit; ein Bild zählt höchstens so viele s (Tab im Hintergrund, Ruckler) */
     playTimeMaxDt: 0.25,
+    /** Zweite Bestätigung zählt erst nach dieser Zeit (s), damit ein doppelter Tipp nichts löscht */
+    confirmDelay: 1,
     toastTime: 2.5,
     /** Energieleiste: Breite (px) */
     energyBarPx: 220,
@@ -1453,6 +1455,11 @@ export const TUNING = {
      * Version 2 (Gürtel, abgelegte Relikte, Reparatur) und 1 werden migriert.
      */
     key: 'driftholm.save.v1',
+    /** Kennung des Fensters, das speichern darf (systems/windowGuard.ts) */
+    ownerKey: 'driftholm.window',
+    /** sessionStorage: Hinweis nach dem Neuladen zeigen */
+    noticeKey: 'driftholm.otherWindow',
+    otherWindow: 'Ein anderes Fenster hat weitergespielt. Das ist sein Stand.',
     /** M5 11: Version 5 = Version 4 + Reise (voyage); v4 wird migriert. M7 13: Version 6 = v5 + Sturmblatt, Kampagne; v5 migriert */
     version: 7,
     /** Migration v1: überzählige Relikt-Arten werden im Kreis mit diesem Radius um den Spawnpunkt abgelegt (m) */

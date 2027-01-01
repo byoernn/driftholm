@@ -181,6 +181,17 @@ test.describe('M3 Kampf (E2E)', () => {
     s = await st(page);
     expect(s.hud.overlay).toBe('defeat');
     expect(s.hud.panelArmed).toBe(true);
+    // Doppeltipp bestätigt nicht, erst ein zweiter Klick nach 1 s
+    await page.evaluate(() => {
+      const d = (window as any).__driftholm, b = () => document.querySelectorAll('#panel .pn-btn')[1];
+      const tap = () => { b().dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true })); d.advance(1); };
+      d.press('Escape'); d.advance(1); d.release('Escape'); d.advance(1); // Frage zurücknehmen
+      tap(); tap();
+    });
+    s = await st(page);
+    expect(s.hud.overlay).toBe('defeat');
+    expect(s.hud.panelArmed).toBe(true);
+    await page.waitForTimeout(1100);
     await page.locator('#panel .pn-btn').nth(1).dispatchEvent('pointerdown');
     await adv(page, 2);
     s = await st(page);

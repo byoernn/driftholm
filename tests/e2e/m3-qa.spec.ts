@@ -855,6 +855,10 @@ test.describe('QA M3 – Gamepad an den Tafeln und im Kampf', () => {
     await advUntil(page, "s.hud.overlay === 'defeat'", 400);
     await padTap(page, 13);
     await padTap(page, 0);
+    // Doppeldruck bestätigt nicht, erst nach 1 s
+    await padTap(page, 0);
+    expect((await st(page)).hud.overlay).toBe('defeat');
+    await page.waitForTimeout(1100);
     await padTap(page, 0);
     s = await st(page);
     expect(s.hud.overlay).toBe('none');

@@ -74,6 +74,7 @@ import { InteractHold, interactKind } from './systems/interact';
 import { edgeGap, neighborPlacement, onHomeIsland, pushOut, socketReach } from './systems/geometry';
 import { diagStored, loadDiag, type DiagBootInfo, type DiagRuntime } from './diag/gate';
 import { applyCheckpointHeartFloor, applySave, freshVoyageSeed, loadFrom, saveTo, snapshot } from './systems/save';
+import { WindowGuard } from './systems/windowGuard';
 import { DRIVE_STAGES, EVENT_KINDS, departBlock, legBetween, legOpen, legSheet, legUnlocked, missionSheet, newTripEvent, nodeDef, nodeName, nodeSheet, NODE_IDS, sheetUnlocked, voyagePlan as computePlan, voyageRegion } from './systems/voyage';
 import {
   allowedOnSocket, BUILDING_NAMES, BUILDING_TYPES, VARIANTS, buildingStats, ventFullOutput, fmt, isBuildingType, isVariant, parseRelicKey, relicKey,
@@ -604,7 +605,15 @@ async function boot() {
   const hold = new InteractHold();
 
   // ---------- Speichern / Laden ----------
-  const store = (() => { try { return window.localStorage; } catch { return null; } })();
+  const rawStore = (() => { try { return window.localStorage; } catch { return null; } })();
+  /** Kommt dieses Fenster gerade aus dem Neuladen, weil ein anderes weitergespielt hat? */
+  const otherWindow = (() => { try { const k = TUNING.save.noticeKey, v = sessionStorage.getItem(k); sessionStorage.removeItem(k); return v !== null; } catch { return false; } })();
+  const guard = rawStore && new WindowGuard(rawStore, TUNING.save.ownerKey, `${Date.now()}-${Math.random()}`, saveEnabled, {
+    focused: () => document.visibilityState === 'visible' && document.hasFocus(),
+    reload: () => { try { sessionStorage.setItem(TUNING.save.noticeKey, '1'); } catch { /* ohne Hinweis */ } location.reload(); },
+  });
+  const store = guard;
+  for (const ev of ['focus', 'visibilitychange', 'pageshow', 'pointerdown', 'keydown'] as const) addEventListener(ev, () => { guard?.back(); }, true);
   const doSave = (force = false) => {
     if (!store || (!saveEnabled && !force)) return false;
     // M3 10: gespeichert wird in calm/won; in warning/attack gilt der Checkpoint (beim Vorwarnungsbeginn geschrieben)
@@ -636,7 +645,7 @@ async function boot() {
   };
   // M5 5.2: neues Spiel zieht einen Fahrplan-Seed (Testmodus: testSeed); ein geladener Stand bringt seinen eigenen mit
   if (!testMode) sim.voyage.setSeed(freshVoyageSeed());
-  if (saveEnabled && !params.has('fresh')) doLoad();
+  if (saveEnabled && (otherWindow || !params.has('fresh'))) doLoad();
   else if (saveEnabled) doSave();
   glider.sync();
   timeCtl.configureReserve(sim.reserveMax, sim.reserveRegen, true);
@@ -650,6 +659,8 @@ async function boot() {
     pendingToast = `Welle ${sim.mission.wavesDone + 1} beginnt erneut`;
     if (testMode) hud.toast(pendingToast);
   }
+  if (otherWindow) pendingToast = TUNING.save.otherWindow;
+  if (otherWindow && testMode) hud.toast(pendingToast);
   let saveTimer = 0;
   let saveDirty = false;
   addEventListener('visibilitychange', () => {
@@ -661,7 +672,7 @@ async function boot() {
     // Touch (Nachbesserung M3): App im Hintergrund → Pause, sonst läuft der Kampf beim Zurückkehren einfach weiter
     if (input.usingTouch && !paused && panel === 'none') showPause();
   });
-  addEventListener('pagehide', () => { settings.flush(); doSave(); });
+  addEventListener('pagehide', () => { settings.flush(); doSave(); guard?.release(); });
   // M6 8.1: gesperrter AudioContext (iOS-Unterbrechung) – jede weitere Geste versucht resume()
   // Touch: Chrome wertet erst pointerup/touchend eines Fingers als Nutzergeste (pointerdown nur bei der Maus) – daher alle vier
   for (const ev of ['pointerdown', 'pointerup', 'touchend', 'keydown'] as const) addEventListener(ev, () => sfx.unlock(), { capture: true, passive: true });
@@ -669,6 +680,8 @@ async function boot() {
   let panel: Panel = 'none';
   let panelSel = 0;
   let panelArmed = false;
+  /** Echtzeit der ersten Bestätigung (ms) */
+  let panelArmedAt = -Infinity;
   /** Echtzeit seit Beginn der Niederlage-Sequenz, < 0 = keine */
   let defeatTimer = -1;
 
@@ -2501,7 +2514,8 @@ async function boot() {
       return;
     }
     const last = panelCount() - 1;
-    if (i === last && !panelArmed) { panelArmed = true; panelSel = last; sfx.deny(); return; }
+    if (i === last && !panelArmed) { panelArmed = true; panelArmedAt = performance.now(); panelSel = last; sfx.deny(); return; }
+    if (i === last && performance.now() - panelArmedAt < TUNING.ui.confirmDelay * 1000) return; // ein doppelter Tipp bestätigt nicht
     const was = panel;
     panel = 'none'; panelArmed = false;
     input.lockOnClick = !input.usingTouch && !testMode;
@@ -5043,11 +5057,11 @@ async function boot() {
     pauseSel = 1; pauseNav = input.usingGamepad || !input.usingTouch; showPauseFocus();
   }
   function resetHints() {
-    if (!store) return;
+    if (!rawStore) return;
     try {
       const keys: string[] = [];
-      for (let i = 0; i < store.length; i++) { const k = store.key(i); if (k && k.startsWith(TUNING.settings.hintPrefix)) keys.push(k); }
-      for (const k of keys) store.removeItem(k);
+      for (let i = 0; i < rawStore.length; i++) { const k = rawStore.key(i); if (k && k.startsWith(TUNING.settings.hintPrefix)) keys.push(k); }
+      for (const k of keys) rawStore.removeItem(k);
     } catch { /* ohne Speicher */ }
     hud.toast(TEXT.settings.hintsResetDone);
   }
@@ -5725,14 +5739,14 @@ async function boot() {
     checkpointLoad: () => loadCheckpoint(),
     defeatChoice: (c: 'retry' | 'restart') => {
       if (panel !== 'defeat') return false;
-      if (c === 'restart') { panelArmed = true; panelChoose(1); } else panelChoose(0);
+      if (c === 'restart') { panelArmed = true; panelArmedAt = -Infinity; panelChoose(1); } else panelChoose(0);
       return true;
     },
     /** M5: 'next'/'map' = „Zur Himmelskarte“ (öffnet die Karte) */
     victoryChoice: (c: 'continue' | 'restart' | 'next' | 'map') => {
       if (panel !== 'victory') return false;
       const n = panelCount();
-      if (c === 'restart') { panelArmed = true; panelChoose(n - 1); } else panelChoose(c === 'next' || c === 'map' ? 0 : n - 2);
+      if (c === 'restart') { panelArmed = true; panelArmedAt = -Infinity; panelChoose(n - 1); } else panelChoose(c === 'next' || c === 'map' ? 0 : n - 2);
       return true;
     },
     // ----- M5 Reise -----
