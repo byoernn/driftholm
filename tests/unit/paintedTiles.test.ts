@@ -109,6 +109,14 @@ describe('M8 Runde 24 – gemalte Kacheln', () => {
     expect(hi - lo).toBeLessThan(130 * 0.75); // Kontrast gedämpft
   });
 
+  test('Runde 24e – Einzelstein: Albedo-Kontrast um den Kachelmittelwert um ART.painted.blockContrast erhöht', () => {
+    const n = 16, p = new Uint8Array(n * n * 4);
+    for (let i = 0; i < n * n; i++) { p[i * 4] = 100 + (i % 2) * 40; p[i * 4 + 1] = 100; p[i * 4 + 2] = 100; p[i * 4 + 3] = 255; }
+    const r = derivePainted('block', n, p);
+    expect(Math.abs(r.alb[4] - r.alb[0] - 40 * ART.painted.blockContrast)).toBeLessThanOrEqual(1);
+    expect(r.alb[1]).toBe(100);
+  });
+
   test('Runde 24c – Bezug der Nahbereichs-Modulation passt zur Kachel gras-nah (Manifest)', () => {
     const man = JSON.parse(readFileSync(new URL('../../src/art/material/manifest.json', import.meta.url), 'utf8'));
     man.kacheln.grassNear.mittelLinear.forEach((v: number, c: number) => expect(Math.abs(ART.painted.near.mean[c] - v) / v).toBeLessThan(0.03));

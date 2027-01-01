@@ -5134,6 +5134,14 @@ async function boot() {
   diagBoot = { backend: backendName, rapierMs, bakeMs: art ? art.artInfo().bakeMs : null, worldMs };
   (diagRt as DiagRuntime | null)?.boot(diagBoot); // per bindDiag asynchron gesetzt
   if (diagAsk) { openSettings('info'); settingsMenu.focusId('diag'); }
+  // Runde 24e: Debug – hochgeladene Texturen mitschreiben (für texMem; nur Buchführung, keine Wirkung auf das Bild)
+  const texTracked = new Set<THREE.Texture>();
+  {
+    const inf = renderer.info as unknown as { createTexture: (t: THREE.Texture) => void; destroyTexture: (t: THREE.Texture) => void };
+    const c0 = inf.createTexture.bind(inf), d0 = inf.destroyTexture.bind(inf);
+    inf.createTexture = (t) => { texTracked.add(t); c0(t); };
+    inf.destroyTexture = (t) => { texTracked.delete(t); d0(t); };
+  }
   (window as unknown as { __driftholm: unknown }).__driftholm = {
     backend: backendName,
     state: () => {
@@ -5614,6 +5622,25 @@ async function boot() {
     },
     probeFrames: () => PROBE_T.slice(),
     probe: () => Object.entries(PROBE).sort((a, b) => b[1].ms - a[1].ms).map(([k, v]) => `${Math.round(v.ms)} ms ×${v.n} ${k}`),
+    /** Runde 24e: Texturspeicher gemessen (three.js-Buchführung der hochgeladenen Texturen, Byte); art = Werkstoff-Texturen und Texturen an Materialien der Szene */
+    texMem: () => {
+      const inf = renderer.info as unknown as { memory: { texturesSize: number; textures: number; total: number }; memoryMap: WeakMap<object, number> };
+      const seen = new Set<THREE.Texture>(), per: Record<string, number> = {};
+      scene.traverse((o) => {
+        const ms = (o as THREE.Mesh).material; if (!ms) return;
+        for (const m of Array.isArray(ms) ? ms : [ms]) for (const v of Object.values(m)) if (v instanceof THREE.Texture) seen.add(v);
+      });
+      for (const t of artHooks.texList?.() ?? []) seen.add(t as THREE.Texture);
+      let art = 0;
+      for (const t of seen) { const b = inf.memoryMap.get(t) ?? 0; art += b; const k = t.name || 'ohne Name'; per[k] = (per[k] ?? 0) + b; }
+      const all: Record<string, number> = {};
+      for (const t of texTracked) {
+        const im = t.image as { width?: number; height?: number } | null, rt = (t as { isRenderTargetTexture?: boolean }).isRenderTargetTexture;
+        const k = `${t.name || 'ohne Name'}${rt ? ' (Renderziel)' : ''} ${im?.width ?? '?'}x${im?.height ?? '?'}`;
+        all[k] = (all[k] ?? 0) + (inf.memoryMap.get(t) ?? 0);
+      }
+      return { texturesSize: inf.memory.texturesSize, textures: inf.memory.textures, total: inf.memory.total, art, artCount: seen.size, per, all };
+    },
     renderInfo: () => { renderer.info.reset(); renderer.render(scene, camera); const r = renderer.info.render; return { calls: r.drawCalls, triangles: r.triangles, textures: renderer.info.memory.textures, geometries: renderer.info.memory.geometries, programs: (renderer.info.memory as { programs?: number }).programs ?? 0, pipelines: ((renderer as unknown as { _pipelines?: { caches?: Map<unknown, unknown> } })._pipelines?.caches?.size) ?? 0 }; },
     setStick: (x: number, y: number) => { input.stickOverride = { x, y }; },
     clearStick: () => { input.stickOverride = null; },

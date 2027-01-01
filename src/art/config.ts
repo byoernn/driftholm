@@ -33,7 +33,7 @@ export const ART = {
   texPreview: 4,
   anisotropy: 4,
   /** Kachelgröße je Material in m (eine Texturwiederholung) */
-  tile: { grass: 4.5, rock: 5, soil: 1.6, wood: 1.3, stone: 1.4, brass: 0.6, iron: 0.6, canvas: 0.7, rope: 0.25, bark: 1.2, leaves: 0.9, stoneBlock: 0.8, grassNear: 0.8 },
+  tile: { grass: 4.5, rock: 5, soil: 1.6, wood: 1.3, stone: 1.4, brass: 0.6, iron: 0.6, canvas: 0.7, rope: 0.25, bark: 1.2, leaves: 1.15, stoneBlock: 0.8, grassNear: 0.8 },
   island: {
     /** Auflösung der Oberseite (Ringe × Segmente) und der Unterseite (Unterteilung je Collider-Segment/-Schicht) */
     rings: 26, segs: 120, underSub: 4, underLayerSub: 3,
@@ -128,7 +128,9 @@ export const ART = {
      * Perzentilen 10/50/90); `keep` = Anteil der Originalfarbe; `hole` = Schwelle für durchsichtige Lücken (Hochpass der
      * Helligkeit, von/bis), `gapDark` = Abdunklung der deckend gebliebenen Lücken (Faktor, nicht schwarz). Kachelmaß ART.tile.leaves 0,9 m statt 1,6 m.
      */
-    leafGrade: { ramp: ['#414b35', '#62694c', '#85815b'] as readonly string[], contrast: 0.6, keep: 0.2, hole: [-0.1, -0.075] as readonly number[], gapDark: 0.85 },
+    /** Runde 24e – Einzelstein: Albedo-Kontrast um den Kachelmittelwert (1 = Kachel unverändert) */
+    blockContrast: 1.1,
+    leafGrade: { ramp: ['#48523c', '#62694c', '#85815b'] as readonly string[], contrast: 0.6, keep: 0.2, hole: [-0.1, -0.075] as readonly number[], gapDark: 0.85 },
     /**
      * Runde 24b – Fels (Inselunterseite, Fels im Gelände): dreiseitige Projektion statt Zylinder-UVs. Schichtfarbe der Vertex-Farben:
      * Farbton-Anteil tintKeep, Helligkeit relativ zu ref (Median der Schicht-Vertex-Farben) mit Exponent lumK; normal: Stärke der

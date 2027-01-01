@@ -411,7 +411,7 @@ export function bakeRaw(key: TexKey, size: number): RawTex {
  */
 export const PAINTED_KEYS = ['grass', 'rock', 'wood', 'stone', 'brass', 'canvas', 'block', 'grassNear', 'leaves'] as const satisfies readonly TexKey[];
 /** Fassung der Kacheln (ki-bruecke 177cc0a) und der Ableitung; gehört zum Cache-Fingerabdruck */
-export const PAINTED_VERSION = 'k014-dbdee10-d4';
+export const PAINTED_VERSION = 'k014-dbdee10-e1';
 export const isPainted = (k: TexKey) => (PAINTED_KEYS as readonly TexKey[]).includes(k);
 
 /** kachelnde Kastenunschärfe (zweimal ≈ Gauß), getrennt in x (rx) und y (ry) */
@@ -465,7 +465,7 @@ export function derivePainted(key: TexKey, n: number, rgba: Uint8Array): RawTex 
   const hgt = new Float32Array(N), ao = new Float32Array(N), rough = new Float32Array(N), metal = new Float32Array(N);
   let bump = 2;
   const alpha = new Float32Array(N).fill(1);
-  const rgba2 = key === 'leaves' ? new Uint8Array(rgba.length) : rgba; // Runde 24d: Laub mit Farbführung
+  const rgba2 = key === 'leaves' || key === 'block' ? new Uint8Array(rgba.length) : rgba; // Runde 24d/e: Laub, Einzelstein umgefärbt
   if (key === 'block') {
     // Runde 24c: Einzelstein (Kachel `stein-einzel`, fugenlos): Facetten der Pinselflächen schwach, Haarrisse und Ausbrüche
     // (lokal dunkle, schmale Stellen) als feine Rillen; Flechten rauer. Keine Fugen, keine Blockränder.
@@ -478,6 +478,12 @@ export function derivePainted(key: TexKey, n: number, rgba: Uint8Array): RawTex 
       ao[i] = 1 - C[i] * 0.3; rough[i] = 0.88 + smooth(0.0, 0.05, G[i]) * 0.08;
     }
     bump = 2.5;
+    // Runde 24e: Albedo-Kontrast um den Kachelmittelwert leicht erhöht (mineralische Flächen im Tageslicht lesbarer, nicht flach)
+    const mu = [0, 0, 0];
+    for (let i = 0, k = 0; i < N; i++, k += 4) for (let c = 0; c < 3; c++) mu[c] += rgba[k + c] / N;
+    for (let i = 0, k = 0; i < N; i++, k += 4) {
+      for (let c = 0; c < 3; c++) rgba2[k + c] = Math.round(Math.min(255, Math.max(0, mu[c] + (rgba[k + c] - mu[c]) * ART.painted.blockContrast)));
+    }
   } else if (key === 'leaves') {
     // Runde 24c: Laub (Kachel `laub`): dunkle Lücken zwischen den Blattbüscheln werden durchsichtig (Alpha-Test im Material),
     // sonst wirken die Kronen geschlossen; Büschel leicht gewölbt, matt

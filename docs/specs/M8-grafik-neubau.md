@@ -1665,3 +1665,51 @@ Wie §39. Es ist eine reine Farbabstimmung der eigenen Kachel.
 - Aus der Nähe ist das Laub jetzt ruhiges Salbei-Oliv mit feinen Blättern.
 - Das Blattmuster ist auf den großen Kronenflächen noch als Wiederholung erkennbar.
 - Die Kronen sind fast geschlossen. Ihre polygonale Form tritt dadurch wieder stärker hervor. Das kann erst ein Modellpass lösen.
+
+## 43. Runde 24e: kleine Korrekturen vor dem Live-Schalten
+
+Auftrag: Astras Schlussprüfung (ki-bruecke PR #15, Kommentar 8291473896) empfiehlt, mit kleinen Korrekturen live zu schalten. Keine neuen Texturen, keine höhere Auflösung. Licht, Wetter und Grading bleiben unverändert.
+
+### Abgleich mit dem Original
+Wie §39. Es ist eine reine Abstimmung der eigenen Kacheln.
+
+### Änderungen
+- **Laub:**
+  - Die untere Rampenstufe ist von #414b35 auf #48523c gehoben.
+  - A/B-Test des Kachelmaßes: 1,15 m gegen 0,9 m. Bei 1,15 m sind die einzelnen Blätter und Blattgruppen am Windrad klarer zu erkennen. Die Wiederholung fällt nicht stärker auf, weil die UV-Phasen je Krone bleiben. Übernommen: 1,15 m.
+- **Einzelstein:**
+  - Im Tageslicht wirken die Blöcke am Herzstein-Sockel graubraun, aber flach. Gemessen: obere Fläche sRGB ≈ 154/132/104, Helligkeitsstreuung innerhalb einer Fläche 9 %.
+  - Darum ist der Albedo-Kontrast um den Kachelmittelwert um 10 % erhöht (`ART.painted.blockContrast` 1,1).
+  - Die Wirkung ist im Bild kaum messbar (Streuung 9,2 % → 9,3 %), weil die Kachel selbst nur 4,4 % Kontrast hat.
+- **Debug:** `__driftholm.texMem()` misst den Texturspeicher aus der Buchführung von three.js (`renderer.info.memory`), je Textur mit Namen und Größe.
+- `PAINTED_VERSION` steht jetzt auf `k014-dbdee10-e1`.
+
+### Messwerte (SwiftShader, Pixel 7, gleiche Kameras)
+
+| Messung | R24d | R24e |
+|---|---|---|
+| Kontrast Gegner | 3,24 | 3,24 |
+| Kontrast Figur quer | 2,21 | 2,21 |
+| Kontrast Figur hoch | 2,08 | 2,08 |
+| Kontrast Glutriff | 2,17 | 2,17 |
+| Kontrast Säule | 3,01–3,54 | 3,01–3,52 |
+| Krone quer, Schattenseite (Helligkeit linear) | 0,0280 | 0,0284 |
+| Start kalt, CPU 1× / 4× | 2,99 / 5,42 s | 2,89 / 5,15 s |
+| Start warm, CPU 1× / 4× | 2,62 / 5,14 s | 2,45 / 4,83 s |
+| Bildzeit Fuß / Kampf / Gleiter / Glutriff / hoch / Gras (ms) | 2,5 / 3,4 / 1,35 / 2,1 / 2,3 / 1,1 | 2,5 / 2,4 / 1,3 / 2,4 / 1,95 / 1,1 |
+
+- Die Bildzeiten schwanken im Rauschen.
+- **Texturspeicher gemessen:** insgesamt 36,8 MB (26 Texturen).
+  - Werkstoff-Texturen: 22,7 MB. Darin sind die Kacheln mit 14,3 MB (Gras und Fels je 4,2 MB, Gras-nah 2,8 MB, Holz, Laub und Rinde je 1,0 MB) und der Atlas mit 8,4 MB.
+  - Schatten: 8,4 MB. Renderziele des Bildschirms: 5,4 MB. Sonstiges: 0,35 MB.
+  - Der gerechnete Wert von etwa 22 MB aus §41 ist damit bestätigt.
+- **Gras-Nahschicht:** Kamerafahrt in acht 1-m-Schritten, die Übergangszone 8–18 m wandert durchs Bild.
+  - Es gibt keine sichtbare Kante. Die Sprünge in der Zeilenauswertung liegen an Objekten und am Horizont, nicht in der Wiese.
+  - Flimmern bei 3 cm Kameraversatz je Bild: Pixel, die hin und zurück springen, nah 1,7 %, in 8–18 m 0,25 %, fern 0,2 %. Das ist gleich wie in R24d.
+  - Ob es auf dem Handy flimmert, kann nur ein Gerätetest zeigen.
+
+Collage: `docs/qa/grafik-shots/stil-r24e.jpg` (Spalten R24d | R24e).
+
+### Selbstkritik
+- Die gehobene Rampenstufe ist im Nahbild sichtbar. Die Schattenseite der Kronen im Fußbild wird dadurch aber nur um etwa 1 % heller. Dort kommt das Dunkel aus Licht und Kronenschattierung, und die bleiben laut Auftrag unverändert.
+- Der Einzelstein-Kontrast ist wie verlangt um 10 % erhöht, die Änderung ist aber unter der Sichtbarkeitsgrenze.

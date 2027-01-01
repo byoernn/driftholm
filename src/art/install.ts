@@ -23,7 +23,7 @@ import { emberGlow, glutRockNeedle } from './materials';
 import { geoHits, geoMisses } from './geoCache';
 export { createReveal } from './reveal';
 import { isTouchDevice } from '../input/touch';
-import { bakeDone, bakeFull, bakeFullMs, bakeEach, bakeMode, bakeMs, cacheHits, prebakeTextures } from './textures';
+import { bakeDone, bakeFull, bakeFullMs, bakeEach, bakeMode, bakeMs, cacheHits, prebakeTextures, texList } from './textures';
 
 /**
  * M8 `?art=neu`: neuen Stil einhängen (vor dem Bau der Welt aufrufen). Wird per dynamischem Import geladen,
@@ -32,6 +32,7 @@ import { bakeDone, bakeFull, bakeFullMs, bakeEach, bakeMode, bakeMs, cacheHits, 
 export function installArt() {
   ART_RUNTIME.touch = isTouchDevice();
   artHooks.island = artIsland;
+  artHooks.texList = texList;
   artHooks.decorate = artDecorate;
   artHooks.turretGeos = turretArtGeos;
   artHooks.turretMats = turretArtMats;

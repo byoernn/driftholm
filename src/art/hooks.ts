@@ -5,6 +5,8 @@
  */
 /* eslint-disable @typescript-eslint/no-explicit-any */
 export interface ArtHooks {
+  /** Runde 24e: Werkstoff-Texturen (Debug-Messung des Texturspeichers) */
+  texList?: () => any[];
   /** nach createIsland: Darstellung der Insel ersetzen (Collider-Daten bleiben unverändert) */
   island?: (data: any, seed: number, opts?: { glut?: boolean }) => void;
   /** M9 12.2: Glutriff – Basaltsäulen-Material (Kanten, Nadeln), Riffsäulen-Material, Glutgrund-Material, Glut-Leuchten (uniform) */

@@ -118,6 +118,9 @@ function land(r: RawTex) {
   for (const f of landListeners) f(r.key);
 }
 
+/** Runde 24e: alle Werkstoff-Texturen (für die Messung des Texturspeichers im Debug) */
+export const texList = () => Object.values(cache).flatMap((t) => (t ? [t.map, t.normal, t.orm] : []));
+
 /** Textur holen (fehlt sie, wird sie jetzt im Hauptthread gebacken; backt sie noch im Worker: Platzhalter, später gefüllt). */
 export function tex(key: TexKey): TexSet {
   let t = cache[key];
