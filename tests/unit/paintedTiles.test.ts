@@ -91,6 +91,24 @@ describe('M8 Runde 24 – gemalte Kacheln', () => {
     expect(r.orm[(8 * n + 8) * 4 + 1]).toBeGreaterThan(230);
   });
 
+  test('Runde 24d – Laub: Farbführung auf die Salbei-Oliv-Rampe, gedämpfter Kontrast, kein Gelbstich', () => {
+    const n = 64, p = new Uint8Array(n * n * 4);
+    for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
+      const k = (y * n + x) * 4, v = ((x * 7 + y * 13) % 64) / 63; // gelblich, starker Kontrast
+      p[k] = 60 + v * 140; p[k + 1] = 60 + v * 130; p[k + 2] = 20 + v * 50; p[k + 3] = 255;
+    }
+    const r = derivePainted('leaves', n, p);
+    let mr = 0, mg = 0, mb = 0, lo = 255, hi = 0;
+    for (let i = 0; i < n * n; i++) {
+      const k = i * 4; mr += r.alb[k]; mg += r.alb[k + 1]; mb += r.alb[k + 2];
+      lo = Math.min(lo, r.alb[k + 1]); hi = Math.max(hi, r.alb[k + 1]);
+    }
+    mr /= n * n; mg /= n * n; mb /= n * n;
+    expect(mg).toBeGreaterThan(mr); // grünlich statt gelb
+    expect(mb / mg).toBeGreaterThan(0.6); // nicht so blau-arm wie das Original
+    expect(hi - lo).toBeLessThan(130 * 0.75); // Kontrast gedämpft
+  });
+
   test('Runde 24c – Bezug der Nahbereichs-Modulation passt zur Kachel gras-nah (Manifest)', () => {
     const man = JSON.parse(readFileSync(new URL('../../src/art/material/manifest.json', import.meta.url), 'utf8'));
     man.kacheln.grassNear.mittelLinear.forEach((v: number, c: number) => expect(Math.abs(ART.painted.near.mean[c] - v) / v).toBeLessThan(0.03));

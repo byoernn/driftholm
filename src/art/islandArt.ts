@@ -903,7 +903,7 @@ const LEAF_TINTS_PROC = ['#6c7561', '#9ea186', '#cdc4a0', '#888d76'];
  * Astra: Kronen im Fernbild sonst fast schwarz), nur leicht je Krone verschoben (grünlich, warm, kühl, etwas dunkler) als
  * Makrovariation; Helligkeit über ART.painted.cells.leaves.
  */
-const LEAF_TINTS_PAINT = ['#ffffff', '#eef4e4', '#fff4e0', '#e4e9dc'];
+const LEAF_TINTS_PAINT = ['#ffffff', '#eef2ec', '#f6f6ee', '#e4e8e0']; // Runde 24d: ohne warmen (gelben) Ton
 const leafTints = () => (usesPainted('leaves') ? LEAF_TINTS_PAINT : LEAF_TINTS_PROC);
 let shared: { trunks: THREE.BufferGeometry[]; crowns: Map<string, THREE.BufferGeometry>; rocks: { geometry: THREE.BufferGeometry; keys: MatKey[] }[]; tuft: THREE.BufferGeometry; tuftMat: THREE.Material } | null = null;
 
@@ -957,7 +957,7 @@ function treeShape(k: number) {
   return { trunk, blobs, blobGeo };
 }
 
-function crownGeo(shape: ReturnType<typeof treeShape>, tint: string, phase = 0): THREE.BufferGeometry {
+function crownGeo(shape: ReturnType<typeof treeShape>, tint: string, phase = 0, warm = true): THREE.BufferGeometry {
   const kit = new Kit(3);
   shape.blobs.forEach(([x, y, z, s], i) => kit.add(shape.blobGeo(i * 3.1, ART_RUNTIME.touch ? 0 : 1), 'leaves', { pos: [x, y, z], scale: [s, s, s], tint, vary: 0.14, occlude: false }));
   const { geometry } = kit.finish({ ground: null, aoScale: 0.6 });
@@ -978,7 +978,9 @@ function crownGeo(shape: ReturnType<typeof treeShape>, tint: string, phase = 0):
     const t = (y - bb.min.y) / (bb.max.y - bb.min.y);
     const inner = Math.min(1, l / 1.0);
     const k = mixn(0.62, 1.1, Math.pow(t, 0.8)) * mixn(0.7, 1, inner);
-    Cc.setXYZ(i, Cc.getX(i) * k * mixn(0.9, 1.05, t), Cc.getY(i) * k, Cc.getZ(i) * k * mixn(1.05, 0.9, t));
+    // Runde 24d: mit gemalter Laubkachel oben kaum wärmer (das Rot-Blau-Gefälle machte die Krone gelb)
+    const w = warm ? 1 : 0.3;
+    Cc.setXYZ(i, Cc.getX(i) * k * mixn(1 - 0.1 * w, 1 + 0.05 * w, t), Cc.getY(i) * k, Cc.getZ(i) * k * mixn(1 + 0.05 * w, 1 - 0.1 * w, t));
   }
   return geometry;
 }
@@ -1032,7 +1034,7 @@ function getShared(): NonNullable<typeof shared> {
   const G = cachedGeos(geoKey('bewuchs', ART_RUNTIME.touch, LEAF_TINTS[0]), names as readonly string[], () => {
     const shapes = [0, 1, 2].map(treeShape);
     const out: Record<string, THREE.BufferGeometry> = { tuft: tuftGeo() };
-    shapes.forEach((s, k) => { out[`t${k}`] = s.trunk; LEAF_TINTS.forEach((t, c) => { out[`c${k}:${c}`] = crownGeo(s, t, k * 4 + c + 1); }); });
+    shapes.forEach((s, k) => { out[`t${k}`] = s.trunk; LEAF_TINTS.forEach((t, c) => { out[`c${k}:${c}`] = crownGeo(s, t, k * 4 + c + 1, LEAF_TINTS === LEAF_TINTS_PROC); }); });
     return out;
   });
   const crowns = new Map<string, THREE.BufferGeometry>();

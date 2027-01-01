@@ -1632,3 +1632,36 @@ Gegner und Säule wurden nicht neu gemessen. Am Himmel und an den Säulen hat si
 - **Klippen:** gröber und facettiert, die feinen Streifen treten zurück. Im Glutriff gut zu sehen, in der Heimat-Totale nur gering. Die flächigen Facetten zeigen an manchen Stellen die Dreiecke der Geometrie.
 
 Collage: `docs/qa/grafik-shots/stil-r24c.jpg` (Spalten R24b tag | R24c tag; Gras nah flach und steil, Laub am Windrad, Bäume im Fernbild, Herzstein-Sockel, Turm nah, Heimat-Totale, Glutriff von außen, zu Fuß quer, Pixel 7 hoch).
+
+## 42. Runde 24d: Laub nachgeführt
+
+Auftrag: Im Motiv „Laub am Windrad“ wirkt die Krone aus der Nähe gelblich und fleckig wie ein Tarnmuster, schlechter als in R24b. Ziel ist ein gedämpftes Salbei-Oliv nach Astras Richtwerten (#414b35 / #62694c / #85815b). Keine neue Geometrie. Licht und Wetter bleiben unverändert.
+
+### Abgleich mit dem Original
+Wie §39. Es ist eine reine Farbabstimmung der eigenen Kachel.
+
+### Ursachen
+- Die Kachel selbst ist olivgelb (Mittel sRGB 96/97/63, wenig Blau).
+- Die warme Kronenschattierung (oben Rot +5 %, Blau −10 %), die warme Kronentönung und der Faktor 1,5 haben das Gelb verstärkt.
+- Die Lückenmaske (etwa 11 %) hat aus der Nähe dunkle Löcher gezeigt: das Tarnmuster.
+- Kachelmaß 1,6 m: Einzelne Blätter wurden etwa 30 cm groß.
+
+### Änderungen
+- **Farbführung beim Ableiten** (`ART.painted.leafGrade`):
+  - Die Helligkeit der Kachel wird um ihren Median auf 60 % gestaucht.
+  - Dann wird sie auf die Rampe #414b35 → #62694c → #85815b gelegt (Perzentile 10/50/90). 20 % der Originalfarbe bleiben erhalten.
+  - Lücken sind nur noch an den tiefsten Stellen durchsichtig. Die übrigen Lücken werden leicht abgedunkelt, nicht schwarz.
+- Die Kronentönung ist ohne warmen Ton. Die Wärme der Kronenschattierung ist mit gemalter Kachel auf 30 % gesenkt. Im prozeduralen Rückfall bleibt alles wie bisher.
+- Der Laubfaktor sinkt von 1,5 auf 1,35.
+- Das Kachelmaß sinkt von 1,6 m auf 0,9 m. Das gilt auch für den prozeduralen Rückfall.
+- `PAINTED_VERSION` steht jetzt auf `k014-dbdee10-d4`.
+
+### Prüfung
+- Kontrast der Figur zu Fuß: quer 2,21, hoch 2,08 (vorher 2,20 / 2,08).
+- Im Fernbild bleiben die Kronen oliv und werden nicht schwarz.
+- Collage: `docs/qa/grafik-shots/stil-r24d.jpg` (Spalten R24b | R24c | R24d).
+
+### Selbstkritik
+- Aus der Nähe ist das Laub jetzt ruhiges Salbei-Oliv mit feinen Blättern.
+- Das Blattmuster ist auf den großen Kronenflächen noch als Wiederholung erkennbar.
+- Die Kronen sind fast geschlossen. Ihre polygonale Form tritt dadurch wieder stärker hervor. Das kann erst ein Modellpass lösen.

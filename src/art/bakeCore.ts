@@ -411,7 +411,7 @@ export function bakeRaw(key: TexKey, size: number): RawTex {
  */
 export const PAINTED_KEYS = ['grass', 'rock', 'wood', 'stone', 'brass', 'canvas', 'block', 'grassNear', 'leaves'] as const satisfies readonly TexKey[];
 /** Fassung der Kacheln (ki-bruecke 177cc0a) und der Ableitung; gehört zum Cache-Fingerabdruck */
-export const PAINTED_VERSION = 'k014-dbdee10-d3';
+export const PAINTED_VERSION = 'k014-dbdee10-d4';
 export const isPainted = (k: TexKey) => (PAINTED_KEYS as readonly TexKey[]).includes(k);
 
 /** kachelnde Kastenunschärfe (zweimal ≈ Gauß), getrennt in x (rx) und y (ry) */
@@ -465,6 +465,7 @@ export function derivePainted(key: TexKey, n: number, rgba: Uint8Array): RawTex 
   const hgt = new Float32Array(N), ao = new Float32Array(N), rough = new Float32Array(N), metal = new Float32Array(N);
   let bump = 2;
   const alpha = new Float32Array(N).fill(1);
+  const rgba2 = key === 'leaves' ? new Uint8Array(rgba.length) : rgba; // Runde 24d: Laub mit Farbführung
   if (key === 'block') {
     // Runde 24c: Einzelstein (Kachel `stein-einzel`, fugenlos): Facetten der Pinselflächen schwach, Haarrisse und Ausbrüche
     // (lokal dunkle, schmale Stellen) als feine Rillen; Flechten rauer. Keine Fugen, keine Blockränder.
@@ -480,10 +481,22 @@ export function derivePainted(key: TexKey, n: number, rgba: Uint8Array): RawTex 
   } else if (key === 'leaves') {
     // Runde 24c: Laub (Kachel `laub`): dunkle Lücken zwischen den Blattbüscheln werden durchsichtig (Alpha-Test im Material),
     // sonst wirken die Kronen geschlossen; Büschel leicht gewölbt, matt
+    // Runde 24d: Nur die tiefsten Lücken werden durchsichtig (vorher ~11 %, nah wie Löcher); Farbe auf die Salbei-Oliv-Rampe
+    const LG = ART.painted.leafGrade;
     const loc = blur(L, n, R(6), R(6)), lo = blur(L, n, R(14), R(14));
-    const gap = new Float32Array(N);
-    for (let i = 0; i < N; i++) gap[i] = smooth(-0.055, -0.03, L[i] - loc[i]);
+    const gap = new Float32Array(N), dk = new Float32Array(N);
+    for (let i = 0; i < N; i++) { gap[i] = smooth(LG.hole[0], LG.hole[1], L[i] - loc[i]); dk[i] = smooth(-0.02, -0.07, L[i] - loc[i]); }
     const gapS = blur(gap, n, R(1), R(1));
+    const srt = Float32Array.from(L).sort(), pc = (q: number) => srt[Math.floor(q * (N - 1))];
+    const p10 = pc(0.1), p50 = pc(0.5), p90 = pc(0.9);
+    const ramp = LG.ramp.map((h) => [1, 3, 5].map((o) => parseInt(h.slice(o, o + 2), 16)));
+    for (let i = 0, k = 0; i < N; i++, k += 4) {
+      const lc = p50 + (L[i] - p50) * LG.contrast;
+      const t = lc < p50 ? 0.5 * sat((lc - (p50 - (p50 - p10) * LG.contrast)) / ((p50 - p10) * LG.contrast)) : 0.5 + 0.5 * sat((lc - p50) / ((p90 - p50) * LG.contrast));
+      const a = t < 0.5 ? ramp[0] : ramp[1], b = t < 0.5 ? ramp[1] : ramp[2], u = t < 0.5 ? t * 2 : t * 2 - 1;
+      const g = 1 - dk[i] * (1 - LG.gapDark);
+      for (let c = 0; c < 3; c++) rgba2[k + c] = Math.round(sat(((a[c] + (b[c] - a[c]) * u) * (1 - LG.keep) + rgba[k + c] * LG.keep) * g / 255) * 255);
+    }
     for (let i = 0; i < N; i++) {
       const d = L[i] - loc[i];
       alpha[i] = gapS[i];
@@ -564,7 +577,7 @@ export function derivePainted(key: TexKey, n: number, rgba: Uint8Array): RawTex 
   }
   const alb = new Uint8Array(N * 4), orm = new Uint8Array(N * 4), nrm = new Uint8Array(N * 4);
   for (let i = 0, k = 0; i < N; i++, k += 4) {
-    alb[k] = rgba[k]; alb[k + 1] = rgba[k + 1]; alb[k + 2] = rgba[k + 2]; alb[k + 3] = Math.round(sat(alpha[i]) * 255);
+    alb[k] = rgba2[k]; alb[k + 1] = rgba2[k + 1]; alb[k + 2] = rgba2[k + 2]; alb[k + 3] = Math.round(sat(alpha[i]) * 255);
     orm[k] = sat(ao[i]) * 255; orm[k + 1] = sat(rough[i]) * 255; orm[k + 2] = sat(metal[i]) * 255; orm[k + 3] = 255;
   }
   normalsFromHeight(hgt, n, bump, nrm);

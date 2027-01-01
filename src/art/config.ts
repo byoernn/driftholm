@@ -33,7 +33,7 @@ export const ART = {
   texPreview: 4,
   anisotropy: 4,
   /** Kachelgröße je Material in m (eine Texturwiederholung) */
-  tile: { grass: 4.5, rock: 5, soil: 1.6, wood: 1.3, stone: 1.4, brass: 0.6, iron: 0.6, canvas: 0.7, rope: 0.25, bark: 1.2, leaves: 1.6, stoneBlock: 0.8, grassNear: 0.8 },
+  tile: { grass: 4.5, rock: 5, soil: 1.6, wood: 1.3, stone: 1.4, brass: 0.6, iron: 0.6, canvas: 0.7, rope: 0.25, bark: 1.2, leaves: 0.9, stoneBlock: 0.8, grassNear: 0.8 },
   island: {
     /** Auflösung der Oberseite (Ringe × Segmente) und der Unterseite (Unterteilung je Collider-Segment/-Schicht) */
     rings: 26, segs: 120, underSub: 4, underLayerSub: 3,
@@ -111,7 +111,7 @@ export const ART = {
      * der Vertex-Farbe (Messing 0: neutraler Test ohne alte Tints). Runde 24c: Einzelstein level 0,62 (die Kachel ist hell und beige,
      * sRGB ≈ 149/137/126), Laub außerhalb des Atlas (Faktor level/ref auf die fast neutrale Kronentönung × Kronenschattierung).
      */
-    cells: { wood: [0.28, 0.7], stone: [0.43, 0.72], brass: [0.84, 0.9, 0], rock: [0.35, 0.75], canvas: [0.6, 0.85], block: [0.55, 0.62], leaves: [0.85, 1.5] } as Record<string, readonly number[]>,
+    cells: { wood: [0.28, 0.7], stone: [0.43, 0.72], brass: [0.84, 0.9, 0], rock: [0.35, 0.75], canvas: [0.6, 0.85], block: [0.55, 0.62], leaves: [0.85, 1.35] } as Record<string, readonly number[]>,
     lumK: 0.75,
     /**
      * Runde 24b: Moosflecken auf waagerechten Stein-/Felsflächen bei gemalten Zellen (alt 0,8): Pixel-7-hoch zeigte vollständig
@@ -122,6 +122,13 @@ export const ART = {
     clothVary: 0.14,
     /** Runde 24b: Messing-Patina – Schwellen der Weltlagen-Maske (lo..hi), Anteil k, Farbe (linear, matt, Graugrün) */
     brassPatina: { lo: 0.35, hi: 0.9, k: 0.75, c: [0.055, 0.085, 0.066] as readonly number[] }, grassTint: [0.86, 1.04, 0.92] as readonly number[],
+    /**
+     * Runde 24d – Farbführung der Laubkachel beim Ableiten (gegen Gelbstich und Tarnmuster): Helligkeit der Kachel um ihren
+     * Mittelwert auf `contrast` gestaucht und auf die Salbei-Oliv-Rampe von Astra gelegt (dunkel/mittel/hell, sRGB, bei den
+     * Perzentilen 10/50/90); `keep` = Anteil der Originalfarbe; `hole` = Schwelle für durchsichtige Lücken (Hochpass der
+     * Helligkeit, von/bis), `gapDark` = Abdunklung der deckend gebliebenen Lücken (Faktor, nicht schwarz). Kachelmaß ART.tile.leaves 0,9 m statt 1,6 m.
+     */
+    leafGrade: { ramp: ['#414b35', '#62694c', '#85815b'] as readonly string[], contrast: 0.6, keep: 0.2, hole: [-0.1, -0.075] as readonly number[], gapDark: 0.85 },
     /**
      * Runde 24b – Fels (Inselunterseite, Fels im Gelände): dreiseitige Projektion statt Zylinder-UVs. Schichtfarbe der Vertex-Farben:
      * Farbton-Anteil tintKeep, Helligkeit relativ zu ref (Median der Schicht-Vertex-Farben) mit Exponent lumK; normal: Stärke der
