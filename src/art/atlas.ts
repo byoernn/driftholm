@@ -2,7 +2,7 @@ import * as THREE from 'three/webgpu';
 import { wetDark, wetDim, wetOn, wetRoughDry, wetRoughWet, wetSheen, wetSheenK, wetSheenPow, heartPos, amberC, amberK } from './mood';
 import { attribute, dFdx, dFdy, float, floor, fract, mix, normalMap, normalView, normalWorld, positionViewDirection, positionWorld, pow, sin, smoothstep, step, texture, uniform, uv, vec2, vec3, vertexColor } from 'three/tsl';
 import { ART } from './config';
-import { onTexLand, tex, type TexKey } from './textures';
+import { onTexLand, tex, usesPainted, type TexKey } from './textures';
 import type { MatKey } from './kit';
 
 /**
@@ -112,6 +112,15 @@ function atlasGraph(): AtlasGraph {
   const isWood = float(1).sub(step(float(0.5), cell));
   const lum = alb.r.mul(0.3).add(alb.g.mul(0.55)).add(alb.b.mul(0.15));
   const weathered = mix(alb.rgb, vec3(lum.mul(1.04), lum, lum.mul(0.9)), 0.3).mul(1.32);
+  // Runde 24: gemalte Kacheln je Zelle (1 = gemalt): Helligkeit je Werkstoff, keine Holz-Aufhellung, Tönung nur mit Anteil tintKeep
+  const PA = ART.painted, cellIs = (i: number) => step(float(i - 0.5), cell).mul(float(1).sub(step(float(i + 0.5), cell)));
+  const pOn = (k: TexKey) => (usesPainted(k) ? 1 : 0);
+  const painted = cellIs(0).mul(pOn('wood')).add(cellIs(1).mul(pOn('stone'))).add(cellIs(2).mul(pOn('brass'))).add(cellIs(4).mul(pOn('rock'))).add(cellIs(6).mul(pOn('canvas')));
+  const gain = float(1).add(cellIs(0).mul(pOn('wood') * (PA.gain.wood - 1))).add(cellIs(1).mul(pOn('stone') * (PA.gain.stone - 1)))
+    .add(cellIs(2).mul(pOn('brass') * (PA.gain.brass - 1))).add(cellIs(4).mul(pOn('rock') * (PA.gain.rock - 1))).add(cellIs(6).mul(pOn('canvas') * (PA.gain.canvas - 1)));
+  const vc = vertexColor().rgb, vcl = vc.dot(vec3(0.2126, 0.7152, 0.0722));
+  // Farbton der Vertex-Farbe entfernen (Helligkeit bleibt): Faktor, der mit der Vertex-Farbe multipliziert mix(grau, vc, keep) ergibt
+  const untint = mix(vec3(1, 1, 1), mix(vec3(vcl, vcl, vcl), vc, PA.tintKeep).div(vc.max(0.02)), painted);
   // Stein und Fels: Moos auf nach oben zeigenden Flächen – fleckig in großen Flächen (aus der Ferne lesbar), dazu in den Fugen
   const isStone = step(float(0.5), cell).mul(float(1).sub(step(float(1.5), cell))).add(step(float(3.5), cell).mul(float(1).sub(step(float(4.5), cell))));
   const pw = positionWorld;
@@ -119,7 +128,7 @@ function atlasGraph(): AtlasGraph {
   const up = smoothstep(float(0.45), float(0.85), normalWorld.y);
   // Runde 16: Moosmenge je Material (Uniform; Siegelring im Glutriff: wenig, das Moos kommt dort als Polster-Geometrie)
   const uMoss = uniform(1).onObjectUpdate(({ material }) => ((material?.userData.atlas as AtlasParams | undefined) ?? NO_PARAMS).moss);
-  const moss = up.mul(smoothstep(float(0.35), float(0.65), patch).mul(0.8).add(smoothstep(float(0.5), float(0.28), lum).mul(0.6))).min(0.9).mul(isStone).mul(uMoss);
+  const moss = up.mul(smoothstep(float(0.35), float(0.65), patch).mul(0.8).add(smoothstep(float(0.5), float(0.28), lum).mul(mix(float(0.6), float(PA.mossDark), painted)))).min(0.9).mul(isStone).mul(uMoss);
   const mossC = mix(vec3(0.22, 0.34, 0.1), vec3(0.38, 0.48, 0.16), patch);
   // Grundstimmung: Stein nass (dunkler, glänzender; mood.ts – neutral 1)
   const wetS = isStone.mul(float(1).sub(moss));
@@ -127,7 +136,7 @@ function atlasGraph(): AtlasGraph {
   const nz = sin(pw.x.mul(0.8).add(sin(pw.z.mul(0.53)).mul(2.1))).mul(sin(pw.z.mul(0.71).add(sin(pw.x.mul(0.37)).mul(1.7)))).add(sin(pw.x.mul(2.9).add(pw.z.mul(2.3))).mul(0.3));
   // Runde 22: Fugen (wenig Verdeckungs-Licht im ORM-Atlas) bleiben matt und trocken
   const wetM = smoothstep(float(0.75), float(0.95), normalWorld.y).mul(smoothstep(float(0.0), float(0.3), nz)).mul(smoothstep(float(0.55), float(0.8), orm.r)).mul(isStone).mul(wetOn);
-  const base = mix(mix(alb.rgb, weathered, isWood), mossC, moss).mul(mix(float(1), wetDark, wetS)).mul(float(1).sub(wetM.mul(wetDim)));
+  const base = mix(mix(alb.rgb, weathered, isWood.mul(float(1).sub(painted))).mul(gain).mul(untint), mossC, moss).mul(mix(float(1), wetDark, wetS)).mul(float(1).sub(wetM.mul(wetDim)));
   const colorNode = mix(base, vec3(1, 1, 1), flat);
   // Werte je Objekt (aus dem Material des gerade gezeichneten Objekts)
   const P = (m: THREE.Material | null) => (m?.userData.atlas as AtlasParams | undefined) ?? NO_PARAMS;

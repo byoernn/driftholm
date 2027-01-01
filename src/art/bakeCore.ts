@@ -335,7 +335,147 @@ export function bakeRaw(key: TexKey, size: number): RawTex {
       hgt[i] = p.h;
     }
   }
-  // Normalen aus der Höhe (Zentraldifferenzen, kachelnd); Stärke unabhängig von der Auflösung
+  normalsFromHeight(hgt, size, bump, nrm);
+  clearNoiseCache();
+  return { key, size, alb, nrm, orm };
+}
+
+// ---------- Runde 24: gemalte Materialkacheln (Auftrag 014) ----------
+
+/**
+ * Werkstoffe mit gemalter Eigenfarbe (Stil „neu“). Die Albedo kommt aus `src/art/material/` (Build-Vorstufe
+ * `scripts/materialkacheln.py`), Normalen und ORM leitet `derivePainted` aus Masken der Albedo ab (Fugen, Risse, Fasern,
+ * Patina) – nicht blind aus der Helligkeit. Eisen, Tau, Rinde, Laub, Erde, Basalt und Asche bleiben prozedural.
+ */
+export const PAINTED_KEYS = ['grass', 'rock', 'wood', 'stone', 'brass', 'canvas'] as const satisfies readonly TexKey[];
+/** Fassung der Kacheln (ki-bruecke 177cc0a) und der Ableitung; gehört zum Cache-Fingerabdruck */
+export const PAINTED_VERSION = 'k014-177cc0a-d1';
+export const isPainted = (k: TexKey) => (PAINTED_KEYS as readonly TexKey[]).includes(k);
+
+/** kachelnde Kastenunschärfe (zweimal ≈ Gauß), getrennt in x (rx) und y (ry) */
+function blur(src: Float32Array, n: number, rx: number, ry: number): Float32Array {
+  let a = src;
+  for (let pass = 0; pass < 2; pass++) {
+    if (rx > 0) {
+      const o = new Float32Array(n * n), w = 2 * rx + 1;
+      for (let y = 0; y < n; y++) {
+        const row = y * n;
+        let acc = 0;
+        for (let i = -rx; i <= rx; i++) acc += a[row + ((i % n) + n) % n];
+        for (let x = 0; x < n; x++) {
+          o[row + x] = acc / w;
+          acc += a[row + (x + rx + 1) % n] - a[row + ((x - rx) % n + n) % n];
+        }
+      }
+      a = o;
+    }
+    if (ry > 0) {
+      const o = new Float32Array(n * n), w = 2 * ry + 1;
+      for (let x = 0; x < n; x++) {
+        let acc = 0;
+        for (let i = -ry; i <= ry; i++) acc += a[(((i % n) + n) % n) * n + x];
+        for (let y = 0; y < n; y++) {
+          o[y * n + x] = acc / w;
+          acc += a[((y + ry + 1) % n) * n + x] - a[(((y - ry) % n + n) % n) * n + x];
+        }
+      }
+      a = o;
+    }
+  }
+  return a;
+}
+
+/**
+ * Normalen und ORM zu einer gemalten Albedo (RGBA8, sRGB, kachelnd). Je Werkstoff eine Höhe aus Masken:
+ * Stein – Fugen (lokal dunkle Linien) als Rinnen, Quader leicht gefast; Fels – Risse und Lagenkanten; Holz – Fasern quer zur
+ * Maserung, längs gestreckt, Risse als Rillen; Messing – schwache Dellen, Patina matt und nicht metallisch; Tuch – Gewebe aus
+ * der Bindung (die Fäden sind bei 256 px nicht mehr in der Albedo), Gras – schwache Halmstruktur. Lieber schwach als falsch.
+ */
+export function derivePainted(key: TexKey, n: number, rgba: Uint8Array): RawTex {
+  const N = n * n, f = n / 256;
+  const L = new Float32Array(N), G = new Float32Array(N);
+  for (let i = 0, k = 0; i < N; i++, k += 4) {
+    const r = rgba[k] / 255, g = rgba[k + 1] / 255, b = rgba[k + 2] / 255;
+    L[i] = r * 0.3 + g * 0.55 + b * 0.15;
+    G[i] = g - Math.max(r, b); // grünlich (Moos, Flechte, Patina) > 0
+  }
+  const R = (x: number) => Math.max(1, Math.round(x * f));
+  const hgt = new Float32Array(N), ao = new Float32Array(N), rough = new Float32Array(N), metal = new Float32Array(N);
+  let bump = 2;
+  if (key === 'stone') {
+    const loc = blur(L, n, R(6), R(6));
+    const J0 = new Float32Array(N);
+    for (let i = 0; i < N; i++) J0[i] = smooth(-0.03, -0.11, L[i] - loc[i]);
+    const J = blur(J0, n, R(1), R(1)), face = blur(L, n, R(2), R(2)), faceLo = blur(L, n, R(8), R(8));
+    for (let i = 0; i < N; i++) {
+      hgt[i] = (1 - J[i]) * 0.8 + (face[i] - faceLo[i]) * 0.6;
+      ao[i] = 1 - J[i] * 0.5; rough[i] = 0.88 + J[i] * 0.08;
+    }
+    bump = 3;
+  } else if (key === 'rock') {
+    const loc = blur(L, n, R(5), R(5));
+    const C0 = new Float32Array(N);
+    for (let i = 0; i < N; i++) C0[i] = smooth(-0.04, -0.13, L[i] - loc[i]);
+    const C = blur(C0, n, R(1), R(1)), face = blur(L, n, R(2), R(2)), faceLo = blur(L, n, R(10), R(10));
+    for (let i = 0; i < N; i++) {
+      hgt[i] = (1 - C[i]) * 0.6 + (face[i] - faceLo[i]) * 0.8;
+      ao[i] = 1 - C[i] * 0.45; rough[i] = 0.86 + smooth(0.0, 0.05, G[i]) * 0.08;
+    }
+    bump = 2.5;
+  } else if (key === 'wood') {
+    // Maserung senkrecht im Bild (= v, längs am Bauteil): quer (x) Hochpass, längs (y) gestreckt
+    const across = blur(L, n, R(4), 0), loc = blur(L, n, R(5), R(5));
+    const hp = new Float32Array(N), C0 = new Float32Array(N);
+    for (let i = 0; i < N; i++) { hp[i] = L[i] - across[i]; C0[i] = smooth(-0.05, -0.14, L[i] - loc[i]); }
+    const fib = blur(hp, n, 0, R(5)), C = blur(C0, n, 0, R(2));
+    for (let i = 0; i < N; i++) {
+      hgt[i] = 0.5 + fib[i] * 2.0 - C[i] * 0.5;
+      ao[i] = 1 - C[i] * 0.45; rough[i] = 0.8 + (0.5 - L[i]) * 0.15;
+    }
+    bump = 2.5;
+  } else if (key === 'brass') {
+    const loc = blur(L, n, R(4), R(4)), P = blur(G, n, R(1), R(1));
+    for (let i = 0; i < N; i++) {
+      const pat = smooth(-0.02, 0.04, P[i]), ox = smooth(0.38, 0.2, L[i]);
+      hgt[i] = 0.5 + (L[i] - loc[i]) * 0.8 - pat * 0.15;
+      metal[i] = (1 - pat) * (0.5 - ox * 0.25);
+      rough[i] = mixn(0.38 + ox * 0.3, 0.85, pat);
+      ao[i] = 0.9 + 0.1 * (1 - ox);
+    }
+    bump = 1.5;
+  } else if (key === 'canvas') {
+    const t = 96;
+    const stain = blur(L, n, R(6), R(6));
+    for (let y = 0; y < n; y++) {
+      const wy = Math.sin(((y + 0.5) / n) * Math.PI * 2 * t);
+      for (let x = 0; x < n; x++) {
+        const i = y * n + x, wx = Math.sin(((x + 0.5) / n) * Math.PI * 2 * t);
+        const weave = 0.5 + 0.25 * (wx * (wy > 0 ? 1 : -1)) + 0.125 * wy;
+        hgt[i] = weave * 0.5 + (L[i] - stain[i]) * 0.5;
+        ao[i] = 0.86 + weave * 0.14; rough[i] = 0.95;
+      }
+    }
+    bump = 1.5;
+  } else {
+    // Gras: schwache Halmstruktur aus dem Hochpass, Erde etwas rauer
+    const loc = blur(L, n, R(3), R(3)), lo = blur(L, n, R(10), R(10));
+    for (let i = 0; i < N; i++) {
+      hgt[i] = (L[i] - loc[i]) * 1.2 + (loc[i] - lo[i]) * 0.5 + 0.5;
+      ao[i] = 0.78 + 0.22 * smooth(-0.05, 0.05, L[i] - lo[i]); rough[i] = 0.9 + smooth(0.0, -0.04, G[i]) * 0.06;
+    }
+    bump = 1.2;
+  }
+  const alb = new Uint8Array(N * 4), orm = new Uint8Array(N * 4), nrm = new Uint8Array(N * 4);
+  for (let i = 0, k = 0; i < N; i++, k += 4) {
+    alb[k] = rgba[k]; alb[k + 1] = rgba[k + 1]; alb[k + 2] = rgba[k + 2]; alb[k + 3] = 255;
+    orm[k] = sat(ao[i]) * 255; orm[k + 1] = sat(rough[i]) * 255; orm[k + 2] = sat(metal[i]) * 255; orm[k + 3] = 255;
+  }
+  normalsFromHeight(hgt, n, bump, nrm);
+  return { key, size: n, alb, nrm, orm };
+}
+
+/** Normalen aus der Höhe (Zentraldifferenzen, kachelnd); Stärke unabhängig von der Auflösung */
+function normalsFromHeight(hgt: Float32Array, size: number, bump: number, nrm: Uint8Array) {
   const s = bump * size / 256;
   for (let y = 0; y < size; y++) {
     const yu = ((y + 1) % size) * size, yd = ((y - 1 + size) % size) * size, yr = y * size;
@@ -347,8 +487,6 @@ export function bakeRaw(key: TexKey, size: number): RawTex {
       nrm[k] = (-dx / l * 0.5 + 0.5) * 255; nrm[k + 1] = (-dy / l * 0.5 + 0.5) * 255; nrm[k + 2] = (1 / l * 0.5 + 0.5) * 255; nrm[k + 3] = 255;
     }
   }
-  clearNoiseCache();
-  return { key, size, alb, nrm, orm };
 }
 
 /** Kantenlänge einer Textur */
@@ -357,7 +495,7 @@ export const TEX_KEYS = Object.keys(GENS) as TexKey[];
 
 /** Fingerabdruck der Generatoren (Quelltext + Größen): ändert sich ein Generator, verfällt der Textur-Cache von selbst */
 export function texVersion(): string {
-  let src = bakeRaw.toString() + ART.texBig + ':' + ART.texSmall;
+  let src = bakeRaw.toString() + normalsFromHeight.toString() + derivePainted.toString() + PAINTED_VERSION + ART.texBig + ':' + ART.texSmall;
   for (const k of TEX_KEYS) src += k + GENS[k].bump + GENS[k].gen.toString();
   let h = 2166136261;
   for (let i = 0; i < src.length; i++) { h ^= src.charCodeAt(i); h = Math.imul(h, 16777619); }

@@ -2,7 +2,7 @@ import * as THREE from 'three/webgpu';
 import { positionWorld, mix, normalWorld, smoothstep, texture, uv, vec2, vec3, float, positionLocal, attribute, time, sin, cos, fract, hash, floor, uniform, abs, normalMap, cameraPosition } from 'three/tsl';
 import { ART } from './config';
 import { wetDark, wetRough } from './mood';
-import { tex, type TexKey } from './textures';
+import { tex, usesPainted, type TexKey } from './textures';
 import type { MatKey } from './kit';
 
 /**
@@ -22,6 +22,9 @@ function standard(key: TexKey, o: { metal?: boolean; side?: THREE.Side; normalSc
   m.aoMapIntensity = 1;
   if (o.alphaTest) m.alphaTest = o.alphaTest;
   m.name = `art:${key}`;
+  // Runde 24: gemalte Kachel – Helligkeit je Werkstoff (ART.painted.gain)
+  const g = ART.painted.gain as Record<string, number>;
+  if (usesPainted(key) && g[key]) m.color.setScalar(g[key]);
   return m;
 }
 
@@ -35,8 +38,10 @@ function rockMaterial(debris = false) {
   const patch = sin(pw.x.mul(0.9).add(sin(pw.z.mul(0.7)).mul(1.8))).mul(sin(pw.z.mul(0.8).add(pw.y.mul(1.7)))).mul(0.5).add(0.5);
   const up = smoothstep(float(0.28), float(0.7), normalWorld.y.add(patch.mul(0.25)));
   const moss = up.mul(debris ? float(1).sub(attribute('rocky', 'float')) : float(1));
-  const rockC = texture(r.map, uv());
-  const grassC = texture(g.map, positionLocal.xz.mul(1 / 3.2)).rgb.mul(mix(vec3(0.62, 0.82, 0.5), vec3(0.85, 0.95, 0.7), patch));
+  // Runde 24: gemalter Fels heller (gain), gemalte Wiese nur leicht grüner getönt (sie ist schon oliv)
+  const pr = usesPainted('rock'), pg = usesPainted('grass');
+  const rockC = texture(r.map, uv()).mul(pr ? ART.painted.gain.rock : 1);
+  const grassC = texture(g.map, positionLocal.xz.mul(1 / 3.2)).rgb.mul(pg ? mix(vec3(0.78, 0.9, 0.66), vec3(0.95, 1.0, 0.85), patch) : mix(vec3(0.62, 0.82, 0.5), vec3(0.85, 0.95, 0.7), patch));
   m.colorNode = mix(rockC.rgb, grassC, moss).mul(wetDark);
   m.normalMap = r.normal;
   m.roughnessMap = r.orm;
@@ -56,7 +61,9 @@ function terrainMaterial() {
   // weit vergrößert. Vier Texturzugriffe, kein Rauschen im Shader.
   const u0 = uv();
   const u1 = vec2(u0.x.mul(0.62).sub(u0.y.mul(0.79)), u0.x.mul(0.79).add(u0.y.mul(0.62))).mul(0.71).add(vec2(0.31, 0.57));
-  const LUM = vec3(0.3, 0.5, 0.2);
+  // Runde 24: Schwellen der Großflecken auf die mittlere Leuchtdichte der Wiese bezogen (gemalt 0,234, alt 0,216)
+  const pg = usesPainted('grass'), pr = usesPainted('rock');
+  const LUM = vec3(0.3, 0.5, 0.2).mul(pg ? 0.216 / ART.painted.grassLum : 1);
   const macroA = texture(g.map, u0.mul(0.043).add(vec2(0.2, 0.7))).rgb.dot(LUM);
   const macroB = texture(g.map, u1.mul(0.061).add(vec2(0.5, 0.1))).rgb.dot(LUM);
   const wAB = smoothstep(float(0.17), float(0.26), macroA);
@@ -66,12 +73,15 @@ function terrainMaterial() {
   // 3,7× dichteren Abtastung, mit der Entfernung ausgeblendet
   const near = smoothstep(float(14), float(3), positionWorld.sub(cameraPosition).length());
   const det = texture(g.map, u1.mul(3.7)).rgb.dot(LUM).mul(1 / 0.215);
-  const grassC = grassC0.mul(mix(mix(vec3(1, 1, 1), vec3(1.12, 1.04, 0.78), dry), vec3(0.82, 0.95, 0.8), lush)).mul(mix(float(1), det.mul(0.6).add(0.4), near));
+  // gemalt: trockene/satte Großflecken halb so stark (die Kachel hat eigene Stroh- und Erdflecken)
+  const GT = ART.painted.grassTint;
+  const dryC = pg ? vec3(1.04, 1.02, 0.96) : vec3(1.12, 1.04, 0.78), lushC = pg ? vec3(0.92, 0.99, 0.92) : vec3(0.82, 0.95, 0.8);
+  const grassC = grassC0.mul(mix(mix(vec3(1, 1, 1), dryC, dry), lushC, lush)).mul(mix(float(1), det.mul(0.6).add(0.4), near)).mul(pg ? vec3(GT[0], GT[1], GT[2]).mul(ART.painted.gain.grass) : vec3(1, 1, 1));
   const p = positionLocal;
   // Fels: an Wänden seitlich projiziert, auf flachen Rücken von oben (zwei Abtastungen statt verzerrter Streifen)
   const rockSide = texture(r.map, vec2(p.x.add(p.z).mul(1 / ART.tile.rock), p.y.mul(1 / ART.tile.rock))).rgb;
   const rockTop = texture(r.map, p.xz.mul(1 / ART.tile.rock)).rgb;
-  const rockC = mix(rockSide, rockTop, smoothstep(float(0.7), float(0.92), normalWorld.y)).mul(vec3(0.98, 0.9, 0.8));
+  const rockC = mix(rockSide, rockTop, smoothstep(float(0.7), float(0.92), normalWorld.y)).mul(pr ? vec3(0.99, 0.96, 0.92).mul(ART.painted.gain.rock) : vec3(0.98, 0.9, 0.8));
   // Grundstimmung: nasser Boden (Wiese etwas, Fels deutlicher dunkler; Fels glänzt; mood.ts – neutral 1)
   m.colorNode = mix(grassC.mul(wetDark.add(0.06).min(1)), rockC.mul(wetDark), steep);
   m.roughnessNode = texture(g.orm, u0).g.mul(mix(float(1), wetRough, steep));

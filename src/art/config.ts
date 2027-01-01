@@ -73,7 +73,7 @@ export const ART = {
     tag: {
       label: 'Tag',
       grade: { sat: 1, olive: 0, shadow: '#ffffff', lift: 0.008 }, figureLift: 0.08,
-      figureEmber: { rim: '#ffe2ac', rimK: 3.5, rimPow: 4, lift: 1.7, edge: 0 },
+      figureEmber: { rim: '#ffe2ac', rimK: 3.5, rimPow: 4, lift: 1.9, edge: 0 },
       ember: {
         fog: ['#7a6454', '#66513f', '#66513f'], sky: ['#55504b', '#48423d', '#48423d'], clouds: '#9c7a64', sat: 0.92,
         dome: { sky: ['#8496a7', '#a8b5c1', '#c4cfd8', '#a9b3bc', '#5f6a76'], bands: ['#6c7b8b', 0.45] }, sun: '#eef0f0',
@@ -94,6 +94,16 @@ export const ART = {
   } as Record<string, MoodPreset>,
   /** helle, abgegriffene Kanten (Anteil Aufhellung) */
   edgeWear: 0.28,
+  /**
+   * Runde 24 – gemalte Materialkacheln (Auftrag 014): Die Eigenfarbe steckt in der Kachel. Darum wirken Teil-Tönungen (Vertex-Farben)
+   * nur noch mit einem Anteil ihres Farbtons (tintKeep; Helligkeit aus Verdeckung und Kantenabrieb bleibt), die Holz-Aufhellung
+   * entfällt, und das Moos in dunklen Stellen ist schwächer (mossDark; die Kachel hat eigenes Moos in den Fugen). gain: Helligkeit je
+   * Werkstoff (die Kacheln sind teils deutlich dunkler gemalt als die alten Texturen: Fels 0,15 statt 0,37, Messing 0,13 statt 0,30
+   * mittlere Leuchtdichte). grassLum: mittlere Leuchtdichte der gemalten Wiese (alt 0,216) für die Großflecken im Geländeshader.
+   * grassTint: Farbabgleich der Wiese im Gelände – die Kachel mittelt aus der Entfernung (Mip-Stufen) zu Khaki (sRGB ≈ 149/137/89),
+   * v1 zeigt Salbei-Oliv; leicht grüner, ohne die Stroh- und Erdflecken zu übermalen.
+   */
+  painted: { tintKeep: 0.35, mossDark: 0.25, gain: { wood: 1.0, stone: 1.0, brass: 1.5, rock: 1.7, canvas: 1.0, grass: 1.0 }, grassLum: 0.234, grassTint: [0.86, 1.04, 0.92] as readonly number[] },
 } as const;
 
 /** Touch-Geräte: kleinere Texturen (gesetzt von install) */

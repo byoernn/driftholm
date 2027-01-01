@@ -1415,3 +1415,65 @@ Die Tiefen saufen nicht mehr ab, Maserung und Fugen bleiben lesbar. Die Fläche 
 Bildzeit (Fußblick, 5 Läufe im Wechsel, Median): vor R19 2,39 ms, R23 2,18 ms. Kampf 2,6 ms, Glutriff 2,1 ms, hoch 2,5 ms, Säule 1,5 ms. Die Unterschiede liegen im Rauschen.
 
 Collage: `docs/qa/grafik-shots/stil-r23.jpg` (Spalten vor R19 | R22 | R23; Heimat-Totale, zu Fuß quer, Kampf, Glutriff, Figur vor Säule quer, Pixel 7 hoch, Figur vor Säule hoch beim Laufen).
+
+## 39. Runde 24: Gemalte Materialkacheln (Auftrag 014)
+
+Auftrag: Der Grundstil entsteht über die Materialien (PO 1.1.2027). Astra hat sechs nahtlose, gemalte Albedo-Kacheln nach v1 „Verwittert“ geliefert (ki-bruecke PR #14, Commit 177cc0a): Gras, Fels, Holz, Stein, Messing, Tuch, je 1024² PNG. Nur der Stil „neu“ nutzt sie. Der Stil „einfach“ bleibt unverändert.
+
+### Abgleich mit dem Original
+- Das Vorbild nutzt klassische, gemalt wirkende Texturen auf einfacher Geometrie. Das ist die Technik der Zeit um 2002. **[gesichert, Screenshots und Reviews]**
+- Übernommen wird nur das Prinzip: Der Charakter kommt aus gemalten Oberflächen, nicht aus Licht und Wetter. Die Kacheln sind eigene Arbeiten (Astra, Auftrag 014). Aus dem Original wurde keine Datei und kein Muster übernommen.
+- Welche Auflösungen und Kachelgrößen das Vorbild hatte, ist **unbekannt**.
+
+### Einbau
+- **Build-Vorstufe** `scripts/materialkacheln.py`: Sie verkleinert kachelnd (Rand ringsum fortgesetzt, Lanczos, linear gerechnet): Gras und Fels auf 512², Holz, Stein, Messing und Tuch auf 256². Je Datei wird das kleinere Format gewählt: WebP (Qualität 92) oder PNG. WebP ist überall kleiner bei einem PSNR von 40,9–42,2 dB, also ohne sichtbare Fehler. Die 1024er Master liegen nicht im Repo (9,4 MB), sondern in ki-bruecke. Ins Repo kommen die verkleinerten Dateien und `manifest.json` mit den Prüfsummen der Quellen. Zur Laufzeit wird nichts verkleinert.
+- **Laden:** Der Textur-Worker lädt die Albedo (`src/art/material/*.webp`, Vite-Asset mit Hash), dekodiert sie (`createImageBitmap`, ohne Farbraumwandlung) und leitet Normalen und ORM ab (`derivePainted` in `bakeCore.ts`). Die gemalte Fassung geht gleich als Vorschau und in voller Auflösung raus. Schlägt das Laden fehl, backt der Worker prozedural (Rückfall). `?mat=proc` schaltet die Kacheln ab.
+- **Cache:** Der Fingerabdruck enthält die Kachelfassung (`PAINTED_VERSION`), die Ableitung und den Modus (gemalt oder prozedural).
+- **Zuordnung:** Gras und Fels gehen in die eigenen Texturen (Gelände, Inselunterseite, Trümmer). Holz, Stein, Messing und Tuch sowie Fels gehen in die Atlas-Zellen, der Atlas bleibt bei einem Zeichenaufruf. Eisen, Tau, Rinde, Laub, Erde, Basalt und Asche bleiben prozedural.
+- **Normalen und ORM aus Masken**, nicht aus der Helligkeit allein. Lieber schwach als falsch:
+  - Stein: Fugen sind lokal dunkle Linien (Albedo gegen ihre Umgebung). Sie werden zu Rinnen, die Quader leicht gefast. Verdeckung in den Fugen 50 %.
+  - Fels: Risse und Lagenkanten aus derselben Maske, Facetten schwach aus der geglätteten Helligkeit, Flechten rauer.
+  - Holz: Fasern als Hochpass quer zur Maserung, längs gestreckt, Risse als Rillen. Die Maserung läuft senkrecht im Bild, also längs am Bauteil wie bisher.
+  - Messing: Patina (grünlich) ist matt und nicht metallisch, Oxidation rauer, Dellen schwach.
+  - Tuch: Die Fäden sind bei 256 px nicht mehr in der Albedo. Die Normale kommt aus der Leinwandbindung des bisherigen Generators, dazu schwache Flecken.
+  - Gras: schwacher Hochpass.
+- **Keine doppelte Verfälschung** (ART.painted):
+  - Teil-Tönungen (Vertex-Farben) behalten auf gemalten Zellen nur 35 % ihres Farbtons. Helligkeit, Verdeckung und Kantenabrieb bleiben.
+  - Die Holz-Aufhellung (×1,32, grauer) entfällt. Das Moos in dunklen Stellen ist schwächer (0,25 statt 0,6).
+  - Helligkeit je Werkstoff: Fels ×1,7 und Messing ×1,5, weil die Kacheln deutlich dunkler gemalt sind (mittlere Leuchtdichte Fels 0,15 statt 0,37, Messing 0,13 statt 0,30).
+  - Die Wiese bekommt einen leichten Farbabgleich (×0,86/1,04/0,92): Aus der Entfernung mittelt die Kachel zu Khaki, v1 zeigt Salbei-Oliv. Die Großflecken im Geländeshader sind halb so stark, und ihre Schwellen sind auf die neue mittlere Helligkeit bezogen.
+- **Kantenabrieb:** nur an echten Bauteilkanten (Baukasten, unverändert).
+- **Figur im Glutriff:** Fülllicht 1,9 statt 1,7. Die Figur trägt jetzt die gemalten Zellen (Messing dunkler), der Kontrast vor Gras lag sonst bei 1,99.
+
+### Messwerte (Pixel 7, SwiftShader)
+Spalten: alt = Texturen vor R24 bei Stimmung `tag` (`?mat=proc`) | R24 `tag` | R24 `nass`.
+
+| Kontrast | alt | R24 tag | R24 nass | Ziel |
+|---|---|---|---|---|
+| Gegner | 3,17 | 3,19 | 3,20 | ≥ 2,5 |
+| Figur zu Fuß quer | 2,17 | 2,30 | 2,26 | ≥ 2 |
+| Figur zu Fuß hoch | 2,06 | 2,16 | 2,07 | ≥ 2 |
+| Glutriff quer | 2,12 | 2,06 | 2,42 | ≥ 2 |
+| Glutriff, alter Säulenblick | 2,15 | 2,60 | 2,33 | ≥ 2 |
+| Figur vor Säule, quer und hoch, Stand und 4 Bilder Laufen | 2,95–3,43 | 2,98–3,37 | 2,40–2,85 | ≥ 2 |
+
+| Budget | alt | R24 | Grenze |
+|---|---|---|---|
+| Ladegröße Texturen | 0 (im Code erzeugt) | +170 KB (6 WebP) | +1,5 MB |
+| Texturspeicher (GPU) | ≈ 18 MB | ≈ 18 MB (gleiche Größen) | 24 MB |
+| Start kalt, CPU 1× / 4× (Median aus 3) | 3,13 s / 6,01 s | 3,17 s / 6,35 s | +0,5 s |
+| Start warm, CPU 1× / 4× | 3,01 s / 6,22 s | 2,82 s / 6,04 s | +0,5 s |
+| Textur Gras im Worker (laden + ableiten) | 150 ms (backen) | 170 ms | – |
+| Bildzeit Fuß / Kampf / Gleiter / Glutriff / hoch | 3,2 / 2,7 / 1,3 / 2,2 / 2,4 ms | 2,9 / 2,9 / 1,4 / 2,1 / 2,2 ms | – |
+
+Die Start- und Bildzeiten unterscheiden sich im Rahmen des Rauschens (±0,3 s bzw. ±0,5 ms). „Warm“ heißt hier: zweiter Start mit dem Cache, der beim ersten Start bis zum Neuladen gefüllt war.
+
+### Selbstkritik
+- **Gemalt wie v1?** Holz (ausgeblichen graubraun, Fasern längs), Tuch, Stein und die Inselunterseite wirken deutlich gemalter und verwitterter als vorher. Das ist auf den ersten Blick zu sehen. Die Wiese ist oliv mit Stroh und Erde statt sattgrün.
+- **Matschig:** Die Wiese wirkt im Nahbereich (Hochformat, unteres Bilddrittel) streifig verschwommen. Die breiten Pinselstriche werden flach gesehen gestreckt. Vorher gab es feine Halme. Möglich ist eine kleinere Kachelfläche für den Nahbereich oder eine eigene Halm-Normale.
+- **Gekachelt:** Auf großen Flächen ist keine Wiederholung zu sehen. Die Großflecken und die zweite gedrehte Abtastung im Geländeshader wirken weiter.
+- **Tuch flach:** Die Segel und der Gleiter wirken flach. Die Bindung ist erst aus der Nähe als Normale zu sehen, aus der Entfernung bleibt ein ruhiges Leinen. Die Flicken sind Geometrie und helfen.
+- **Skalierung:** Holz (1,3 m) und Messing (0,6 m) passen. Stein (1,4 m) zeigt auf kleinen Einzelquadern (Herzstein-Sockel) gemalte Fugen innerhalb eines Quaders („Stein im Stein“). Dafür wäre eine Stein-Kachel ohne Fugen für Einzelsteine nötig.
+- **Stilbruch:** Die prozeduralen Baumkronen sind jetzt das sattgrünste Element im Bild und passen nicht mehr zur oliven Wiese. Eine gemalte Laub-Kachel wäre der nächste Schritt.
+
+Collage: `docs/qa/grafik-shots/stil-r24.jpg` (Spalten alt | R24 tag | R24 nass; Heimat-Totale, zu Fuß quer, Turm, Windrad, Herzstein nah, Kampf, Gleiter, Glutriff, Glutriff von außen, Pixel 7 hoch).

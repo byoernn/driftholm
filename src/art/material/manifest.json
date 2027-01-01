@@ -1,0 +1,66 @@
+{
+ "quelle": "ki-bruecke bilder/driftholm/material (Auftrag 014)",
+ "kacheln": {
+  "grass": {
+   "datei": "grass.webp",
+   "quelle": "gras.png",
+   "sha256": "8ee0bc894e6fea6b",
+   "px": 512,
+   "bytes": 65692,
+   "png": 419174,
+   "webp": 65692,
+   "psnr": 41.5
+  },
+  "rock": {
+   "datei": "rock.webp",
+   "quelle": "fels.png",
+   "sha256": "968c281fb41c3ba4",
+   "px": 512,
+   "bytes": 57150,
+   "png": 389411,
+   "webp": 57150,
+   "psnr": 41.0
+  },
+  "wood": {
+   "datei": "wood.webp",
+   "quelle": "holz.png",
+   "sha256": "40a27dde3e8db7cb",
+   "px": 256,
+   "bytes": 12848,
+   "png": 83829,
+   "webp": 12848,
+   "psnr": 42.0
+  },
+  "stone": {
+   "datei": "stone.webp",
+   "quelle": "stein.png",
+   "sha256": "0ded69952dab30c9",
+   "px": 256,
+   "bytes": 13498,
+   "png": 94990,
+   "webp": 13498,
+   "psnr": 41.5
+  },
+  "brass": {
+   "datei": "brass.webp",
+   "quelle": "messing.png",
+   "sha256": "1210c807296da91f",
+   "px": 256,
+   "bytes": 10834,
+   "png": 88114,
+   "webp": 10834,
+   "psnr": 40.9
+  },
+  "canvas": {
+   "datei": "canvas.webp",
+   "quelle": "tuch.png",
+   "sha256": "b4f6053297e3d84a",
+   "px": 256,
+   "bytes": 10400,
+   "png": 91854,
+   "webp": 10400,
+   "psnr": 42.2
+  }
+ },
+ "summe": 170422
+}
