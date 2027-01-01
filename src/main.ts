@@ -62,6 +62,8 @@ import { padFamilyFromId, setKeyboardLayout, setKeyboardLocale } from './input/g
 import { BIND_GROUPS, bindGroupsFor, mapSheetStep, type Device } from './input/bindings';
 import { AutoScaler, FrameCap } from './systems/graphics';
 import { artHooks } from './art/hooks';
+import { applyMood, heartPos, installGrade, moodFigure } from './art/mood';
+import { hazeFocus } from './world/emberShaders';
 import { TimeControl, fixedSteps, type TimeStep } from './systems/time';
 import {
   BuildViewState, clockwiseOrder, cursorPick, fitView, fitViewPx, initialSelection, markReason, marksSignature, nearestPoint,
@@ -193,7 +195,11 @@ async function boot() {
   const camera = new THREE.PerspectiveCamera(settings.s.camera.fovFoot, innerWidth / innerHeight, 0.1, 4000);
   const sky = createSky(scene, shadowApplied || (touchDevice ? TUNING.render.shadowMapSizeTouch : TUNING.render.shadowMapSize));
   sky.sun.castShadow = shadowApplied > 0;
-  if (art) { art.tuneArtScene(scene, sky.sun); art.shareShadowNodes(renderer); sky.rebase(); }
+  if (art) { art.tuneArtScene(scene, sky.sun); art.shareShadowNodes(renderer); }
+  // Grundstimmung „Verwittert + raues Wetter“ (PO 25.12.2026) in beiden Stilen; ?mood=alt = Stimmung vor dem Umbau
+  installGrade(renderer);
+  const mood = applyMood(params.get('mood'), sky, renderer);
+  sky.rebase();
 
   // Physik
   const world = new RAPIER.World({ x: 0, y: TUNING.physics.gravity, z: 0 });
@@ -433,6 +439,7 @@ async function boot() {
   const baseView = new BaseView(scene, RAPIER, world, island.heightAt);
   const relicsView = new RelicsView(scene, spawnPoints);
   const heartView = new HeartView(scene, heartBase);
+  heartPos.value.copy(heartView.group.position);
   const launchPad = createLaunchPad(scene, RAPIER, world, island.edge, island.heightAt);
 
   // ---------- Kampf (M3) ----------
@@ -500,6 +507,8 @@ async function boot() {
 
   const player = new Player(RAPIER, world, spawn);
   scene.add(player.mesh);
+  moodFigure(mood, player.mesh);
+  hazeFocus.obj = player.mesh;
   castExclude = player.collider;
 
   const input = new Input(renderer.domElement);
@@ -5549,6 +5558,19 @@ async function boot() {
     /** M8: feste Fotokamera (Position, Ziel); ohne Werte wieder Spielkamera */
     photoCam: (...v: number[]) => { photoCam = v.length >= 6 ? v.slice(0, 6) : null; },
     /** M8 Runde 15: Weltlagen der Szenenobjekte, deren Name mit `prefix` beginnt (Aufnahmen) */
+    /** Stilproben: Spielfigur bzw. Kampf-Darstellung (Gegner, Effekte) ein-/ausblenden – Kontrastmessung über Bilddifferenz */
+    /** Runde 22: Bildschirm-Rechteck der Spielfigur (Anteile 0..1, oben links 0,0) – Maske für die Kontrastmessung */
+    playerBox: () => {
+      const bb = new THREE.Box3().setFromObject(player.mesh), v = new THREE.Vector3();
+      let x0 = 1, x1 = 0, y0 = 1, y1 = 0;
+      for (let i = 0; i < 8; i++) {
+        v.set(i & 1 ? bb.max.x : bb.min.x, i & 2 ? bb.max.y : bb.min.y, i & 4 ? bb.max.z : bb.min.z).project(camera);
+        const x = (v.x + 1) / 2, y = (1 - v.y) / 2;
+        x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y);
+      }
+      return { x0, x1, y0, y1 };
+    },
+    setVisibleFor: (kind: 'player' | 'combat', on: boolean) => { (kind === 'player' ? player.mesh : combatView.group).visible = on; renderer.render(scene, camera); },
     objPos: (prefix: string) => { const out: { name: string; x: number; y: number; z: number }[] = []; const v = new THREE.Vector3(); scene.traverse((o) => { if (o.name.startsWith(prefix)) { o.getWorldPosition(v); out.push({ name: o.name, x: v.x, y: v.y, z: v.z }); } }); return out; },
     /** M8: Zeichenaufrufe und Dreiecke des letzten Bilds */
     /** M8: Stil-Info (art = neu|alt, Backzeit der Texturen, Zeit für Stil + Welt bis zur Debug-API in ms) */

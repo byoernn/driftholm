@@ -2,6 +2,15 @@
  * M8 Grafik-Neubau: Darstellungswerte des neuen Stils (keine Spielwerte – die bleiben in src/config/tuning.ts).
  * Budgets siehe docs/specs/M8-grafik-neubau.md, Abschnitt „Budgets“.
  */
+export interface MoodPreset {
+  label: string; sky: string[]; skyBands: [string, number]; fog: string; sun: [string, number, number]; disc: [string, number]; halo: [string, number];
+  hemi: [string, string, number]; exposure: number; clouds: [string, number, number];
+  grade: { sat: number; olive: number; shadow: string; lift: number };
+  wet: { dark: number; rough: number; roughDry: number; roughWet: number; dim: number; sheen: [string, number, number]; amber: [string, number] }; figureLift: number;
+  figureEmber: { rim: string; rimK: number; rimPow: number; lift: number; edge: number };
+  ember: { fog: string[]; sky: string[]; clouds: string; sat: number };
+}
+
 export const ART = {
   /** Runde 5 – Spielfigur: Gelenkpunkte (m, Füße bei 0) und Posen (rad) */
   figure: {
@@ -36,6 +45,31 @@ export const ART = {
   fx: { smokeScale: 1.7, smokeAlpha: 0.9, fireScale: 1.0, fireAdd: 0.5, fireGain: 1.15, sparkLen: [1.2, 0.18] as readonly number[], sparkWidth: 0.45, sparkGain: 1.25, crystalScale: 0.65, nearFade: 1.6,
     /** Runde 18: Schlackenbrocken – Größe (× Brocken), Glut-/Rauchpartikel je s der Flugspur */
     slagScale: 4.2, slagFire: 14, slagSmoke: 5 },
+  /**
+   * Grundstimmung „Verwittert + raues Wetter“ (PO 25.12.2026, Vorlagen v1 und v3): Tag unter heller, graublauer Wolkendecke, weiches
+   * Licht, dunklere Wolkenbänke am Rand, entsättigte Farben, feuchte Böden; warm nur Herzstein, Kristalle, Glut. Gilt in beiden
+   * Stilen (ohne ?mood). `?mood=alt` zeigt die Stimmung vor diesem Umbau (Vergleichsbilder).
+   * Je Stimmung: Himmelskuppel (Zenit, Mitte, Horizont, unter dem Horizont, Abgrund), Nebelfarbe, Sonne (Farbe, Stärke,
+   * Schattenstärke 0..1), Sonnenscheibe und Hof (Farbe, Deckkraft; 0 = aus), Himmelslicht (oben, Boden, Stärke), Belichtung,
+   * Wolken (Tönung, Anteil, dunkle Bänke 0..1), Farbabstufung (Sättigung, Oliv-Verschiebung des Grüns, Tönung der Schatten),
+   * Nässe (Abdunklung Boden/Stein, Faktor Rauigkeit Stein), Fülllicht der Spielfigur (dunkler als bisher 0,24: die Figur hebt sich dunkel vom helleren Himmel und Gras ab),
+   * Runde 21: Bänder der Kuppel (Farbe, Anteil), Anhebung dunkler Töne (grade.lift, linear), fleckige Nässe auf waagerechtem Stein
+   * (Rauheit trocken/nass, Abdunklung nasser Flecken; Fake-Spiegelung des Himmels: Farbe, Stärke, Fresnel-Schärfe; Bernstein-Reflex am Herzstein: Farbe, Stärke), Figur im
+   * Glutriff (warmer Fresnel-Rand: Farbe, Stärke, Schärfe; Fülllicht), Glutriff (Nebelfarbe und Himmel oben je Stufe 1..3, Wolken-Tönung: Rauch von unten warm beleuchtet, Sättigung der Abstufung –
+   * Glut und Glutlicht im Rauch bleiben warm).
+   */
+  mood: {
+    grund: {
+      label: 'Verwittert',
+      sky: ['#8496a7', '#a8b5c1', '#c4cfd8', '#a9b3bc', '#5f6a76'], skyBands: ['#6c7b8b', 0.45], fog: '#b0bac3',
+      sun: ['#eef0f0', 1.55, 0.5], disc: ['#ffffff', 0], halo: ['#f4f6f8', 0.12], hemi: ['#c6cfd8', '#8f8874', 1.8],
+      exposure: 1.0, clouds: ['#c8d0da', 1, 0.85],
+      grade: { sat: 0.68, olive: 0.6, shadow: '#eef3fb', lift: 0.022 },
+      wet: { dark: 0.86, rough: 0.7, roughDry: 0.75, roughWet: 0.3, dim: 0.13, sheen: ['#c4cfd8', 0.83, 6], amber: ['#ffa040', 1.0] }, figureLift: 0.08,
+      figureEmber: { rim: '#ffe2ac', rimK: 3.0, rimPow: 4, lift: 1.1, edge: 0 },
+      ember: { fog: ['#7a6454', '#66513f', '#66513f'], sky: ['#55504b', '#48423d', '#48423d'], clouds: '#9c7a64', sat: 0.92 },
+    },
+  } as Record<string, MoodPreset>,
   /** helle, abgegriffene Kanten (Anteil Aufhellung) */
   edgeWear: 0.28,
 } as const;

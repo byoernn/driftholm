@@ -86,7 +86,7 @@
   1. **Geborgenheit im Kleinen** gegenüber der Weite des Himmels.
   2. **Physische Präsenz:** man *läuft* selbst über die eigene Insel, statt nur von oben zu klicken.
   3. **Eine lebendige, schwankende Welt** (Inseln wippen, Gras weht, Wind pfeift).
-  4. **Farbige Hoffnung statt düsterer Apokalypse.**
+  4. **Düster als Grundton, warme Hoffnung als Gegenpol.** Eine verwitterte Welt am Tag unter schwerem Himmel; warmes Licht nur an Heimat, Herzstein und Glut. (Geändert 25.12.2026 durch den Product Owner, vorher: „Farbige Hoffnung statt düsterer Apokalypse“.)
   5. **Märchenhafte Erzählerstimme** (v. a. im Deutschen).
   6. **Genre-Mix**, der sich wie ein eigenes Genre anfühlte, auch wenn jeder Teil für sich nur mittelmäßig war.
 
@@ -112,7 +112,10 @@
 - **Sprachausgabe/Erzählung:** Ein **warmer Erzähler** (Märchen-/Hörspielton) als Rahmen, Figuren sparsam vertont. **Qualität vor Menge:** lieber wenige gut gesprochene Zeilen (oder bewusst nur Text + Laut-Barks) als viele mittelmäßige. Deutsch und Englisch gleichwertig sorgfältig. Lehre aus dem Original: schwache Vertonung zerstört Charme.
 
 ### 6.3 Visuelle Stimmung
-- **Paletten-Adjektive:** *sonnig, luftig, gesättigt aber weich, warmes Licht auf kühlem Himmel, moosgrün, ocker, kupfrig, kreideweiß-wolkig.* Postapokalypse **ohne Grau**: Hoffnung, nicht Verfall.
+- **Grundton (PO 25.12.2026):** *düster, verwittert, Tag.* Helle, graublaue Wolkendecke, weiches, diffuses Licht, weiche Schatten. Am Rand dunklere Wolkenbänke mit hellen Lücken: raues Wetter, aber kein Dauerregen.
+- **Paletten-Adjektive:** *entsättigt, oliv, graubraun, ausgeblichen, feucht, Patina.* Gras oliv statt sattgrün, Fels graubraun, Holz ausgeblichen, Messing mit Patina. Boden und Stein wirken nass: dunkler, mit etwas Glanz.
+- **Warme Hoffnung nur an wenigen Stellen:** Heimatinsel-Lichter, Herzstein, Kristalle, Glut (`#ff8a3c`). Sonst ist nichts warm-gesättigt. So lenkt die Farbe den Blick auf das, was man verteidigt.
+- **Lesbarkeit geht vor:** Hinter fliegenden Gegnern bleibt ein heller Wolkenstreifen. Kontrast Gegner ≥ 2,5, Spielfigur ≥ 2.
 - **Himmel als Bühne:** Prozeduraler Himmel mit Tageszeit, Wolkenschichten unter *und* über dem Spieler, Fernsicht mit atmosphärischer Perspektive (Farbe → Himmelsblau mit Distanz). Der Himmel bekommt das größte Licht-Budget.
 - **Licht pro Biom:** Jedes Gebiet hat eine eigene Licht- und Nebel-Signatur (Farbtemperatur, Sonnenhöhe, Nebelfarbe). Wechsel beim Hineinfliegen als Erlebnis.
 - **Alles schwebt:** Inseln wippen langsam (Vertex-/Transform-Animation), Gras und Bäume wehen (GPU-Wind), Banner und Segel flattern. **Keine statische Welt.**

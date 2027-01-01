@@ -1205,3 +1205,161 @@ Collage: `docs/qa/grafik-shots/iteration-collage-r18.jpg` zeigt r17 | r18 für f
 - Übungsziel, Wasserfall-Gischt.
 
 Lampen, Glimmer und Stabmarke sind nicht in der Collage. Sie sind klein und brauchen eigene Spielstände.
+
+## 34. Stilproben „Düster als Grundton“ (Schritt 1)
+
+> **Verworfen (PO 25.12.2026):** A, B und C waren nur Tageszeiten, keine Stile. Gewählt wurde „Verwittert + raues Wetter“ (§35). Von hier bleiben die Haken (`mood.ts`, `sky.parts`, `setMoodBase`, `setVisibleFor`).
+
+Vorgabe des Product Owners (25.12.2026): Die Grundstimmung wird düsterer. Stimmungsreferenz ist das eigene, KI-generierte Titelbild (Nacht/blaue Stunde, kühler Nebel, warmes Licht nur vom Herzstein). Die Modelle bleiben. Schritt 1 baut nur Proben, der Standard bleibt unverändert.
+
+### Umsetzung
+
+- URL `?mood=a|b|c` (nur neuer Stil). Ohne `?mood` ändert sich nichts.
+- Werte: `ART.mood` in `src/art/config.ts`. Code: `src/art/mood.ts` (`applyMood`), Haken in `src/world/sky.ts` (`parts`, `setMoodBase`).
+- Je Stimmung: Himmelskuppel (5 Farben), Nebel (Farbe, Strecke), Sonne (Farbe, Stärke), Sonnenscheibe und Hof, Himmelslicht, Belichtung, Wolken-Tönung, Glutriff-Abdunklung (Nebel, Sonne, Himmel, Entsättigung „Rauch“), warmes Herzlicht (nur B).
+- Sturm, Blitz und Glutriff überblenden weiter von den neuen Grundwerten aus (`rebase`).
+- Debug: `setVisibleFor('player'|'combat', an)` zeichnet sofort neu. Damit misst die Probe den Kontrast über eine Bilddifferenz.
+
+| | A Dämmerung | B Blaue Stunde | C Sturmgrau |
+| --- | --- | --- | --- |
+| Himmel | Abendrot am Horizont, Rest-Blau oben | Nachtblau, heller Horizontstreifen | bedeckt, Grau |
+| Sonne | warm, 2,1 | kühles Mondlicht, 1,05 | grau-weiß, 1,35, keine Scheibe |
+| Nebel | violettgrau, 150–1050 m | blaugrau, 110–820 m | grau, 120–900 m |
+| warmes Licht | Sonne | nur Herzstein (Punktlicht), Kristalle, Glut | Kristalle, Glut |
+
+### Messung (Pixel 7, WebGL2 unter SwiftShader)
+
+Kontrast: WCAG-Verhältnis der mittleren Leuchtdichte des Objekts gegen den Hintergrund an denselben Pixeln.
+
+| Motiv | jetzt | A | B | C |
+| --- | --- | --- | --- | --- |
+| Figur zu Fuß, quer | 2,0 | 1,85 | 1,79 | 1,78 |
+| Figur, hoch | 1,89 | 1,69 | 1,62 | 1,60 |
+| Figur im Glutriff L | 1,09 | 1,7 | 1,38 | 1,96 |
+| Gegner gegen Himmel | 3,28 | 2,29 | **1,53** | 1,99 |
+| Bildzeit Median ms (3 Läufe) | 2,97 | 3,45 | 3,32 | 3,00 |
+
+Die Bildzeit streut um ±0,6 ms. Ein Unterschied zwischen den Stimmungen ist nicht messbar.
+
+Befund: Die Gegner sind im Original dunkle Formen vor hellem Himmel. In B sind Himmel und Gegner gleich dunkel. B braucht deshalb vor der Übernahme eine Lesbarkeits-Korrektur: Randlicht oder Eigenleuchten an Gegnern, Randlicht an der Figur.
+
+Collage: `docs/qa/grafik-shots/stilproben-mood.jpg` (Zeilen = Motive, Spalten = jetzt | A | B | C).
+
+## 35. Grundstimmung „Verwittert + raues Wetter“
+
+Entscheidung des Product Owners (25.12.2026): Der Grundstil verbindet die Vorlage v1 „Verwittert“ mit v3 „Raues Wetter“. Beide Vorlagen sind von Astra (ChatGPT) übermalte Spielbilder. Sie liegen nicht im Repo. Die Modelle bleiben unverändert. Zusatzdetails aus den Übermalungen (z. B. der Leuchtkorb am Turm) übernehmen wir nicht.
+
+Gemerkt, nicht gebaut: v2 „Ascheschleier“ (fast schwarzweiß, Aschefall) als mögliche Stimmung für ein einzelnes Level.
+
+### Abgleich mit dem Original
+
+- Das Vorbild hat einen eher düsteren Grundton mit warmen Inseln vor einem kühlen Himmel. Diese Stimmung übernehmen wir.
+- Farbwerte, Himmel und Texturen des Vorbilds übernehmen wir nicht. Unsere Werte kommen aus den eigenen Vorlagen v1/v3.
+- Wie das Vorbild Wetter technisch löst, ist nicht bekannt.
+
+### Umsetzung
+
+| Teil | Umsetzung | Ort |
+| --- | --- | --- |
+| Himmel | helle, graublaue Wolkendecke, keine Sonnenscheibe, schwacher heller Hof | `ART.mood.grund.sky`, `mood.ts` |
+| Licht | Sonne neutral 1,55, Schattenstärke 0,62 (weichere Schatten), Himmelslicht 1,5 | `sun`, `hemi` |
+| Wolken | Tönung `#c8d0da`; dunkle Bänke großräumig und zum Rand hin (bis 55 % dunkler), dazwischen helle Lücken | `cloudArt.ts` `setBanks` |
+| Farbe | eigene Tonabbildung: ACES, dann Sättigung 0,68, Grün → Oliv 0,6, Schatten leicht kühl; warme, helle Töne (Herzstein, Kristalle, Glut) bleiben satt | `mood.ts` `installGrade` |
+| Nässe | Stein und Fels 14 % dunkler und 30 % glatter, Wiese 8 % dunkler (nur neuer Stil) | `materials.ts`, `atlas.ts` |
+| Figur | Fülllicht 0,08 statt 0,24: dunkle Silhouette vor hellerem Himmel und Gras | `figureLift` |
+| Glutriff | Nebel `#7a6454` → `#66513f`, Himmel oben braungrau, Wolken als Rauch warm getönt, Sättigung 0,92: warm und rauchig, kein Rosa | `ember` |
+
+- Gilt ohne `?mood` in beiden Stilen. Der einfache Stil bekommt Himmel, Licht, Nebel, Wolkenfarbe und Farbabstufung. Die Nässe gibt es nur im neuen Stil.
+- `?mood=alt` zeigt die Stimmung vor dem Umbau, nur für Vergleichsbilder.
+- Sturm, Blitz und Glutriff bauen auf den neuen Grundwerten auf (`sky.rebase`). Die Nebelstrecke in Ruhe bleibt 180–1300 m.
+- Die Farbabstufung kostet keinen eigenen Bilddurchgang. Sie hängt als eigene Tonabbildung (`CustomToneMapping`) an jedem Material. Materialien mit `toneMapped: false` (Glühen, Funken) bleiben unberührt.
+- Nicht gebaut:
+  - Regenschauer (optional, kein Budget-Nachweis unter 0,5 ms);
+  - Pfützenschimmer;
+  - Lichtstrahlen durch Wolkenlücken.
+
+### Messung (Pixel 7, WebGL2 unter SwiftShader)
+
+Kontrast: WCAG-Verhältnis der mittleren Leuchtdichte des Objekts gegen den Hintergrund an denselben Pixeln (Bilddifferenz mit/ohne Objekt).
+
+| Motiv | vorher (`?mood=alt`) | neu | Ziel |
+| --- | --- | --- | --- |
+| Gegner gegen Himmel (Kampf) | 3,28 | **3,39** | ≥ 2,5 |
+| Figur zu Fuß, quer | 2,00 | **2,38** | ≥ 2 |
+| Figur, hoch | 1,89 | **2,18** | ≥ 2 |
+| Figur im Glutriff L | 1,07 | 1,15 | ≥ 2 (offen) |
+| Bildzeit Median ms (5 Läufe, zu Fuß) | 3,19 | 3,33 | – |
+
+- Die Bildzeit streut um ±0,7 ms. Die Farbabstufung kostet nicht messbar mehr.
+- Offen: Im Glutriff steht die Figur dunkel auf dunklem Grund. Das war vorher auch so. Ein warmer Randglanz der Figur nur im Glutriff wäre der nächste Schritt.
+
+Collage: `docs/qa/grafik-shots/stil-grund.jpg` (Spalten: Referenz jetzt | v1 | v3 | neu im Spiel).
+
+## 36. Runde 21: Korrekturen nach der Prüfung durch Astra
+
+Befund zu r20: Olivgras und bedecktes Licht treffen v1. Im Fußbild verschwinden Holzmaserung und Steinfugen im Schwarz. Von v3 fehlen die unterbrochenen Lichtreflexe auf nassen Flächen.
+
+| Punkt | Umsetzung |
+| --- | --- |
+| Schatten | Stärke 62 → 50 %; Himmelslicht 1,7 → 1,8, Boden heller (`#8f8874`); dunkle Töne in der Tonabbildung angehoben (`grade.lift` 0,022 linear, wirkt unter ~40 % Helligkeit). Sättigung bleibt 0,68. |
+| Nässe | Auf waagerechtem Stein fleckig nach einer Rauschmaske aus der Weltlage. Rauheit trocken 0,75, nass 0,30–0,40. Moos glänzt auf nassen Flecken mit (Rauheit 0,5). Nasse Flecken sind 18 % dunkler. Dazu eine Fake-Spiegelung der Wolkendecke `#c4cfd8` bei streifendem Blick. |
+| Herzstein | Bernsteinfarbener Reflex `#ffa040` auf nassem Stein im Umkreis von 4,5 m (Emission, kein Punktlicht). Wirkt nur auf dem Steinsockel, denn um den Herzstein liegt Wiese, kein Pflaster. |
+| Himmel | Zenit `#8496a7`, Horizont `#c4cfd8` (heller Streifen hinter den Gegnern). Breite, dunklere Bänder in der Kuppel (`skyBands`), Wolkenbänke mit größerer Wellenlänge. |
+| Glutriff | Nur dort an der Figur: warmer Fresnel-Rand `#ffe2ac` (Stärke 3, Schärfe 4) und aufgehellter Rumpf (Fülllicht 1,1). Überblendet mit dem Glutriff-Gewicht (`setFigureEmber`). |
+
+### Messung (Pixel 7, WebGL2 unter SwiftShader)
+
+| Motiv | r20 | r21 | Ziel |
+| --- | --- | --- | --- |
+| Gegner gegen Himmel | 3,39 | 3,18 | ≥ 2,5 |
+| Figur zu Fuß, quer | 2,38 | 2,21 | ≥ 2 |
+| Figur, hoch | 2,18 | 2,04 | ≥ 2 |
+| Figur im Glutriff L | 1,15 | **2,27** | ≥ 2 |
+| Figur im Glutriff, Blick zur Säule | – | **2,07** | ≥ 2 |
+| Turmsockel, dunkelste 10 % (sRGB 0–255) | 6 | 43 | Maserung lesbar |
+| Bildzeit Median ms (5 Läufe, zu Fuß; Vergleich `?mood=alt`) | 3,33 (alt 3,19) | 3,33 (alt 3,79) | – |
+
+Die Bildzeit streut um ±0,7 ms. Die Nässe und die Bänder kosten nicht messbar mehr.
+
+Eigene Beurteilung:
+- Die Schatten tragen jetzt Zeichnung: Steinfugen und Maserung sind lesbar.
+- Die nassen Flecken glänzen auf Pflaster und Steinoberseiten. Sie wirken eher milchig als spiegelnd, weil es kein Umgebungsbild gibt.
+- Der Himmel bleibt flacher als v1: Die Kuppel hat zu wenige Punkte für feine Wolkenstruktur.
+- Im Blick zur Säule steht die Figur vor Gras, nicht direkt vor der hellen Säule. Die Messung gegen die Säule selbst ist offen.
+- Kontraste von Figur und Gegner sinken leicht, weil die Schatten heller sind. Alle Ziele bleiben erfüllt.
+
+Collage: `docs/qa/grafik-shots/stil-r21.jpg` (Spalten v1 | v3 | r20 | r21).
+
+## 37. Runde 22: Figur vor der Säule, Nässe am Pflaster
+
+Auftrag: ChatGPT hat r21 geprüft (PR #6) und den Grundstil als abnahmebereit bewertet. Zwei Punkte waren noch offen.
+
+### Figur vor der Säule
+- Neuer Messaufbau: Die Figur steht am Inselrand im Glutriff (Level L). Die Kamera sieht über die Figur auf die nächste aktive Riff-Säule. Die hellste Lichtbahn der Säule liegt direkt hinter der Figur. Gemessen wird quer und hoch (Pixel 7), im Stand und in 4 Bildern beim Laufen (Abstand je 8 Schritte).
+- Maske: Das Rechteck der Figur auf dem Bildschirm kommt aus der Debug-Funktion `playerBox()`. Gemessen wird der Pixelunterschied mit und ohne Figur innerhalb dieses Rechtecks.
+- Getestete Wege:
+  1. Dunkle Außenkante (Fresnel-Band ganz außen dunkelt Albedo, Fülllicht und Randglanz ab, Parameter `edge`): Der Kontrast sank auf 1,6–1,8. Der Grund: Die Figur ist vor dem dunklen Abendhimmel heller als der Hintergrund, und eine dunkle Kante nimmt ihr Helligkeit. Der Weg ist eingebaut, steht aber auf 0 (`figureEmber.edge`).
+  2. Säulen-Dunst hinter der Figur ausdünnen: Der Dunst der Säule wird in einem kleinen Kreis um die Figur auf dem Bildschirm schwächer (Restdeckkraft 15 %, weicher Übergang von 6 % bis 20 % der Bildhöhe, `TUNING.ember.view.hazeClear`). Ist die Figur verdeckt oder hinter der Kamera, wirkt nichts. Dieser Weg ist aktiv.
+
+| Säule, Kontrast Figur | r21 | r22 |
+|---|---|---|
+| quer Stand | 1,96 | 2,71 |
+| hoch Stand | 2,39 | 2,98 |
+| quer Laufen (4 Bilder) | 1,96 / 2,26 / 1,13 / 1,56 | 2,72 / 2,82 / 2,21 / 2,58 |
+| hoch Laufen (4 Bilder) | 2,46 / 1,75 / 2,27 / 1,53 | 2,92 / 2,89 / 2,93 / 2,57 |
+
+Alle Bilder erreichen das Ziel von mindestens 2:1. Der Kontrast am Rand (3 px innen gegen 3 px außen) liegt bei 1,8–2,7.
+
+### Nässe am Pflaster
+- Die Spiegelung der Wolken folgt einer steileren Fresnel-Kurve: `pow(ndv, 6)` statt `pow(ndv, 3)`, Stärke 0,83 statt 0,55. Frontal ist sie etwa halb so stark, bei flachem Blick stärker.
+- Die Spiegelung zerfällt in kurze, schräge Glanzstreifen (gestreckte Wellen), Restanteil 25 %.
+- Nasse Flecken sind 13 % dunkler (`wet.dim`, vorher fest 18 % mit milchigem Reflex darüber).
+- Fugen bleiben matt und trocken: Die Nässe wird mit dem Verdeckungs-Kanal des ORM-Atlas (`orm.r` unter 0,55) ausgeblendet.
+- Der Himmel ist unverändert.
+- Pflaster im Fußblick (Ausschnitt, sRGB-Grauwert): Mittel 77,6 → 73,2, hellste 5 % 142,7 → 119,3. Der milchige Schleier ist weg.
+
+### Weitere Messwerte
+- Kontraste unverändert: Fuß quer 2,21, hoch 2,04, Gegner 3,18, Glutriff quer 2,27, Säulenblick (alt) 2,09.
+- Bildzeit (Pixel 7, SwiftShader): Säulenblick 1,95 ms (quer) und 2,59 ms (hoch); Fußblick quer 4,4 ms, hoch 2,9 ms. Das liegt im Rauschen der früheren Runden.
+
+Collage: `docs/qa/grafik-shots/stil-r22.jpg` (Spalten v3 | r21 | r22; zu Fuß quer, Herzstein nah, Kampf, Figur vor Säule quer und hoch, auch beim Laufen).

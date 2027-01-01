@@ -3,6 +3,7 @@ import { rng } from '../core/math';
 import { createIsland } from './island';
 import { artHooks } from '../art/hooks';
 import { TUNING } from '../config/tuning';
+import { gradeSat, setFigureEmber } from '../art/mood';
 
 /** Warmer Spätnachmittagshimmel: Farbverlauf, Sonnenscheibe, Wolkenbänke, ferne Inseln. */
 export function createSky(scene: THREE.Scene, shadowMapSize = 2048) {
@@ -180,13 +181,20 @@ export function createSky(scene: THREE.Scene, shadowMapSize = 2048) {
   const hemiSky0 = hemi.color.clone(), hemiGround0 = hemi.groundColor.clone(), hemiGroundStorm = new THREE.Color('#7f8a8e');
   const zenith0 = zenith.clone();
   const underC = new THREE.Color(TUNING.ember.underColor), warmC = new THREE.Color(TUNING.ember.sunWarm), skyE = new THREE.Color();
+  /** Stilproben (?mood): Nebel-Strecke in Ruhe und Glutriff-Abdunklung (Nebel, Sonne, Himmel); Standard unverändert */
+  // Grundstimmung (art/mood.ts): Wolken-Tönung (Farbe, Anteil) und Glutriff-Farben je Stufe (Nebel, Himmel oben); leer = TUNING
+  let moodK = 0;
+  const moodC = new THREE.Color('#ffffff'), cloudMix = new THREE.Color();
+  let emFogC: string[] | null = null, emSkyC: string[] | null = null, sat0 = 1, satEm = 1;
+  const emCloudC = new THREE.Color();
   const lookOf = (lv: number, out: Look): Look => {
     out.em = 0; out.sr = 1; out.sg = 1; out.sb = 1; out.under = 0;
     if (lv <= 0) { out.near = 180; out.far = 1300; out.r = fog0.r; out.g = fog0.g; out.b = fog0.b; out.sun = 1; out.cool = 0; return out; }
     if (lv > 10) {
       // Glutriff (10 + Glutstufe): Aschrosé-Nebel, wärmere schwächere Sonne, Dämmerviolett oben, Licht von unten
       const E = TUNING.ember.fog[Math.min(3, lv - 10) as 1 | 2 | 3];
-      tmpC.set(E.color); skyE.set(E.sky);
+      const st = Math.min(3, lv - 10) - 1;
+      tmpC.set(emFogC ? emFogC[st] : E.color); skyE.set(emSkyC ? emSkyC[st] : E.sky);
       out.near = E.near; out.far = E.far; out.r = tmpC.r; out.g = tmpC.g; out.b = tmpC.b; out.sun = E.sun; out.cool = 0;
       out.em = 1; out.sr = skyE.r / zenith0.r; out.sg = skyE.g / zenith0.g; out.sb = skyE.b / zenith0.b; out.under = E.under;
       return out;
@@ -210,6 +218,22 @@ export function createSky(scene: THREE.Scene, shadowMapSize = 2048) {
 
   return {
     sun,
+    /** Stilproben (?mood): Teile des Himmels zum Umfärben (Kuppel mit Vertex-Farben, Sonnenscheibe, Hof, Himmelslicht, Nebel) */
+    parts: { dome: sky, sunDisc, halo, hemi, fog },
+    /** Stilproben (?mood): Nebel-Strecke in Ruhe und Glutriff-Faktoren setzen (danach rebase) */
+    setMoodBase(o: { clouds: [string, number, number]; emberFog: string[]; emberSky: string[]; emberClouds: string; sat: number; emberSat: number }) {
+      emFogC = o.emberFog; emSkyC = o.emberSky; emCloudC.set(o.emberClouds); sat0 = o.sat; satEm = o.emberSat;
+      // Himmel oben der neuen Kuppel (Glutriff-Tönung rechnet als Faktor auf die Kuppel)
+      const cc = (sky.geometry as THREE.BufferGeometry).attributes.color as THREE.BufferAttribute;
+      let top = 0;
+      for (let i = 1; i < cc.count; i++) if ((sky.geometry as THREE.BufferGeometry).attributes.position.getY(i) > (sky.geometry as THREE.BufferGeometry).attributes.position.getY(top)) top = i;
+      zenith0.setRGB(cc.getX(top), cc.getY(top), cc.getZ(top));
+      moodC.set(o.clouds[0]); moodK = o.clouds[1];
+      artClouds?.setTint?.(moodC, moodK);
+      artClouds?.setBanks?.(o.clouds[2]);
+      // einfacher Stil: Materialfarbe der Puffs (Grundwert für die Glutriff-Tönung)
+      if (puffStd) { puffCol0!.lerp(tmpC.copy(puffCol0!).multiply(moodC), moodK); puffEm0!.lerp(tmpC.copy(puffEm0!).multiply(moodC), moodK).multiplyScalar(0.6); puffStd.color.copy(puffCol0!); puffStd.emissive.copy(puffEm0!); }
+    },
     /** M7: aktuelle Sicht (Debug state().storm.fog) */
     fogState: cur,
     /** M7 4.4: Sturmstufe setzen (Wechsel überblendet in storm.blendTime s Simulationszeit); dt = Simulationszeit dieses Bilds */
@@ -247,7 +271,11 @@ export function createSky(scene: THREE.Scene, shadowMapSize = 2048) {
           puffStd.color.copy(puffCol0!).lerp(tintC, w); puffStd.emissive.copy(puffEm0!).lerp(tintC, w);
         }
         // neuer Stil (M8 Runde 13): Tönung über die Wolken-Schnittstelle (multiplikativ, eigener Anteil)
-        artClouds?.setTint?.(tintArt, cur.em * TUNING.ember.view.cloudTintArtMix);
+        // Grundstimmung → Glutriff überblenden (Farbe und Anteil)
+        const ke = cur.em * TUNING.ember.view.cloudTintArtMix;
+        if (moodK === 0) artClouds?.setTint?.(tintArt, ke);
+        else { artClouds?.setTint?.(cloudMix.copy(moodC).lerp(emCloudC, cur.em), moodK); gradeSat.value = sat0 + (satEm - sat0) * cur.em; }
+        setFigureEmber(cur.em);
         artClouds?.setNearFade?.(TUNING.ember.view.cloudNearFade[0], TUNING.ember.view.cloudNearFade[1], cur.em);
       }
       if (cur.em > 0) {

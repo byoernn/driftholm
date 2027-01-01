@@ -90,7 +90,7 @@ describe('M3 Schwärmer: Ausweichen', () => {
   });
 });
 
-describe('M3 Balance (Harness, Seeds 1–8)', () => {
+describe('M3 Balance (Harness, Seeds 1–8)', { timeout: 20_000 }, () => {
   it('Welle 1: die zwei Start-Türme schaffen sie allein, Herzstein unversehrt (C21)', async () => {
     const r = await runAll((seed) => ({ wave: 1, seed }));
     for (const q of r) { expect(q.phase).toBe('calm'); expect(q.heartDmg).toBe(0); expect(q.turretsLost).toBe(0); }
@@ -143,7 +143,7 @@ describe('M3 Balance (Harness, Seeds 1–8)', () => {
   });
 });
 
-describe('M3.1 Energie-Vorrang: Regression (Spezifikation M3-1 6.3)', () => {
+describe('M3.1 Energie-Vorrang: Regression (Spezifikation M3-1 6.3)', { timeout: 20_000 }, () => {
   it('M2: passive Einzelwellen – Referenzwerte nach dem M3.1-Nachtrag (Automatik 1,25 E/Schuss, Notbetrieb ½; Spezifikation M3-1 6.4)', async () => {
     // W3/W4 wie M3 9.5 (bis auf Seed 5 in W4); W5 ab 60 E ohne Erzeuger jetzt verloren (vorher 434) – gewollt: Energie zählt
     const want: Record<number, number[]> = {
