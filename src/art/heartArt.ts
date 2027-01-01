@@ -36,7 +36,7 @@ function heartBuild() {
     const a = ((i + 0.5) / n2) * Math.PI * 2;
     fieldstone(k, Math.cos(a) * 1.2, 0.76, Math.sin(a) * 1.2, 0.86, 0.42, 0.4, -a + Math.PI / 2, 'stone', '#fff4e6');
   }
-  k.add(bevelCyl(1.08, 0.18, 0.05, 24), 'stone', { pos: [0, 1.12, 0], tint: '#fff8ee', uv: 'box' });
+  k.add(bevelCyl(1.08, 0.18, 0.05, 24), 'stoneBlock', { pos: [0, 1.12, 0], tint: '#fff8ee', uv: 'box' });
   k.add(band(1.07, 0.05, 0.025, 32), 'brass', { pos: [0, 1.17, 0], uv: 'cyl' });
   // Glimmfugen in der Deckplatte (warmer Akzent, fest)
   for (let i = 0; i < 8; i++) {

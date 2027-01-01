@@ -1477,3 +1477,86 @@ Die Start- und Bildzeiten unterscheiden sich im Rahmen des Rauschens (±0,3 s bz
 - **Stilbruch:** Die prozeduralen Baumkronen sind jetzt das sattgrünste Element im Bild und passen nicht mehr zur oliven Wiese. Eine gemalte Laub-Kachel wäre der nächste Schritt.
 
 Collage: `docs/qa/grafik-shots/stil-r24.jpg` (Spalten alt | R24 tag | R24 nass; Heimat-Totale, zu Fuß quer, Turm, Windrad, Herzstein nah, Kampf, Gleiter, Glutriff, Glutriff von außen, Pixel 7 hoch).
+
+## 40. Runde 24b: Korrekturen nach der Prüfung durch Astra (ohne neue Kacheln)
+
+Auftrag: Astra hat R24 geprüft (ki-bruecke PR #14, Kommentar 8281247893). R24 `tag` bleibt die Basis. Neue Kacheln (`gras-nah`, `laub`, `stein-einzel`) gibt erst der PO frei. Diese Runde korrigiert nur mit vorhandenen Mitteln: Gras, Laub, Sockelsteine, Fels, Holz, Messing, Tuch. Die Stimmung `tag` bleibt unverändert.
+
+### Abgleich mit dem Original
+- Wie in §39: Übernommen wird nur das Prinzip gemalter Oberflächen. Keine Datei und kein Muster aus dem Vorbild. Die Vergleiche laufen gegen die eigenen v1-Vorlagen „Verwittert“.
+- Ob das Vorbild eine Detailtextur für den Boden im Nahbereich hatte, ist **unbekannt**.
+
+### 1. Gras: erst gemessen, dann korrigiert
+Maß: Laplace-Energie (Hochfrequenz) im Bodenbereich derselben Kameras.
+
+| Ursache | Befund |
+|---|---|
+| WebP gegen PNG (512², gleiche Verkleinerung) | WebP 0,0650, PNG 0,0636: WebP verliert keine Schärfe |
+| Anisotropie 1× / 4× / 8× / 16× | flacher Blick 0,0108 / 0,0146 / 0,0147 / 0,0147; über 4× kein Gewinn (SwiftShader, auf GPU evtl. etwas mehr) |
+| Mipmaps | nicht einzeln abgeschaltet; der Sprung 1× → 4× zeigt, dass schräg gesehene Mip-Stufen wirken, darüber bringt die Filterung nichts mehr |
+| Welt-UVs | die Oberseite hat schon Welt-UVs (x, z / 4,5 m); Streckung an Hängen ≤ 1,2, Steilhänge zeigen Fels |
+| Texeldichte | **Hauptursache:** 512 px auf 4,5 m = 114 px/m. Bei 1,5–3 m Abstand zeigt der Bildschirm 270–600 Bildpunkte je Meter. Die Kachel wird 2,4- bis 5-fach vergrößert |
+
+Folgen:
+- Anisotropie bleibt bei 4× (Budget). Mit `?aniso=n` lässt sie sich zum Messen überschreiben.
+- **Nahbereichs-Detailschicht** (Slot `grassNear`, `ART.painted.near`): eigene Halmkachel in Weltmaß (`ART.tile.grassNear` 1,0 m), bis 8 m voll sichtbar, bei 8–18 m ausgeblendet. Sie moduliert die Makro-Wiese relativ zu ihrem Mittelwert (Farbe k = 0,75) und bringt Halm-Normalen (0,6). Die 4,5-m-Kachel bleibt die Makrofarbe. Platzhalter: prozedural gezeichnete Halmstriche (gebündelt, gerichtet mit Streuung, oliv/stroh/dunkeloliv), 256², im Worker gebacken. Die spätere Kachel `gras-nah` kommt in denselben Slot. Dann `ART.painted.near.mean` neu messen (ein Test prüft den Wert).
+- Die alte Nahstruktur (dritte Abtastung der Makrokachel, 3,7-fach) entfällt.
+- **Grasbüschel** oliv statt saftgrün (Grundfarbe linear 0,25/0,27/0,10), Töne oliv, salbei-oliv und stroh, Rauheit 1 (kein Glanz). Kein Schärfefilter.
+- Ergebnis: Hochfrequenz im Nahbereich 2,4- bis 3,6-fach höher (flacher Blick 0,0146 → 0,0342, steiler Blick 0,0115 → 0,0338, Pixel 7 hoch unten 0,0354 → 0,0455).
+
+### 2. Laub
+- Kronentöne nach den Eigenfarb-Richtwerten #414b35, #62694c, #85815b und einem Zwischenton. Tönung = Zielfarbe geteilt durch die mittlere Laubtextur (linear 0,38/0,43/0,32) und die mittlere Kronenschattierung (0,8), im Sonnenlicht um etwa 12 % zurückgenommen. Jede Krone bekommt einen der vier Töne, die Laubbüsche der Trümmer auch.
+- Matt: Rauheit 0,95 statt 0,7, Normalen 0,5 statt 1. Keine neue Geometrie, kein globaler Graufilter. Die Stimmung `nass` ist unabhängig davon.
+
+### 3. Sockelsteine: eigener Slot „Einzelstein“
+- Neuer Werkstoff `stoneBlock` (Atlas-Zelle 9 im freien 8. Atlasfeld, Textur `block`). Die Pflasterkachel `stone` bleibt für Plattenflächen und Mauerkerne.
+- `block` wird vorerst aus `stone.webp` abgeleitet: Fugen (lokal dunkle Linien, erweitert um die hellen Fasen) werden mit der Farbe der Umgebung gefüllt, die Töne der einzelnen Steine angeglichen (Tiefpass ersetzt, Feinheiten bleiben). Normalen und Verdeckung kommen nur aus den Facetten, ohne Fugen. Die spätere Kachel `stein-einzel` kommt in denselben Slot (`PAINT_URL.block`).
+- Zuordnung: Alle Feldsteine (`fieldstone`, auch die groben), die Deckplatte des Herzsteins und die Deckplatte des Generators. Die Segmentplatte des Geschützturms bleibt Pflaster.
+- Grünes Pflaster (Pixel 7 hoch): Die Moosflecken auf waagerechten gemalten Stein- und Felsflächen sind auf 0,2 statt 0,8 reduziert (`ART.painted.mossPatch`). v1 hat einzelne Flechten, die bringt die Kachel selbst mit.
+
+### 4. Fels
+- **Holzmaserung erklärt:** Die Inselunterseite lief über Zylinder-UVs (Umfangswinkel, Höhe). An flachen Kegelflanken und schmalen Zapfen wurde die Kachel stark gestreckt bzw. gestaucht. Das ergab die waagerechten Striemen.
+- **Dreiseitige Projektion** (Modellraum, Gewichte aus der Normalen hoch 4) für Farbe, Normalen und ORM, auf der Unterseite, den Trümmern und dem Fels im Gelände. Die Lagen der Kachel liegen waagerecht wie gemalt, im Maßstab 5 m.
+- Kleinteilige Normalen auf 0,5 gedämpft.
+- **Die Aufhellung ×1,7 entfällt.** Stattdessen werden die Schichtfarben (Vertex-Farben) auf die Kachel abgestimmt (`ART.painted.rock`): Farbton nur zu 50 %, Helligkeit relativ zu 0,36 mit Exponent 0,75. Die Lagen bleiben lesbar, dunkle Lagen drücken die Kachel nicht mehr ins Schwarze.
+- Helle Bruchkanten: Lippen der Lagen (leicht nach oben zeigend) sind bis zu 40 % heller.
+- Glutriff: Dieselbe Projektion gibt dem rötlichen Fels schichtige, gebrochene Flächen statt Holzstruktur. Die Glutfels-Inseln mit Basalt bleiben unverändert.
+
+### 5. Holz, Messing, Tuch
+- **Keine Vervielfachung alter Tints mit der neuen Albedo** (`ART.painted.cells`): Je gemalter Atlas-Zelle gibt es eine Bezugshelligkeit der Vertex-Farben (ref, gemessener Median: Holz 0,28, Stein 0,43, Messing 0,84, Fels 0,35) und eine Zielhelligkeit (level). Bei der Median-Vertex-Farbe zeigt die Zelle die Kachel × level. Tönung, Verdeckung und Kantenabrieb wirken nur relativ dazu und gestaucht (Exponent 0,75). Vorher lag Holz bei 0,28 × Kachel: Die Maserung am Turm verschwand im Dunkel.
+- Holz: level 0,7. Die graubraunen Fasern sind am Windrad und am Turm erkennbar.
+- Messing: neutraler Test ohne alte Tints (Farbton-Anteil 0). Statt ×1,5 eine großflächige matte Grünpatina (`ART.painted.brassPatina`, Weltlagen-Maske, nicht metallisch, Rauheit 0,9). Der Abrieb bleibt an den echten Kanten (Baukasten).
+- Tuch: Kachel 0,7 m statt 1,2 m, dazu eine großflächige matte Helligkeitsvariation (±14 %).
+- Normalen und ORM bleiben aus Materialmasken abgeleitet (§39). Neu ist nur der Einzelstein, ohne Fugenmaske.
+
+### Messwerte (Pixel 7, SwiftShader, gleiche Kameras und gleiches Licht)
+
+| Kontrast | R24 tag | R24b tag | Ziel |
+|---|---|---|---|
+| Gegner | 3,19 | 3,23 | ≥ 2,5 |
+| Figur zu Fuß quer | 2,30 | 2,21 | ≥ 2 |
+| Figur zu Fuß hoch | 2,18 | 2,08 | ≥ 2 |
+| Glutriff quer | 2,06 | 2,17 | ≥ 2 |
+| Figur vor Säule, quer und hoch, Stand und 4 Bilder Laufen | 2,98–3,37 | 3,05–3,52 | ≥ 2 |
+
+Die Figur zu Fuß verliert etwas Kontrast, weil die Halmschicht den Boden hinter ihr heller und unruhiger macht. Das Glutriff hat jetzt mehr Reserve.
+
+| Budget | R24 | R24b | Grenze |
+|---|---|---|---|
+| Ladegröße Texturen | 170 KB | 170 KB (Einzelstein aus stone.webp, Halme prozedural) | +1,5 MB |
+| Texturspeicher (GPU) | ≈ 18 MB | ≈ 19 MB (+ Halmkachel 256², der Einzelstein liegt im freien Atlasfeld) | 24 MB |
+| Start kalt, CPU 1× / 4× (Median aus 3) | 3,17 s / 6,35 s | 3,02 s / 5,39 s | +0,5 s |
+| Start warm, CPU 1× / 4× | 2,82 s / 6,04 s | 2,73 s / 5,44 s | +0,5 s |
+| Worker: Halmkachel / Einzelstein | – | 336 ms / 76 ms (parallel, danach im Cache) | – |
+| Bildzeit Fuß / Kampf / Glutriff / hoch / Nahgras | 2,9 / 2,9 / 2,0 / 2,3 / 1,2 ms | 2,6 / 2,4 / 2,1 / 2,0 / 1,3 ms | – |
+
+Die Fels-Projektion kostet 9 statt 3 Texturzugriffe auf der Unterseite. Die Bildzeit zeigt das im Rahmen des Rauschens nicht.
+
+### Selbstkritik
+- **Gras:** Aus der Nähe sind jetzt Halmgruppen zu sehen statt verschmierter Striche. Der Platzhalter wirkt noch etwas gleichförmig nadelig. Die gemalte `gras-nah` soll gebündelter und weicher sein.
+- **Laub:** gedämpftes Oliv statt Grellgrün, matt. Die einzelnen Polygon-Blätter der Kronen bleiben sichtbar. Das löst erst eine gemalte Laubkachel oder ein Modellpass. Die hellste Krone wirkt im Sonnenlicht noch etwas gelblich.
+- **Sockel:** keine Fugen mehr im Quader. Der abgeleitete Einzelstein zeigt noch schwache Reste des Steinmusters (helle Facetten). Das löst `stein-einzel`.
+- **Fels:** keine Holzstruktur mehr, die Lagen sind im richtigen Maßstab. Die Unterseite in der Heimat-Totale ist um 13 % heller (mittlere Leuchtdichte 0,082 → 0,092), bleibt im Gegenlicht aber dunkel. Sie liegt im eigenen Schatten.
+- **Messing:** Die Patina ist als matte Flecken zu sehen. Ob die Weltlagen-Maske auf kleinen Teilen zu gleichmäßig wirkt, muss Astra beurteilen.
+
+Collage: `docs/qa/grafik-shots/stil-r24b.jpg` (Spalten R24 tag | R24b tag; Gras nah flach und steil, Laub am Windrad, Herzstein-Sockel, Turm nah, Heimat-Totale, Glutriff von außen, Glutriff-Insel nah, zu Fuß quer, Pixel 7 hoch; außer „zu Fuß“ ohne HUD).

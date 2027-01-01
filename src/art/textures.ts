@@ -26,7 +26,11 @@ const PAINT_URL: Partial<Record<TexKey, string>> = {
   stone: new URL('./material/stone.webp', import.meta.url).href,
   brass: new URL('./material/brass.webp', import.meta.url).href,
   canvas: new URL('./material/canvas.webp', import.meta.url).href,
+  // Runde 24b: Einzelstein vorerst aus der Steinkachel abgeleitet (Fugen gefüllt); später `stein-einzel`
+  block: new URL('./material/stone.webp', import.meta.url).href,
 };
+/** Runde 24b: `?aniso=n` (Debug, Messung der Unschärfe) überschreibt die anisotrope Filterung */
+export const anisoLevel = () => (typeof location === 'undefined' ? 0 : Number(new URLSearchParams(location.search).get('aniso'))) || ART.anisotropy;
 export const paintedOn = () => typeof location === 'undefined' || new URLSearchParams(location.search).get('mat') !== 'proc';
 /** Werkstoff zeigt die gemalte Kachel (Shader: Tönung, Aufhellung und Moos neutraler) */
 export const usesPainted = (k: TexKey) => paintedOn() && isPainted(k) && typeof Worker !== 'undefined';
@@ -85,7 +89,7 @@ function wrap(r: RawTex): TexSet {
     const t = new THREE.DataTexture(data, r.size, r.size, THREE.RGBAFormat, THREE.UnsignedByteType);
     t.wrapS = t.wrapT = THREE.RepeatWrapping;
     t.magFilter = THREE.LinearFilter; t.minFilter = THREE.LinearMipmapLinearFilter;
-    t.generateMipmaps = true; t.anisotropy = ART.anisotropy;
+    t.generateMipmaps = true; t.anisotropy = anisoLevel();
     t.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
     t.name = r.key;
     t.needsUpdate = true;

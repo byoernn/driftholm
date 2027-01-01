@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'vitest';
 import { readFileSync } from 'node:fs';
-import { derivePainted, isPainted, PAINTED_KEYS, texVersion, TEX_KEYS } from '../../src/art/bakeCore';
+import { bakeRaw, derivePainted, isPainted, PAINTED_KEYS, texVersion, TEX_KEYS } from '../../src/art/bakeCore';
+import { ART } from '../../src/art/config';
 
 /** M8 Runde 24: gemalte Materialkacheln – Ableitung von Normalen und ORM aus der Albedo */
 
@@ -17,8 +18,8 @@ function masonry(n: number) {
 }
 
 describe('M8 Runde 24 – gemalte Kacheln', () => {
-  test('nur die sechs gemalten Werkstoffe, Eisen/Tau/Rinde/Laub bleiben prozedural', () => {
-    expect([...PAINTED_KEYS].sort()).toEqual(['brass', 'canvas', 'grass', 'rock', 'stone', 'wood']);
+  test('nur die sechs gemalten Werkstoffe (+ Einzelstein aus der Steinkachel), Eisen/Tau/Rinde/Laub bleiben prozedural', () => {
+    expect([...PAINTED_KEYS].sort()).toEqual(['block', 'brass', 'canvas', 'grass', 'rock', 'stone', 'wood']);
     for (const k of ['iron', 'rope', 'bark', 'leaves', 'soil', 'basalt', 'ash'] as const) expect(isPainted(k)).toBe(false);
     for (const k of PAINTED_KEYS) expect(TEX_KEYS).toContain(k);
   });
@@ -42,6 +43,7 @@ describe('M8 Runde 24 – gemalte Kacheln', () => {
     // Die WebP-Dateien dekodiert Node nicht; die Ableitung wird an einer Fläche je Werkstoff geprüft (Farbwerte aus den Kacheln).
     const man = JSON.parse(readFileSync(new URL('../../src/art/material/manifest.json', import.meta.url), 'utf8'));
     for (const k of PAINTED_KEYS) {
+      if (k === 'block') continue; // Runde 24b: aus stone.webp abgeleitet, eigene Datei erst mit `stein-einzel`
       const e = man.kacheln[k];
       expect(e.px).toBe(k === 'grass' || k === 'rock' ? 512 : 256);
       expect(e.datei).toMatch(/\.(webp|png)$/);
@@ -62,6 +64,30 @@ describe('M8 Runde 24 – gemalte Kacheln', () => {
       expect(Math.hypot(nx, ny, nz)).toBeGreaterThan(0.97);
       expect(Math.hypot(nx, ny, nz)).toBeLessThan(1.03);
     }
+  });
+
+  test('Runde 24b – Einzelstein: Fugen der Pflasterkachel gefüllt, keine Fugen-Verdeckung, keine Fugen-Normalen', () => {
+    const n = 256, st = derivePainted('stone', n, masonry(n)), r = derivePainted('block', n, masonry(n));
+    const at = (a: Uint8Array, x: number, y: number, c: number) => a[(y * n + x) * 4 + c];
+    // Fugenpixel bekommt die Farbe der Umgebung (Stein hat dort 60)
+    expect(at(r.alb, 1, 16, 0)).toBeGreaterThan(120);
+    // Verdeckung: Fuge wie Fläche (Stein: deutlich dunkler)
+    expect(Math.abs(at(r.orm, 1, 16, 0) - at(r.orm, 16, 16, 0))).toBeLessThan(12);
+    expect(at(st.orm, 1, 16, 0)).toBeLessThan(at(st.orm, 16, 16, 0) - 40);
+    // Normalen an der Fugenkante fast senkrecht (Stein: gekippt)
+    expect(Math.abs(at(r.nrm, 4, 16, 0) - 128)).toBeLessThan(10);
+    expect(Math.abs(at(st.nrm, 4, 16, 0) - 128)).toBeGreaterThan(20);
+  });
+
+  test('Runde 24b – Nahbereichs-Gras: Mittelwert der Kachel passt zu ART.painted.near.mean (Bezug der Farbmodulation)', () => {
+    const r = bakeRaw('grassNear', ART.texSmall);
+    const lin = (v: number) => { const c = v / 255; return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4; };
+    const m = [0, 0, 0], N = r.size * r.size;
+    for (let i = 0; i < N; i++) for (let c = 0; c < 3; c++) m[c] += lin(r.alb[i * 4 + c]) / N;
+    ART.painted.near.mean.forEach((v, c) => expect(Math.abs(m[c] - v) / v).toBeLessThan(0.05));
+    // Weltmaß des Slots wie für `gras-nah` vorgesehen (0,8–1,2 m)
+    expect(ART.tile.grassNear).toBeGreaterThanOrEqual(0.8);
+    expect(ART.tile.grassNear).toBeLessThanOrEqual(1.2);
   });
 
   test('Cache-Fingerabdruck hängt an der Kachelfassung', () => {

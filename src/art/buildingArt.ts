@@ -37,7 +37,8 @@ export function beam(k: Kit, a: V3, b: V3, w: number, d: number, mat: MatKey, o:
 /** grob behauener Feldstein (stark gefast, leicht gekippt) */
 export function fieldstone(k: Kit, x: number, y: number, z: number, w: number, h: number, d: number, rotY: number, mat: MatKey = 'stoneRough', tint = '#efe6da') {
   const r = k.rnd;
-  k.add(chamferBox(w, h, d, Math.min(w, h, d) * 0.24), mat, { pos: [x, y, z], rot: [(r() - 0.5) * 0.16, rotY + (r() - 0.5) * 0.2, (r() - 0.5) * 0.14], tint, vary: 0.12 });
+  // Runde 24b: einzeln modellierte Quader aus Werkstein bekommen den fugenlosen Einzelstein (keine Fugen der Pflasterkachel im Quader)
+  k.add(chamferBox(w, h, d, Math.min(w, h, d) * 0.24), mat === 'stone' || mat === 'stoneRough' ? 'stoneBlock' : mat, { pos: [x, y, z], rot: [(r() - 0.5) * 0.16, rotY + (r() - 0.5) * 0.2, (r() - 0.5) * 0.14], tint, vary: 0.12 });
 }
 
 /** Band (Eisen/Messing) um einen Zylinder: Radius r, Höhe h, Stärke t */
@@ -229,7 +230,7 @@ function generator(v: Variant): ModelGeo {
   // Stufe 0: Feuerkasten aus Bruchstein, Ecksteine, Feuertür mit Bullauge
   const k0 = new Kit(221);
   k0.add(chamferBox(1.9, 0.95, 1.5, 0.06), 'stone', { pos: [0, 0.475, 0], tint: '#efe4d6' });
-  k0.add(chamferBox(2.05, 0.14, 1.65, 0.04), 'stone', { pos: [0, 0.98, 0], tint: '#d8ccbc' });
+  k0.add(chamferBox(2.05, 0.14, 1.65, 0.04), 'stoneBlock', { pos: [0, 0.98, 0], tint: '#d8ccbc' });
   for (const [x, z] of [[-0.95, -0.75], [0.95, -0.75], [-0.95, 0.75], [0.95, 0.75]] as const) {
     for (let r = 0; r < 3; r++) fieldstone(k0, x + (r % 2 ? 0.05 : -0.04) * Math.sign(x), 0.16 + r * 0.3, z + (r % 2 ? -0.04 : 0.05) * Math.sign(z), r % 2 ? 0.34 : 0.26, 0.28, r % 2 ? 0.26 : 0.34, 0, 'stoneRough', '#f4ece0');
   }

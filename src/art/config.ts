@@ -33,7 +33,7 @@ export const ART = {
   texPreview: 4,
   anisotropy: 4,
   /** Kachelgröße je Material in m (eine Texturwiederholung) */
-  tile: { grass: 4.5, rock: 5, soil: 1.6, wood: 1.3, stone: 1.4, brass: 0.6, iron: 0.6, canvas: 1.2, rope: 0.25, bark: 1.2, leaves: 1.6 },
+  tile: { grass: 4.5, rock: 5, soil: 1.6, wood: 1.3, stone: 1.4, brass: 0.6, iron: 0.6, canvas: 0.7, rope: 0.25, bark: 1.2, leaves: 1.6, stoneBlock: 1.0, grassNear: 1.0 },
   island: {
     /** Auflösung der Oberseite (Ringe × Segmente) und der Unterseite (Unterteilung je Collider-Segment/-Schicht) */
     rings: 26, segs: 120, underSub: 4, underLayerSub: 3,
@@ -97,13 +97,43 @@ export const ART = {
   /**
    * Runde 24 – gemalte Materialkacheln (Auftrag 014): Die Eigenfarbe steckt in der Kachel. Darum wirken Teil-Tönungen (Vertex-Farben)
    * nur noch mit einem Anteil ihres Farbtons (tintKeep; Helligkeit aus Verdeckung und Kantenabrieb bleibt), die Holz-Aufhellung
-   * entfällt, und das Moos in dunklen Stellen ist schwächer (mossDark; die Kachel hat eigenes Moos in den Fugen). gain: Helligkeit je
-   * Werkstoff (die Kacheln sind teils deutlich dunkler gemalt als die alten Texturen: Fels 0,15 statt 0,37, Messing 0,13 statt 0,30
-   * mittlere Leuchtdichte). grassLum: mittlere Leuchtdichte der gemalten Wiese (alt 0,216) für die Großflecken im Geländeshader.
+   * entfällt, und das Moos in dunklen Stellen ist schwächer (mossDark; die Kachel hat eigenes Moos in den Fugen). Die pauschale
+   * Aufhellung je Werkstoff (Runde 24: gain, Fels ×1,7, Messing ×1,5) ist seit Runde 24b durch `cells` und `rock` ersetzt. grassLum: mittlere Leuchtdichte der gemalten Wiese (alt 0,216) für die Großflecken im Geländeshader.
    * grassTint: Farbabgleich der Wiese im Gelände – die Kachel mittelt aus der Entfernung (Mip-Stufen) zu Khaki (sRGB ≈ 149/137/89),
    * v1 zeigt Salbei-Oliv; leicht grüner, ohne die Stroh- und Erdflecken zu übermalen.
    */
-  painted: { tintKeep: 0.35, mossDark: 0.25, gain: { wood: 1.0, stone: 1.0, brass: 1.5, rock: 1.7, canvas: 1.0, grass: 1.0 }, grassLum: 0.234, grassTint: [0.86, 1.04, 0.92] as readonly number[] },
+  painted: {
+    tintKeep: 0.35, mossDark: 0.25, grassLum: 0.234,
+    /**
+     * Runde 24b – Atlaszellen: [ref, level] je Werkstoff. ref = Median der Vertex-Helligkeit (linear) der Zelle im Spiel
+     * (gemessen: Holz 0,28, Stein 0,43, Messing 0,84, Fels 0,35); level = Helligkeit der Kachel bei dieser Vertex-Farbe.
+     * lumK: Stauchung der Vertex-Helligkeit (Tönung × Verdeckung × Abrieb) um ref. Dritter Wert (optional): eigener Farbton-Anteil
+     * der Vertex-Farbe (Messing 0: neutraler Test ohne alte Tints).
+     */
+    cells: { wood: [0.28, 0.7], stone: [0.43, 0.72], brass: [0.84, 0.9, 0], rock: [0.35, 0.75], canvas: [0.6, 0.85], block: [0.55, 0.8] } as Record<string, readonly number[]>,
+    lumK: 0.75,
+    /**
+     * Runde 24b: Moosflecken auf waagerechten Stein-/Felsflächen bei gemalten Zellen (alt 0,8): Pixel-7-hoch zeigte vollständig
+     * grüne Pflasterplatten, v1 hat einzelne Flechten (die Kachel bringt sie mit).
+     */
+    mossPatch: 0.2,
+    /** Runde 24b: Tuch – Anteil der großflächigen matten Helligkeitsvariation (±) */
+    clothVary: 0.14,
+    /** Runde 24b: Messing-Patina – Schwellen der Weltlagen-Maske (lo..hi), Anteil k, Farbe (linear, matt, Graugrün) */
+    brassPatina: { lo: 0.35, hi: 0.9, k: 0.75, c: [0.055, 0.085, 0.066] as readonly number[] }, grassTint: [0.86, 1.04, 0.92] as readonly number[],
+    /**
+     * Runde 24b – Fels (Inselunterseite, Fels im Gelände): dreiseitige Projektion statt Zylinder-UVs. Schichtfarbe der Vertex-Farben:
+     * Farbton-Anteil tintKeep, Helligkeit relativ zu ref (Median der Schicht-Vertex-Farben) mit Exponent lumK; normal: Stärke der
+     * Kachel-Normalen (kleinteilig gedämpft); lip: Aufhellung der Lagenkanten (helle Bruchkanten); top: Fels im Gelände.
+     */
+    rock: { tintKeep: 0.5, ref: 0.36, lumK: 0.75, normal: 0.5, lip: 0.4, top: 1.0 },
+    /**
+     * Runde 24b – Nahbereichs-Gras (Slot `grassNear`): fade = voll sichtbar bis [0] m, ausgeblendet bei [1] m; k = Stärke der
+     * Farbmodulation; mean = mittlere Albedo der Nahkachel (linear; beim Einsetzen von `gras-nah` neu messen, Test prüft es);
+     * normal = Anteil der Halm-Normalen.
+     */
+    near: { fade: [8, 18] as readonly number[], k: 0.75, mean: [0.109, 0.109, 0.037] as readonly number[], normal: 0.6 },
+  },
 } as const;
 
 /** Touch-Geräte: kleinere Texturen (gesetzt von install) */

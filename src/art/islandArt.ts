@@ -890,7 +890,13 @@ function underY(data: IslandData, a: number, d: number): number {
 
 // ---------- Bewuchs ----------
 
-const LEAF_TINTS = ['#9ad85a', '#b8e06a', '#84c862', '#f2bf52'];
+/**
+ * Runde 24b: Kronentöne (Astra, Eigenfarb-Richtwerte dunkles Oliv #414b35, mittleres #62694c, helleres #85815b, dazu ein Zwischenton):
+ * Tönung = Zielfarbe / (mittlere Laubtextur linear 0,38/0,43/0,32 × mittlere Kronenschattierung 0,8), im Sonnenlicht um ~12 %
+ * zurückgenommen (der helle Ton etwas grüner), gedämpft statt grellgrün.
+ * Jede Krone bekommt einen der Töne; kein globaler Graufilter.
+ */
+const LEAF_TINTS = ['#6c7561', '#9ea186', '#cdc4a0', '#888d76'];
 let shared: { trunks: THREE.BufferGeometry[]; crowns: Map<string, THREE.BufferGeometry>; rocks: { geometry: THREE.BufferGeometry; keys: MatKey[] }[]; tuft: THREE.BufferGeometry; tuftMat: THREE.Material } | null = null;
 
 function treeShape(k: number) {
@@ -981,6 +987,8 @@ function rockGeo(k: number) {
   return kit.finish({ ground: -0.15 });
 }
 
+/** Runde 24b: Grundfarbe der Grasbüschel (linear) passend zur gemalten Wiese (oliv statt saftgrün) */
+const TUFT_C = [0.25, 0.27, 0.1];
 function tuftGeo() {
   // Grasbüschel: 7 gebogene, spitz zulaufende Halme, Farbe dunkel (Fuß) → hell (Spitze)
   const pos: number[] = [], col: number[] = [], nrm: number[] = [];
@@ -993,7 +1001,7 @@ function tuftGeo() {
     const quad = (p0: number[], p1: number[], w0: number, w1: number, c0: number, c1: number) => {
       const v = [[p0[0] - px * w0, p0[1], p0[2] - pz * w0], [p0[0] + px * w0, p0[1], p0[2] + pz * w0], [p1[0] + px * w1, p1[1], p1[2] + pz * w1], [p1[0] - px * w1, p1[1], p1[2] - pz * w1]];
       const cs = [c0, c0, c1, c1];
-      for (const t of [0, 1, 2, 0, 2, 3]) { pos.push(...v[t]); const c = cs[t]; col.push(0.33 * c, 0.48 * c, 0.17 * c); nrm.push(dx * 0.4, 0.9, dz * 0.4); }
+      for (const t of [0, 1, 2, 0, 2, 3]) { pos.push(...v[t]); const c = cs[t]; col.push(TUFT_C[0] * c, TUFT_C[1] * c, TUFT_C[2] * c); nrm.push(dx * 0.4, 0.9, dz * 0.4); }
     };
     quad(pts[0], pts[1], w, w * 0.7, 0.6, 1.0);
     quad(pts[1], pts[2], w * 0.7, 0.002, 1.0, 1.35);
@@ -1021,7 +1029,7 @@ function getShared(): NonNullable<typeof shared> {
     trunks: [G.t0, G.t1, G.t2], crowns,
     rocks: [0, 1, 2].map(rockGeo),
     tuft: G.tuft,
-    tuftMat: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9, side: THREE.DoubleSide }),
+    tuftMat: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1, side: THREE.DoubleSide }),
   };
 }
 
@@ -1113,7 +1121,7 @@ export function artDecorate(data: IslandData, seed: number, avoid: { x: number; 
       for (let k = 0; k < 5; k++) {
         if (r() < 0.55) continue;
         const p = path[k], s = (0.13 + r() * 0.13) * (1 - k * 0.1);
-        kit.add(new THREE.IcosahedronGeometry(s, 0), 'leaves', { pos: [p.x + ox * s * 0.4, p.y - s * 0.3, p.z + oz * s * 0.4], scale: [1, 1.3, 1], tint: ['#5c8a3a', '#6f8f3e', '#4e7a36'][i % 3], occlude: false, wear: 0, vary: 0.2 });
+        kit.add(new THREE.IcosahedronGeometry(s, 0), 'leaves', { pos: [p.x + ox * s * 0.4, p.y - s * 0.3, p.z + oz * s * 0.4], scale: [1, 1.3, 1], tint: LEAF_TINTS[i % 4], occlude: false, wear: 0, vary: 0.2 });
       }
     }
   }
@@ -1143,8 +1151,9 @@ export function artDecorate(data: IslandData, seed: number, avoid: { x: number; 
     const s = rim ? 0.9 + rr() * 0.8 : 0.6 + rr() * 0.7;
     m.compose(p.set(x, y - 0.03, z), q.setFromEuler(e.set(0, rr() * 6, 0)), sc.set(s, s * (0.8 + rr() * 0.5), s));
     // Runde 16: Büschel in drei Tönen (satt, mittel, trocken) – aus der weiteren Kamera wirkten sie als gleichförmige Tupfen
+    // Runde 24b: Oliv, Salbei-Oliv und Stroh wie die gemalte Wiese
     const tn = rr();
-    tufts.setColorAt(k, tc.setRGB(...(tn < 0.45 ? [0.86, 1.0, 0.86] : tn < 0.8 ? [1.05, 1.05, 0.95] : [1.35, 1.22, 0.78]) as [number, number, number]));
+    tufts.setColorAt(k, tc.setRGB(...(tn < 0.4 ? [0.9, 1.0, 0.82] : tn < 0.75 ? [1.05, 1.02, 0.95] : [1.4, 1.2, 0.85]) as [number, number, number]));
     tufts.setMatrixAt(k++, m);
   }
   tufts.count = k;

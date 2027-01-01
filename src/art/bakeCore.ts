@@ -239,7 +239,8 @@ const leaves: Gen = (u, v, p) => {
   p.a = smooth(-0.22, -0.06, cov);
   p.h = smooth(0, 0.6, cov) * 0.8 + (top === b ? 0.2 : 0) - smooth(0.1, 0, top.rib) * 0.15;
   p.ao = 0.6 + 0.4 * smooth(0, 0.5, cov);
-  p.rough = 0.7;
+  // Runde 24b: matt (Astra: weniger glänzend)
+  p.rough = 0.95;
 };
 
 /**
@@ -295,7 +296,66 @@ const ash: Gen = (u, v, p) => {
   p.rough = 0.97;
 };
 
-export type TexKey = 'grass' | 'rock' | 'soil' | 'wood' | 'stone' | 'brass' | 'iron' | 'canvas' | 'rope' | 'bark' | 'leaves' | 'basalt' | 'ash';
+/**
+ * Runde 24b – Einzelstein (Slot für die spätere Kachel `stein-einzel`): fugenloser, verwitterter graubrauner Werkstein für
+ * einzeln modellierte Quader (Sockel, Fundamente). Prozedural nur als Rückfall (`?mat=proc`); im Stil „neu“ aus der Steinkachel
+ * abgeleitet (Fugen ausgefüllt, Steintöne angeglichen, siehe derivePainted).
+ */
+const block: Gen = (u, v, p) => {
+  const big = fbm(u, v, 2, 3, 61), mid = fbm(u, v, 7, 3, 62);
+  setMix(p, C.stoneD, C.stoneA, 0.35 + (big - 0.5) * 0.8 + (mid - 0.5) * 0.5);
+  // mineralische Flecken, wenige Flechten, Haarrisse
+  mixTo(p, C.stoneC, smooth(0.62, 0.78, fbm(u, v, 11, 2, 63)) * 0.35);
+  mixTo(p, C.lichen, smooth(0.74, 0.84, fbm(u, v, 5, 3, 64)) * 0.4);
+  const crack = smooth(0.035, 0.0, Math.abs(fbm(u, v, 4, 3, 65) - 0.5)) * smooth(0.45, 0.6, fbm(u, v, 3, 2, 66));
+  mixTo(p, C.mortar, crack * 0.55);
+  p.h = 0.5 + (mid - 0.5) * 0.4 - crack * 0.3;
+  p.ao = 1 - crack * 0.3;
+  p.rough = 0.9;
+};
+
+/**
+ * Runde 24b – Nahbereichs-Gras (Slot für die spätere Kachel `gras-nah`, 0,8–1,2 m): Platzhalter aus gezeichneten Halmstrichen –
+ * gebündelt, unterschiedlich gerichtet (Hauptrichtung mit Streuung), oliv/stroh/dunkeloliv, dazwischen dunkle Lücken. Der
+ * Geländeshader nutzt die Kachel nur relativ zu ihrem Mittelwert (ART.painted.near.mean) als Farbmodulation der Makro-Wiese.
+ */
+const NEAR_COLS: RGB[] = [hex('#5d6236'), hex('#737443'), hex('#948a55'), hex('#4a5030'), hex('#6a6c3c'), hex('#807a4c')];
+let nearClump: Float32Array | null = null;
+const grassNear: Gen = (u, v, p) => {
+  const K = 18, cx = Math.floor(u * K), cy = Math.floor(v * K);
+  if (!nearClump) { nearClump = new Float32Array(K * K); for (let y = 0; y < K; y++) for (let x = 0; x < K; x++) nearClump[y * K + x] = fbm((x + 0.5) / K, (y + 0.5) / K, 3, 2, 71); }
+  let best = 0, bt = 0, bc = 0;
+  for (let j = -2; j <= 2; j++) for (let i = -2; i <= 2; i++) {
+    const gx = cx + i, gy = cy + j, wx = ((gx % K) + K) % K, wy = ((gy % K) + K) % K;
+    const clump = nearClump[wy * K + wx];
+    const nb = clump > 0.45 ? 3 : 2;
+    for (let b = 0; b < nb; b++) {
+      const h1 = hash2(wx * 3 + b, wy, 72), h2 = hash2(wx, wy * 3 + b, 73), h3 = hash2(wx + b * 7, wy + 11, 74), h4 = hash2(wx + 5, wy + b * 5, 75);
+      const ox = (gx + h1) / K, oy = (gy + h2) / K;
+      const ang = 1.15 + (h3 - 0.5) * 1.9 + (clump - 0.5) * 1.2, len = (0.045 + h4 * 0.055) * (0.7 + clump * 0.6);
+      const dx = Math.cos(ang), dy = Math.sin(ang);
+      const px = u - ox, py = v - oy;
+      const t = Math.max(0, Math.min(1, (px * dx + py * dy) / len));
+      const d = Math.hypot(px - dx * t * len, py - dy * t * len);
+      const w = 0.009 * (1 - t * 0.8) + 0.001;
+      const cov = smooth(w, w * 0.35, d);
+      const z = cov * (0.55 + 0.45 * t) + h1 * 0.01;
+      if (z > best) { best = z; bt = t; bc = Math.floor(hash2(wx + b, wy + b, 76) * NEAR_COLS.length); }
+    }
+  }
+  const gap = fbm(u, v, 9, 2, 77);
+  setMix(p, hex('#3f4226'), hex('#545532'), gap);
+  if (best > 0) {
+    const c = NEAR_COLS[bc];
+    const tip = 0.82 + 0.3 * bt;
+    mixTo(p, [c[0] * tip, c[1] * tip, c[2] * tip], Math.min(1, best * 1.6));
+  }
+  p.h = best;
+  p.ao = 0.72 + 0.28 * Math.min(1, best * 1.6);
+  p.rough = 0.95;
+};
+
+export type TexKey = 'grass' | 'rock' | 'soil' | 'wood' | 'stone' | 'brass' | 'iron' | 'canvas' | 'rope' | 'bark' | 'leaves' | 'basalt' | 'ash' | 'block' | 'grassNear';
 
 const GENS: Record<TexKey, { gen: Gen; bump: number; big: boolean }> = {
   grass: { gen: grass, bump: 1.6, big: true },
@@ -311,6 +371,8 @@ const GENS: Record<TexKey, { gen: Gen; bump: number; big: boolean }> = {
   leaves: { gen: leaves, bump: 4, big: false },
   basalt: { gen: basalt, bump: 4, big: false },
   ash: { gen: ash, bump: 3, big: false },
+  block: { gen: block, bump: 2, big: false },
+  grassNear: { gen: grassNear, bump: 2, big: false },
 };
 
 /** Rohdaten einer gebackenen Textur (RGBA8): Albedo (sRGB), Normalen, ORM */
@@ -347,9 +409,9 @@ export function bakeRaw(key: TexKey, size: number): RawTex {
  * `scripts/materialkacheln.py`), Normalen und ORM leitet `derivePainted` aus Masken der Albedo ab (Fugen, Risse, Fasern,
  * Patina) – nicht blind aus der Helligkeit. Eisen, Tau, Rinde, Laub, Erde, Basalt und Asche bleiben prozedural.
  */
-export const PAINTED_KEYS = ['grass', 'rock', 'wood', 'stone', 'brass', 'canvas'] as const satisfies readonly TexKey[];
+export const PAINTED_KEYS = ['grass', 'rock', 'wood', 'stone', 'brass', 'canvas', 'block'] as const satisfies readonly TexKey[];
 /** Fassung der Kacheln (ki-bruecke 177cc0a) und der Ableitung; gehört zum Cache-Fingerabdruck */
-export const PAINTED_VERSION = 'k014-177cc0a-d1';
+export const PAINTED_VERSION = 'k014-177cc0a-d2';
 export const isPainted = (k: TexKey) => (PAINTED_KEYS as readonly TexKey[]).includes(k);
 
 /** kachelnde Kastenunschärfe (zweimal ≈ Gauß), getrennt in x (rx) und y (ry) */
@@ -402,7 +464,38 @@ export function derivePainted(key: TexKey, n: number, rgba: Uint8Array): RawTex 
   const R = (x: number) => Math.max(1, Math.round(x * f));
   const hgt = new Float32Array(N), ao = new Float32Array(N), rough = new Float32Array(N), metal = new Float32Array(N);
   let bump = 2;
-  if (key === 'stone') {
+  if (key === 'block') {
+    // Runde 24b: Einzelstein aus der Steinkachel – Fugen (lokal dunkle Linien) mit der Umgebungsfarbe füllen, die Töne der
+    // einzelnen Steine angleichen (Tiefpass ersetzen, Feinheiten behalten); Normalen/ORM ohne Fugen
+    const loc = blur(L, n, R(6), R(6));
+    const J0 = new Float32Array(N);
+    for (let i = 0; i < N; i++) J0[i] = smooth(-0.02, -0.09, L[i] - loc[i]);
+    const J = blur(J0, n, R(3), R(3)), keep = new Float32Array(N);
+    for (let i = 0; i < N; i++) keep[i] = 1 - smooth(0.05, 0.22, J[i]);
+    const wK = blur(keep, n, R(8), R(8));
+    const ch = [0, 1, 2].map((c) => { const a = new Float32Array(N); for (let i = 0; i < N; i++) a[i] = rgba[i * 4 + c] / 255; return a; });
+    const mean = [0, 0, 0];
+    const outC = ch.map((a, c) => {
+      const w = new Float32Array(N);
+      for (let i = 0; i < N; i++) w[i] = a[i] * keep[i];
+      const fill = blur(w, n, R(8), R(8));
+      const o = new Float32Array(N);
+      for (let i = 0; i < N; i++) o[i] = mixn(a[i], fill[i] / Math.max(1e-3, wK[i]), 1 - keep[i]);
+      let m = 0; for (let i = 0; i < N; i++) m += o[i]; mean[c] = m / N;
+      const lo = blur(o, n, R(12), R(12));
+      for (let i = 0; i < N; i++) o[i] = o[i] - (lo[i] - mean[c]) * 0.9;
+      return o;
+    });
+    const Lb = new Float32Array(N);
+    for (let i = 0; i < N; i++) Lb[i] = outC[0][i] * 0.3 + outC[1][i] * 0.55 + outC[2][i] * 0.15;
+    const face = blur(Lb, n, R(1), R(1)), faceLo = blur(Lb, n, R(6), R(6));
+    for (let i = 0; i < N; i++) {
+      hgt[i] = 0.5 + (face[i] - faceLo[i]) * 0.9;
+      ao[i] = 0.94 + Math.max(-0.1, Math.min(0.06, (face[i] - faceLo[i]) * 0.8)); rough[i] = 0.9 + smooth(0.0, 0.05, G[i]) * 0.06;
+      for (let c = 0; c < 3; c++) rgba[i * 4 + c] = Math.round(sat(outC[c][i]) * 255);
+    }
+    bump = 2;
+  } else if (key === 'stone') {
     const loc = blur(L, n, R(6), R(6));
     const J0 = new Float32Array(N);
     for (let i = 0; i < N; i++) J0[i] = smooth(-0.03, -0.11, L[i] - loc[i]);

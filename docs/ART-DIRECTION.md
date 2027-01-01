@@ -22,7 +22,7 @@ Grundlage ist die Stimmungsanalyse in `docs/ESSENCE.md`, Abschnitt 6. Ziel ist *
 | Glutriff | Eigene Kuppel (graublau, getönt), Nebel `#7a6454` → `#66513f`, Himmel oben `#55504b`: warm und rauchig, kein Rosa |
 
 ## Stil und Stimmung
-- **Stil:** Materialien, Eigenfarben und Texturen (`src/art/`). Hier entsteht der düstere Grundton. Seit Runde 24 sind Gras, Fels, Holz, Stein, Messing und Tuch gemalte Kacheln nach v1 (Auftrag 014, `src/art/material/`, Build-Vorstufe `scripts/materialkacheln.py`). Eisen, Tau, Rinde und Laub sind noch im Code erzeugt.
+- **Stil:** Materialien, Eigenfarben und Texturen (`src/art/`). Hier entsteht der düstere Grundton. Seit Runde 24 sind Gras, Fels, Holz, Stein, Messing und Tuch gemalte Kacheln nach v1 (Auftrag 014, `src/art/material/`, Build-Vorstufe `scripts/materialkacheln.py`). Eisen, Tau, Rinde und Laub sind noch im Code erzeugt. Seit Runde 24b gibt es zwei Slots für spätere Kacheln: Einzelstein für einzeln modellierte Quader (vorerst aus der Steinkachel ohne Fugen) und eine Nahbereichs-Detailschicht der Wiese (vorerst gezeichnete Halme).
 - **Stimmung:** Licht, Himmel, Nebel, Wolken, Farbabstufung und Nässe. Die Werte stehen in `ART.mood` (`src/art/config.ts`), die Technik in `src/art/mood.ts`. Die Stimmung gilt in beiden Stilen.
   - `tag` (Standard): Tageslicht wie vor Runde 19. Dunkle Töne leicht angehoben (`grade.lift` 0,008). Im Glutriff warmer Rand und Fülllicht an der Figur, eine warm-rauchige eigene Kuppel und eine neutrale Sonne.
   - `nass` (`?mood=nass`, Runde 22): graublaue Wolkendecke, dunkle Wolkenbänke, entsättigt mit Oliv-Grün, fleckige Nässe auf Stein mit Wolkenspiegelung. Für Sturm oder ein einzelnes Level.
