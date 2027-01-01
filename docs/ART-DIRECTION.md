@@ -4,7 +4,7 @@ Grundlage ist die Stimmungsanalyse in `docs/ESSENCE.md`, Abschnitt 6. Ziel ist *
 
 ## Leitsätze
 1. **Der Himmel ist die Bühne.** Er bekommt das größte Licht-Budget: Farbverlauf, Sonne mit Halo, Wolkenbänke über und unter der Insel, atmosphärische Fernsicht.
-2. **Düster als Grundton, warm nur an der Hoffnung** (PO 25.12.2026). Tag unter heller, graublauer Wolkendecke; weiches, diffuses Licht, weiche, blaugraue Schatten. Dunklere Wolkenbänke am Rand, helle Lücken. Farben entsättigt, Boden und Stein feucht. Warm-gesättigt sind nur Herzstein, Kristalle, Glut und die Lichter der Heimatinsel.
+2. **Düster als Grundton durch Materialien, warm nur an der Hoffnung** (PO 1.1.2027). Verwittertes Holz, Patina, ausgeblichenes Segeltuch, gemalte Oberflächen; Vorlage ist v1 „Verwittert“. Das Licht ist ein neutraler Tag. Wetter und Nässe sind eine eigene Stimmung, kein Grundstil. Warm-gesättigt sind nur Herzstein, Kristalle, Glut und die Lichter der Heimatinsel.
 3. **Alles schwebt und lebt.** Inseln wippen, Gras und Bäume wehen, Segel flattern. Nichts ist statisch.
 4. **Handwerk-Fantasy.** Holz, Segeltuch, Messing, Stein, Taue. Gebäude sehen aus, als hätten die Bewohner sie gebaut.
 5. **Stilisiert-modern statt fotorealistisch.** Weiche Low-Poly-Formen, Flat Shading mit Vertex-Farben, handgemalte Akzente über Farbverläufe. Das bleibt schnell im Browser.
@@ -13,16 +13,21 @@ Grundlage ist die Stimmungsanalyse in `docs/ESSENCE.md`, Abschnitt 6. Ziel ist *
 ## Palette (Richtwerte, Hex)
 | Rolle | Farben |
 |---|---|
-| Himmel | Zenit `#6d86a2`, Mitte `#95a8ba`, Horizont `#bac4cc`, Nebel `#a8b3bd` |
-| Wolken | Tönung `#c8d0da`, Bänke bis 55 % dunkler |
-| Gras | Textur wie bisher, im Bild oliv (Sättigung 0,68, Grün → Oliv 0,6) |
+| Himmel | Tageshimmel aus `src/world/sky.ts` (Stimmung `tag`) |
+| Gras | Textur wie bisher, ohne Entsättigung |
 | Fels | `#8a6f5c`, `#b08a68`, `#5e4a40` |
 | Holz | `#7b5434`, `#5a3a24` |
 | Messing | `#c9a24a` |
 | Akzent | Signalrot `#c8452f`, Glut `#ff8a3c` (einzige warm-satte Farbe neben Herzstein und Kristallen) |
-| Glutriff | Nebel `#7a6454` → `#66513f`, Himmel oben `#55504b`: warm und rauchig, kein Rosa |
+| Glutriff | Eigene Kuppel (graublau, getönt), Nebel `#7a6454` → `#66513f`, Himmel oben `#55504b`: warm und rauchig, kein Rosa |
 
-Alle Werte der Stimmung stehen in `ART.mood.grund` (`src/art/config.ts`). Die Farbabstufung (Sättigung, Oliv, Schattentönung) sitzt in der Tonabbildung (`src/art/mood.ts`) und gilt in beiden Stilen.
+## Stil und Stimmung
+- **Stil:** Materialien, Eigenfarben und Texturen (`src/art/`). Hier entsteht der düstere Grundton (Auftrag 007 folgt).
+- **Stimmung:** Licht, Himmel, Nebel, Wolken, Farbabstufung und Nässe. Die Werte stehen in `ART.mood` (`src/art/config.ts`), die Technik in `src/art/mood.ts`. Die Stimmung gilt in beiden Stilen.
+  - `tag` (Standard): Tageslicht wie vor Runde 19. Dunkle Töne leicht angehoben (`grade.lift` 0,008). Im Glutriff warmer Rand und Fülllicht an der Figur, eine warm-rauchige eigene Kuppel und eine neutrale Sonne.
+  - `nass` (`?mood=nass`, Runde 22): graublaue Wolkendecke, dunkle Wolkenbänke, entsättigt mit Oliv-Grün, fleckige Nässe auf Stein mit Wolkenspiegelung. Für Sturm oder ein einzelnes Level.
+  - `alt` (`?mood=alt`): Stand vor Runde 19 ohne jede Anpassung, nur für Vergleichsbilder.
+- Die Lesbarkeit hängt nicht an der Stimmung: Der Säulen-Dunst wird hinter der Figur dünner (`TUNING.ember.view.hazeClear`).
 
 **Gemerkt für ein einzelnes Level (nicht gebaut):** „Ascheschleier“ (Vorlage v2): fast schwarzweiß, Aschefall, Kreidegrau. Für den Normalbetrieb zu graustufig.
 

@@ -86,7 +86,7 @@
   1. **Geborgenheit im Kleinen** gegenüber der Weite des Himmels.
   2. **Physische Präsenz:** man *läuft* selbst über die eigene Insel, statt nur von oben zu klicken.
   3. **Eine lebendige, schwankende Welt** (Inseln wippen, Gras weht, Wind pfeift).
-  4. **Düster als Grundton, warme Hoffnung als Gegenpol.** Eine verwitterte Welt am Tag unter schwerem Himmel; warmes Licht nur an Heimat, Herzstein und Glut. (Geändert 25.12.2026 durch den Product Owner, vorher: „Farbige Hoffnung statt düsterer Apokalypse“.)
+  4. **Düster als Grundton, warme Hoffnung als Gegenpol.** Die Welt ist verwittert: Patina, ausgeblichenes Holz, abgegriffene, gemalte Oberflächen. Der Grundton kommt aus den Materialien, nicht aus dem Wetter; das Licht ist ein neutraler Tag. Warmes Licht nur an Heimat, Herzstein und Glut. (Geändert 25.12.2026 und 1.1.2027 durch den Product Owner, vorher: „Farbige Hoffnung statt düsterer Apokalypse“, dann „verwitterte Welt unter schwerem Himmel“.)
   5. **Märchenhafte Erzählerstimme** (v. a. im Deutschen).
   6. **Genre-Mix**, der sich wie ein eigenes Genre anfühlte, auch wenn jeder Teil für sich nur mittelmäßig war.
 
@@ -112,10 +112,11 @@
 - **Sprachausgabe/Erzählung:** Ein **warmer Erzähler** (Märchen-/Hörspielton) als Rahmen, Figuren sparsam vertont. **Qualität vor Menge:** lieber wenige gut gesprochene Zeilen (oder bewusst nur Text + Laut-Barks) als viele mittelmäßige. Deutsch und Englisch gleichwertig sorgfältig. Lehre aus dem Original: schwache Vertonung zerstört Charme.
 
 ### 6.3 Visuelle Stimmung
-- **Grundton (PO 25.12.2026):** *düster, verwittert, Tag.* Helle, graublaue Wolkendecke, weiches, diffuses Licht, weiche Schatten. Am Rand dunklere Wolkenbänke mit hellen Lücken: raues Wetter, aber kein Dauerregen.
-- **Paletten-Adjektive:** *entsättigt, oliv, graubraun, ausgeblichen, feucht, Patina.* Gras oliv statt sattgrün, Fels graubraun, Holz ausgeblichen, Messing mit Patina. Boden und Stein wirken nass: dunkler, mit etwas Glanz.
+- **Grundton (PO 1.1.2027):** *düster durch Materialien, nicht durch Wetter.* Verwittertes Holz, Patina auf Messing, ausgeblichenes Segeltuch, gemalte, abgegriffene Oberflächen. Vorlage für die Materialien ist v1 „Verwittert“. (Vorher, 25.12.2026: graublaue Wolkendecke mit Nässe. Das wirkte wie Regenwetter und nicht wie ein Grundstil.)
+- **Stil und Stimmung sind getrennt.** Der Stil sind Materialien, Eigenfarben und Texturen. Die Stimmung sind Licht, Wetter, Farbabstufung und Nässe. Standard-Stimmung ist ein neutraler Tag. Weitere Stimmungen sind wählbar: „nass“ (raues Wetter mit nassem Stein, für Sturm oder ein einzelnes Level) und „Ascheschleier“ (v2, für ein einzelnes Level vorgemerkt).
+- **Paletten-Adjektive:** *ausgeblichen, graubraun, Patina, verwittert.* Fels graubraun, Holz ausgeblichen, Messing mit Patina. Die Tiefen bleiben lesbar: Maserung und Steinfugen saufen nicht ab.
 - **Warme Hoffnung nur an wenigen Stellen:** Heimatinsel-Lichter, Herzstein, Kristalle, Glut (`#ff8a3c`). Sonst ist nichts warm-gesättigt. So lenkt die Farbe den Blick auf das, was man verteidigt.
-- **Lesbarkeit geht vor:** Hinter fliegenden Gegnern bleibt ein heller Wolkenstreifen. Kontrast Gegner ≥ 2,5, Spielfigur ≥ 2.
+- **Lesbarkeit geht vor, in jeder Stimmung:** Hinter fliegenden Gegnern bleibt ein heller Horizontstreifen. Im Glutriff hat die Figur einen warmen Rand, und der Säulen-Dunst wird hinter ihr dünner. Kontrast Gegner ≥ 2,5, Spielfigur ≥ 2 (quer und hoch, auch vor einer Glutsäule).
 - **Himmel als Bühne:** Prozeduraler Himmel mit Tageszeit, Wolkenschichten unter *und* über dem Spieler, Fernsicht mit atmosphärischer Perspektive (Farbe → Himmelsblau mit Distanz). Der Himmel bekommt das größte Licht-Budget.
 - **Licht pro Biom:** Jedes Gebiet hat eine eigene Licht- und Nebel-Signatur (Farbtemperatur, Sonnenhöhe, Nebelfarbe). Wechsel beim Hineinfliegen als Erlebnis.
 - **Alles schwebt:** Inseln wippen langsam (Vertex-/Transform-Animation), Gras und Bäume wehen (GPU-Wind), Banner und Segel flattern. **Keine statische Welt.**

@@ -1363,3 +1363,55 @@ Alle Bilder erreichen das Ziel von mindestens 2:1. Der Kontrast am Rand (3 px in
 - Bildzeit (Pixel 7, SwiftShader): Säulenblick 1,95 ms (quer) und 2,59 ms (hoch); Fußblick quer 4,4 ms, hoch 2,9 ms. Das liegt im Rauschen der früheren Runden.
 
 Collage: `docs/qa/grafik-shots/stil-r22.jpg` (Spalten v3 | r21 | r22; zu Fuß quer, Herzstein nah, Kampf, Figur vor Säule quer und hoch, auch beim Laufen).
+
+## 38. Runde 23: Stimmung zurück auf neutralen Tag, Stil und Stimmung getrennt
+
+Auftrag: Der Product Owner hat am 1.1.2027 entschieden (ki-bruecke PR #6, Kommentar 8278117219): R22 sieht nach Regenwetter aus und ist kein Grundstil. Der düstere Grundton soll später aus den Materialien kommen (Auftrag 007).
+
+### Abgleich mit dem Original
+- Das Vorbild zeigt am Tag helles, freundliches Licht. Jedes Gebiet hat eigene Farbtöne und eigenen Lichteinfall (ESSENCE 3). Die Stimmung entsteht dort aus Gebiet und Licht, nicht aus Dauerwetter. **[gesichert, Reviews]**
+- Übernommen wird nur das Prinzip: neutraler Tag als Grundlicht, eigene Licht- und Nebel-Signatur je Gebiet (Glutriff), Wetter als Ausnahme. Farben, Himmel und Materialien sind eigene Werte.
+- Ob das Vorbild eine Nässe-Darstellung hatte, ist **unbekannt**.
+
+### Umsetzung
+- **Stimmung ist ein eigener Baustein** (`ART.mood`, `src/art/mood.ts`). Sie umfasst Licht, Himmel, Nebel, Wolken, Farbabstufung und Nässe. Teile können fehlen: Ohne `light` bleibt das Tageslicht aus `sky.ts`, ohne `wet` ist die Nässe aus. Der Stil (Materialien, Eigenfarben, Texturen) bleibt davon unberührt.
+- **`tag` (Standard, beide Stile):**
+  - Licht, Himmel, Nebel und Wolken wie vor Runde 19.
+  - Keine Nässe, keine Entsättigung, kein Oliv.
+  - Tiefen angehoben mit `grade.lift` 0,008 (R22: 0,022).
+  - Fülllicht der Figur 0,08 (vorher Atlas-Wert 0,24): Die Figur hebt sich dunkel vom hellen Gras und Himmel ab.
+- **Glutriff in `tag`:**
+  - Die Kuppel blendet auf eine eigene graublaue Kuppel über, die wie bisher getönt wird (`ember.dome`). Die Sonne wird neutral (`ember.sun`).
+  - Damit ist der Glutriff warm-rauchig wie in R22, ohne den rosa Himmel von vor R19.
+  - Das Umfärben der Kuppel läuft nur, wenn sich das Glutriff-Gewicht ändert.
+  - Warmer Rand 3,5, Fülllicht 1,7 (R22: 3,0 / 1,1), weil das hellere Tageslicht fehlt. Die dunkle Außenkante bleibt aus.
+- **Unabhängig von der Stimmung:** Der Säulen-Dunst wird hinter der Figur dünner (`hazeClear`, Runde 22). Der helle Horizont hinter den Gegnern kommt aus dem Tageshimmel.
+- **`nass`** (`?mood=nass`): Runde 22 unverändert, mit Nässe-Technik. Vorgesehen für Sturm oder ein einzelnes Level.
+- **`alt`** (`?mood=alt`): Stand vor Runde 19 ohne jede Anpassung. Nur für Vergleichsbilder.
+
+### Messwerte (Pixel 7, SwiftShader, neuer Stil)
+Kontrast: WCAG-Verhältnis Objekt gegen Hintergrund an denselben Pixeln. Bei der Säule liegt die Maske im Bildschirm-Rechteck der Figur.
+
+| Motiv | vor R19 (alt) | R22 (nass) | R23 (tag) | Ziel |
+|---|---|---|---|---|
+| Gegner (Kampf) | 3,28 | 3,18 | 3,17 | ≥ 2,5 |
+| Figur zu Fuß quer | 2,00 | 2,21 | 2,17 | ≥ 2 |
+| Figur zu Fuß hoch | 1,89 | 2,04 | 2,06 | ≥ 2 |
+| Glutriff quer (Figur vor Gras) | 1,05 | 2,27 | 2,12 | ≥ 2 |
+| Glutriff, alter Säulenblick | 1,13 | 1,72 | 2,47 | ≥ 2 |
+| Figur vor Säule quer, Stand / Laufen 4 Bilder | 1,13 / 1,07–1,26 | 2,86 / 2,59–2,86 | 3,01 / 3,07–3,35 | ≥ 2 |
+| Figur vor Säule hoch, Stand / Laufen 4 Bilder | 1,10 / 1,01–1,03 | 2,96 / 2,90–3,01 | 3,08 / 3,25–3,36 | ≥ 2 |
+
+Turmsockel im Fußblick (sRGB-Grauwert, Steinhaufen unten rechts; Detail = mittlerer Unterschied benachbarter Pixel):
+
+| | p10 | p50 | p90 | Detail |
+|---|---|---|---|---|
+| vor R19 | 8 | 24 | 75 | 2,27 |
+| R22 | 43 | 50 | 86 | 1,16 |
+| R23 | 26 | 36 | 79 | 1,66 |
+
+Die Tiefen saufen nicht mehr ab, Maserung und Fugen bleiben lesbar. Die Fläche ist weniger ausgewaschen als in R22.
+
+Bildzeit (Fußblick, 5 Läufe im Wechsel, Median): vor R19 2,39 ms, R23 2,18 ms. Kampf 2,6 ms, Glutriff 2,1 ms, hoch 2,5 ms, Säule 1,5 ms. Die Unterschiede liegen im Rauschen.
+
+Collage: `docs/qa/grafik-shots/stil-r23.jpg` (Spalten vor R19 | R22 | R23; Heimat-Totale, zu Fuß quer, Kampf, Glutriff, Figur vor Säule quer, Pixel 7 hoch, Figur vor Säule hoch beim Laufen).
