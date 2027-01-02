@@ -239,7 +239,8 @@ const leaves: Gen = (u, v, p) => {
   p.a = smooth(-0.22, -0.06, cov);
   p.h = smooth(0, 0.6, cov) * 0.8 + (top === b ? 0.2 : 0) - smooth(0.1, 0, top.rib) * 0.15;
   p.ao = 0.6 + 0.4 * smooth(0, 0.5, cov);
-  p.rough = 0.7;
+  // Runde 24b: matt (Astra: weniger glänzend)
+  p.rough = 0.95;
 };
 
 /**
@@ -295,7 +296,65 @@ const ash: Gen = (u, v, p) => {
   p.rough = 0.97;
 };
 
-export type TexKey = 'grass' | 'rock' | 'soil' | 'wood' | 'stone' | 'brass' | 'iron' | 'canvas' | 'rope' | 'bark' | 'leaves' | 'basalt' | 'ash';
+/**
+ * Runde 24b – Einzelstein: fugenloser, verwitterter graubrauner Werkstein für einzeln modellierte Quader (Sockel, Fundamente).
+ * Prozedural nur als Rückfall (`?mat=proc`, Laden fehlgeschlagen); seit Runde 24c im Stil „neu“ die Kachel `stein-einzel`.
+ */
+const block: Gen = (u, v, p) => {
+  const big = fbm(u, v, 2, 3, 61), mid = fbm(u, v, 7, 3, 62);
+  setMix(p, C.stoneD, C.stoneA, 0.35 + (big - 0.5) * 0.8 + (mid - 0.5) * 0.5);
+  // mineralische Flecken, wenige Flechten, Haarrisse
+  mixTo(p, C.stoneC, smooth(0.62, 0.78, fbm(u, v, 11, 2, 63)) * 0.35);
+  mixTo(p, C.lichen, smooth(0.74, 0.84, fbm(u, v, 5, 3, 64)) * 0.4);
+  const crack = smooth(0.035, 0.0, Math.abs(fbm(u, v, 4, 3, 65) - 0.5)) * smooth(0.45, 0.6, fbm(u, v, 3, 2, 66));
+  mixTo(p, C.mortar, crack * 0.55);
+  p.h = 0.5 + (mid - 0.5) * 0.4 - crack * 0.3;
+  p.ao = 1 - crack * 0.3;
+  p.rough = 0.9;
+};
+
+/**
+ * Runde 24b – Nahbereichs-Gras (seit Runde 24c die Kachel `gras-nah`; dieser Generator bleibt als Rückfall): Halmstriche –
+ * gebündelt, unterschiedlich gerichtet (Hauptrichtung mit Streuung), oliv/stroh/dunkeloliv, dazwischen dunkle Lücken. Der
+ * Geländeshader nutzt die Kachel nur relativ zu ihrem Mittelwert (ART.painted.near.mean) als Farbmodulation der Makro-Wiese.
+ */
+const NEAR_COLS: RGB[] = [hex('#5d6236'), hex('#737443'), hex('#948a55'), hex('#4a5030'), hex('#6a6c3c'), hex('#807a4c')];
+let nearClump: Float32Array | null = null;
+const grassNear: Gen = (u, v, p) => {
+  const K = 18, cx = Math.floor(u * K), cy = Math.floor(v * K);
+  if (!nearClump) { nearClump = new Float32Array(K * K); for (let y = 0; y < K; y++) for (let x = 0; x < K; x++) nearClump[y * K + x] = fbm((x + 0.5) / K, (y + 0.5) / K, 3, 2, 71); }
+  let best = 0, bt = 0, bc = 0;
+  for (let j = -2; j <= 2; j++) for (let i = -2; i <= 2; i++) {
+    const gx = cx + i, gy = cy + j, wx = ((gx % K) + K) % K, wy = ((gy % K) + K) % K;
+    const clump = nearClump[wy * K + wx];
+    const nb = clump > 0.45 ? 3 : 2;
+    for (let b = 0; b < nb; b++) {
+      const h1 = hash2(wx * 3 + b, wy, 72), h2 = hash2(wx, wy * 3 + b, 73), h3 = hash2(wx + b * 7, wy + 11, 74), h4 = hash2(wx + 5, wy + b * 5, 75);
+      const ox = (gx + h1) / K, oy = (gy + h2) / K;
+      const ang = 1.15 + (h3 - 0.5) * 1.9 + (clump - 0.5) * 1.2, len = (0.045 + h4 * 0.055) * (0.7 + clump * 0.6);
+      const dx = Math.cos(ang), dy = Math.sin(ang);
+      const px = u - ox, py = v - oy;
+      const t = Math.max(0, Math.min(1, (px * dx + py * dy) / len));
+      const d = Math.hypot(px - dx * t * len, py - dy * t * len);
+      const w = 0.009 * (1 - t * 0.8) + 0.001;
+      const cov = smooth(w, w * 0.35, d);
+      const z = cov * (0.55 + 0.45 * t) + h1 * 0.01;
+      if (z > best) { best = z; bt = t; bc = Math.floor(hash2(wx + b, wy + b, 76) * NEAR_COLS.length); }
+    }
+  }
+  const gap = fbm(u, v, 9, 2, 77);
+  setMix(p, hex('#3f4226'), hex('#545532'), gap);
+  if (best > 0) {
+    const c = NEAR_COLS[bc];
+    const tip = 0.82 + 0.3 * bt;
+    mixTo(p, [c[0] * tip, c[1] * tip, c[2] * tip], Math.min(1, best * 1.6));
+  }
+  p.h = best;
+  p.ao = 0.72 + 0.28 * Math.min(1, best * 1.6);
+  p.rough = 0.95;
+};
+
+export type TexKey = 'grass' | 'rock' | 'soil' | 'wood' | 'stone' | 'brass' | 'iron' | 'canvas' | 'rope' | 'bark' | 'leaves' | 'basalt' | 'ash' | 'block' | 'grassNear';
 
 const GENS: Record<TexKey, { gen: Gen; bump: number; big: boolean }> = {
   grass: { gen: grass, bump: 1.6, big: true },
@@ -311,6 +370,8 @@ const GENS: Record<TexKey, { gen: Gen; bump: number; big: boolean }> = {
   leaves: { gen: leaves, bump: 4, big: false },
   basalt: { gen: basalt, bump: 4, big: false },
   ash: { gen: ash, bump: 3, big: false },
+  block: { gen: block, bump: 2, big: false },
+  grassNear: { gen: grassNear, bump: 2, big: true },
 };
 
 /** Rohdaten einer gebackenen Textur (RGBA8): Albedo (sRGB), Normalen, ORM */
@@ -335,7 +396,202 @@ export function bakeRaw(key: TexKey, size: number): RawTex {
       hgt[i] = p.h;
     }
   }
-  // Normalen aus der Höhe (Zentraldifferenzen, kachelnd); Stärke unabhängig von der Auflösung
+  normalsFromHeight(hgt, size, bump, nrm);
+  clearNoiseCache();
+  return { key, size, alb, nrm, orm };
+}
+
+// ---------- Runde 24: gemalte Materialkacheln (Auftrag 014) ----------
+
+/**
+ * Werkstoffe mit gemalter Eigenfarbe (Stil „neu“). Die Albedo kommt aus `src/art/material/` (Build-Vorstufe
+ * `scripts/materialkacheln.py`), Normalen und ORM leitet `derivePainted` aus Masken der Albedo ab (Fugen, Risse, Fasern,
+ * Patina) – nicht blind aus der Helligkeit. Runde 24c: dazu Einzelstein, Nahbereichs-Gras und Laub (zweite Lieferung).
+ * Eisen, Tau, Rinde, Erde, Basalt und Asche bleiben prozedural.
+ */
+export const PAINTED_KEYS = ['grass', 'rock', 'wood', 'stone', 'brass', 'canvas', 'block', 'grassNear', 'leaves'] as const satisfies readonly TexKey[];
+/** Fassung der Kacheln (ki-bruecke 177cc0a) und der Ableitung; gehört zum Cache-Fingerabdruck */
+export const PAINTED_VERSION = 'k014-dbdee10-e1';
+export const isPainted = (k: TexKey) => (PAINTED_KEYS as readonly TexKey[]).includes(k);
+
+/** kachelnde Kastenunschärfe (zweimal ≈ Gauß), getrennt in x (rx) und y (ry) */
+function blur(src: Float32Array, n: number, rx: number, ry: number): Float32Array {
+  let a = src;
+  for (let pass = 0; pass < 2; pass++) {
+    if (rx > 0) {
+      const o = new Float32Array(n * n), w = 2 * rx + 1;
+      for (let y = 0; y < n; y++) {
+        const row = y * n;
+        let acc = 0;
+        for (let i = -rx; i <= rx; i++) acc += a[row + ((i % n) + n) % n];
+        for (let x = 0; x < n; x++) {
+          o[row + x] = acc / w;
+          acc += a[row + (x + rx + 1) % n] - a[row + ((x - rx) % n + n) % n];
+        }
+      }
+      a = o;
+    }
+    if (ry > 0) {
+      const o = new Float32Array(n * n), w = 2 * ry + 1;
+      for (let x = 0; x < n; x++) {
+        let acc = 0;
+        for (let i = -ry; i <= ry; i++) acc += a[(((i % n) + n) % n) * n + x];
+        for (let y = 0; y < n; y++) {
+          o[y * n + x] = acc / w;
+          acc += a[((y + ry + 1) % n) * n + x] - a[(((y - ry) % n + n) % n) * n + x];
+        }
+      }
+      a = o;
+    }
+  }
+  return a;
+}
+
+/**
+ * Normalen und ORM zu einer gemalten Albedo (RGBA8, sRGB, kachelnd). Je Werkstoff eine Höhe aus Masken:
+ * Stein – Fugen (lokal dunkle Linien) als Rinnen, Quader leicht gefast; Fels – Risse und Lagenkanten; Holz – Fasern quer zur
+ * Maserung, längs gestreckt, Risse als Rillen; Messing – schwache Dellen, Patina matt und nicht metallisch; Tuch – Gewebe aus
+ * der Bindung (die Fäden sind bei 256 px nicht mehr in der Albedo), Gras – schwache Halmstruktur. Lieber schwach als falsch.
+ */
+export function derivePainted(key: TexKey, n: number, rgba: Uint8Array): RawTex {
+  const N = n * n, f = n / 256;
+  const L = new Float32Array(N), G = new Float32Array(N);
+  for (let i = 0, k = 0; i < N; i++, k += 4) {
+    const r = rgba[k] / 255, g = rgba[k + 1] / 255, b = rgba[k + 2] / 255;
+    L[i] = r * 0.3 + g * 0.55 + b * 0.15;
+    G[i] = g - Math.max(r, b); // grünlich (Moos, Flechte, Patina) > 0
+  }
+  const R = (x: number) => Math.max(1, Math.round(x * f));
+  const hgt = new Float32Array(N), ao = new Float32Array(N), rough = new Float32Array(N), metal = new Float32Array(N);
+  let bump = 2;
+  const alpha = new Float32Array(N).fill(1);
+  const rgba2 = key === 'leaves' || key === 'block' ? new Uint8Array(rgba.length) : rgba; // Runde 24d/e: Laub, Einzelstein umgefärbt
+  if (key === 'block') {
+    // Runde 24c: Einzelstein (Kachel `stein-einzel`, fugenlos): Facetten der Pinselflächen schwach, Haarrisse und Ausbrüche
+    // (lokal dunkle, schmale Stellen) als feine Rillen; Flechten rauer. Keine Fugen, keine Blockränder.
+    const loc = blur(L, n, R(4), R(4));
+    const C0 = new Float32Array(N);
+    for (let i = 0; i < N; i++) C0[i] = smooth(-0.04, -0.12, L[i] - loc[i]);
+    const C = blur(C0, n, R(1), R(1)), face = blur(L, n, R(2), R(2)), faceLo = blur(L, n, R(8), R(8));
+    for (let i = 0; i < N; i++) {
+      hgt[i] = 0.5 + (face[i] - faceLo[i]) * 1.1 - C[i] * 0.35;
+      ao[i] = 1 - C[i] * 0.3; rough[i] = 0.88 + smooth(0.0, 0.05, G[i]) * 0.08;
+    }
+    bump = 2.5;
+    // Runde 24e: Albedo-Kontrast um den Kachelmittelwert leicht erhöht (mineralische Flächen im Tageslicht lesbarer, nicht flach)
+    const mu = [0, 0, 0];
+    for (let i = 0, k = 0; i < N; i++, k += 4) for (let c = 0; c < 3; c++) mu[c] += rgba[k + c] / N;
+    for (let i = 0, k = 0; i < N; i++, k += 4) {
+      for (let c = 0; c < 3; c++) rgba2[k + c] = Math.round(Math.min(255, Math.max(0, mu[c] + (rgba[k + c] - mu[c]) * ART.painted.blockContrast)));
+    }
+  } else if (key === 'leaves') {
+    // Runde 24c: Laub (Kachel `laub`): dunkle Lücken zwischen den Blattbüscheln werden durchsichtig (Alpha-Test im Material),
+    // sonst wirken die Kronen geschlossen; Büschel leicht gewölbt, matt
+    // Runde 24d: Nur die tiefsten Lücken werden durchsichtig (vorher ~11 %, nah wie Löcher); Farbe auf die Salbei-Oliv-Rampe
+    const LG = ART.painted.leafGrade;
+    const loc = blur(L, n, R(6), R(6)), lo = blur(L, n, R(14), R(14));
+    const gap = new Float32Array(N), dk = new Float32Array(N);
+    for (let i = 0; i < N; i++) { gap[i] = smooth(LG.hole[0], LG.hole[1], L[i] - loc[i]); dk[i] = smooth(-0.02, -0.07, L[i] - loc[i]); }
+    const gapS = blur(gap, n, R(1), R(1));
+    const srt = Float32Array.from(L).sort(), pc = (q: number) => srt[Math.floor(q * (N - 1))];
+    const p10 = pc(0.1), p50 = pc(0.5), p90 = pc(0.9);
+    const ramp = LG.ramp.map((h) => [1, 3, 5].map((o) => parseInt(h.slice(o, o + 2), 16)));
+    for (let i = 0, k = 0; i < N; i++, k += 4) {
+      const lc = p50 + (L[i] - p50) * LG.contrast;
+      const t = lc < p50 ? 0.5 * sat((lc - (p50 - (p50 - p10) * LG.contrast)) / ((p50 - p10) * LG.contrast)) : 0.5 + 0.5 * sat((lc - p50) / ((p90 - p50) * LG.contrast));
+      const a = t < 0.5 ? ramp[0] : ramp[1], b = t < 0.5 ? ramp[1] : ramp[2], u = t < 0.5 ? t * 2 : t * 2 - 1;
+      const g = 1 - dk[i] * (1 - LG.gapDark);
+      for (let c = 0; c < 3; c++) rgba2[k + c] = Math.round(sat(((a[c] + (b[c] - a[c]) * u) * (1 - LG.keep) + rgba[k + c] * LG.keep) * g / 255) * 255);
+    }
+    for (let i = 0; i < N; i++) {
+      const d = L[i] - loc[i];
+      alpha[i] = gapS[i];
+      hgt[i] = 0.5 + (loc[i] - lo[i]) * 1.2 + d * 0.6;
+      ao[i] = 0.75 + 0.25 * smooth(-0.06, 0.02, d); rough[i] = 0.95;
+    }
+    bump = 1;
+  } else if (key === 'grassNear') {
+    // Runde 24c: Nahbereichs-Gras (Kachel `gras-nah`): Halmgruppen aus dem Hochpass, Lücken (Erde) tiefer; matt
+    const loc = blur(L, n, R(2), R(2)), lo = blur(L, n, R(8), R(8));
+    for (let i = 0; i < N; i++) {
+      hgt[i] = (L[i] - loc[i]) * 1.4 + (loc[i] - lo[i]) * 0.6 + 0.5;
+      ao[i] = 0.8 + 0.2 * smooth(-0.05, 0.05, L[i] - lo[i]); rough[i] = 0.95;
+    }
+    bump = 1.5;
+  } else if (key === 'stone') {
+    const loc = blur(L, n, R(6), R(6));
+    const J0 = new Float32Array(N);
+    for (let i = 0; i < N; i++) J0[i] = smooth(-0.03, -0.11, L[i] - loc[i]);
+    const J = blur(J0, n, R(1), R(1)), face = blur(L, n, R(2), R(2)), faceLo = blur(L, n, R(8), R(8));
+    for (let i = 0; i < N; i++) {
+      hgt[i] = (1 - J[i]) * 0.8 + (face[i] - faceLo[i]) * 0.6;
+      ao[i] = 1 - J[i] * 0.5; rough[i] = 0.88 + J[i] * 0.08;
+    }
+    bump = 3;
+  } else if (key === 'rock') {
+    const loc = blur(L, n, R(5), R(5));
+    const C0 = new Float32Array(N);
+    for (let i = 0; i < N; i++) C0[i] = smooth(-0.04, -0.13, L[i] - loc[i]);
+    const C = blur(C0, n, R(1), R(1)), face = blur(L, n, R(2), R(2)), faceLo = blur(L, n, R(10), R(10));
+    for (let i = 0; i < N; i++) {
+      hgt[i] = (1 - C[i]) * 0.6 + (face[i] - faceLo[i]) * 0.8;
+      ao[i] = 1 - C[i] * 0.45; rough[i] = 0.86 + smooth(0.0, 0.05, G[i]) * 0.08;
+    }
+    bump = 2.5;
+  } else if (key === 'wood') {
+    // Maserung senkrecht im Bild (= v, längs am Bauteil): quer (x) Hochpass, längs (y) gestreckt
+    const across = blur(L, n, R(4), 0), loc = blur(L, n, R(5), R(5));
+    const hp = new Float32Array(N), C0 = new Float32Array(N);
+    for (let i = 0; i < N; i++) { hp[i] = L[i] - across[i]; C0[i] = smooth(-0.05, -0.14, L[i] - loc[i]); }
+    const fib = blur(hp, n, 0, R(5)), C = blur(C0, n, 0, R(2));
+    for (let i = 0; i < N; i++) {
+      hgt[i] = 0.5 + fib[i] * 2.0 - C[i] * 0.5;
+      ao[i] = 1 - C[i] * 0.45; rough[i] = 0.8 + (0.5 - L[i]) * 0.15;
+    }
+    bump = 2.5;
+  } else if (key === 'brass') {
+    const loc = blur(L, n, R(4), R(4)), P = blur(G, n, R(1), R(1));
+    for (let i = 0; i < N; i++) {
+      const pat = smooth(-0.02, 0.04, P[i]), ox = smooth(0.38, 0.2, L[i]);
+      hgt[i] = 0.5 + (L[i] - loc[i]) * 0.8 - pat * 0.15;
+      metal[i] = (1 - pat) * (0.5 - ox * 0.25);
+      rough[i] = mixn(0.38 + ox * 0.3, 0.85, pat);
+      ao[i] = 0.9 + 0.1 * (1 - ox);
+    }
+    bump = 1.5;
+  } else if (key === 'canvas') {
+    const t = 96;
+    const stain = blur(L, n, R(6), R(6));
+    for (let y = 0; y < n; y++) {
+      const wy = Math.sin(((y + 0.5) / n) * Math.PI * 2 * t);
+      for (let x = 0; x < n; x++) {
+        const i = y * n + x, wx = Math.sin(((x + 0.5) / n) * Math.PI * 2 * t);
+        const weave = 0.5 + 0.25 * (wx * (wy > 0 ? 1 : -1)) + 0.125 * wy;
+        hgt[i] = weave * 0.5 + (L[i] - stain[i]) * 0.5;
+        ao[i] = 0.86 + weave * 0.14; rough[i] = 0.95;
+      }
+    }
+    bump = 1.5;
+  } else {
+    // Gras: schwache Halmstruktur aus dem Hochpass, Erde etwas rauer
+    const loc = blur(L, n, R(3), R(3)), lo = blur(L, n, R(10), R(10));
+    for (let i = 0; i < N; i++) {
+      hgt[i] = (L[i] - loc[i]) * 1.2 + (loc[i] - lo[i]) * 0.5 + 0.5;
+      ao[i] = 0.78 + 0.22 * smooth(-0.05, 0.05, L[i] - lo[i]); rough[i] = 0.9 + smooth(0.0, -0.04, G[i]) * 0.06;
+    }
+    bump = 1.2;
+  }
+  const alb = new Uint8Array(N * 4), orm = new Uint8Array(N * 4), nrm = new Uint8Array(N * 4);
+  for (let i = 0, k = 0; i < N; i++, k += 4) {
+    alb[k] = rgba2[k]; alb[k + 1] = rgba2[k + 1]; alb[k + 2] = rgba2[k + 2]; alb[k + 3] = Math.round(sat(alpha[i]) * 255);
+    orm[k] = sat(ao[i]) * 255; orm[k + 1] = sat(rough[i]) * 255; orm[k + 2] = sat(metal[i]) * 255; orm[k + 3] = 255;
+  }
+  normalsFromHeight(hgt, n, bump, nrm);
+  return { key, size: n, alb, nrm, orm };
+}
+
+/** Normalen aus der Höhe (Zentraldifferenzen, kachelnd); Stärke unabhängig von der Auflösung */
+function normalsFromHeight(hgt: Float32Array, size: number, bump: number, nrm: Uint8Array) {
   const s = bump * size / 256;
   for (let y = 0; y < size; y++) {
     const yu = ((y + 1) % size) * size, yd = ((y - 1 + size) % size) * size, yr = y * size;
@@ -347,8 +603,6 @@ export function bakeRaw(key: TexKey, size: number): RawTex {
       nrm[k] = (-dx / l * 0.5 + 0.5) * 255; nrm[k + 1] = (-dy / l * 0.5 + 0.5) * 255; nrm[k + 2] = (1 / l * 0.5 + 0.5) * 255; nrm[k + 3] = 255;
     }
   }
-  clearNoiseCache();
-  return { key, size, alb, nrm, orm };
 }
 
 /** Kantenlänge einer Textur */
@@ -357,7 +611,7 @@ export const TEX_KEYS = Object.keys(GENS) as TexKey[];
 
 /** Fingerabdruck der Generatoren (Quelltext + Größen): ändert sich ein Generator, verfällt der Textur-Cache von selbst */
 export function texVersion(): string {
-  let src = bakeRaw.toString() + ART.texBig + ':' + ART.texSmall;
+  let src = bakeRaw.toString() + normalsFromHeight.toString() + derivePainted.toString() + PAINTED_VERSION + ART.texBig + ':' + ART.texSmall;
   for (const k of TEX_KEYS) src += k + GENS[k].bump + GENS[k].gen.toString();
   let h = 2166136261;
   for (let i = 0; i < src.length; i++) { h ^= src.charCodeAt(i); h = Math.imul(h, 16777619); }

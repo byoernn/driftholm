@@ -1,7 +1,7 @@
 import { geoCacheLoad } from './geoCache';
 import * as THREE from 'three/webgpu';
 import { ART } from './config';
-import { bakeRaw, texSize, texVersion, TEX_KEYS, type RawTex, type TexKey } from './bakeCore';
+import { bakeRaw, isPainted, texSize, texVersion, TEX_KEYS, type RawTex, type TexKey } from './bakeCore';
 import { cloudVersion } from './cloudBake';
 
 export type { TexKey } from './bakeCore';
@@ -14,6 +14,30 @@ export type { TexKey } from './bakeCore';
 export interface TexSet { map: THREE.DataTexture; normal: THREE.DataTexture; orm: THREE.DataTexture; size: number }
 
 const cache: Partial<Record<TexKey, TexSet>> = {};
+
+/**
+ * Runde 24: gemalte Materialkacheln (Auftrag 014; Dateien aus `scripts/materialkacheln.py`). `?mat=proc` schaltet sie ab
+ * (Vergleichsbilder, Rückfall). Ohne Worker bleibt es prozedural.
+ */
+const PAINT_URL: Partial<Record<TexKey, string>> = {
+  grass: new URL('./material/grass.webp', import.meta.url).href,
+  rock: new URL('./material/rock.webp', import.meta.url).href,
+  wood: new URL('./material/wood.webp', import.meta.url).href,
+  stone: new URL('./material/stone.webp', import.meta.url).href,
+  brass: new URL('./material/brass.webp', import.meta.url).href,
+  canvas: new URL('./material/canvas.webp', import.meta.url).href,
+  // Runde 24c: zweite Lieferung (Einzelstein, Nahbereichs-Gras, Laub)
+  block: new URL('./material/block.webp', import.meta.url).href,
+  grassNear: new URL('./material/grassNear.webp', import.meta.url).href,
+  leaves: new URL('./material/leaves.webp', import.meta.url).href,
+};
+/** Runde 24b: `?aniso=n` (Debug, Messung der Unschärfe) überschreibt die anisotrope Filterung */
+export const anisoLevel = () => (typeof location === 'undefined' ? 0 : Number(new URLSearchParams(location.search).get('aniso'))) || ART.anisotropy;
+export const paintedOn = () => typeof location === 'undefined' || new URLSearchParams(location.search).get('mat') !== 'proc';
+/** Werkstoff zeigt die gemalte Kachel (Shader: Tönung, Aufhellung und Moos neutraler) */
+export const usesPainted = (k: TexKey) => paintedOn() && isPainted(k) && typeof Worker !== 'undefined';
+/** Cache-Fingerabdruck: Generatoren, Ableitung, Kachelfassung und Modus */
+const cacheVersion = () => texVersion() + (paintedOn() ? ':p' : ':g');
 /** Zeit für das Backen (ms, Debug): Summe im Hauptthread bzw. Wandzeit der Worker */
 export let bakeMs = 0;
 /** Backzeit je Textur (ms, Debug) */
@@ -67,7 +91,7 @@ function wrap(r: RawTex): TexSet {
     const t = new THREE.DataTexture(data, r.size, r.size, THREE.RGBAFormat, THREE.UnsignedByteType);
     t.wrapS = t.wrapT = THREE.RepeatWrapping;
     t.magFilter = THREE.LinearFilter; t.minFilter = THREE.LinearMipmapLinearFilter;
-    t.generateMipmaps = true; t.anisotropy = ART.anisotropy;
+    t.generateMipmaps = true; t.anisotropy = anisoLevel();
     t.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
     t.name = r.key;
     t.needsUpdate = true;
@@ -93,6 +117,9 @@ function land(r: RawTex) {
   if (have) fill(have, r); else cache[r.key] = wrap(r);
   for (const f of landListeners) f(r.key);
 }
+
+/** Runde 24e: alle Werkstoff-Texturen (für die Messung des Texturspeichers im Debug) */
+export const texList = () => Object.values(cache).flatMap((t) => (t ? [t.map, t.normal, t.orm] : []));
 
 /** Textur holen (fehlt sie, wird sie jetzt im Hauptthread gebacken; backt sie noch im Worker: Platzhalter, später gefüllt). */
 export function tex(key: TexKey): TexSet {
@@ -144,7 +171,7 @@ async function prebakeAll(ready: () => void): Promise<void> {
   let keys = [...TEX_KEYS].sort((a, b) => texSize(b) - texSize(a));
   if (db) {
     try {
-      const hits = await cacheLoad(db, texVersion(), keys);
+      const hits = await cacheLoad(db, cacheVersion(), keys);
       for (const [k, r] of hits) { cache[k] = wrap(r); bakeEach[k] = 0; }
       cacheHits = hits.size;
       keys = keys.filter((k) => !hits.has(k));
@@ -211,7 +238,7 @@ async function prebakeAll(ready: () => void): Promise<void> {
         if (fullHave.size === keys.length || lane.every((k) => fullHave.has(k))) w.terminate();
       };
       w.onerror = (e) => { w.terminate(); console.warn('M8: Texturen im Worker nicht gebacken, Rückfall auf Hauptthread', e); fallback(); };
-      w.postMessage({ jobs: lane.map((key) => ({ key, size: texSize(key) })), preview: ART.texPreview });
+      w.postMessage({ jobs: lane.map((key) => ({ key, size: texSize(key), url: usesPainted(key) ? PAINT_URL[key] : undefined })), preview: ART.texPreview });
     }
     await previewP;
     await cloudJob; await geoJob;
